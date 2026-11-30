@@ -124,8 +124,10 @@ export default function InstallPrompt({ hasFab }: { hasFab: boolean }) {
       aria-label="Install tvlog"
       className="fixed left-4 right-4 z-[90] rounded-xl border border-gray-800 bg-[#141414] p-3 shadow-xl"
       style={{
+        // Above the home screen's floating stack (search button + profile
+        // icon, top edge at 8.5rem; see AppChrome) with a 1rem gap.
         bottom: hasFab
-          ? "calc(6.5rem + env(safe-area-inset-bottom))"
+          ? "calc(9.5rem + env(safe-area-inset-bottom))"
           : "calc(1.5rem + env(safe-area-inset-bottom))",
       }}
     >
