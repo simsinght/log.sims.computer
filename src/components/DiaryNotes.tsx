@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 
 // The lexicon's limit on computer.sims.log.watch#note (also enforced by
 // PUT /api/log/note).
@@ -103,6 +104,7 @@ function NoteEditor({
   onDone: (note: string | null) => void;
   onCancel: () => void;
 }) {
+  const router = useRouter();
   const [value, setValue] = useState(initial);
   const [saving, setSaving] = useState<"save" | "delete" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -115,6 +117,10 @@ function NoteEditor({
     setError(null);
     try {
       onDone(await saveNote(rkey, next));
+      // The note shows on the episode, season and show pages: drop cached
+      // copies of them (the watch index is write-through, so this re-render
+      // already carries the new text).
+      router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't save the note.");
       setSaving(null);

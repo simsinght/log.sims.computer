@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 
 interface SpaceMember {
   did: string;
@@ -242,6 +243,7 @@ type LoadState =
   | { status: "ready"; spaces: AppSpace[] };
 
 export default function SpacesSection() {
+  const router = useRouter();
   const [state, setState] = useState<LoadState>({ status: "loading" });
   const [retrying, setRetrying] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -295,6 +297,13 @@ export default function SpacesSection() {
     void load();
   }, [load]);
 
+  // A space change can move where the watchlist is read from (resolveRouting),
+  // so drop cached pages as well as reloading this section.
+  const onChanged = useCallback(async () => {
+    router.refresh();
+    await load();
+  }, [router, load]);
+
   async function onRetry() {
     setRetrying(true);
     await load();
@@ -320,7 +329,7 @@ export default function SpacesSection() {
         setCreateError(body.error ?? "Couldn't create the shared watchlist.");
         return;
       }
-      await load();
+      await onChanged();
     } finally {
       setCreating(false);
     }
@@ -370,7 +379,7 @@ export default function SpacesSection() {
 
       <div className="mt-5 space-y-4">
         {state.spaces.map((space) => (
-          <SpaceCard key={space.uri} space={space} onChanged={load} />
+          <SpaceCard key={space.uri} space={space} onChanged={onChanged} />
         ))}
       </div>
 

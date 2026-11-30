@@ -12,6 +12,7 @@ export default function ProfileLink({ className = "" }: { className?: string }) 
   return (
     <Link
       href="/profile"
+      prefetch={false}
       aria-label="Profile"
       className={`relative flex h-10 w-10 items-center justify-center rounded-full border border-gray-700 bg-[#141414] text-gray-300 transition-colors before:absolute before:-inset-1 before:content-[''] hover:border-gray-500 hover:text-white ${className}`}
     >

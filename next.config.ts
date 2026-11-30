@@ -2,6 +2,15 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  experimental: {
+    // Client router cache: reuse a visited page's RSC payload for 5 minutes
+    // instead of refetching it (and flashing loading.tsx) on every forward
+    // navigation. Next 15's default for dynamic pages is 0 — and every page
+    // here is dynamic (session cookie). Every client mutation must call
+    // router.refresh() on success, which clears this cache (docs/architecture.md
+    // "Client reuse").
+    staleTimes: { dynamic: 300, static: 300 },
+  },
   async redirects() {
     return [
       // The old Social page (a diary feed) was folded into the user page;
@@ -10,6 +19,10 @@ const nextConfig: NextConfig = {
     ];
   },
   images: {
+    // TMDB and cdn.bsky.app image URLs are content-addressed (path hash /
+    // blob CID), so a fetched image never changes: keep optimized copies for
+    // at least 30 days (the effective TTL is max(this, upstream max-age)).
+    minimumCacheTTL: 2592000,
     remotePatterns: [
       {
         protocol: "https",
