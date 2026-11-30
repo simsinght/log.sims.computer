@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import type { ShowListState } from "@/lib/atproto/records";
 
 export default function WatchlistButton({
@@ -12,6 +13,7 @@ export default function WatchlistButton({
   title: string;
   initialState: ShowListState;
 }) {
+  const router = useRouter();
   const [state, setState] = useState<ShowListState>(initialState);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -40,6 +42,8 @@ export default function WatchlistButton({
         throw new Error(body.error ?? "Failed to add");
       }
       setState("watchlist");
+      // Drop cached pages (this one, /watchlist, profile) that predate it.
+      router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to add");
     } finally {
@@ -59,6 +63,7 @@ export default function WatchlistButton({
         throw new Error(body.error ?? "Failed to remove");
       }
       setState("none");
+      router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to remove");
     } finally {

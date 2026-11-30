@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import type { WatchlistShow } from "@/lib/atproto/records";
 
 function Card({
@@ -12,6 +13,7 @@ function Card({
   show: WatchlistShow;
   onRemove: (tmdbId: number) => void;
 }) {
+  const router = useRouter();
   const [busy, setBusy] = useState(false);
 
   async function remove() {
@@ -20,8 +22,11 @@ function Card({
       const res = await fetch(`/api/watchlist?tmdbId=${show.tmdbId}`, {
         method: "DELETE",
       });
-      if (res.ok) onRemove(show.tmdbId);
-      else setBusy(false);
+      if (res.ok) {
+        // Drop cached pages (the show page's watchlist button) that predate it.
+        router.refresh();
+        onRemove(show.tmdbId);
+      } else setBusy(false);
     } catch {
       setBusy(false);
     }

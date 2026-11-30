@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import SpacesSection from "@/components/SpacesSection";
 
 interface Summary {
@@ -105,6 +106,7 @@ function AccountSection({ handle, did }: { handle: string; did: string }) {
 }
 
 function ImportSection({ sampleEnabled }: { sampleEnabled: boolean }) {
+  const router = useRouter();
   const [file, setFile] = useState<File | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -126,10 +128,13 @@ function ImportSection({ sampleEnabled }: { sampleEnabled: boolean }) {
       setStatus(data);
       if (data.phase === "done" || data.phase === "error" || data.phase === "idle")
         stopPolling();
+      // Imported history (even a partial one that errored) changes every
+      // page: drop the client router cache. Only reached while polling.
+      if (data.phase === "done" || data.phase === "error") router.refresh();
     } catch {
       /* transient; keep polling */
     }
-  }, [stopPolling]);
+  }, [stopPolling, router]);
 
   const startPolling = useCallback(() => {
     stopPolling();
