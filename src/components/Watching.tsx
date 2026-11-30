@@ -63,7 +63,7 @@ function WatchingCard({
             })
           }
           aria-label={`Log ${label}`}
-          className="absolute bottom-2 right-2 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-white text-black shadow-lg shadow-black/40 transition-colors hover:bg-gray-200"
+          className="absolute bottom-2 right-2 z-10 flex h-10 w-10 items-center justify-center rounded-full glass-on-image text-white transition-transform active:scale-95"
         >
           <svg
             viewBox="0 0 24 24"

@@ -60,6 +60,22 @@ body {
   backdrop-filter: blur(20px) saturate(180%);
 }
 
+/* Glass control sitting on artwork (the check on home cards): clearer than
+   .glass, and it dims what shows through a little so the white icon stays
+   legible over bright stills. */
+.glass-on-image {
+  background-color: rgb(255 255 255 / 0.18);
+  border: 1px solid rgb(255 255 255 / 0.28);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.25),
+    0 2px 8px rgb(0 0 0 / 0.25);
+  -webkit-backdrop-filter: blur(14px) saturate(180%) brightness(0.8);
+  backdrop-filter: blur(14px) saturate(180%) brightness(0.8);
+}
+.glass-on-image svg {
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.35));
+}
+
 /*
  * Full-screen search (/search). The view is fixed to the layout viewport, but
  * its top/bottom follow the visual viewport (`--vv-top` / `--kb`, set from
