@@ -58,7 +58,7 @@ export default function AppHeader() {
   if (onSearchPage) return null;
 
   return (
-    <header className="sticky top-0 z-40 border-b border-gray-900 bg-[#0a0a0a]/95 backdrop-blur">
+    <header className="border-b border-gray-900 bg-[#0a0a0a]">
       <div className="container mx-auto flex h-14 max-w-3xl items-center gap-3 px-4">
         <div className="flex shrink-0 items-center">
           <Link
