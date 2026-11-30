@@ -25,8 +25,7 @@ export interface DiaryDay {
 // UTC calendar date of an ISO timestamp. Server-side grouping can only be UTC
 // (the server never knows the viewer's timezone), so a 9:15 PM Pacific watch
 // (stored as 04:15Z) lands on the next day here. UI that shows days to a
-// person should group in the browser instead — see groupByLocalDay in
-// src/lib/diaryLocal.ts, which /social uses.
+// person should regroup in the browser, in the viewer's timezone.
 function utcDayKey(iso: string): string {
   return iso.slice(0, 10);
 }

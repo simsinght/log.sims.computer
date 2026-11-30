@@ -4,6 +4,15 @@ import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import AppHeader from "@/components/AppHeader";
 import InstallPrompt from "@/components/InstallPrompt";
+import ProfileLink from "@/components/ProfileLink";
+
+// The phone home screen's floating stack, bottom-right: the search button
+// (56px, 1.5rem in from the edges) with the profile icon (40px) above it,
+// centred on the same vertical axis — (56 - 40) / 2 = 0.5rem further in — and
+// 1rem of gap between them. Its top edge sits at 8.5rem; InstallPrompt clears
+// it.
+const PROFILE_OFFSET_RIGHT = "calc(2rem + env(safe-area-inset-right))";
+const PROFILE_OFFSET_BOTTOM = "calc(6rem + env(safe-area-inset-bottom))";
 
 function SearchFab() {
   const router = useRouter();
@@ -64,13 +73,22 @@ export default function AppChrome({ signedIn }: { signedIn: boolean }) {
     return () => mq.removeEventListener("change", update);
   }, []);
 
-  // Search lives on the home screen only: elsewhere the floating button sat
-  // over page content (e.g. the show page's Cast/Crew control).
+  // Search and the profile icon float on the home screen only: elsewhere the
+  // floating buttons sat over page content (e.g. the show page's Cast/Crew
+  // control). At desktop widths the header carries both instead.
   const hasFab = signedIn && isPhone && pathname === "/";
 
   return (
     <>
       {signedIn && <AppHeader />}
+      {hasFab && (
+        <div
+          className="fixed z-50"
+          style={{ right: PROFILE_OFFSET_RIGHT, bottom: PROFILE_OFFSET_BOTTOM }}
+        >
+          <ProfileLink />
+        </div>
+      )}
       {hasFab && <SearchFab />}
       <InstallPrompt hasFab={hasFab} />
     </>

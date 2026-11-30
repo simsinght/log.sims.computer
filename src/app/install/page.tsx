@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import BackLink from "@/components/BackLink";
 import { installSteps } from "@/components/InstallSteps";
 
 export const metadata: Metadata = {
@@ -10,8 +9,7 @@ export default function InstallPage() {
   return (
     <div className="min-h-screen bg-[#0a0a0a] text-[#ededed]">
       <main className="mx-auto w-full max-w-md px-4 pb-24 pt-6 lg:max-w-lg">
-        <BackLink />
-        <h1 className="mt-4 text-3xl font-bold tracking-tight">Install tvlog</h1>
+        <h1 className="text-3xl font-bold tracking-tight">Install tvlog</h1>
         <p className="mt-2 text-gray-400">
           Add it to your home screen: full-screen, one tap from your phone, and
           it stays signed in.

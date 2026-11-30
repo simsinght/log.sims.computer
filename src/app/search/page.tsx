@@ -11,7 +11,7 @@ import {
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useHistoryBack } from "@/components/BackLink";
+import { useHistoryBack } from "@/lib/useHistoryBack";
 
 interface SearchResult {
   tmdbId: number;
