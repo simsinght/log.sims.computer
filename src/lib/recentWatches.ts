@@ -1,10 +1,43 @@
 import type { Agent } from "@atproto/api";
-import { listWatches } from "@/lib/atproto/records";
+import { listWatches, type WatchRecord } from "@/lib/atproto/records";
 import { PUBLIC_REPO, type WriteDestination } from "@/lib/atproto/write";
-import { getSeasonEpisodes, getShowDetail, tmdbImageUrl } from "@/lib/tmdb";
+import {
+  getSeasonEpisodes,
+  getShowDetail,
+  tmdbImageUrl,
+  type ShowDetail,
+  type TmdbEpisode,
+} from "@/lib/tmdb";
 
 // Same source size the home cards use; /_next/image resizes from it.
 const CARD_IMAGE_SIZE = "w780";
+
+// Most TMDB lookups in flight at once: a /history page can name up to 50
+// shows + 50 seasons, and TMDB rate-limits per IP (~40-50 req/s), so a burst
+// of 100 risks 429s (which would show as "TV #id" fallbacks).
+const TMDB_CONCURRENCY = 16;
+
+async function mapLimit<T, R>(
+  items: T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  async function worker() {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]);
+    }
+  }
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, worker),
+  );
+  return out;
+}
+
+// How many cards the /profile row shows; "See all" opens /history for the rest.
+export const RECENT_ROW_LIMIT = 12;
 
 export interface RecentWatch {
   uri: string;
@@ -19,59 +52,58 @@ export interface RecentWatch {
   posterUrl: string | null;
 }
 
-/**
- * The account's most recent TV episode watches, newest watchedAt first, with
- * the show's title and art and the episode's still. The diary read is one
- * listRecords page (the same one the old /social feed used — see listWatches
- * for why it is "recent by rkey, then sorted by watchedAt"); TMDB show and
- * season lookups are cached per process, so a repeat visit is ~free. A show or
- * season TMDB can't return still yields a card (title falls back to the id,
- * art to the placeholder) rather than dropping the watch.
- */
-export async function getRecentWatches(
-  agent: Agent,
-  did: string,
-  dest: WriteDestination = PUBLIC_REPO,
-  limit = 20,
-): Promise<RecentWatch[]> {
-  const watches = (await listWatches(agent, did, 100, dest))
-    .filter(
-      (w) =>
-        w.mediaType === "tv" &&
-        w.watchedAt &&
-        Number.isInteger(Number(w.tmdbId)) &&
-        Number(w.tmdbId) > 0 &&
-        typeof w.season === "number" &&
-        typeof w.episode === "number",
-    )
-    .slice(0, limit);
+/** A diary record that can be drawn as an episode card or row. */
+export function isEpisodeWatch(w: WatchRecord): boolean {
+  return (
+    w.mediaType === "tv" &&
+    Boolean(w.watchedAt) &&
+    Number.isInteger(Number(w.tmdbId)) &&
+    Number(w.tmdbId) > 0 &&
+    typeof w.season === "number" &&
+    typeof w.episode === "number"
+  );
+}
 
+/**
+ * Show title + art and the episode's name + still for each episode watch:
+ * one TMDB show lookup per distinct show and one season lookup per distinct
+ * season among `watches` (both cached per process, so a repeat is ~free). A
+ * show or season TMDB can't return still yields an entry (title falls back to
+ * the id, art to the placeholder) rather than dropping the watch. Callers pass
+ * only records that satisfy isEpisodeWatch.
+ */
+export async function enrichEpisodeWatches(
+  watches: WatchRecord[],
+  imageSize: string = CARD_IMAGE_SIZE,
+): Promise<RecentWatch[]> {
   const showIds = [...new Set(watches.map((w) => Number(w.tmdbId)))];
   const seasonKeys = [
     ...new Set(watches.map((w) => `${w.tmdbId}:${w.season}`)),
   ];
 
-  const [shows, seasons] = await Promise.all([
-    Promise.all(
-      showIds.map((id) =>
-        getShowDetail(id).then(
-          (d) => [id, d] as const,
-          () => [id, null] as const,
-        ),
-      ),
-    ),
-    Promise.all(
-      seasonKeys.map((key) => {
-        const [id, season] = key.split(":").map(Number);
-        return getSeasonEpisodes(id, season).then(
-          (eps) => [key, eps] as const,
-          () => [key, null] as const,
-        );
-      }),
-    ),
-  ]);
-  const showById = new Map(shows);
-  const seasonByKey = new Map(seasons);
+  type Lookup =
+    | { kind: "show"; id: number }
+    | { kind: "season"; key: string; id: number; season: number };
+  const lookups: Lookup[] = [
+    ...showIds.map((id) => ({ kind: "show" as const, id })),
+    ...seasonKeys.map((key) => {
+      const [id, season] = key.split(":").map(Number);
+      return { kind: "season" as const, key, id, season };
+    }),
+  ];
+
+  const showById = new Map<number, ShowDetail | null>();
+  const seasonByKey = new Map<string, TmdbEpisode[] | null>();
+  await mapLimit(lookups, TMDB_CONCURRENCY, async (l) => {
+    if (l.kind === "show") {
+      showById.set(l.id, await getShowDetail(l.id).catch(() => null));
+    } else {
+      seasonByKey.set(
+        l.key,
+        await getSeasonEpisodes(l.id, l.season).catch(() => null),
+      );
+    }
+  });
 
   return watches.map((w) => {
     const tmdbId = Number(w.tmdbId);
@@ -90,9 +122,29 @@ export async function getRecentWatches(
       episode,
       episodeName: ep?.name.trim() || null,
       watchedAt: w.watchedAt,
-      stillUrl: tmdbImageUrl(ep?.stillPath, CARD_IMAGE_SIZE),
-      backdropUrl: tmdbImageUrl(detail?.backdropPath, CARD_IMAGE_SIZE),
+      stillUrl: tmdbImageUrl(ep?.stillPath, imageSize),
+      backdropUrl: tmdbImageUrl(detail?.backdropPath, imageSize),
       posterUrl: detail?.posterUrl ?? null,
     };
   });
+}
+
+/**
+ * The account's most recent TV episode watches, newest watchedAt first, with
+ * the show's title and art and the episode's still. Deliberately light: the
+ * diary read is ONE listRecords page (the newest 100 records by rkey — see
+ * listWatches for why it is "recent by rkey, then sorted by watchedAt"), and
+ * TMDB is asked only about the `limit` watches kept. The full history is
+ * /history, a page at a time.
+ */
+export async function getRecentWatches(
+  agent: Agent,
+  did: string,
+  dest: WriteDestination = PUBLIC_REPO,
+  limit = RECENT_ROW_LIMIT,
+): Promise<RecentWatch[]> {
+  const watches = (await listWatches(agent, did, 100, dest))
+    .filter(isEpisodeWatch)
+    .slice(0, limit);
+  return enrichEpisodeWatches(watches);
 }

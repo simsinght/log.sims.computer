@@ -778,6 +778,23 @@ export interface WatchRecord {
   note?: string;
 }
 
+function toWatchRecord(r: { uri: string; value: Record<string, unknown> }): WatchRecord {
+  const v = r.value;
+  return {
+    uri: r.uri,
+    tmdbId: String(v.tmdbId ?? ""),
+    mediaType: v.mediaType === "tv" ? "tv" : "movie",
+    watchedAt: typeof v.watchedAt === "string" ? v.watchedAt : "",
+    rewatch: v.rewatch === true,
+    season: typeof v.season === "number" ? v.season : undefined,
+    episode: typeof v.episode === "number" ? v.episode : undefined,
+    tags: Array.isArray(v.tags)
+      ? (v.tags.filter((t) => typeof t === "string") as string[])
+      : [],
+    note: typeof v.note === "string" ? v.note : undefined,
+  };
+}
+
 export async function listWatches(
   agent: Agent,
   did: string,
@@ -796,22 +813,33 @@ export async function listWatches(
     limit: Math.min(Math.max(limit * 2, 100), 100),
   });
   return res.records
-    .map((r) => {
-      const v = r.value;
-      return {
-        uri: r.uri,
-        tmdbId: String(v.tmdbId ?? ""),
-        mediaType: v.mediaType === "tv" ? "tv" : "movie",
-        watchedAt: typeof v.watchedAt === "string" ? v.watchedAt : "",
-        rewatch: v.rewatch === true,
-        season: typeof v.season === "number" ? v.season : undefined,
-        episode: typeof v.episode === "number" ? v.episode : undefined,
-        tags: Array.isArray(v.tags)
-          ? (v.tags.filter((t) => typeof t === "string") as string[])
-          : [],
-        note: typeof v.note === "string" ? v.note : undefined,
-      } as WatchRecord;
-    })
+    .map(toWatchRecord)
     .sort((a, b) => (a.watchedAt < b.watchedAt ? 1 : -1))
     .slice(0, limit);
+}
+
+/**
+ * ONE listRecords page of the diary (newest rkey first), for paging through
+ * the whole history without ever reading all of it: pass the returned cursor
+ * back for the next page; no cursor means the end. Records come in rkey
+ * (creation-time) order, NOT watchedAt order — a backdated log or an import
+ * sorts by when it was written — so callers order by watchedAt themselves.
+ */
+export async function listWatchPage(
+  agent: Agent,
+  did: string,
+  dest: WriteDestination,
+  opts: { limit: number; cursor?: string },
+): Promise<{ watches: WatchRecord[]; cursor?: string }> {
+  const res = await seamListRecords(agent, dest, {
+    repo: did,
+    collection: WATCH_COLLECTION,
+    limit: Math.min(Math.max(opts.limit, 1), 100),
+    cursor: opts.cursor,
+  });
+  return {
+    watches: res.records.map(toWatchRecord),
+    // An empty page ends the walk even if the PDS hands back a cursor.
+    cursor: res.records.length > 0 ? res.cursor : undefined,
+  };
 }

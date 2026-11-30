@@ -1,0 +1,54 @@
+import { Suspense } from "react";
+import type { Agent } from "@atproto/api";
+import { requireAgent } from "@/lib/requireAuth";
+import { getSession, type AppSession } from "@/lib/session";
+import { resolveRouting } from "@/lib/atproto/routing";
+import { errFields } from "@/lib/atproto/spaces";
+import { getHistoryPage, type HistoryPage } from "@/lib/history";
+import HistoryList, { HistorySkeleton } from "@/components/HistoryList";
+
+export const dynamic = "force-dynamic";
+
+// The full watch history, a page at a time: the first page (one diary
+// listRecords request) streams in behind <Suspense>; later pages come from
+// GET /api/history. A failed read shows a line instead of throwing the page —
+// and, through resolveRouting, never falls back from a diary space to the
+// public repo.
+async function FirstPage({
+  agent,
+  session,
+}: {
+  agent: Agent & { did: string };
+  session: AppSession;
+}) {
+  let page: HistoryPage;
+  try {
+    const routing = await resolveRouting(agent, session);
+    page = await getHistoryPage(agent, agent.did, routing.diary);
+  } catch (err) {
+    console.error("[history] first page failed; rendering error line", {
+      did: agent.did,
+      ...errFields(err),
+    });
+    return (
+      <p className="text-sm text-gray-500">Couldn’t load your history.</p>
+    );
+  }
+  return <HistoryList initial={page} />;
+}
+
+export default async function HistoryPage() {
+  const agent = await requireAgent();
+  const session = await getSession();
+
+  return (
+    <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
+      <div className="container mx-auto max-w-3xl px-4 pb-12 pt-8">
+        <h1 className="mb-6 text-3xl font-bold tracking-tight">History</h1>
+        <Suspense fallback={<HistorySkeleton />}>
+          <FirstPage agent={agent} session={session} />
+        </Suspense>
+      </div>
+    </div>
+  );
+}
