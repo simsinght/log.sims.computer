@@ -2,7 +2,7 @@ import { WATCHING_GRID_CLASS } from "@/components/watchingGrid";
 
 export default function Loading() {
   return (
-    <div className="min-h-screen bg-[#0a0a0a] text-[#ededed]">
+    <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
       <div className="container mx-auto max-w-3xl px-4 pb-12 pt-6">
         <div className={`animate-pulse ${WATCHING_GRID_CLASS}`}>
           {Array.from({ length: 6 }).map((_, i) => (

@@ -58,7 +58,7 @@ function PosterCard({ result }: { result: SearchResult }) {
 
 function SignInPrompt() {
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-[#0a0a0a] px-6 text-center text-[#ededed]">
+    <div className="flex flex-1 flex-col items-center justify-center bg-[#0a0a0a] px-6 text-center text-[#ededed]">
       <h1 className="text-2xl font-semibold tracking-tight">Sign in to search</h1>
       <p className="mt-2 text-gray-400">Search is available once you sign in.</p>
       <Link
@@ -518,7 +518,7 @@ function SearchView() {
 
 export default function SearchPage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-[#0a0a0a]" />}>
+    <Suspense fallback={<div className="flex-1 bg-[#0a0a0a]" />}>
       <SearchView />
     </Suspense>
   );

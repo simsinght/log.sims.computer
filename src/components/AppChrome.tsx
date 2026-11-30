@@ -6,13 +6,14 @@ import AppHeader from "@/components/AppHeader";
 import InstallPrompt from "@/components/InstallPrompt";
 import ProfileLink from "@/components/ProfileLink";
 
-// The phone home screen's floating stack, bottom-right: the search button
-// (56px, 1.5rem in from the edges) with the profile icon (40px) above it,
-// centred on the same vertical axis — (56 - 40) / 2 = 0.5rem further in — and
-// 1rem of gap between them. Its top edge sits at 8.5rem; InstallPrompt clears
-// it.
-const PROFILE_OFFSET_RIGHT = "calc(2rem + env(safe-area-inset-right))";
-const PROFILE_OFFSET_BOTTOM = "calc(6rem + env(safe-area-inset-bottom))";
+// The phone home screen's floating pair, bottom-right: the search button
+// (56px, 1.5rem in from the edges) with the profile icon (40px) up and to the
+// right of it, as if on an arc around the search button: its centre is 14px
+// right of and 58px above the search button's centre (12px between the two
+// circles), which leaves it 18px from the screen edge. Its top edge sits at
+// 130px; InstallPrompt clears it.
+const PROFILE_OFFSET_RIGHT = "calc(18px + env(safe-area-inset-right))";
+const PROFILE_OFFSET_BOTTOM = "calc(90px + env(safe-area-inset-bottom))";
 
 function SearchFab() {
   const router = useRouter();

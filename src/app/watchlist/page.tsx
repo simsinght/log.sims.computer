@@ -19,7 +19,7 @@ export default async function WatchlistPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#0a0a0a] text-[#ededed]">
+    <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
       <div className="container mx-auto max-w-6xl px-4 pb-12 pt-8">
         <div className="mb-8">
           <h1 className="text-3xl font-bold tracking-tight">Watchlist</h1>

@@ -138,7 +138,7 @@ export default function Watching({
   const [logTarget, setLogTarget] = useState<LogTarget | null>(null);
 
   return (
-    <div className="min-h-screen bg-[#0a0a0a] text-[#ededed]">
+    <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
       {/* Phones: room at the bottom so the last cards scroll clear of the
           floating profile + search buttons (AppChrome). */}
       <div className="container mx-auto max-w-3xl px-4 pb-36 pt-6 sm:pb-12">

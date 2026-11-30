@@ -115,7 +115,7 @@ export default async function ProfilePage() {
   const handle = session.handle ?? agent.did;
 
   return (
-    <div className="min-h-screen bg-[#0a0a0a] text-[#ededed]">
+    <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
       <div className="container mx-auto max-w-3xl px-4 pb-12 pt-6">
         <ProfileHeader
           handle={handle}

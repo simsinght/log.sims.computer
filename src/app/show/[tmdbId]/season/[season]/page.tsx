@@ -65,7 +65,7 @@ export default async function SeasonPage({
     index < show.seasons.length - 1 ? show.seasons[index + 1] : null;
 
   return (
-    <div className="min-h-screen bg-[#0a0a0a] text-[#ededed]">
+    <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
       <div className="container mx-auto max-w-3xl px-4 pb-16 pt-6">
         <Link
           href={showHref(show.tmdbId)}

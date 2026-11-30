@@ -87,7 +87,7 @@ export default async function ShowPage({
       : show.seasons;
 
   return (
-    <div className="min-h-screen bg-[#0a0a0a] text-[#ededed]">
+    <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
       {show.backdropUrl && (
         <div className="relative h-48 w-full sm:h-64">
           <Image

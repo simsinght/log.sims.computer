@@ -1,6 +1,6 @@
 export default function Loading() {
   return (
-    <div className="min-h-screen animate-pulse bg-[#0a0a0a] text-[#ededed]">
+    <div className="flex-1 animate-pulse bg-[#0a0a0a] text-[#ededed]">
       <div className="container mx-auto max-w-3xl pb-16 sm:px-4 sm:pt-6">
         <div className="aspect-video w-full bg-[#141414] sm:rounded-lg" />
         <div className="px-4 sm:px-0">

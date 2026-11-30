@@ -163,7 +163,7 @@ export default async function EpisodePage({
       : null;
 
   return (
-    <div className="min-h-screen bg-[#0a0a0a] text-[#ededed]">
+    <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
       <div className="container mx-auto max-w-3xl pb-16 sm:px-4 sm:pt-6">
         <EpisodeArt
           stillUrl={tmdbImageUrl(episode.stillPath, HEADER_IMAGE_SIZE)}

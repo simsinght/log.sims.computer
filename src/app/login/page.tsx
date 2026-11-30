@@ -202,7 +202,7 @@ function LoginForm() {
   }
 
   return (
-    <div className="min-h-screen bg-[#0a0a0a] text-[#ededed]">
+    <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
       <div className="container mx-auto max-w-md px-4 py-16">
         <div className="mb-8">
           <Link
