@@ -13,6 +13,7 @@ import type { Agent } from "@atproto/api";
 import type { ImportCounts, ImportPlan, ImportProgress, ImportResult } from "./importer.ts";
 import { executeImport } from "./importer.ts";
 import { invalidateWatchIndex } from "@/lib/watchIndex";
+import { invalidateListItems } from "@/lib/atproto/listItemCache";
 
 export type JobPhase = "parsing" | "importing" | "done" | "error";
 
@@ -108,9 +109,13 @@ export function runJobInBackground(
     .catch((err: unknown) => {
       failJob(job, err instanceof Error ? err.message : "Import failed");
     })
-    // The import wrote diary records behind the Notes index's back (even a
-    // failed run may have written some); drop it so the next read rebuilds.
-    .finally(() => invalidateWatchIndex(did));
+    // The import wrote diary records and listItems behind the Notes index's
+    // and the listItem cache's backs (even a failed run may have written
+    // some); drop both so the next read rebuilds.
+    .finally(() => {
+      invalidateWatchIndex(did);
+      invalidateListItems(did);
+    });
 }
 
 export type { ImportCounts };
