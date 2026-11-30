@@ -4,7 +4,7 @@ Audited 2026-08-15 against the UX v2 stack (`settings-import` @ dc49dac). This d
 
 ## The two ground truths
 
-**PDS reads are never cached in the app.** Every server render and every write re-lists records from the PDS over XRPC. The only PDS-derived cache is `listUriCache` in `src/lib/atproto/records.ts` — it memoizes list-*container* URIs, never items. If it vanished tomorrow the app would behave identically, just one round-trip slower per cold list.
+**PDS reads are barely cached in the app.** Every write, and almost every server render, re-lists records from the PDS over XRPC. The PDS-derived caches are: `listUriCache` in `src/lib/atproto/records.ts` (list-*container* URIs only); the Notes watch index (`src/lib/watchIndex.ts`, below); and the **listItem cache** (`src/lib/atproto/listItemCache.ts`): the last listItem scan per account, kept **60 s**, slimmed to the watchlist + currently-watching lists, read **only** by `listWatchlist` (public) and `listCurrentlyWatching` — i.e. the home, the `/profile` Watchlist row and `/watchlist`. Writes and show state (`findWorkItem`) never read it, so it can't cause a duplicate item. Every app listItem write (log, catch-up, watchlist add/remove, import) drops it, with a generation counter so a scan in flight across a write doesn't refill it with pre-write data. Staleness: a change made by another client (popfeed.social) shows up within 60 s. There is no cheaper way to find the watchlist: list membership is a `listType` field on each listItem and `listRecords` can't filter, so the scan is the only query.
 
 **atproto has no query language.** `com.atproto.repo.listRecords` supports rkey-ordered pagination and nothing else — no filters, no server-side ranking. Every "shows in the currently-watching list", every "sort by watchedAt" is a full-collection pull followed by app-memory filter/sort. The cost of every such question scales linearly with library size, and none of it can be pushed to the PDS.
 
@@ -19,18 +19,34 @@ All in `src/lib/tmdb.ts`: module-level `Map`s (title, work detail, show detail, 
 | Surface | PDS reads / request | TMDB (cold → warm) | Notes |
 |---|---|---|---|
 | Landing (logged out) | 0 | 0 | cookie read only |
-| Home (signed in) | **8** (7-page listItem scan + 1 one-page watch read) | 24–48 season → **0** | scans are the latency floor; the home is the watching grid only — the Recent/diary section (and its own `listWatches` + ≤100 title lookups) was dropped, so `getWatching`'s single `listWatches` is the whole watch read |
+| Home (signed in) | **1 + 0–7** (one-page watch read + the 7-page listItem scan when the listItem cache is cold) | 24–48 season → **0** | scans are the latency floor; the home is the watching grid only — the Recent/diary section (and its own `listWatches` + ≤100 title lookups) was dropped, so `getWatching`'s single `listWatches` is the whole watch read |
 | Show page | **7** (full listItem scan to resolve ONE show's state) | 2 (+1 for a one-season show) → 0 | show detail + `aggregate_credits` (top 15 cast + top 20 crew kept; creators come from the show detail); a one-season show also fetches that season for its inline episode list |
 | Season page | **7** (same scan) | 1–2 → 0 | show detail + the season (shared cache with the home's next-episode walk) |
 | Episode page | **7** (same scan) | 1–3 → 0 | show detail + season (existence, prev/next) + the episode with `credits` (guest stars, cast and crew all from that one response); from a home card only the episode call is cold |
 | Notes (show / season / episode pages) | **0 warm**; a **full diary scan** cold (56 pages on the reference account) | 0 (+1 cached season listing per noted season on the show page) | `src/lib/watchIndex.ts`: per-DID in-memory index of TV episode watches, built once, written through by `POST /api/log` and `PUT /api/log/note`, dropped by catch-up and import, refreshed in the background after 15 min. Streams behind `<Suspense>` so a cold build never delays the page |
 | Search | 0 | 1 per debounced query, **uncached** | repeated/backspaced queries re-hit TMDB |
-| Watchlist page | **7** (full scan, filtered) | 0 | display fields denormalized on records |
-| User page (`/profile`) | **1 + 7** (one-page watch read for Recently watched; full listItem scan for the Watchlist row) | ≤20 show detail + ≤20 season → **0** | account header renders from the session cookie; each row streams behind its own `<Suspense>`. Recently watched has the same 100-highest-rkey window as `/api/diary` (below) |
+| Watchlist page | **0–7** (full scan, filtered; 0 when the listItem cache is warm) | 0 | display fields denormalized on records; the space-routed shared watchlist is not cached |
+| User page (`/profile`) | **1 + 0–8** (one-page watch read for Recently watched; the listItem scan for the Watchlist row only when the 60 s listItem cache below is cold) | ≤12 show detail + ≤12 season → **0** | account header renders from the session cookie; each row streams behind its own `<Suspense>`; both rows stop at 12 cards, each heading has "See all" (`/history`, `/watchlist`). Recently watched has the same 100-highest-rkey window as `/api/diary` (below). Measured below |
+| History (`/history` + `GET /api/history?cursor=`) | **1 per page** (50 records from the cursor; never the whole diary) | ≤ distinct shows + seasons on that page (≤16 in flight) → **0** | first page server-rendered behind `<Suspense>`, "Load more" fetches the next. Pages are in rkey (creation) order, re-sorted by `watchedAt` within the page and across everything loaded on the client, so a backdated/imported watch on a later page slots in above rows already shown. Through `resolveRouting` → fails closed for a spaces account |
 | Settings | 0 | 0 | renders from session cookie by design |
 | Log a watch | **~7–8 + 2–3 writes** | 1–2 → 0 | full listItem scan on every episode logged |
 | Watchlist add/remove | **7 + 1–2 writes** | 0–1 | full scan per toggle |
 | Import (read side) | 3 full scans — the watch scan is **56 pages** | prefetch at concurrency 4 | importer's own `listAllRecords` caps at 500 pages |
+
+## Measured: `/profile` and `/history` (2026-11-30)
+
+Test account (app-password, public repo; 8 listItem pages ≈ 700–800 items, 2 on the watchlist), local production build, counted with a temporary outbound-`fetch` logger. "Row" times are the server-side data time of each Suspense row.
+
+| | Recently watched | Watchlist row |
+|---|---|---|
+| **Before**, cold process | 1 watch page; 17 TMDB (20 cards); 212 ms | 8 listItem pages; 0 TMDB; 623 ms |
+| **Before**, warm | 1 watch page; 0 TMDB; ~50 ms | 8 listItem pages (no cache); ~550 ms |
+| **After**, cold | 1 watch page; 9 TMDB (12 cards); 250 ms | 8 listItem pages; ~740 ms |
+| **After**, warm (≤60 s since home/profile/watchlist) | 1 watch page; 0 TMDB; ~50 ms | **0 pages; ~1 ms** |
+
+Home → `/profile` → "See all" → `/watchlist` used to scan the listItem collection three times (24 pages); now once. `/history`: 1 watch page per page (first page ~750 ms page load cold, "Load more" ~450–550 ms), TMDB only for that page's shows/seasons. At the reference account's scale (~650 listItems, ~5,500 watch records) the same code reads 1 watch page for Recently watched (diary size doesn't matter), 7 listItem pages cold / 0 warm for the Watchlist row, and 1 watch page per `/history` page (110 pages to reach the very end, one tap each).
+
+Every request also pays the session restore before any of this: on the app-password test account that was **3 `refreshSession` calls per page load** (~120–300 ms each) — worth a look separately.
 
 ## The latent bug worth knowing about
 
@@ -40,8 +56,8 @@ The app-path `listAllRecords` (`src/lib/atproto/records.ts`) caps at **20 pages 
 
 In order of leverage:
 
-1. **Per-DID in-memory listItem cache with write-through invalidation.** The 7-page scan is paid on home, show pages, watchlist, every log, and every watchlist toggle; the deployment is single-instance (like the OAuth/TMDB caches already assume), so a cached parsed set patched on write turns ~7 serial round-trips into 0 on every hot path — and makes show-state lookup (today: full scan for one key) free.
-2. **A `watchedAt`-indexed diary read.** The home no longer reads the diary (that double `listWatches` is gone), but `/api/diary` and the user page's Recently watched row still carry the real limitation: it only ever sees the 100 highest-rkey watch records, then sorts within that window — recent watches whose rkey falls outside it are silently absent.
+1. **Per-DID in-memory listItem cache with write-through invalidation.** *Partly done:* the read-only list surfaces (home, `/profile` Watchlist row, `/watchlist`) share a 60 s, invalidate-on-write cache (above). Show/season/episode pages, every log and every watchlist toggle still pay the full scan (`findWorkItem`); extending the cache to show state, and patching it on write instead of dropping it, is the remaining step.
+2. **A `watchedAt`-indexed diary read.** The home no longer reads the diary (that double `listWatches` is gone), and `/history` pages through the whole diary without reading it all — but in rkey order, so `/api/diary` and the user page's Recently watched row still carry the real limitation: it only ever sees the 100 highest-rkey watch records, then sorts within that window — recent watches whose rkey falls outside it are silently absent.
 3. **Bound + TTL the TMDB caches; cache `search()`.** The only unbounded growth and the only fully-uncached TMDB path.
 
 The end state was always the appview (`docs/architecture.md`: Jetstream → SQLite) — that is what turns these questions into indexed local queries and is the right move once a second instance or a larger library outgrows in-process caching. Items 1–2 are the cheap interim that keeps the no-database property.

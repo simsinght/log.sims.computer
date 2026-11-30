@@ -7,7 +7,11 @@ import { getSession, type AppSession } from "@/lib/session";
 import { resolveRouting } from "@/lib/atproto/routing";
 import { errFields } from "@/lib/atproto/spaces";
 import { listWatchlist, type WatchlistShow } from "@/lib/atproto/records";
-import { getRecentWatches, type RecentWatch } from "@/lib/recentWatches";
+import {
+  RECENT_ROW_LIMIT,
+  getRecentWatches,
+  type RecentWatch,
+} from "@/lib/recentWatches";
 import {
   RecentRow,
   RowSkeleton,
@@ -21,13 +25,15 @@ export const dynamic = "force-dynamic";
 // Both rows read the PDS (and TMDB for the recent row), so each streams in
 // behind its own Suspense boundary; the account header and the menu rows
 // paint straight away from the session cookie. A failed read renders the
-// row's empty line instead of throwing the page.
+// row's empty line instead of throwing the page. Both rows stop at ROW_LIMIT
+// cards; each heading's "See all" opens the full list (/history, /watchlist).
+const ROW_LIMIT = RECENT_ROW_LIMIT;
 
 async function Recent({ agent, session }: { agent: Agent & { did: string }; session: AppSession }) {
   let watches: RecentWatch[] = [];
   try {
     const routing = await resolveRouting(agent, session);
-    watches = await getRecentWatches(agent, agent.did, routing.diary, 20);
+    watches = await getRecentWatches(agent, agent.did, routing.diary, ROW_LIMIT);
   } catch (err) {
     console.error("[profile] recent watches failed; rendering empty", {
       did: agent.did,
@@ -48,7 +54,18 @@ async function Watchlist({ agent, session }: { agent: Agent & { did: string }; s
       ...errFields(err),
     });
   }
-  return <WatchlistRow shows={shows} />;
+  return <WatchlistRow shows={shows.slice(0, ROW_LIMIT)} />;
+}
+
+function SeeAll({ href }: { href: string }) {
+  return (
+    <Link
+      href={href}
+      className="-my-3 flex min-h-11 items-center px-1 text-sm font-medium text-gray-300 transition-colors hover:text-white"
+    >
+      See all
+    </Link>
+  );
 }
 
 function initial(name: string): string {
@@ -124,9 +141,12 @@ export default async function ProfilePage() {
         />
 
         <section aria-labelledby="recent-heading" className="mt-8">
-          <h2 id="recent-heading" className={`mb-3 ${sectionHeading}`}>
-            Recently watched
-          </h2>
+          <div className="mb-3 flex items-center justify-between">
+            <h2 id="recent-heading" className={sectionHeading}>
+              Recently watched
+            </h2>
+            <SeeAll href="/history" />
+          </div>
           <Suspense fallback={<RowSkeleton kind="recent" />}>
             <Recent agent={agent} session={session} />
           </Suspense>
@@ -137,12 +157,7 @@ export default async function ProfilePage() {
             <h2 id="watchlist-heading" className={sectionHeading}>
               Watchlist
             </h2>
-            <Link
-              href="/watchlist"
-              className="-my-3 flex min-h-11 items-center px-1 text-sm font-medium text-gray-300 transition-colors hover:text-white"
-            >
-              See all
-            </Link>
+            <SeeAll href="/watchlist" />
           </div>
           <Suspense fallback={<RowSkeleton kind="watchlist" />}>
             <Watchlist agent={agent} session={session} />

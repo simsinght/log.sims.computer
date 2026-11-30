@@ -18,6 +18,19 @@ import type { WatchlistRoute } from "@/lib/atproto/routing";
 import { SpaceCredentialManager } from "@/lib/atproto/space-credentials";
 import { episodeAlreadyWatched } from "@/lib/nextEpisode";
 import { spaceMemberDids } from "@/lib/atproto/spaces";
+import {
+  invalidateListItems,
+  readListItemsCached as readListItemsCachedWith,
+} from "@/lib/atproto/listItemCache";
+
+export { invalidateListItems };
+
+// The cached scan (see ./listItemCache) for the read-only list readers below.
+function readListItemsCached(agent: Agent, did: string) {
+  return readListItemsCachedWith(did, () =>
+    listAllRecords(agent, did, LIST_ITEM_COLLECTION),
+  );
+}
 
 export const LIST_COLLECTION = "social.popfeed.feed.list";
 export const LIST_ITEM_COLLECTION = "social.popfeed.feed.listItem";
@@ -378,28 +391,33 @@ export async function upsertListItemWithHistory(
   };
   if (episodes.length > 0) value.watchedEpisodes = dedupeEpisodes(episodes);
 
-  if (existing) {
-    const rkey = existing.uri.split("/").pop() as string;
-    const put = await writePut(agent, PUBLIC_REPO, {
+  try {
+    if (existing) {
+      const rkey = existing.uri.split("/").pop() as string;
+      const put = await writePut(agent, PUBLIC_REPO, {
+        repo: did,
+        collection: LIST_ITEM_COLLECTION,
+        rkey,
+        record: value,
+        validate: false,
+      });
+      return { subject: { uri: put.uri, cid: put.cid }, alreadyWatched };
+    }
+
+    const created = await writeCreate(agent, PUBLIC_REPO, {
       repo: did,
       collection: LIST_ITEM_COLLECTION,
-      rkey,
       record: value,
       validate: false,
     });
-    return { subject: { uri: put.uri, cid: put.cid }, alreadyWatched };
+    return {
+      subject: { uri: created.uri, cid: created.cid },
+      alreadyWatched,
+    };
+  } finally {
+    // Even a failed write may have landed; the next read rescans either way.
+    invalidateListItems(did);
   }
-
-  const created = await writeCreate(agent, PUBLIC_REPO, {
-    repo: did,
-    collection: LIST_ITEM_COLLECTION,
-    record: value,
-    validate: false,
-  });
-  return {
-    subject: { uri: created.uri, cid: created.cid },
-    alreadyWatched,
-  };
 }
 
 export interface CreateWatchInput {
@@ -507,7 +525,7 @@ export async function listCurrentlyWatching(
   agent: Agent,
   did: string,
 ): Promise<CurrentlyWatchingItem[]> {
-  const items = await listAllRecords(agent, did, LIST_ITEM_COLLECTION);
+  const items = await readListItemsCached(agent, did);
   const out: CurrentlyWatchingItem[] = [];
   for (const { value } of items) {
     if (value.listType !== "currently_watching_tv_shows") continue;
@@ -617,13 +635,17 @@ export async function addToWatchlist(
     listType: "tv_show_watchlist",
     addedAt: new Date().toISOString(),
   };
-  const created = await writeCreate(agent, PUBLIC_REPO, {
-    repo: did,
-    collection: LIST_ITEM_COLLECTION,
-    record: value,
-    validate: false,
-  });
-  return { uri: created.uri, cid: created.cid };
+  try {
+    const created = await writeCreate(agent, PUBLIC_REPO, {
+      repo: did,
+      collection: LIST_ITEM_COLLECTION,
+      record: value,
+      validate: false,
+    });
+    return { uri: created.uri, cid: created.cid };
+  } finally {
+    invalidateListItems(did);
+  }
 }
 
 // Deletes the watchlist listItem for a show. Returns false when the show isn't
@@ -662,11 +684,15 @@ export async function removeFromWatchlist(
   );
   if (!existing) return false;
   const rkey = existing.uri.split("/").pop() as string;
-  await writeDelete(agent, PUBLIC_REPO, {
-    repo: did,
-    collection: LIST_ITEM_COLLECTION,
-    rkey,
-  });
+  try {
+    await writeDelete(agent, PUBLIC_REPO, {
+      repo: did,
+      collection: LIST_ITEM_COLLECTION,
+      rkey,
+    });
+  } finally {
+    invalidateListItems(did);
+  }
   return true;
 }
 
@@ -685,7 +711,7 @@ export async function listWatchlist(
 ): Promise<WatchlistShow[]> {
   if (wl.mode === "space") return listSharedWatchlist(agent, did, wl.spaceUri);
 
-  const items = await listAllRecords(agent, did, LIST_ITEM_COLLECTION);
+  const items = await readListItemsCached(agent, did);
   const out: WatchlistShow[] = [];
   for (const { value } of items) {
     if (value.listType !== "tv_show_watchlist") continue;
@@ -778,6 +804,23 @@ export interface WatchRecord {
   note?: string;
 }
 
+function toWatchRecord(r: { uri: string; value: Record<string, unknown> }): WatchRecord {
+  const v = r.value;
+  return {
+    uri: r.uri,
+    tmdbId: String(v.tmdbId ?? ""),
+    mediaType: v.mediaType === "tv" ? "tv" : "movie",
+    watchedAt: typeof v.watchedAt === "string" ? v.watchedAt : "",
+    rewatch: v.rewatch === true,
+    season: typeof v.season === "number" ? v.season : undefined,
+    episode: typeof v.episode === "number" ? v.episode : undefined,
+    tags: Array.isArray(v.tags)
+      ? (v.tags.filter((t) => typeof t === "string") as string[])
+      : [],
+    note: typeof v.note === "string" ? v.note : undefined,
+  };
+}
+
 export async function listWatches(
   agent: Agent,
   did: string,
@@ -796,22 +839,33 @@ export async function listWatches(
     limit: Math.min(Math.max(limit * 2, 100), 100),
   });
   return res.records
-    .map((r) => {
-      const v = r.value;
-      return {
-        uri: r.uri,
-        tmdbId: String(v.tmdbId ?? ""),
-        mediaType: v.mediaType === "tv" ? "tv" : "movie",
-        watchedAt: typeof v.watchedAt === "string" ? v.watchedAt : "",
-        rewatch: v.rewatch === true,
-        season: typeof v.season === "number" ? v.season : undefined,
-        episode: typeof v.episode === "number" ? v.episode : undefined,
-        tags: Array.isArray(v.tags)
-          ? (v.tags.filter((t) => typeof t === "string") as string[])
-          : [],
-        note: typeof v.note === "string" ? v.note : undefined,
-      } as WatchRecord;
-    })
+    .map(toWatchRecord)
     .sort((a, b) => (a.watchedAt < b.watchedAt ? 1 : -1))
     .slice(0, limit);
+}
+
+/**
+ * ONE listRecords page of the diary (newest rkey first), for paging through
+ * the whole history without ever reading all of it: pass the returned cursor
+ * back for the next page; no cursor means the end. Records come in rkey
+ * (creation-time) order, NOT watchedAt order — a backdated log or an import
+ * sorts by when it was written — so callers order by watchedAt themselves.
+ */
+export async function listWatchPage(
+  agent: Agent,
+  did: string,
+  dest: WriteDestination,
+  opts: { limit: number; cursor?: string },
+): Promise<{ watches: WatchRecord[]; cursor?: string }> {
+  const res = await seamListRecords(agent, dest, {
+    repo: did,
+    collection: WATCH_COLLECTION,
+    limit: Math.min(Math.max(opts.limit, 1), 100),
+    cursor: opts.cursor,
+  });
+  return {
+    watches: res.records.map(toWatchRecord),
+    // An empty page ends the walk even if the PDS hands back a cursor.
+    cursor: res.records.length > 0 ? res.cursor : undefined,
+  };
 }
