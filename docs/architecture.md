@@ -196,8 +196,8 @@ flowchart LR
 
 | Request | Fresh | Then served while refreshing, up to |
 |---|---|---|
-| `/tv/<id>` (show detail: seasons, last aired) | 3 h | 24 h |
-| `/tv/<id>/season/<n>` | 3 h | 24 h |
+| `/tv/<id>` (show detail: seasons, last aired) | 12 h | 24 h |
+| `/tv/<id>/season/<n>` | 12 h | 24 h |
 | `/tv/<id>/season/<n>/episode/<e>` (± credits) | 24 h | 48 h |
 | `/tv/<id>/aggregate_credits`, `/movie/<id>`, `/person/<id>`, `/credit/<id>` | 3 days | 6 days |
 | `/search/*` | never stored | — |

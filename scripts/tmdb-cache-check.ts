@@ -95,8 +95,8 @@ check("plain path unchanged", cacheKey("/tv/1396/season/2") === "/tv/1396/season
 check("API_KEY in any case is dropped", !cacheKey("/tv/1?API_KEY=zzz").includes("zzz"));
 check("log shape masks ids", keyShape("/tv/1396/season/2/episode/3?append_to_response=credits") === "/tv/:id/season/:id/episode/:id");
 check("log shape masks credit ids", keyShape("/credit/52fe4a8bc3a368484e15f1e1") === "/credit/:id");
-check("policies: show 3h, season 3h, episode 24h, person 3d", policyFor("/tv/1")?.freshMs === 3 * HOUR &&
-  policyFor("/tv/1/season/2")?.freshMs === 3 * HOUR &&
+check("policies: show 12h, season 12h, episode 24h, person 3d", policyFor("/tv/1")?.freshMs === 12 * HOUR &&
+  policyFor("/tv/1/season/2")?.freshMs === 12 * HOUR &&
   policyFor("/tv/1/season/2/episode/3?append_to_response=credits")?.freshMs === DAY &&
   policyFor("/person/1?append_to_response=combined_credits")?.freshMs === 3 * DAY);
 check("search is never persisted", policyFor("/search/multi?query=x") === null);
@@ -137,7 +137,7 @@ console.log("tiers");
 
   // Expiry → stale-while-revalidate within grace.
   fake.version = 2;
-  clock += 11 * HOUR; // 13 h old: past 3 h fresh, within 21 h grace
+  clock += 11 * HOUR; // 13 h old: past 12 h fresh, within 12 h grace
   const d = await c2.memo(map2, 1, "/tv/1", derive);
   check("past fresh, in grace: old value served at once", d.v === 1);
   await tick();
