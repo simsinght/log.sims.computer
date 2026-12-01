@@ -27,6 +27,13 @@ import {
   type HistoryShowsPage,
 } from "@/lib/historyShows";
 import type { StatWatch } from "@/lib/showStats";
+import {
+  enrichRecentSeasons,
+  getRecentSeasons,
+  pickRecentSeasons,
+  RECENT_ROW_LIMIT,
+  type RecentSeason,
+} from "@/lib/recentWatches";
 import { getStore, indexReadiness, readyStore } from "./service";
 import type { RawRecord, Store } from "./store";
 
@@ -156,6 +163,40 @@ export async function showsPageFromIndex(
       ? { cursor: encodeShowsCursor({ last: last.lastMs ?? -Infinity, tmdbId: last.tmdbId }) }
       : {}),
   };
+}
+
+/**
+ * The profile's "Recently watched" seasons. Index: the newest episode watches
+ * in true watched order across the WHOLE diary, read lazily until `limit`
+ * distinct seasons are found. PDS: getRecentSeasons, which only sees the
+ * newest 100 records by rkey (so an old-rkey watch with a recent time, or a
+ * recent one beyond the window, could be missed).
+ */
+export async function recentSeasons(
+  agent: Caller,
+  routing: RecordRouting,
+  limit = RECENT_ROW_LIMIT,
+): Promise<RecentSeason[]> {
+  const did = agent.did;
+  const store = readyStore(did, routing);
+  if (!store) {
+    return served("recent", "pds", await getRecentSeasons(agent, did, routing.diary, limit));
+  }
+  return served("recent", "index", await enrichRecentSeasons(recentSeasonKeysFromIndex(store, did, limit)));
+}
+
+export function recentSeasonKeysFromIndex(store: Store, did: string, limit: number) {
+  return pickRecentSeasons(episodeWatchesForCards(store, did), limit);
+}
+
+// isEpisodeWatch's rule (records.ts / recentWatches.ts) over the index's
+// TV episode rows: a time, and a positive integer TMDB id.
+function* episodeWatchesForCards(store: Store, did: string) {
+  for (const w of store.episodeWatchesByTime(did)) {
+    const id = Number(w.tmdbId);
+    if (!w.watchedAt || !Number.isInteger(id) || id <= 0) continue;
+    yield w;
+  }
 }
 
 /** For /api/appview/status: the caller's readiness, as the readers see it. */

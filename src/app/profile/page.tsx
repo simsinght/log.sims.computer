@@ -6,11 +6,8 @@ import { getSession, type AppSession } from "@/lib/session";
 import { resolveRouting } from "@/lib/atproto/routing";
 import { errFields } from "@/lib/atproto/spaces";
 import { listWatchlist, type WatchlistShow } from "@/lib/atproto/records";
-import {
-  RECENT_ROW_LIMIT,
-  getRecentSeasons,
-  type RecentSeason,
-} from "@/lib/recentWatches";
+import { RECENT_ROW_LIMIT, type RecentSeason } from "@/lib/recentWatches";
+import { recentSeasons } from "@/lib/appview/readers";
 import {
   RecentRow,
   RowSkeleton,
@@ -32,7 +29,7 @@ async function Recent({ agent, session }: { agent: Agent & { did: string }; sess
   let seasons: RecentSeason[] = [];
   try {
     const routing = await resolveRouting(agent, session);
-    seasons = await getRecentSeasons(agent, agent.did, routing.diary, ROW_LIMIT);
+    seasons = await recentSeasons(agent, routing, ROW_LIMIT);
   } catch (err) {
     console.error("[profile] recent watches failed; rendering empty", {
       did: agent.did,

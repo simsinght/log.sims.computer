@@ -156,13 +156,28 @@ export async function getRecentSeasons(
   dest: WriteDestination = PUBLIC_REPO,
   limit = RECENT_ROW_LIMIT,
 ): Promise<RecentSeason[]> {
-  const seen = new Set<string>();
-  const kept: { tmdbId: number; season: number; watchedAt: string }[] = [];
   // listWatches returns newest watchedAt first, so the first record of each
   // season is that season's most recent watch.
-  for (const w of (await listWatches(agent, did, 100, dest)).filter(
-    isEpisodeWatch,
-  )) {
+  const kept = pickRecentSeasons(
+    (await listWatches(agent, did, 100, dest)).filter(isEpisodeWatch),
+    limit,
+  );
+  return enrichRecentSeasons(kept);
+}
+
+/**
+ * The first `limit` distinct (show, season) pairs among episode watches given
+ * newest first, each with its newest watchedAt. Pure; stops reading the
+ * iterable once it has enough (the appview hands it a lazy query).
+ */
+export function pickRecentSeasons(
+  watches: Iterable<{ tmdbId: string; season?: number | null; watchedAt: string }>,
+  limit: number,
+): { tmdbId: number; season: number; watchedAt: string }[] {
+  const seen = new Set<string>();
+  const kept: { tmdbId: number; season: number; watchedAt: string }[] = [];
+  if (limit <= 0) return kept;
+  for (const w of watches) {
     const key = `${w.tmdbId}:${w.season}`;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -173,7 +188,13 @@ export async function getRecentSeasons(
     });
     if (kept.length === limit) break;
   }
+  return kept;
+}
 
+/** Recently-watched season cards: one cached TMDB show detail per distinct show. */
+export async function enrichRecentSeasons(
+  kept: { tmdbId: number; season: number; watchedAt: string }[],
+): Promise<RecentSeason[]> {
   const showIds = [...new Set(kept.map((k) => k.tmdbId))];
   const showById = new Map<number, ShowDetail | null>();
   await mapLimit(showIds, TMDB_CONCURRENCY, async (id) => {

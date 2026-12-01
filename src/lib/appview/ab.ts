@@ -16,7 +16,9 @@ import { listWatchPage, toWatchRecord, WATCH_COLLECTION, type WatchRecord } from
 import type { Store } from "./store";
 import { getAllWatches } from "@/lib/watchIndex";
 import { getHistoryShowsPage, type HistoryShow, type HistoryShowsPage } from "@/lib/historyShows";
-import { showsPageFromIndex } from "./readers";
+import { recentSeasonKeysFromIndex, showsPageFromIndex } from "./readers";
+import { isEpisodeWatch, pickRecentSeasons } from "@/lib/recentWatches";
+import { listWatches } from "@/lib/atproto/records";
 
 type Caller = Agent & { did: string };
 
@@ -148,11 +150,45 @@ export async function abShows(agent: Caller, routing: RecordRouting, store: Stor
   return compareLines(index.map(showKey), pds.map(showKey), detail);
 }
 
+async function wholeDiary(agent: Caller, routing: RecordRouting): Promise<WatchRecord[]> {
+  const out: WatchRecord[] = [];
+  let cursor: string | undefined;
+  for (let i = 0; i < 1000; i++) {
+    const page = await listWatchPage(agent, agent.did, routing.diary, { limit: 100, cursor });
+    out.push(...page.watches);
+    cursor = page.cursor;
+    if (!cursor) break;
+  }
+  return out;
+}
+
+/**
+ * Profile "Recently watched": the index's 12 seasons against the same pick
+ * over the WHOLE PDS diary in true watched order (what the row now means),
+ * plus, for information, against the old newest-100-records window.
+ */
+export async function abRecent(agent: Caller, routing: RecordRouting, store: Store, detail: boolean) {
+  const key = (k: { tmdbId: number; season: number; watchedAt: string }) =>
+    `${k.tmdbId} ${k.season} ${Date.parse(k.watchedAt)}`;
+  const index = recentSeasonKeysFromIndex(store, agent.did, 12).map(key);
+  const all = (await wholeDiary(agent, routing)).filter(isEpisodeWatch).sort(trueOrder);
+  const truth = pickRecentSeasons(all, 12).map(key);
+  const window = pickRecentSeasons(
+    (await listWatches(agent, agent.did, 100, routing.diary)).filter(isEpisodeWatch),
+    12,
+  ).map(key);
+  return {
+    ...compareLines(index, truth, detail, "pds = whole diary in true watched order"),
+    oldWindowAgrees: compareLines(index, window, detail).agree,
+  };
+}
+
 type Check = (agent: Caller, routing: RecordRouting, store: Store, detail: boolean) => Promise<unknown>;
 
 const CHECKS: Record<string, Check> = {
   history: abHistory,
   shows: abShows,
+  recent: abRecent,
 };
 
 /** Runs the named checks (all when `names` is null); a failing check reports its error name. */
