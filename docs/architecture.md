@@ -14,7 +14,7 @@ flowchart LR
 
 ## How it's shaped
 
-One Next.js app acting as UI + backend-for-frontend: the browser only ever talks to the app's own origin, and the app talks to the world. Pages still read the diary straight back out of the PDS; a local index (the [appview](#appview), below) now fills alongside in shadow mode, for later slices to read from. A CLI importer writes history in bulk through the same record library.
+One Next.js app acting as UI + backend-for-frontend: the browser only ever talks to the app's own origin, and the app talks to the world. Pages read the account's records from a local index (the [appview](#appview), below) when it is ready for that account, and straight from the PDS otherwise; writes always go to the PDS. A CLI importer writes history in bulk through the same record library.
 
 ```mermaid
 flowchart TB
@@ -73,19 +73,20 @@ Invariants worth knowing without reading code:
 
 - [Lexicons — what we speak, and to whom](./lexicons.md)
 - [Record model & Popfeed interop](./records.md)
-- [Appview — the local index (shadow mode)](#appview), below
+- [Appview — the local index](#appview), below
 - Deploy topology (nimbus, Cloudflare) — *not built yet; same*
 
 ## Appview
 
-A local, queryable copy of the records of **accounts that have signed in to tvlog**: one SQLite file next to the session files. The PDS stays the source of truth; the index is rebuilt from it at any time. **Shadow mode:** it fills and stays current, but no page reads it yet.
+A local, queryable copy of the records of **accounts that have signed in to tvlog**: one SQLite file next to the session files. The PDS stays the source of truth; the index is rebuilt from it at any time. Pages read from it through one seam (`src/lib/appview/readers.ts`) whenever it is [ready](#readers-and-readiness) for the signed-in account, and fall back to their original PDS reads otherwise.
 
 ```mermaid
 flowchart LR
   PDS[("User's PDS<br/>(truth)")] -->|"backfill / reconcile<br/>listRecords"| DB[("appview.sqlite")]
   JS["Jetstream<br/>(public firehose)"] -->|"live commits"| DB
   APP["tvlog writes"] -->|"write-through"| DB
-  DB -.->|"next slice"| PAGES["pages"]
+  DB -->|"readers.ts<br/>(when ready)"| PAGES["pages"]
+  PDS -.->|"fallback: the original scans"| PAGES
 ```
 
 **What is indexed.** `computer.sims.log.watch` (the diary), `social.popfeed.feed.listItem` and `social.popfeed.feed.list` (Popfeed lists, watchlist, currently watching), and the user's *own* `computer.sims.log.watchlistItem` entries in their shared-watchlist space. Every record is kept raw (`records`: did, collection, rkey, cid, source `repo|space`, JSON) and derived into indexed tables: `watches` (+ `watch_tags`) by watched time, show, and show+season+episode; `list_items` (+ `list_item_episodes`) by list type and show; `lists`. `accounts` holds handle, PDS, routing (public repo or space) and backfill/reconcile state. All SQL lives in `src/lib/appview/store.ts` (typed functions, no ORM, `user_version` migration ladder), so a later move to Postgres is one file; record → row rules are pure functions in `derive.ts`.
@@ -105,4 +106,32 @@ flowchart LR
 
 **Driver.** Node's built-in `node:sqlite` (`DatabaseSync`), loaded via `process.getBuiltinModule` so the bundler never sees it. Unflagged since Node 22.13; the image is `node:22-slim` (22.23 when checked) and `engines` requires ≥ 22.19. Chosen over `better-sqlite3` because nothing native has to compile in the image or be traced into Next's standalone output, and the importer CLI can load the store under plain Node. Costs: Node prints one `ExperimentalWarning` at start, and the API is synchronous (fine for one process and short statements).
 
-**Next slices.** (a) Move readers onto the index — `/history` in true watched order (keyset pages on `watched_ms`) and its Shows stats, the `/profile` rows, show/season/episode watched state and notes, the home — removing the `listRecords` scans in [access-patterns](./access-patterns.md), each reader falling back to today's PDS read while the account's backfill isn't complete. (b) Retire `src/lib/watchIndex.ts` and `src/lib/atproto/listItemCache.ts`. (c) Index followed accounts, for social notes.
+### Readers and readiness
+
+```mermaid
+flowchart LR
+  PAGE["page / route"] --> R["readers.ts"]
+  R -->|"indexReadiness(did) ready"| DB[("appview.sqlite")]
+  R -->|"not ready"| OLD["original PDS functions<br/>(unchanged)"]
+```
+
+Every reader takes the signed-in caller's agent — its DID is the only key any query uses — and the request's routing. Where the PDS path ran a transform over `listRecords` values, the index path runs **the same function** over the stored raw records (`toWatchRecord`, `toCurrentlyWatching`, `toWatchlistShows`, `pickShowItem`/`toShowListItem`, `toEpisodeWatch`, `newestWatches`, `showStats`), so both paths return the same objects. `GET /api/appview/status?ab=1` recomputes every reader both ways for the caller and compares them (ids and hashes only; `&detail=1` lists the first differing keys).
+
+**Readiness** (`indexReadiness` in `service.ts`, the one definition): the appview is enabled, the account is registered, a full backfill has completed at least once (a later re-read swaps in atomically, so the index stays readable while one runs), nothing has marked it **stale** since — a Jetstream `#sync`, an applyWrites without per-record results, a failed write-through or live apply, a stream gap, a routing change; a mark is cleared only by a re-read that *started after* it — the index was built for the request's routing, and the Jetstream socket is open or has been down for under 5 minutes. **Spaces-routed accounts are not served from the index in this slice** (the path can't be tested here): their readers keep the PDS path; flipping `SERVE_SPACES_FROM_INDEX` enables a recency rule (last authenticated re-read under 15 min). Re-reads run in the server's root async context (captured in `instrumentation.ts`), never inside the request that triggered them — inside a page render, Next's fetch de-duplication would replay that render's earlier `listRecords` responses to the re-read.
+
+**Read-your-writes.** `write.ts` reports each successful PDS write to the appview synchronously, after the PDS answers and before the write function returns, so the route's response (and the `router.refresh()` after it) always sees the write in the index. If applying it fails, the account is marked stale and pages read the PDS until a re-read repairs it. A batch write without per-record results does the same. Writes by other clients arrive over Jetstream, typically within seconds.
+
+| Reader | Index answer | PDS fallback | Notes |
+|---|---|---|---|
+| `/history` Episodes (`historyPage`) | keyset pages on `(watched_ms, rkey)`, 50 per page, cursor `ix:…` | `getHistoryPage` (rkey-order pages) | **True watched order**: "Load more" only appends; the old "rows can reorder after Load more when watches were backdated/imported" caveat is gone on this path. The cursor pins the path for the whole walk (a PDS-started walk stays on the PDS). |
+| `/history` Shows (`historyShowsPage`) | one grouped keyset query + per-episode first watches for the page's shows | in-memory watch index | Same order definition and cursor format; no cold "counting…" wait. |
+| Profile Recently watched (`recentSeasons`) | newest episode watches over the **whole** diary, read lazily until 12 seasons | newest-100-records window | Deliberate change: no longer limited to that window. |
+| Show/season/episode state (`showListItem`) | the show's stored listItems → `pickShowItem` | `getShowListItem` (full listItem scan) | |
+| Notes, first-watched dates (`showDiaryWatches`) | the show's stored diary records → `toEpisodeWatch` | in-memory watch index | |
+| Home Watching (`watching`) | stored currently-watching items + the same newest-100-by-rkey ranking window | `getWatching` | Ranking deliberately unchanged. |
+| `/watchlist`, profile row (`watchlist`) | stored `tv_show_watchlist` items | `listWatchlist` | A **shared (space) watchlist always reads the PDS**: other members' entries aren't indexed. |
+| Write lookups (`findWorkItem`, `ensureList`) | the index **locates** the record; the PDS copy is re-read by rkey (`getRecord`) and is what gets modified | full listItem / list scan | A located record that's gone or no longer matches falls back to the scan. A miss in a ready index stands (see Risks in access-patterns). |
+
+`src/lib/watchIndex.ts` and `src/lib/atproto/listItemCache.ts` remain as the fallback path; with the index ready they are never built or scanned.
+
+**Next slices.** (a) Serve spaces accounts (enable and test the recency rule) and index other members' shared-watchlist entries. (b) Retire `watchIndex.ts` and `listItemCache.ts` once the index path has run in production for a while. (c) Index followed accounts, for social notes. (d) `/api/diary` and `/api/tags` still read one `listRecords` page.
