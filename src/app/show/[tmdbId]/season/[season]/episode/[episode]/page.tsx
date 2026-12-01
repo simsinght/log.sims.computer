@@ -30,6 +30,7 @@ import { seasonEpisodeCounts, todayIso } from "@/lib/showPages";
 import { airDateLabel, formatRuntime } from "@/lib/format";
 import type { EpisodeRef } from "@/lib/nextEpisode";
 import { requireAgent } from "@/lib/requireAuth";
+import { LOG_PILL_WIDTH } from "@/components/WatchedMarkers";
 
 export const dynamic = "force-dynamic";
 
@@ -39,14 +40,17 @@ const HEADER_IMAGE_SIZE = "w1280";
 
 // The server's guess at the Share icon's placement (see EpisodeTitleRow), so
 // a full page load usually paints the right one before EpisodeTitleRow
-// measures it. Tuned for a 390px phone: the bold 20px title runs ~9.6px a
-// character in a 346px column; the log control is ~24px ("+") or ~94px
-// ("✓ Watched +"), the icon 22px plus a 12px gap. Inline when the title fits
-// on one line beside the icon, or wraps to the same number of lines either way.
-function guessSharePlacement(title: string, watched: boolean): SharePlacement {
-  const control = watched ? 94 : 24;
-  const inlineWidth = 346 - control - 12 - 22 - 8;
-  const stackedWidth = 346 - Math.max(control, 22) - 8;
+// measures it. Tuned for a 402px phone (the owner's iPhone): the bold 20px
+// title runs ~9.6px a character in a 370px column; the log control is the
+// pill (LOG_PILL_WIDTH; "✓ Watched" sits above it, so no wider), the icon
+// 22px plus a 12px gap. Inline when the title fits on one line beside the
+// icon, or wraps to the same number of lines either way. Signed out there is
+// no pill.
+function guessSharePlacement(title: string, signedIn: boolean): SharePlacement {
+  const column = 370;
+  const control = signedIn ? LOG_PILL_WIDTH : 0;
+  const inlineWidth = column - control - 12 - 22 - 8;
+  const stackedWidth = column - Math.max(control, 22) - 8;
   const width = title.length * 9.6;
   if (width <= inlineWidth) return "inline";
   return Math.ceil(width / inlineWidth) <= Math.ceil(width / stackedWidth)
@@ -203,11 +207,7 @@ export default async function EpisodePage({
             sharePath={episodeHref(show.tmdbId, seasonNumber, episodeNumber)}
             initialPlacement={guessSharePlacement(
               `${label} · ${name}`,
-              state.watched.some(
-                (w) =>
-                  w.seasonNumber === seasonNumber &&
-                  w.episodeNumber === episodeNumber,
-              ),
+              state.signedIn,
             )}
             log={
               state.signedIn
