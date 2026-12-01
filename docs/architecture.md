@@ -130,7 +130,7 @@ Every reader takes the signed-in caller's agent — its DID is the only key any 
 | Notes, first-watched dates (`showDiaryWatches`) | the show's stored diary records → `toEpisodeWatch` | in-memory watch index | |
 | Home Watching (`watching`) | stored currently-watching items + the same newest-100-by-rkey ranking window | `getWatching` | Ranking deliberately unchanged. |
 | `/watchlist`, profile row (`watchlist`) | stored `tv_show_watchlist` items | `listWatchlist` | A **shared (space) watchlist always reads the PDS**: other members' entries aren't indexed. |
-| Write lookups (`findWorkItem`, `ensureList`) | the index **locates** the record; the PDS copy is re-read by rkey (`getRecord`) and is what gets modified | full listItem / list scan | A located record that's gone or no longer matches falls back to the scan. A miss in a ready index stands (see Risks in access-patterns). |
+| Write lookups (`findWorkItem`, `ensureList`) | the index **locates** the record; the PDS copy is re-read by rkey (`getRecord`) and is what gets modified | full listItem / list scan | A located record that's gone or no longer matches falls back to the scan. A miss in a ready index stands: if another client's listItem hadn't reached the index yet, a log would create a second item for the show rather than update it. |
 
 `src/lib/watchIndex.ts` and `src/lib/atproto/listItemCache.ts` remain as the fallback path; with the index ready they are never built or scanned.
 
