@@ -736,6 +736,46 @@ export default function LogDialog({
     }
   }
 
+  // "Edit existing" found no diary log of a watched episode (older logs,
+  // imports): take it off the shelf instead. Second tap confirms, as with
+  // "Delete log"; the route refuses if a diary log turned up meanwhile.
+  async function onUnwatchShelfOnly() {
+    if (!confirmDelete) {
+      setConfirmDelete(true);
+      return;
+    }
+    setConfirmDelete(false);
+    setSubmitting(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/log/watch", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          show: target.tmdbId,
+          season: target.season,
+          episode: target.episode,
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error ?? "Couldn't mark it unwatched");
+      showToast(
+        body.unwatched === true
+          ? `Marked ${episodeLabel} unwatched.`
+          : `${episodeLabel} was already unwatched.`,
+      );
+      onEdited?.({ unwatched: true });
+      router.refresh();
+      onClose();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Couldn't mark it unwatched",
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   async function onSubmit() {
     setSubmitting(true);
     setError(null);
@@ -1080,12 +1120,46 @@ export default function LogDialog({
         Back
       </button>
     );
-  } else if (view.kind === "none" || view.kind === "failed") {
+  } else if (view.kind === "none") {
+    body = (
+      <>
+        <p className="py-4 text-sm leading-relaxed text-gray-400">
+          This episode is marked watched, but there&apos;s no diary log of it
+          to edit. Imports can leave it that way.
+        </p>
+        {errorLine}
+      </>
+    );
+    footer = (
+      <div className="-my-2 flex justify-between">
+        <button
+          type="button"
+          onClick={backToLog}
+          disabled={submitting}
+          className={`${textButtonClass} -ml-3`}
+        >
+          Back
+        </button>
+        <button
+          type="button"
+          onClick={onUnwatchShelfOnly}
+          disabled={submitting}
+          className={`${textButtonClass} -mr-3 ${
+            confirmDelete ? "!text-red-300" : ""
+          }`}
+        >
+          {submitting
+            ? "Marking unwatched…"
+            : confirmDelete
+              ? "Tap again to mark unwatched"
+              : "Mark as unwatched"}
+        </button>
+      </div>
+    );
+  } else if (view.kind === "failed") {
     body = (
       <p className="py-4 text-sm leading-relaxed text-gray-400">
-        {view.kind === "none"
-          ? "This episode is marked watched, but there's no diary log of it to edit. Imports can leave it that way."
-          : view.message}
+        {view.message}
       </p>
     );
     footer = (
