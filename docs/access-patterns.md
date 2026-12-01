@@ -1,6 +1,6 @@
 # Access patterns: who fetches what, and when
 
-> **2026-12-01:** a local index of signed-in accounts' records now exists in **shadow mode** ([architecture → Appview](./architecture.md#appview)): it fills and stays current, but nothing below reads it yet, so every cost in this doc still applies until the reader-migration slice.
+> **2026-12-01 — readers moved onto the appview.** When the local index is ready for the signed-in account ([architecture → Readers and readiness](./architecture.md#readers-and-readiness)), every page below that reads the account's records answers from it with **zero PDS list/scan requests, cold or warm** ([measured below](#measured-appview-readers-2026-12-01)). The costs in the per-surface table are what the **fallback** path still pays: appview disabled (no `TVLOG_DATA_DIR`, e.g. previews), an account's first seconds before its backfill completes, an index marked stale, spaces-routed accounts, and the shared (space) watchlist.
 
 Audited 2026-08-15 against the UX v2 stack (`settings-import` @ dc49dac). This doc answers: per surface, what hits the user's PDS, what hits TMDB, and what is cached where.
 
@@ -54,13 +54,34 @@ Home → `/profile` → "See all" → `/watchlist` used to scan the listItem col
 
 Every request also pays the session restore before any of this: on the app-password test account that was **3 `refreshSession` calls per page load** (~120–300 ms each) — worth a look separately.
 
+## Measured: appview readers (2026-12-01)
+
+Test account (public repo; 5,656 watch records = 58 `listRecords` pages, 652 listItems = 8 pages), local production build, a **fresh server process per page**, one phone-emulated load cold and one warm reload. Outbound requests counted with a preloaded `fetch` logger. Every load also pays 1 session request (app-password sign-in), the same on both paths, not shown. TMDB counts were identical on both paths (they're the same code) and are not repeated.
+
+| Page | Before: appview off — PDS `listRecords` pages, cold → warm | After: index ready — cold → warm |
+|---|---|---|
+| Home (`/`) | 9 (8 listItem + 1 diary) → 1 | **0 → 0** |
+| `/profile` (both rows) | 9 (8 listItem + 1 diary) → 1 | **0 → 0** |
+| `/watchlist` | 8 → 0 (60 s listItem cache) | **0 → 0** |
+| `/history` Episodes, per page | 1 → 1 | **0 → 0** |
+| `/history` Shows (`/api/history/shows`) | **58** (watch-index build), 4.4 s → 0, 0.2 s | **0, 0.8 s → 0, 0.35 s** |
+| Show page `/show/1396` | **66** (8 listItem + 58 diary for Notes) → 8 | **0 → 0** |
+| Season page | 66 → 8 | **0 → 0** |
+| Episode page | 66 → 8 | **0 → 0** |
+| Catch-up dry run (a write route's lookup) | 8 → 8 | **1 `getRecord` → 1** |
+| Log a watch / watchlist add / remove (lookup before the write) | 8 listItem pages (+1–2 list pages once per process) | **1 `getRecord`** (0 when the work has no item yet) + the writes |
+
+Index-side query cost (`EXPLAIN QUERY PLAN` on the same data; each uses an index on the account's range, never a table scan): a history page ~0.1 ms, the 100-record ranking window ~0.1 ms, one show's watches ~0.15 ms, one show's listItems ~0.03 ms, the currently-watching list ~0.7 ms (JSON parse of 83 records), Recently watched ~0.3 ms, a Shows page ~2 ms + ~1 ms for its first watches (the one query that reads every TV watch of the account — ~5,100 index entries — because "every show by last watch" has no narrower index).
+
+A/B (`GET /api/appview/status?ab=1`, test account, both paths computed in one request): history 5,656 watches in identical true order (and 6 of the 58 rkey-order PDS pages held rows that belong above earlier pages — the old reorder caveat); Shows 156 shows identical in order, last watch and stats; Recently watched identical to the whole diary in true order; show state and per-show diary watches identical for all 651 works; Watching items/ranking window/finished grid and the watchlist identical; write lookups (list containers, watchlist removal) identical. No mismatches.
+
 ## The latent bug worth knowing about
 
 The app-path `listAllRecords` (`src/lib/atproto/records.ts`) caps at **20 pages = 2,000 records**; the importer's copy caps at 500. At ~10× current library size (~6,500 listItems), the app path **silently truncates**: watchlist, currently-watching, and show-state lookups start returning wrong answers with no error, while the importer keeps working. Any fix for the scan cost below also retires this.
 
 ## Where this goes next
 
-In order of leverage:
+*Mostly superseded by the appview readers above; kept for the fallback path.* In order of leverage:
 
 1. **Per-DID in-memory listItem cache with write-through invalidation.** *Partly done:* the read-only list surfaces (home, `/profile` Watchlist row, `/watchlist`) share a 60 s, invalidate-on-write cache (above). Show/season/episode pages, every log and every watchlist toggle still pay the full scan (`findWorkItem`); extending the cache to show state, and patching it on write instead of dropping it, is the remaining step.
 2. **A `watchedAt`-indexed diary read.** The home no longer reads the diary (that double `listWatches` is gone), and `/history` pages through the whole diary without reading it all — but in rkey order, so `/api/diary` and the user page's Recently watched row still carry the real limitation: it only ever sees the 100 highest-rkey watch records, then sorts within that window — recent watches whose rkey falls outside it are silently absent.

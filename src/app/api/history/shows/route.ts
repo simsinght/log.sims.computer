@@ -3,17 +3,18 @@ import { getAuthedAgent } from "@/lib/atproto/agent";
 import { getSession } from "@/lib/session";
 import { resolveRouting } from "@/lib/atproto/routing";
 import { errFields } from "@/lib/atproto/spaces";
-import { getAllWatches } from "@/lib/watchIndex";
-import { getHistoryShowsPage, isValidShowsCursor } from "@/lib/historyShows";
+import { isValidShowsCursor } from "@/lib/historyShows";
+import { historyShowsPage } from "@/lib/appview/readers";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 // GET /api/history/shows?cursor=<opaque> — a page of /history's Shows view:
 // every show the account has watched, newest watch first, with lifetime stats.
-// Reads the per-account watch index (0 PDS requests warm; the one full diary
-// scan that builds it when cold — the same index the Notes sections use) and
-// one cached TMDB show detail per show on the page. Through resolveRouting, so
+// From the appview index when it's ready for the account (0 PDS requests,
+// cold or warm), else the per-account in-memory watch index (0 PDS warm; the
+// one full diary scan that builds it when cold). Plus one cached TMDB show
+// detail per show on the page. Through resolveRouting, so
 // a spaces account whose diary space can't be confirmed gets an error, never
 // its public repo.
 export async function GET(request: NextRequest) {
@@ -29,8 +30,7 @@ export async function GET(request: NextRequest) {
 
   try {
     const routing = await resolveRouting(agent, await getSession());
-    const watches = await getAllWatches(agent, agent.did, routing.diary);
-    const page = await getHistoryShowsPage(watches, cursor);
+    const page = await historyShowsPage(agent as typeof agent & { did: string }, routing, cursor);
     return NextResponse.json(page, {
       headers: { "Cache-Control": "private, no-store" },
     });

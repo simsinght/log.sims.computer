@@ -814,6 +814,205 @@ function makeStore(db: DatabaseSync, file: string) {
       return rows.map((r) => withEpisodes(r));
     },
 
+    // --- reader queries (src/lib/appview/readers.ts) -----------------------
+    // Each returns the RAW record values where a page's existing transform
+    // (records.ts, watchIndex.ts) should run over them unchanged, so the
+    // index path and the PDS path produce the same objects.
+
+    /**
+     * One page of diary records in true watched order (newest first), as raw
+     * values: watchesPage's keyset over (watched_ms, rkey), joined to the
+     * stored JSON.
+     */
+    watchRecordsPage(did: string, opts: { limit: number; cursor?: string | null }): {
+      records: RawRecord[];
+      cursor: string | null;
+    } {
+      const limit = Math.min(Math.max(Math.trunc(opts.limit) || 1, 1), 500);
+      const c = decodeCursor(opts.cursor);
+      const cols = `w.rkey AS rkey, w.watched_ms AS watched_ms, r.cid AS cid, r.json AS json
+        FROM watches w JOIN records r
+          ON r.did = w.did AND r.collection = '${WATCH}' AND r.rkey = w.rkey`;
+      const rows = (
+        c
+          ? q(
+              `SELECT ${cols} WHERE w.did = ? AND (w.watched_ms, w.rkey) < (?, ?)
+               ORDER BY w.watched_ms DESC, w.rkey DESC LIMIT ?`,
+            ).all(did, c.ms, c.rkey, limit + 1)
+          : q(
+              `SELECT ${cols} WHERE w.did = ?
+               ORDER BY w.watched_ms DESC, w.rkey DESC LIMIT ?`,
+            ).all(did, limit + 1)
+      ) as { rkey: string; watched_ms: number; cid: string; json: string }[];
+      const page = rows.slice(0, limit);
+      const last = page[page.length - 1];
+      return {
+        records: page.map(toRaw),
+        cursor: rows.length > limit && last ? `${last.watched_ms}:${last.rkey}` : null,
+      };
+    },
+
+    /**
+     * The newest `limit` diary records by rkey, as raw values: exactly the
+     * window one listRecords page (newest rkey first) returns.
+     */
+    watchRecordsByRkey(did: string, limit: number): RawRecord[] {
+      return (
+        q(
+          `SELECT rkey, cid, json FROM records WHERE did = ? AND collection = '${WATCH}'
+           ORDER BY rkey DESC LIMIT ?`,
+        ).all(did, limit) as { rkey: string; cid: string; json: string }[]
+      ).map(toRaw);
+    },
+
+    /** One show's diary records (any media type with that tmdbId), newest rkey first. */
+    watchRecordsForShow(did: string, tmdbId: number | string): RawRecord[] {
+      return (
+        q(
+          `SELECT w.rkey AS rkey, r.cid AS cid, r.json AS json
+           FROM watches w CROSS JOIN records r
+             ON r.did = w.did AND r.collection = '${WATCH}' AND r.rkey = w.rkey
+           WHERE w.did = ? AND w.tmdb_id = ?`,
+        ).all(did, String(tmdbId)) as { rkey: string; cid: string; json: string }[]
+      )
+        .sort(byRkeyDesc)
+        .map(toRaw);
+    },
+
+    /**
+     * Popfeed listItem records (social.popfeed.feed.listItem only, never the
+     * shared watchlist's), by list type and/or work id, newest rkey first —
+     * the order a listRecords scan meets them in.
+     */
+    listItemRecords(did: string, by: { listType?: string; tmdbId?: number | string }): RawRecord[] {
+      const args: (string | number)[] = [did];
+      let where = `li.did = ? AND li.collection = '${LIST_ITEM}'`;
+      if (by.listType !== undefined) {
+        where += " AND li.list_type = ?";
+        args.push(by.listType);
+      }
+      if (by.tmdbId !== undefined) {
+        where += " AND li.tmdb_id = ?";
+        args.push(String(by.tmdbId));
+      }
+      return (
+        q(
+          `SELECT li.rkey AS rkey, r.cid AS cid, r.json AS json
+           FROM list_items li CROSS JOIN records r
+             ON r.did = li.did AND r.collection = li.collection AND r.rkey = li.rkey
+           WHERE ${where}`,
+        ).all(...args) as { rkey: string; cid: string; json: string }[]
+      )
+        .sort(byRkeyDesc)
+        .map(toRaw);
+    },
+
+    /** The account's Popfeed list containers as raw values, newest rkey first. */
+    listRecordsRaw(did: string): RawRecord[] {
+      return (
+        q(
+          `SELECT rkey, cid, json FROM records WHERE did = ? AND collection = '${LIST}'
+           ORDER BY rkey DESC`,
+        ).all(did) as { rkey: string; cid: string; json: string }[]
+      ).map(toRaw);
+    },
+
+    /**
+     * The /history Shows view's ordering, as a keyset page: every show with a
+     * TV episode watch (positive numeric tmdbId), by its newest dated watch
+     * (undated shows last), ties by numeric id. `after` is the last show of
+     * the previous page. Returns up to `limit` rows.
+     */
+    showsByLastEpisodeWatch(
+      did: string,
+      opts: { limit: number; after?: { lastMs: number | null; tmdbId: number } | null },
+    ): { tmdbId: number; lastMs: number | null; lastAt: string }[] {
+      const base = `SELECT tmdb_id, MAX(NULLIF(watched_ms, 0)) AS last_ms, watched_at AS last_at
+        FROM watches
+        WHERE did = ? AND media_type = 'tv' AND season IS NOT NULL AND episode IS NOT NULL
+          AND tmdb_id GLOB '[1-9]*' AND tmdb_id NOT GLOB '*[^0-9]*'
+        GROUP BY tmdb_id`;
+      const order = "ORDER BY last_ms IS NULL, last_ms DESC, CAST(tmdb_id AS INTEGER) LIMIT ?";
+      const a = opts.after;
+      const rows = (
+        !a
+          ? q(`${base} ${order}`).all(did, opts.limit)
+          : a.lastMs === null
+            ? q(`${base} HAVING last_ms IS NULL AND CAST(tmdb_id AS INTEGER) > ? ${order}`).all(
+                did,
+                a.tmdbId,
+                opts.limit,
+              )
+            : q(
+                `${base} HAVING last_ms IS NULL OR last_ms < ?
+                   OR (last_ms = ? AND CAST(tmdb_id AS INTEGER) > ?) ${order}`,
+              ).all(did, a.lastMs, a.lastMs, a.tmdbId, opts.limit)
+      ) as { tmdb_id: string; last_ms: number | null; last_at: string }[];
+      return rows.map((r) => ({
+        tmdbId: Number(r.tmdb_id),
+        lastMs: r.last_ms ?? null,
+        lastAt: r.last_ms === null || r.last_ms === undefined ? "" : r.last_at,
+      }));
+    },
+
+    /**
+     * Each watched episode's first dated watch for a set of shows (TV episode
+     * watches only), one row per (show, season, episode); firstMs null when
+     * none of its watches has a time.
+     */
+    firstEpisodeWatches(
+      did: string,
+      tmdbIds: (number | string)[],
+    ): { tmdbId: string; season: number; episode: number; firstMs: number | null }[] {
+      if (tmdbIds.length === 0) return [];
+      return (
+        q(
+          `SELECT tmdb_id, season, episode, MIN(NULLIF(watched_ms, 0)) AS first_ms
+           FROM watches
+           WHERE did = ? AND tmdb_id IN (SELECT value FROM json_each(?))
+             AND media_type = 'tv' AND season IS NOT NULL AND episode IS NOT NULL
+           GROUP BY tmdb_id, season, episode`,
+        ).all(did, JSON.stringify(tmdbIds.map(String))) as {
+          tmdb_id: string;
+          season: number;
+          episode: number;
+          first_ms: number | null;
+        }[]
+      ).map((r) => ({
+        tmdbId: r.tmdb_id,
+        season: r.season,
+        episode: r.episode,
+        firstMs: r.first_ms ?? null,
+      }));
+    },
+
+    /**
+     * TV episode watches in true watched order (newest first), lightweight
+     * columns only, read lazily: the caller stops when it has enough.
+     */
+    *episodeWatchesByTime(did: string): Generator<{
+      tmdbId: string;
+      season: number;
+      episode: number;
+      watchedAt: string;
+    }> {
+      const it = q(
+        `SELECT tmdb_id, season, episode, watched_at FROM watches
+         WHERE did = ? AND media_type = 'tv' AND season IS NOT NULL AND episode IS NOT NULL
+         ORDER BY watched_ms DESC, rkey DESC`,
+      ).iterate(did) as Iterable<{ tmdb_id: string; season: number; episode: number; watched_at: string }>;
+      for (const r of it) {
+        yield { tmdbId: r.tmdb_id, season: r.season, episode: r.episode, watchedAt: r.watched_at };
+      }
+    },
+
+    /** EXPLAIN QUERY PLAN for a statement (diagnostics/checks only). */
+    explain(sql: string, ...args: (string | number | null)[]): string[] {
+      return (db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...args) as { detail: string }[]).map(
+        (r) => r.detail,
+      );
+    },
+
     /** The account's Popfeed list containers. */
     lists(did: string): { rkey: string; listType: string; name: string; createdAt: string | null }[] {
       return (
@@ -878,6 +1077,23 @@ export interface ListItemWithEpisodes {
   addedAt: string;
   episodeCount: number;
   episodes: { season: number; episode: number; tmdbId: string | null }[];
+}
+
+export interface RawRecord {
+  rkey: string;
+  cid: string;
+  value: Record<string, unknown>;
+}
+
+// Sorted in JS rather than ORDER BY rkey: with it SQLite walks the account's
+// whole primary key instead of the narrow secondary index (CROSS JOIN pins
+// the indexed side as the outer loop). Byte order, like the PDS's.
+function byRkeyDesc(a: { rkey: string }, b: { rkey: string }): number {
+  return a.rkey < b.rkey ? 1 : a.rkey > b.rkey ? -1 : 0;
+}
+
+function toRaw(r: { rkey: string; cid: string; json: string }): RawRecord {
+  return { rkey: r.rkey, cid: r.cid, value: JSON.parse(r.json) as Record<string, unknown> };
 }
 
 function decodeCursor(c: string | null | undefined): { ms: number; rkey: string } | null {

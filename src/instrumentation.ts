@@ -10,6 +10,13 @@ export async function register(): Promise<void> {
   // node:sqlite) when it is guarded like this.
   if (process.env.NEXT_RUNTIME === "nodejs") {
     try {
+      // The server's root async context, captured before any request exists:
+      // the appview runs its PDS re-reads inside it, so they never inherit a
+      // page render's context (whose fetch de-duplication would replay that
+      // render's earlier responses to a later re-read of the same URLs).
+      const { AsyncLocalStorage } = await import("node:async_hooks");
+      (globalThis as { __tvlogRootContext?: unknown }).__tvlogRootContext =
+        AsyncLocalStorage.snapshot();
       const { startAppview } = await import("@/lib/appview/service");
       startAppview();
     } catch (err) {

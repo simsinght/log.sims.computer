@@ -11,9 +11,11 @@ import {
   putRecord as writePut,
   deleteRecord as writeDelete,
   applyWritesCreate,
+  getRecord as seamGetRecord,
   listRecords as seamListRecords,
   type WriteDestination,
 } from "@/lib/atproto/write";
+import { readyStore } from "@/lib/appview/service";
 import type { WatchlistRoute } from "@/lib/atproto/routing";
 import { SpaceCredentialManager } from "@/lib/atproto/space-credentials";
 import { episodeAlreadyWatched } from "@/lib/nextEpisode";
@@ -130,7 +132,15 @@ export async function ensureList(
   const cached = listUriCache.get(cacheKey);
   if (cached) return cached;
 
-  const lists = await listAllRecords(agent, did, LIST_COLLECTION);
+  // The appview's copy of the list containers when it is ready (same order
+  // a listRecords scan meets them in); the scan otherwise.
+  const store = readyStore(did);
+  const lists = store
+    ? store.listRecordsRaw(did).map((r) => ({
+        uri: `at://${did}/${LIST_COLLECTION}/${r.rkey}`,
+        value: r.value,
+      }))
+    : await listAllRecords(agent, did, LIST_COLLECTION);
   const existing = lists.find((r) => r.value.listType === listType);
   if (existing) {
     listUriCache.set(cacheKey, existing.uri);
@@ -154,7 +164,7 @@ export async function ensureList(
   return created.uri;
 }
 
-function matchesWork(
+export function matchesWork(
   value: Record<string, unknown>,
   creativeWorkType: string,
   idStr: string,
@@ -175,17 +185,46 @@ interface RepoRecord {
   value: Record<string, unknown>;
 }
 
+// The account's listItem for a work — the first match in listRecords order
+// (newest rkey first), optionally only on one list. With the appview ready
+// for the account, the index LOCATES the record (0 scans) and the PDS is
+// still the authority: the record is re-read from the PDS by rkey, so a
+// read-modify-write starts from the PDS copy (poster blob ref included), never
+// the index's. A located record that is gone or no longer matches falls back
+// to the full scan. When the index has no match, that answer stands (the
+// app's own writes are in it before their routes return; other clients'
+// arrive within seconds over Jetstream — see indexReadiness).
 async function findWorkItem(
   agent: Agent,
   did: string,
   creativeWorkType: string,
   tmdbId: number,
+  listType?: string,
 ): Promise<RepoRecord | null> {
   const idStr = String(tmdbId);
+  const fits = (value: Record<string, unknown>) =>
+    matchesWork(value, creativeWorkType, idStr) &&
+    (listType === undefined || value.listType === listType);
+
+  const store = readyStore(did);
+  if (store) {
+    const located = store
+      .listItemRecords(did, { tmdbId: idStr })
+      .find((r) => fits(r.value));
+    if (!located) return null;
+    const fresh = await seamGetRecord(agent, PUBLIC_REPO, {
+      repo: did,
+      collection: LIST_ITEM_COLLECTION,
+      rkey: located.rkey,
+    });
+    if (fresh && fits(fresh.value)) return fresh;
+    console.warn("[records] indexed listItem moved on the PDS; scanning", {
+      found: Boolean(fresh),
+    });
+  }
+
   const items = await listAllRecords(agent, did, LIST_ITEM_COLLECTION);
-  return (
-    items.find((r) => matchesWork(r.value, creativeWorkType, idStr)) ?? null
-  );
+  return items.find((r) => fits(r.value)) ?? null;
 }
 
 export interface ShowListItem {
@@ -204,7 +243,15 @@ export async function getShowListItem(
   tmdbId: number,
 ): Promise<ShowListItem | null> {
   const existing = await findWorkItem(agent, did, "tv_show", tmdbId);
-  if (!existing) return null;
+  return existing ? toShowListItem(existing) : null;
+}
+
+/** getShowListItem's shape from a listItem record (pure; index or PDS). */
+export function toShowListItem(existing: {
+  uri: string;
+  cid: string;
+  value: Record<string, unknown>;
+}): ShowListItem {
   const raw = Array.isArray(existing.value.watchedEpisodes)
     ? (existing.value.watchedEpisodes as WatchedEpisode[])
     : [];
@@ -218,6 +265,18 @@ export async function getShowListItem(
         typeof e?.episodeNumber === "number",
     ),
   };
+}
+
+/**
+ * The first listItem matching a TV show in listRecords order — findWorkItem's
+ * pick, over records already read (the appview's copy). Pure.
+ */
+export function pickShowItem<T extends { value: Record<string, unknown> }>(
+  items: T[],
+  tmdbId: number,
+): T | null {
+  const idStr = String(tmdbId);
+  return items.find((r) => matchesWork(r.value, "tv_show", idStr)) ?? null;
 }
 
 function dedupeEpisodes(episodes: WatchedEpisode[]): WatchedEpisode[] {
@@ -525,7 +584,13 @@ export async function listCurrentlyWatching(
   agent: Agent,
   did: string,
 ): Promise<CurrentlyWatchingItem[]> {
-  const items = await readListItemsCached(agent, did);
+  return toCurrentlyWatching(await readListItemsCached(agent, did));
+}
+
+/** listCurrentlyWatching's result from listItem values in listRecords order (pure). */
+export function toCurrentlyWatching(
+  items: { value: Record<string, unknown> }[],
+): CurrentlyWatchingItem[] {
   const out: CurrentlyWatchingItem[] = [];
   for (const { value } of items) {
     if (value.listType !== "currently_watching_tv_shows") continue;
@@ -675,12 +740,12 @@ export async function removeFromWatchlist(
     }
   }
 
-  const idStr = String(tmdbId);
-  const items = await listAllRecords(agent, did, LIST_ITEM_COLLECTION);
-  const existing = items.find(
-    (r) =>
-      matchesWork(r.value, "tv_show", idStr) &&
-      r.value.listType === "tv_show_watchlist",
+  const existing = await findWorkItem(
+    agent,
+    did,
+    "tv_show",
+    tmdbId,
+    "tv_show_watchlist",
   );
   if (!existing) return false;
   const rkey = existing.uri.split("/").pop() as string;
@@ -711,7 +776,13 @@ export async function listWatchlist(
 ): Promise<WatchlistShow[]> {
   if (wl.mode === "space") return listSharedWatchlist(agent, did, wl.spaceUri);
 
-  const items = await readListItemsCached(agent, did);
+  return toWatchlistShows(await readListItemsCached(agent, did));
+}
+
+/** listWatchlist's (public) result from listItem values in listRecords order (pure). */
+export function toWatchlistShows(
+  items: { value: Record<string, unknown> }[],
+): WatchlistShow[] {
   const out: WatchlistShow[] = [];
   for (const { value } of items) {
     if (value.listType !== "tv_show_watchlist") continue;
@@ -804,7 +875,7 @@ export interface WatchRecord {
   note?: string;
 }
 
-function toWatchRecord(r: { uri: string; value: Record<string, unknown> }): WatchRecord {
+export function toWatchRecord(r: { uri: string; value: Record<string, unknown> }): WatchRecord {
   const v = r.value;
   return {
     uri: r.uri,
@@ -836,12 +907,28 @@ export async function listWatches(
     collection: WATCH_COLLECTION,
     // listRecords caps limit at 100; over-fetch up to that ceiling (callers
     // asking for more get at most 100 candidates before the sort/slice).
-    limit: Math.min(Math.max(limit * 2, 100), 100),
+    limit: listWatchesWindow(limit),
   });
-  return res.records
+  return newestWatches(res.records, limit);
+}
+
+/**
+ * listWatches' answer from one listRecords page's records (newest rkey first):
+ * sorted by watchedAt, newest first, cut to `limit`. Pure.
+ */
+export function newestWatches(
+  records: { uri: string; value: Record<string, unknown> }[],
+  limit: number,
+): WatchRecord[] {
+  return records
     .map(toWatchRecord)
     .sort((a, b) => (a.watchedAt < b.watchedAt ? 1 : -1))
     .slice(0, limit);
+}
+
+/** How many records listWatches asks the PDS for (one listRecords page). */
+export function listWatchesWindow(limit: number): number {
+  return Math.min(Math.max(limit * 2, 100), 100);
 }
 
 /**

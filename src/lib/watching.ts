@@ -3,6 +3,7 @@ import {
   listCurrentlyWatching,
   listWatches,
   type CurrentlyWatchingItem,
+  type WatchRecord,
 } from "@/lib/atproto/records";
 import { PUBLIC_REPO, type WriteDestination } from "@/lib/atproto/write";
 import {
@@ -133,9 +134,23 @@ export async function getWatching(
     // listWatches over-fetches limit*2 (capped at the 100-record listRecords
     // page), so 50 keeps that request within bounds while covering the shows
     // with recent activity.
-    listWatches(agent, did, 50, diaryDest),
+    listWatches(agent, did, WATCHING_RECENT_LIMIT, diaryDest),
   ]);
+  return watchingFrom(items, recent);
+}
 
+/** How many recent watches getWatching ranks by (listWatches' limit). */
+export const WATCHING_RECENT_LIMIT = 50;
+
+/**
+ * The Watching grid from the currently-watching items (listRecords order) and
+ * the recent-watch window getWatching reads (listWatches' answer). The rest
+ * is TMDB. Shared by the PDS path above and the appview's (readers.watching).
+ */
+export async function watchingFrom(
+  items: CurrentlyWatchingItem[],
+  recent: WatchRecord[],
+): Promise<WatchingResult> {
   // Imported list items share a single addedAt, so rank by the most recent
   // watchedAt seen in recent logs; shows without a recent log fall behind,
   // ordered by addedAt.

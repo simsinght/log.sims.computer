@@ -1,5 +1,6 @@
 import { getAuthedAgent } from "@/lib/atproto/agent";
-import { getShowListItem, type ShowListState } from "@/lib/atproto/records";
+import type { ShowListState } from "@/lib/atproto/records";
+import { showListItem } from "@/lib/appview/readers";
 import { errFields } from "@/lib/atproto/spaces";
 import type { EpisodeRef } from "@/lib/nextEpisode";
 
@@ -15,7 +16,8 @@ export interface ShowWatchState {
 
 /**
  * The account's state for one show, shared by the show, season and episode
- * pages: one listItem lookup feeds the watchlist button and every watched
+ * pages: one listItem lookup (the appview index when ready, else a listItem
+ * scan) feeds the watchlist button and every watched
  * marker. Never throws — resuming the agent and the listItem scan are PDS
  * round-trips that can reject on a cold hit (the old intermittent /settings
  * crash), so a failure is logged and the page renders as "nothing watched".
@@ -31,7 +33,7 @@ export async function getShowWatchState(
     if (!agent || !did) return { signedIn: false, listState: null, watched: [] };
     // A signed-in account with no item for this show (null) is simply "none"
     // watched.
-    const item = await getShowListItem(agent, did, tmdbId);
+    const item = await showListItem(agent as typeof agent & { did: string }, tmdbId);
     return {
       signedIn: true,
       listState: item?.state ?? "none",

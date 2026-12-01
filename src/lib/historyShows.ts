@@ -1,6 +1,6 @@
 import type { EpisodeWatch } from "@/lib/watchIndex";
 import { mapLimit, TMDB_CONCURRENCY } from "@/lib/recentWatches";
-import { showStats, type ShowStats } from "@/lib/showStats";
+import { showStats, type ShowStats, type StatWatch } from "@/lib/showStats";
 import { cachedSeasonRuntime, getShowDetail, tmdbImageUrl } from "@/lib/tmdb";
 
 // Shows per /history Shows page: one cached TMDB show detail each.
@@ -27,7 +27,7 @@ interface Group {
   tmdbId: number;
   last: number; // ms, -Infinity when no watch has a time
   lastIso: string;
-  watches: EpisodeWatch[];
+  watches: StatWatch[];
 }
 
 // Newest first; ties (and undated shows) by id, so the order is total and a
@@ -36,18 +36,18 @@ function before(a: { last: number; tmdbId: number }, b: { last: number; tmdbId: 
   return a.last !== b.last ? a.last > b.last : a.tmdbId < b.tmdbId;
 }
 
-function encodeCursor(g: Group): string {
+export function encodeShowsCursor(g: { last: number; tmdbId: number }): string {
   return `${Number.isFinite(g.last) ? g.last : "-"}_${g.tmdbId}`;
 }
 
-function decodeCursor(c: string): { last: number; tmdbId: number } | null {
+export function decodeShowsCursor(c: string): { last: number; tmdbId: number } | null {
   const m = /^(-|\d{1,15})_(\d{1,10})$/.exec(c);
   if (!m) return null;
   return { last: m[1] === "-" ? -Infinity : Number(m[1]), tmdbId: Number(m[2]) };
 }
 
 export function isValidShowsCursor(c: string): boolean {
-  return decodeCursor(c) !== null;
+  return decodeShowsCursor(c) !== null;
 }
 
 /**
@@ -80,12 +80,27 @@ export async function getHistoryShowsPage(
   const ordered = [...groups.values()].sort((a, b) =>
     before(a, b) ? -1 : before(b, a) ? 1 : 0,
   );
-  const after = cursor ? decodeCursor(cursor) : null;
+  const after = cursor ? decodeShowsCursor(cursor) : null;
   const start = after ? ordered.findIndex((g) => before(after, g)) : 0;
   const slice = start < 0 ? [] : ordered.slice(start, start + SHOWS_PAGE_SIZE);
   const more = start >= 0 && start + SHOWS_PAGE_SIZE < ordered.length;
 
-  const shows = await mapLimit(slice, TMDB_CONCURRENCY, async (g) => {
+  return {
+    shows: await enrichShowGroups(slice),
+    ...(more ? { cursor: encodeShowsCursor(slice[slice.length - 1]) } : {}),
+  };
+}
+
+/**
+ * The rows for one page of shows, in the given order: ONE cached TMDB show
+ * detail per show, and its stats over the show's episode watches (any subset
+ * that keeps each episode's first watch gives the same stats). Shared by the
+ * watch-index path above and the appview's (readers.historyShowsPage).
+ */
+export async function enrichShowGroups(
+  slice: { tmdbId: number; lastIso: string; watches: StatWatch[] }[],
+): Promise<HistoryShow[]> {
+  return mapLimit(slice, TMDB_CONCURRENCY, async (g) => {
     const detail = await getShowDetail(g.tmdbId).catch(() => null);
     const runtimeBySeason: Record<number, number | null | undefined> = {};
     for (const s of new Set(g.watches.map((w) => w.season))) {
@@ -104,8 +119,4 @@ export async function getHistoryShowsPage(
       }),
     };
   });
-  return {
-    shows,
-    ...(more ? { cursor: encodeCursor(slice[slice.length - 1]) } : {}),
-  };
 }
