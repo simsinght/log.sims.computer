@@ -1,6 +1,8 @@
 "use client";
 
 import Image from "next/image";
+import Link from "next/link";
+import { personHref } from "@/lib/routes";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { TmdbPerson } from "@/lib/tmdb";
 
@@ -30,44 +32,48 @@ function PersonCard({
 }) {
   return (
     <li className="w-24 shrink-0 snap-start">
-      <div className="relative aspect-[2/3] w-full overflow-hidden rounded-md bg-[#1c1c1c]">
-        {person.profileUrl ? (
-          <Image
-            src={person.profileUrl}
-            alt=""
-            fill
-            sizes="96px"
-            loading="lazy"
-            className="object-cover"
-          />
-        ) : (
-          <span
-            aria-hidden
-            className="flex h-full items-center justify-center text-xl font-medium text-gray-500"
-          >
-            {initials(person.name)}
-          </span>
-        )}
-      </div>
-      {/* Fixed-height text blocks keep every card the same height. */}
-      <p className="mt-2 line-clamp-2 h-10 text-sm leading-5">{person.name}</p>
-      <p className="line-clamp-2 h-8 text-xs leading-4 text-gray-400">
-        {person.role}
-      </p>
-      {showEpisodes && (
-        <p className="h-4 truncate text-xs leading-4 text-gray-600">
-          {person.episodeCount
-            ? `${person.episodeCount} ${person.episodeCount === 1 ? "episode" : "episodes"}`
-            : ""}
+      <Link href={personHref(person.id)} prefetch={false} className="block">
+        <div className="relative aspect-[2/3] w-full overflow-hidden rounded-md bg-[#1c1c1c]">
+          {person.profileUrl ? (
+            <Image
+              src={person.profileUrl}
+              alt=""
+              fill
+              sizes="96px"
+              loading="lazy"
+              className="object-cover"
+            />
+          ) : (
+            <span
+              aria-hidden
+              className="flex h-full items-center justify-center text-xl font-medium text-gray-500"
+            >
+              {initials(person.name)}
+            </span>
+          )}
+        </div>
+        {/* Fixed-height text blocks keep every card the same height. */}
+        <p className="mt-2 line-clamp-2 h-10 text-sm leading-5">
+          {person.name}
         </p>
-      )}
+        <p className="line-clamp-2 h-8 text-xs leading-4 text-gray-400">
+          {person.role}
+        </p>
+        {showEpisodes && (
+          <p className="h-4 truncate text-xs leading-4 text-gray-600">
+            {person.episodeCount
+              ? `${person.episodeCount} ${person.episodeCount === 1 ? "episode" : "episodes"}`
+              : ""}
+          </p>
+        )}
+      </Link>
     </li>
   );
 }
 
 /**
  * People (cast, guest stars, crew) as one horizontally scrolling row of
- * cards. With more than one non-empty group, a segmented control (a tablist)
+ * cards, each a link to that person's page. With more than one non-empty group, a segmented control (a tablist)
  * switches which group the row shows; with one it is just a heading; with
  * none the section isn't rendered. Every group arrives as props, so
  * switching never fetches.
