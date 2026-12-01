@@ -45,13 +45,19 @@ export function SeasonProgress({
 }
 
 // A "+" stroke glyph (two strokes, round caps).
-export function PlusIcon({ className }: { className: string }) {
+export function PlusIcon({
+  className,
+  strokeWidth = 2,
+}: {
+  className: string;
+  strokeWidth?: number;
+}) {
   return (
     <svg
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="2"
+      strokeWidth={strokeWidth}
       strokeLinecap="round"
       className={className}
       aria-hidden="true"
@@ -61,28 +67,21 @@ export function PlusIcon({ className }: { className: string }) {
   );
 }
 
-// How the log "+" is drawn everywhere (episode rows, the episode page): a
-// bare plus, or a plus in a 28px circle — a thin dim ring, or a solid white
-// disc (the old white "Log" pill's language, shrunk). One switch for all.
+// How the log "+" is drawn in episode rows: a bare plus, or a plus in a
+// 28px circle — a thin dim ring, or a solid white disc. One switch for all.
+// (The episode page has its own, wider control: LogPill below.)
 export type LogPlusVariant = "plain" | "ring" | "disc";
 export const LOG_PLUS_VARIANT: LogPlusVariant = "plain";
 
-// The visible "+" of a log control, sized for an episode row or (a little
-// larger, it being the page's primary action) the episode page. Decorative:
-// the enclosing button carries the accessible name.
+// The visible "+" of an episode row's log control. Decorative: the enclosing
+// button carries the accessible name.
 export function LogPlus({
-  large = false,
   variant = LOG_PLUS_VARIANT,
 }: {
-  large?: boolean;
   variant?: LogPlusVariant;
 }) {
   if (variant === "plain") {
-    return (
-      <PlusIcon
-        className={`block shrink-0 text-[#ededed] ${large ? "h-6 w-6" : "h-5 w-5"}`}
-      />
-    );
+    return <PlusIcon className="block h-5 w-5 shrink-0 text-[#ededed]" />;
   }
   return (
     <span
@@ -99,32 +98,46 @@ export function LogPlus({
 }
 
 // The negative-margin padding that grows a LogPlus to a >= 44px tap target
-// without taking layout space (20px row plus, 24px page plus, 28px circle).
-export function logPlusPad(large: boolean, variant = LOG_PLUS_VARIANT) {
-  if (variant !== "plain") return "-m-2 p-2";
-  return large ? "-m-2.5 p-2.5" : "-m-3 p-3";
+// without taking layout space (20px plus, 28px circle).
+export function logPlusPad(variant = LOG_PLUS_VARIANT) {
+  return variant === "plain" ? "-m-3 p-3" : "-m-2 p-2";
 }
 
-// The log entry point for an unwatched episode: just the "+" (this is a TV
-// log; a "+" adds to it). The accessible name stays "Log S1E2".
+// The log entry point in an episode row: just the "+" (this is a TV log; a
+// "+" adds to it). The accessible name stays "Log S1E2".
 export function LogControl({
   label,
   onClick,
-  large = false,
 }: {
   label: string;
   onClick: () => void;
-  large?: boolean;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
       aria-label={`Log ${label}`}
-      className={`block shrink-0 transition-opacity hover:opacity-80 active:opacity-50 ${logPlusPad(large)}`}
+      className={`block shrink-0 transition-opacity hover:opacity-80 active:opacity-50 ${logPlusPad()}`}
     >
-      <LogPlus large={large} />
+      <LogPlus />
     </button>
+  );
+}
+
+// The episode page's log control: a solid white pill with a dark "+" in it,
+// the same for a watched and an unwatched episode (a watched one gets the
+// green "✓ Watched" above it). Wide enough that the label sits over it as
+// one unit. Decorative: the enclosing button carries the accessible name and
+// the pressed state (`group`). Keep LOG_PILL_WIDTH in step with the class.
+export const LOG_PILL_WIDTH = 76;
+export function LogPill() {
+  return (
+    <span
+      aria-hidden="true"
+      className="flex h-8 w-[76px] shrink-0 items-center justify-center rounded-full bg-white text-black transition-colors group-hover:bg-gray-200 group-active:bg-gray-400"
+    >
+      <PlusIcon className="block h-[18px] w-[18px]" strokeWidth={2.5} />
+    </span>
   );
 }
 

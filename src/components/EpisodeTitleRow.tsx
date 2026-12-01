@@ -2,19 +2,15 @@
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { showToast } from "@/components/Toaster";
-import {
-  CheckIcon,
-  LogControl,
-  LogPlus,
-  logPlusPad,
-} from "@/components/WatchedMarkers";
+import { CheckIcon, LogPill } from "@/components/WatchedMarkers";
 import { useEpisodeLog, type EpisodeLogProps } from "@/components/EpisodeActions";
 
 // The episode page's title block (breadcrumb, title, date) with the log
-// control and a Share button on its right. The log control is slim: a bare
-// "+" when unwatched, a green "✓ Watched" followed by the "+" when watched
-// (one button, "Log again S1E2"). The Share icon sits either to the left of
-// it or under it:
+// control and a Share button on its right. The log control is a white pill
+// with a "+" in it; when the episode is watched a green "✓ Watched" sits
+// centred above the pill, the two one button ("Log again S1E2"). The column
+// is the pill's width either way. The Share icon sits either to the left of
+// the pill (centred on it, not on the label) or under it:
 //
 // - "inline": the icon beside the control, on the same row. Chosen whenever
 //   that costs the title no extra line: it fits on one line beside the icon,
@@ -108,44 +104,50 @@ export default function EpisodeTitleRow({
     <>
       <div ref={rowRef} className="mt-4 flex items-center gap-3">
         <div className="min-w-0 flex-1">{children}</div>
+        {/* Watched, the column is nudged 6px down (no layout effect) so
+            "✓ Watched" lines up with the title rather than the breadcrumb;
+            unwatched, the lone pill is centred on the block. */}
         <div
           className={`flex shrink-0 ${
-            inline ? "flex-row-reverse items-center gap-3" : "flex-col items-end"
-          }`}
+            inline ? "flex-row-reverse items-end gap-3" : "flex-col items-end"
+          } ${log && isWatched ? "translate-y-1.5" : ""}`}
         >
           <div ref={actionsRef}>
-            {log &&
-              (isWatched ? (
-                // "✓ Watched" (the season rows' green text) and the "+" as
-                // one button; the padding makes a 44px tap target and is
-                // pulled back in, so it takes no layout space.
-                <button
-                  type="button"
-                  onClick={open}
-                  aria-label={`Log again ${label}`}
-                  className={`flex items-center gap-2 transition-opacity hover:opacity-80 active:opacity-50 ${logPlusPad(true)}`}
-                >
-                  <span className="flex items-center gap-1 text-sm font-medium text-green-300">
+            {log && (
+              // One button either way: the pill, with "✓ Watched" (the
+              // season rows' green text) centred over it when watched. The
+              // vertical padding makes the pill's tap target 44px tall and
+              // is pulled back in, so it takes no layout space.
+              <button
+                type="button"
+                onClick={open}
+                aria-label={`${isWatched ? "Log again" : "Log"} ${label}`}
+                className="group -my-1.5 flex flex-col items-center gap-1 py-1.5"
+              >
+                {isWatched && (
+                  <span className="flex items-center gap-1 text-sm font-medium leading-5 text-green-300 transition-opacity group-active:opacity-60">
                     <CheckIcon className="h-3.5 w-3.5" />
                     Watched
                   </span>
-                  <LogPlus large />
-                </button>
-              ) : (
-                <LogControl label={label} onClick={open} large />
-              ))}
+                )}
+                <LogPill />
+              </button>
+            )}
           </div>
-          {/* Stacked: the icon under the control, its 44px tap target
-              starting where the control's ends (10px below it) and hanging
-              below without taking layout space (the column stays shorter
-              than the title block, so the row's height doesn't change). */}
+          {/* Inline: bottom-aligned with the pill and lifted 5px so its
+              centre is the pill's (not the label's); 44px tap target pulled
+              in. Stacked: under the control, its tap target starting where
+              the control's ends (10px below the pill) and hanging below
+              without taking layout space. */}
           <ShareButton
             title={shareTitle}
             path={sharePath}
             className={
-              inline
-                ? "-m-[11px] p-[11px]"
-                : "-mx-[11px] -mb-[12px] px-[11px] pb-[12px] pt-[10px]"
+              !inline
+                ? "-mx-[11px] -mb-[12px] px-[11px] pb-[12px] pt-[10px]"
+                : log
+                  ? "-mx-[11px] -mb-[6px] -mt-[11px] p-[11px]"
+                  : "-m-[11px] p-[11px]"
             }
           />
         </div>
