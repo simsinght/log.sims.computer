@@ -10,7 +10,7 @@ export default function Loading() {
               <div className="mt-2 h-6 w-3/4 rounded bg-[#1c1c1c]" />
               <div className="mt-2 h-4 w-32 rounded bg-[#141414]" />
             </div>
-            <div className="h-11 w-[68px] shrink-0 rounded-full bg-[#1c1c1c]" />
+            <div className="h-6 w-6 shrink-0 rounded bg-[#1c1c1c]" />
           </div>
 
           <div className="mt-4 space-y-2">

@@ -5,6 +5,7 @@ import { resolveRouting } from "@/lib/atproto/routing";
 import { WATCH_COLLECTION } from "@/lib/atproto/records";
 import { deleteRecord, getRecord, putRecord } from "@/lib/atproto/write";
 import { unwatchEpisode } from "@/lib/atproto/unwatchEpisode";
+import { showDiaryWatches } from "@/lib/appview/readers";
 import {
   getShowWatches,
   recordWatchDelete,
@@ -34,6 +35,16 @@ async function readBody(
 
 function bad(error: string, status = 400) {
   return NextResponse.json({ error }, { status });
+}
+
+// A whole number >= min sent as a JSON number (show / season / episode).
+function intField(raw: unknown, min: number): number | null {
+  return typeof raw === "number" &&
+    Number.isInteger(raw) &&
+    raw >= min &&
+    raw <= 999_999_999
+    ? raw
+    : null;
 }
 
 /**
@@ -121,6 +132,68 @@ export async function PUT(request: NextRequest) {
 }
 
 /**
+ * Two deletes, told apart by the body:
+ *
+ * - { rkey }: delete one diary log (deleteWatch below).
+ * - { show, season, episode } (no rkey): mark a shelf-only episode
+ *   unwatched (unwatchShelfOnly below).
+ */
+export async function DELETE(request: NextRequest) {
+  const agent = await getAuthedAgent();
+  if (!agent || !agent.did) return bad("Not authenticated", 401);
+
+  const body = await readBody(request);
+  if (!body) return bad("Invalid JSON body");
+  if (body.rkey === undefined && body.show !== undefined) {
+    return unwatchShelfOnly(agent, agent.did, body);
+  }
+  return deleteWatch(agent, agent.did, body);
+}
+
+type AuthedAgent = NonNullable<Awaited<ReturnType<typeof getAuthedAgent>>>;
+
+/**
+ * Take an episode that is watched on the shelf but has no diary log (older
+ * logs, imports) off the show's listItem `watchedEpisodes`, so it reads as
+ * unwatched everywhere. Refuses (409) while any diary watch of the episode
+ * exists: those are removed with "Delete log", which unwatches the episode
+ * with the last one. The diary check reads through the same reader as the
+ * log sheet's edit list (GET /api/log/watches) and runs before any write.
+ *
+ * Answers { unwatched } — false when the episode wasn't on the shelf.
+ */
+async function unwatchShelfOnly(
+  agent: AuthedAgent,
+  did: string,
+  body: Record<string, unknown>,
+) {
+  const show = intField(body.show, 1);
+  const season = intField(body.season, 0);
+  const episode = intField(body.episode, 0);
+  if (show === null || season === null || episode === null) {
+    return bad("Invalid episode");
+  }
+
+  try {
+    const routing = await resolveRouting(agent, await getSession());
+    const logs = (
+      await showDiaryWatches(agent as AuthedAgent & { did: string }, routing, show)
+    ).filter((w) => w.season === season && w.episode === episode);
+    if (logs.length > 0) {
+      return bad(
+        "This episode has diary logs. Delete those instead.",
+        409,
+      );
+    }
+    const unwatched = await unwatchEpisode(agent, did, show, season, episode);
+    return NextResponse.json({ unwatched });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "PDS write failed";
+    return bad(message, 502);
+  }
+}
+
+/**
  * Delete one of the caller's own diary records, and keep the shelf right: if
  * it was a TV episode's last diary watch, the episode comes off the show's
  * listItem `watchedEpisodes` (the exact reverse of logging it), so it reads
@@ -131,13 +204,11 @@ export async function PUT(request: NextRequest) {
  * unwatched — plus a `warning` when the diary record went but the shelf
  * update failed (the log is gone either way; the client says so).
  */
-export async function DELETE(request: NextRequest) {
-  const agent = await getAuthedAgent();
-  if (!agent || !agent.did) return bad("Not authenticated", 401);
-  const did = agent.did;
-
-  const body = await readBody(request);
-  if (!body) return bad("Invalid JSON body");
+async function deleteWatch(
+  agent: AuthedAgent,
+  did: string,
+  body: Record<string, unknown>,
+) {
   const rkey = parseRkey(body.rkey);
   if (!rkey) return bad("Invalid rkey");
 

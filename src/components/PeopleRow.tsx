@@ -124,22 +124,14 @@ export default function PeopleRow({
           <h2 id={headingId} className="sr-only">
             {label}
           </h2>
+          {/* The log sheet's Now/Earlier control, with three segments: a
+              fill-only track and the selected segment in solid white, no
+              outlines. */}
           <div
             role="tablist"
             aria-label={label}
-            className="glass relative mb-3 flex rounded-full p-1"
+            className="mb-3 flex gap-1 rounded-xl bg-white/[0.06] p-1"
           >
-            {/* The selected-segment thumb: one capsule that slides between
-                the equal-width segments (decorative; aria-selected carries
-                the state). */}
-            <span
-              aria-hidden
-              className="pointer-events-none absolute bottom-1 left-1 top-1 rounded-full bg-white/[0.2] shadow-[0_2px_6px_rgb(0_0_0/0.45),inset_0_1px_0_rgb(255_255_255/0.28),inset_0_0_0_0.5px_rgb(255_255_255/0.14)] transition-transform duration-[240ms] ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none"
-              style={{
-                width: `calc((100% - 0.5rem) / ${visible.length})`,
-                transform: `translateX(${visible.indexOf(selected) * 100}%)`,
-              }}
-            />
             {visible.map((g, i) => {
               const active = g.id === selected.id;
               return (
@@ -156,15 +148,15 @@ export default function PeopleRow({
                   tabIndex={active ? 0 : -1}
                   onClick={() => setSelectedId(g.id)}
                   onKeyDown={(e) => onKeyDown(e, i)}
-                  className={`relative flex min-h-11 min-w-0 flex-1 basis-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-2 text-sm font-semibold transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 motion-reduce:transition-none ${
+                  className={`flex min-w-0 flex-1 basis-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[9px] px-2 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${
                     active
-                      ? "text-white"
-                      : "text-white/55 [@media(hover:hover)]:hover:text-white/80"
+                      ? "bg-white text-black"
+                      : "text-gray-400 hover:text-gray-200"
                   }`}
                 >
                   {g.label}
                   <span
-                    className={`text-xs font-normal tabular-nums ${active ? "text-white/65" : "text-white/35"}`}
+                    className={`text-xs tabular-nums ${active ? "text-black/45" : "text-gray-600"}`}
                   >
                     {g.people.length}
                   </span>
