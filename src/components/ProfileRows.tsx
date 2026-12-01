@@ -1,10 +1,9 @@
 import Image from "next/image";
 import Link from "next/link";
-import EpisodeArt from "@/components/EpisodeArt";
 import WatchedAgo from "@/components/WatchedAgo";
-import type { RecentWatch } from "@/lib/recentWatches";
+import type { RecentSeason } from "@/lib/recentWatches";
 import type { WatchlistShow } from "@/lib/atproto/records";
-import { episodeHref, showHref } from "@/lib/routes";
+import { seasonHref, showHref } from "@/lib/routes";
 
 export const sectionHeading =
   "text-sm font-semibold uppercase tracking-wide text-gray-500";
@@ -21,40 +20,64 @@ export function RowEnd() {
   return <li aria-hidden className="w-1 shrink-0" />;
 }
 
-export const RECENT_CARD_WIDTH = "w-40";
 export const WATCHLIST_CARD_WIDTH = "w-24";
 
-export function RecentRow({ watches }: { watches: RecentWatch[] }) {
-  if (watches.length === 0) {
+/** The 2:3 poster tile the poster rows share ("No poster" when missing). */
+function Poster({ url }: { url: string | null }) {
+  return (
+    <div className="relative aspect-[2/3] w-full overflow-hidden rounded-md bg-[#1c1c1c]">
+      {url ? (
+        <Image
+          src={url}
+          alt=""
+          fill
+          sizes="96px"
+          loading="lazy"
+          className="object-cover"
+        />
+      ) : (
+        <span className="flex h-full items-center justify-center p-2 text-center text-xs text-gray-500">
+          No poster
+        </span>
+      )}
+    </div>
+  );
+}
+
+function seasonLabel(season: number): string {
+  return season === 0 ? "Specials" : `Season ${season}`;
+}
+
+export function RecentRow({ seasons }: { seasons: RecentSeason[] }) {
+  if (seasons.length === 0) {
     return <p className="text-sm text-gray-500">Nothing watched yet.</p>;
   }
   return (
     <ul className={rowClass}>
-      {watches.map((w) => {
-        const label = `S${w.season}E${w.episode}`;
+      {seasons.map((s) => {
+        const label = seasonLabel(s.season);
         return (
-          <li key={w.uri} className={`${RECENT_CARD_WIDTH} shrink-0 snap-start`}>
+          <li
+            key={`${s.tmdbId}:${s.season}`}
+            className={`${WATCHLIST_CARD_WIDTH} shrink-0 snap-start`}
+          >
             <Link
-              href={episodeHref(w.tmdbId, w.season, w.episode)}
+              href={seasonHref(s.tmdbId, s.season)}
               prefetch={false}
-              aria-label={`${w.title} ${label}`}
+              aria-label={`${s.title} ${label}`}
               className="block"
             >
-              <EpisodeArt
-                stillUrl={w.stillUrl}
-                backdropUrl={w.backdropUrl}
-                posterUrl={w.posterUrl}
-                sizes="160px"
-                className="rounded-md"
-              />
-              <p className="mt-2 truncate text-sm font-medium" title={w.title}>
-                {w.title}
+              <Poster url={s.posterUrl} />
+              <p className="mt-2 truncate text-sm leading-5" title={s.title}>
+                {s.title}
               </p>
-              <p className="flex h-4 gap-1.5 text-xs leading-4 text-gray-400">
-                <span className="shrink-0">{label}</span>
-                <span className="truncate text-gray-600">
-                  <WatchedAgo iso={w.watchedAt} />
-                </span>
+              {/* Season and time on their own lines: at 96px "Season 12 ·
+                  Nov 12" would not fit on one. */}
+              <p className="h-4 truncate text-xs leading-4 text-gray-400">
+                {label}
+              </p>
+              <p className="h-4 truncate text-xs leading-4 text-gray-600">
+                <WatchedAgo iso={s.watchedAt} />
               </p>
             </Link>
           </li>
@@ -79,22 +102,7 @@ export function WatchlistRow({ shows }: { shows: WatchlistShow[] }) {
           className={`${WATCHLIST_CARD_WIDTH} shrink-0 snap-start`}
         >
           <Link href={showHref(show.tmdbId)} prefetch={false} className="block">
-            <div className="relative aspect-[2/3] w-full overflow-hidden rounded-md bg-[#1c1c1c]">
-              {show.posterUrl ? (
-                <Image
-                  src={show.posterUrl}
-                  alt=""
-                  fill
-                  sizes="96px"
-                  loading="lazy"
-                  className="object-cover"
-                />
-              ) : (
-                <span className="flex h-full items-center justify-center p-2 text-center text-xs text-gray-500">
-                  No poster
-                </span>
-              )}
-            </div>
+            <Poster url={show.posterUrl} />
             <p className="mt-2 line-clamp-2 h-10 text-sm leading-5">
               {show.title}
             </p>
@@ -108,19 +116,24 @@ export function WatchlistRow({ shows }: { shows: WatchlistShow[] }) {
 
 /** Placeholder row while a section streams in (also used by loading.tsx). */
 export function RowSkeleton({ kind }: { kind: "recent" | "watchlist" }) {
-  const count = kind === "recent" ? 3 : 4;
   return (
     <ul aria-hidden className={`${rowClass} animate-pulse overflow-hidden`}>
-      {Array.from({ length: count }).map((_, i) => (
-        <li
-          key={i}
-          className={`${kind === "recent" ? RECENT_CARD_WIDTH : WATCHLIST_CARD_WIDTH} shrink-0`}
-        >
-          <div
-            className={`${kind === "recent" ? "aspect-video" : "aspect-[2/3]"} w-full rounded-md bg-[#1c1c1c]`}
-          />
-          <div className="mt-2 h-3.5 w-4/5 rounded bg-[#1c1c1c]" />
-          <div className="mt-1.5 h-3 w-1/2 rounded bg-[#1c1c1c]" />
+      {Array.from({ length: 4 }).map((_, i) => (
+        <li key={i} className={`${WATCHLIST_CARD_WIDTH} shrink-0`}>
+          <div className="aspect-[2/3] w-full rounded-md bg-[#1c1c1c]" />
+          {kind === "recent" ? (
+            // Same height as a season card's three text lines (20 + 16 + 16).
+            <div className="mt-2 flex h-[3.25rem] flex-col justify-center gap-1.5">
+              <div className="h-3.5 w-4/5 rounded bg-[#1c1c1c]" />
+              <div className="h-3 w-1/2 rounded bg-[#1c1c1c]" />
+              <div className="h-3 w-1/3 rounded bg-[#1c1c1c]" />
+            </div>
+          ) : (
+            <>
+              <div className="mt-2 h-3.5 w-4/5 rounded bg-[#1c1c1c]" />
+              <div className="mt-1.5 h-3 w-1/2 rounded bg-[#1c1c1c]" />
+            </>
+          )}
         </li>
       ))}
     </ul>

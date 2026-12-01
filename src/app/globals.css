@@ -160,7 +160,7 @@ body {
 /*
  * Phones: on pages that open with a header image (show, episode, movie), the
  * image slides up under the app header and the wordmark sits on top of it over
- * a soft pool of blur in the top-left corner — no bar, no border. A page marks its
+ * a soft pool of blur in the top-left corner — no bar. A page marks its
  * image with .hero-under-header; pages without one keep the plain header.
  */
 @media (max-width: 639px) {
@@ -168,7 +168,6 @@ body {
     margin-top: -3.5rem;
   }
   body:has(.hero-under-header) .app-header {
-    border-color: transparent;
     background: transparent;
   }
   /* A soft pool of blur and shade behind the wordmark only: an arc out of the
@@ -200,5 +199,24 @@ body {
   }
   body:has(.hero-under-header) .app-wordmark {
     text-shadow: 0 1px 10px rgba(0, 0, 0, 0.7);
+  }
+}
+
+/*
+ * Phones: a page's title block moves up into the app header's 56px row
+ * (/history's "History", /profile's name), centred on the page beside the
+ * wordmark instead of taking a row of its own. It stacks above the header's
+ * background, and lets taps through so the wordmark link still works. The
+ * page's top padding must be 0 at this width (the pull is exactly the header
+ * height); give the title line a 3.5rem line-height to centre it in the row.
+ * Desktop keeps titles in normal flow below the header (which holds the
+ * search field and profile icon there).
+ */
+@media (max-width: 639px) {
+  .title-in-header {
+    position: relative;
+    z-index: 50;
+    margin-top: -3.5rem;
+    pointer-events: none;
   }
 }

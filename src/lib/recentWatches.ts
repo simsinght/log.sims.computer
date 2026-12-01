@@ -129,22 +129,66 @@ export async function enrichEpisodeWatches(
   });
 }
 
+export interface RecentSeason {
+  tmdbId: number;
+  title: string;
+  season: number;
+  // The newest watchedAt among that season's episodes in the window.
+  watchedAt: string;
+  // The season's own poster, else the show's; null when TMDB has neither.
+  posterUrl: string | null;
+}
+
 /**
- * The account's most recent TV episode watches, newest watchedAt first, with
- * the show's title and art and the episode's still. Deliberately light: the
- * diary read is ONE listRecords page (the newest 100 records by rkey — see
- * listWatches for why it is "recent by rkey, then sorted by watchedAt"), and
- * TMDB is asked only about the `limit` watches kept. The full history is
- * /history, a page at a time.
+ * The account's most recently watched TV seasons, one per (show, season),
+ * ordered by each season's newest watch. Deliberately light: the diary read is
+ * ONE listRecords page (the newest 100 records by rkey — see listWatches for
+ * why it is "recent by rkey, then sorted by watchedAt"), grouped in memory,
+ * and TMDB is asked only for the show detail of each distinct show kept
+ * (cached per process; it carries every season's poster, so there are no
+ * per-season calls). A show TMDB can't return still yields its cards (title
+ * falls back to the id, art to the placeholder). The full, per-episode history
+ * is /history, a page at a time.
  */
-export async function getRecentWatches(
+export async function getRecentSeasons(
   agent: Agent,
   did: string,
   dest: WriteDestination = PUBLIC_REPO,
   limit = RECENT_ROW_LIMIT,
-): Promise<RecentWatch[]> {
-  const watches = (await listWatches(agent, did, 100, dest))
-    .filter(isEpisodeWatch)
-    .slice(0, limit);
-  return enrichEpisodeWatches(watches);
+): Promise<RecentSeason[]> {
+  const seen = new Set<string>();
+  const kept: { tmdbId: number; season: number; watchedAt: string }[] = [];
+  // listWatches returns newest watchedAt first, so the first record of each
+  // season is that season's most recent watch.
+  for (const w of (await listWatches(agent, did, 100, dest)).filter(
+    isEpisodeWatch,
+  )) {
+    const key = `${w.tmdbId}:${w.season}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    kept.push({
+      tmdbId: Number(w.tmdbId),
+      season: w.season as number,
+      watchedAt: w.watchedAt,
+    });
+    if (kept.length === limit) break;
+  }
+
+  const showIds = [...new Set(kept.map((k) => k.tmdbId))];
+  const showById = new Map<number, ShowDetail | null>();
+  await mapLimit(showIds, TMDB_CONCURRENCY, async (id) => {
+    showById.set(id, await getShowDetail(id).catch(() => null));
+  });
+
+  return kept.map((k) => {
+    const detail = showById.get(k.tmdbId) ?? null;
+    const seasonPoster =
+      detail?.seasons.find((s) => s.seasonNumber === k.season)?.posterUrl ??
+      null;
+    return {
+      ...k,
+      title: detail?.title ?? `TV #${k.tmdbId}`,
+      posterUrl: seasonPoster ?? detail?.posterUrl ?? null,
+    };
+  });
 }

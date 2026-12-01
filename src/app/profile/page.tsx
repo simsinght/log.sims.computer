@@ -1,5 +1,4 @@
 import { Suspense } from "react";
-import Image from "next/image";
 import Link from "next/link";
 import type { Agent } from "@atproto/api";
 import { requireAgent } from "@/lib/requireAuth";
@@ -9,8 +8,8 @@ import { errFields } from "@/lib/atproto/spaces";
 import { listWatchlist, type WatchlistShow } from "@/lib/atproto/records";
 import {
   RECENT_ROW_LIMIT,
-  getRecentWatches,
-  type RecentWatch,
+  getRecentSeasons,
+  type RecentSeason,
 } from "@/lib/recentWatches";
 import {
   RecentRow,
@@ -19,6 +18,7 @@ import {
   sectionHeading,
 } from "@/components/ProfileRows";
 import SignOutButton from "@/components/SignOutButton";
+import ProfileHeader, { profilePageClass } from "@/components/ProfileHeader";
 
 export const dynamic = "force-dynamic";
 
@@ -30,17 +30,17 @@ export const dynamic = "force-dynamic";
 const ROW_LIMIT = RECENT_ROW_LIMIT;
 
 async function Recent({ agent, session }: { agent: Agent & { did: string }; session: AppSession }) {
-  let watches: RecentWatch[] = [];
+  let seasons: RecentSeason[] = [];
   try {
     const routing = await resolveRouting(agent, session);
-    watches = await getRecentWatches(agent, agent.did, routing.diary, ROW_LIMIT);
+    seasons = await getRecentSeasons(agent, agent.did, routing.diary, ROW_LIMIT);
   } catch (err) {
     console.error("[profile] recent watches failed; rendering empty", {
       did: agent.did,
       ...errFields(err),
     });
   }
-  return <RecentRow watches={watches} />;
+  return <RecentRow seasons={seasons} />;
 }
 
 async function Watchlist({ agent, session }: { agent: Agent & { did: string }; session: AppSession }) {
@@ -65,44 +65,6 @@ function SeeAll({ href }: { href: string }) {
     >
       See all
     </Link>
-  );
-}
-
-function initial(name: string): string {
-  return (name.replace(/^@/, "").trim()[0] ?? "?").toUpperCase();
-}
-
-function ProfileHeader({
-  handle,
-  displayName,
-  avatar,
-}: {
-  handle: string;
-  displayName?: string;
-  avatar?: string;
-}) {
-  const name = displayName?.trim() || handle;
-  return (
-    <div className="flex items-center gap-4">
-      <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-full bg-[#1c1c1c]">
-        {avatar ? (
-          <Image src={avatar} alt="" fill sizes="64px" className="object-cover" />
-        ) : (
-          <span
-            aria-hidden
-            className="flex h-full items-center justify-center text-2xl font-medium text-gray-500"
-          >
-            {initial(name)}
-          </span>
-        )}
-      </div>
-      <div className="min-w-0">
-        <h1 className="truncate text-2xl font-bold tracking-tight">{name}</h1>
-        {name !== handle && (
-          <p className="truncate text-sm text-gray-400">@{handle}</p>
-        )}
-      </div>
-    </div>
   );
 }
 
@@ -133,14 +95,14 @@ export default async function ProfilePage() {
 
   return (
     <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
-      <div className="container mx-auto max-w-3xl px-4 pb-12 pt-6">
+      <div className={profilePageClass}>
         <ProfileHeader
           handle={handle}
           displayName={session.displayName}
           avatar={session.avatar}
         />
 
-        <section aria-labelledby="recent-heading" className="mt-8">
+        <section aria-labelledby="recent-heading" className="mt-6 sm:mt-8">
           <div className="mb-3 flex items-center justify-between">
             <h2 id="recent-heading" className={sectionHeading}>
               Recently watched
