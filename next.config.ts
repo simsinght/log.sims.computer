@@ -23,6 +23,10 @@ const nextConfig: NextConfig = {
     // blob CID), so a fetched image never changes: keep optimized copies for
     // at least 30 days (the effective TTL is max(this, upstream max-age)).
     minimumCacheTTL: 2592000,
+    // The optimizer's disk cache (LRU-evicted past this). In the container it
+    // lives on the data volume (infra/Dockerfile), so it survives deploys and
+    // needs a bound; Next's default is half the free disk.
+    maximumDiskCacheSize: 512 * 1024 * 1024,
     remotePatterns: [
       {
         protocol: "https",

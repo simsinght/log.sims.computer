@@ -1,3 +1,8 @@
+import path from "node:path";
+import { dataDir } from "@/lib/durableStore";
+import { createTmdbCache, type Hot, type TmdbCache } from "@/lib/tmdbCache/cache";
+import { openOrRecreateCacheStore } from "@/lib/tmdbCache/store";
+
 const TMDB_BASE_URL = "https://api.themoviedb.org/3";
 const TMDB_IMAGE_BASE_URL = "https://image.tmdb.org/t/p";
 
@@ -35,6 +40,9 @@ export class TmdbError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    // TMDB's own HTTP status when it answered (404: not found), undefined for
+    // a network error or timeout. Decides whether a cached copy may stand in.
+    readonly upstream?: number,
   ) {
     super(message);
     this.name = "TmdbError";
@@ -89,6 +97,104 @@ function logRequest(path: string): void {
   if (process.env.TMDB_LOG_REQUESTS === "1") console.log(`[tmdb] GET ${path}`);
 }
 
+// Ops/testing override for the API origin (e.g. an unroutable host to rehearse
+// a TMDB outage). Unset in production.
+function apiBase(): string {
+  return process.env.TMDB_API_BASE_URL?.trim() || TMDB_BASE_URL;
+}
+
+/**
+ * One outbound TMDB API request: adds the key, logs the path (with
+ * TMDB_LOG_REQUESTS=1), times out. The only place the key meets a URL for the
+ * cached calls; the cache sees paths only.
+ */
+async function fetchTmdbJson(path: string, timeoutMs: number): Promise<unknown> {
+  const key = apiKey();
+  if (!key) throw new TmdbError("TMDB_API_KEY not configured", 503);
+
+  const url = new URL(`${apiBase()}${path}`);
+  url.searchParams.set("api_key", key);
+  logRequest(path);
+
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (err) {
+    // Not rethrown as-is: an undici error can carry the URL (and the key).
+    const timedOut = (err as { name?: string })?.name === "TimeoutError";
+    throw new TmdbError(`TMDB request failed (${timedOut ? "timeout" : "network"})`, 502);
+  }
+  if (!res.ok) {
+    throw new TmdbError(`TMDB request failed (${res.status})`, 502, res.status);
+  }
+  return await res.json();
+}
+
+/**
+ * The process's TMDB response cache (src/lib/tmdbCache): the disk tier under
+ * TVLOG_DATA_DIR when there is one. On globalThis, like the appview: route
+ * chunks and dev HMR may each load this module, but there is one file handle.
+ */
+const cacheGlobal = globalThis as unknown as { __tvlogTmdbCache?: TmdbCache };
+
+function tmdbCache(): TmdbCache {
+  if (cacheGlobal.__tvlogTmdbCache) return cacheGlobal.__tvlogTmdbCache;
+  const root = (globalThis as { __tvlogRootContext?: <R>(f: () => R) => R }).__tvlogRootContext;
+  const common = {
+    fetchRaw: fetchTmdbJson,
+    // Background refreshes run in the server's root async context (captured
+    // in src/instrumentation.ts), never inside the render that triggered
+    // them, where Next's fetch de-duplication could replay its responses.
+    detached: <R,>(fn: () => R): R => (root ? root(fn) : fn()),
+  };
+  let cache: TmdbCache;
+  const dir = process.env.TVLOG_TMDB_CACHE === "off" ? null : dataDir();
+  if (!dir) {
+    cache = createTmdbCache({
+      ...common,
+      store: null,
+      disabledReason: process.env.TVLOG_TMDB_CACHE === "off" ? "TVLOG_TMDB_CACHE=off" : "no usable TVLOG_DATA_DIR",
+    });
+  } else {
+    try {
+      const { store, recreated } = openOrRecreateCacheStore(path.join(dir, "tmdb-cache.sqlite"));
+      cache = createTmdbCache({ ...common, store, sweepTimer: true });
+      console.info("[tmdb-cache] open", { ...store.totals(), recreated });
+    } catch (err) {
+      const e = err as { name?: string; code?: string; errcode?: number };
+      console.error("[tmdb-cache] failed to open; TMDB responses cached in memory only", {
+        error: [e?.name, e?.code, e?.errcode].filter((x) => x !== undefined).join(":"),
+      });
+      cache = createTmdbCache({ ...common, store: null, disabledReason: "file failed to open" });
+    }
+  }
+  cacheGlobal.__tvlogTmdbCache = cache;
+  return cache;
+}
+
+/** Server start (instrumentation.ts): open the disk tier and run its first sweep. */
+export function startTmdbCache(): void {
+  tmdbCache();
+}
+
+/** Non-sensitive cache state for /api/healthz. */
+export function tmdbCacheHealth() {
+  return tmdbCache().stats();
+}
+
+/** The shared path for every cached TMDB call: hot map → disk → TMDB. */
+function cached<K, T>(
+  map: Map<K, Hot<T>>,
+  k: K,
+  path: string,
+  derive: (raw: unknown) => T,
+): Promise<T> {
+  return tmdbCache().memo(map, k, path, derive);
+}
+
 async function tmdbFetch(
   path: string,
   query: string,
@@ -96,7 +202,7 @@ async function tmdbFetch(
   const key = apiKey();
   if (!key) throw new TmdbError("TMDB_API_KEY not configured", 503);
 
-  const url = new URL(`${TMDB_BASE_URL}${path}`);
+  const url = new URL(`${apiBase()}${path}`);
   url.searchParams.set("api_key", key);
   url.searchParams.set("query", query);
   url.searchParams.set("include_adult", "false");
@@ -118,41 +224,21 @@ export interface TmdbTitle {
   year: string | null;
 }
 
-const titleCache = new Map<string, TmdbTitle>();
-
-async function tmdbDetail(path: string): Promise<TmdbRawResult> {
-  const key = apiKey();
-  if (!key) throw new TmdbError("TMDB_API_KEY not configured", 503);
-
-  const url = new URL(`${TMDB_BASE_URL}${path}`);
-  url.searchParams.set("api_key", key);
-  logRequest(path);
-
-  const res = await fetch(url, { headers: { Accept: "application/json" } });
-  if (!res.ok) {
-    throw new TmdbError(`TMDB request failed (${res.status})`, 502);
-  }
-  return (await res.json()) as TmdbRawResult;
-}
+const titleCache = new Map<string, Hot<TmdbTitle>>();
 
 export async function getTitle(
   type: MediaType,
   id: number,
 ): Promise<TmdbTitle> {
-  const cacheKey = `${type}:${id}`;
-  const cached = titleCache.get(cacheKey);
-  if (cached) return cached;
-
-  const raw = await tmdbDetail(`/${type}/${id}`);
-  const normalized = normalize(raw, type);
-  const title: TmdbTitle = {
-    tmdbId: normalized.tmdbId,
-    mediaType: type,
-    title: normalized.title,
-    year: normalized.year,
-  };
-  titleCache.set(cacheKey, title);
-  return title;
+  return cached(titleCache, `${type}:${id}`, `/${type}/${id}`, (r) => {
+    const normalized = normalize(r as TmdbRawResult, type);
+    return {
+      tmdbId: normalized.tmdbId,
+      mediaType: type,
+      title: normalized.title,
+      year: normalized.year,
+    };
+  });
 }
 
 interface TmdbGenre {
@@ -203,36 +289,22 @@ function isoDate(date?: string): string | null {
   return `${date}T00:00:00.000Z`;
 }
 
-async function tmdbDetailJson(path: string): Promise<TmdbDetailRaw> {
-  const key = apiKey();
-  if (!key) throw new TmdbError("TMDB_API_KEY not configured", 503);
-
-  const url = new URL(`${TMDB_BASE_URL}${path}`);
-  url.searchParams.set("api_key", key);
-  logRequest(path);
-
-  const res = await fetch(url, { headers: { Accept: "application/json" } });
-  if (!res.ok) {
-    throw new TmdbError(`TMDB request failed (${res.status})`, 502);
-  }
-  return (await res.json()) as TmdbDetailRaw;
-}
-
-const detailCache = new Map<string, WorkDetail>();
+const detailCache = new Map<string, Hot<WorkDetail>>();
 
 export async function getWorkDetail(
   type: MediaType,
   id: number,
 ): Promise<WorkDetail> {
-  const cacheKey = `${type}:${id}`;
-  const cached = detailCache.get(cacheKey);
-  if (cached) return cached;
-
   const path =
     type === "movie"
       ? `/movie/${id}?append_to_response=credits`
       : `/tv/${id}`;
-  const raw = await tmdbDetailJson(path);
+  return cached(detailCache, `${type}:${id}`, path, (r) =>
+    deriveWorkDetail(type, r as TmdbDetailRaw),
+  );
+}
+
+function deriveWorkDetail(type: MediaType, raw: TmdbDetailRaw): WorkDetail {
 
   const posterPath = raw.poster_path ?? null;
   const backdropPath = raw.backdrop_path ?? null;
@@ -265,7 +337,6 @@ export async function getWorkDetail(
       ? `${TMDB_IMAGE_BASE_URL}/original${backdropPath}`
       : null,
   };
-  detailCache.set(cacheKey, detail);
   return detail;
 }
 
@@ -319,7 +390,7 @@ interface TmdbShowRaw extends TmdbDetailRaw {
   episode_run_time?: number[];
 }
 
-const showDetailCache = new Map<number, ShowDetail>();
+const showDetailCache = new Map<number, Hot<ShowDetail>>();
 
 function meanPositive(xs: number[] | undefined): number | null {
   const ok = (xs ?? []).filter((x) => typeof x === "number" && x > 0);
@@ -327,10 +398,12 @@ function meanPositive(xs: number[] | undefined): number | null {
 }
 
 export async function getShowDetail(id: number): Promise<ShowDetail> {
-  const cached = showDetailCache.get(id);
-  if (cached) return cached;
+  return cached(showDetailCache, id, `/tv/${id}`, (r) =>
+    deriveShowDetail(r as TmdbShowRaw),
+  );
+}
 
-  const raw = (await tmdbDetailJson(`/tv/${id}`)) as TmdbShowRaw;
+function deriveShowDetail(raw: TmdbShowRaw): ShowDetail {
   const posterPath = raw.poster_path ?? null;
   const backdropPath = raw.backdrop_path ?? null;
 
@@ -391,7 +464,6 @@ export async function getShowDetail(id: number): Promise<ShowDetail> {
         : null,
     episodeRunTime: meanPositive(raw.episode_run_time),
   };
-  showDetailCache.set(id, detail);
   return detail;
 }
 
@@ -429,7 +501,7 @@ function normalizeEpisode(e: TmdbEpisodeRaw): TmdbEpisode {
   };
 }
 
-const seasonEpisodesCache = new Map<string, TmdbEpisode[]>();
+const seasonEpisodesCache = new Map<string, Hot<TmdbEpisode[]>>();
 const episodeIdCache = new Map<string, string | null>();
 
 /**
@@ -441,23 +513,28 @@ export function cachedSeasonRuntime(
   showId: number,
   seasonNumber: number,
 ): number | null | undefined {
-  const cached = seasonEpisodesCache.get(`${showId}:${seasonNumber}`);
-  if (!cached) return undefined;
-  return meanPositive(cached.map((e) => e.runtime ?? 0));
+  const hit = seasonEpisodesCache.get(`${showId}:${seasonNumber}`);
+  if (!hit) return undefined;
+  return meanPositive(hit.value.map((e) => e.runtime ?? 0));
 }
 
 export async function getSeasonEpisodes(
   showId: number,
   seasonNumber: number,
 ): Promise<TmdbEpisode[]> {
-  const cacheKey = `${showId}:${seasonNumber}`;
-  const cached = seasonEpisodesCache.get(cacheKey);
-  if (cached) return cached;
-
-  const raw = (await tmdbDetailJson(
+  return cached(
+    seasonEpisodesCache,
+    `${showId}:${seasonNumber}`,
     `/tv/${showId}/season/${seasonNumber}`,
-  )) as { episodes?: TmdbEpisodeRaw[] };
+    (r) => deriveSeasonEpisodes(showId, seasonNumber, r as { episodes?: TmdbEpisodeRaw[] }),
+  );
+}
 
+function deriveSeasonEpisodes(
+  showId: number,
+  seasonNumber: number,
+  raw: { episodes?: TmdbEpisodeRaw[] },
+): TmdbEpisode[] {
   const episodes: TmdbEpisode[] = (raw.episodes ?? [])
     .filter((e) => typeof e.episode_number === "number")
     .map(normalizeEpisode);
@@ -471,7 +548,6 @@ export async function getSeasonEpisodes(
     );
   }
 
-  seasonEpisodesCache.set(cacheKey, episodes);
   return episodes;
 }
 
@@ -486,9 +562,10 @@ export async function getEpisodeTmdbId(
 
   let result: string | null = null;
   try {
-    const raw = await tmdbDetailJson(
+    // Its own forever map (ids never change); the disk tier still applies.
+    const raw = (await tmdbCache().loadRaw(
       `/tv/${showId}/season/${season}/episode/${episode}`,
-    );
+    )) as TmdbDetailRaw;
     result = typeof raw.id === "number" ? String(raw.id) : null;
   } catch {
     result = null;
@@ -669,7 +746,7 @@ function crewCredits(raw: TmdbCrewRaw[] | undefined): CrewCredit[] {
     }));
 }
 
-const episodeDetailCache = new Map<string, EpisodeDetail>();
+const episodeDetailCache = new Map<string, Hot<EpisodeDetail>>();
 
 /** One episode with its credits: one TMDB call, cached like the rest. */
 export async function getEpisodeDetail(
@@ -678,20 +755,25 @@ export async function getEpisodeDetail(
   episode: number,
 ): Promise<EpisodeDetail> {
   const cacheKey = `${showId}:${season}:${episode}`;
-  const cached = episodeDetailCache.get(cacheKey);
-  if (cached) return cached;
-
-  const raw = (await tmdbDetailJson(
+  return cached(
+    episodeDetailCache,
+    cacheKey,
     `/tv/${showId}/season/${season}/episode/${episode}?append_to_response=credits`,
-  )) as TmdbEpisodeDetailRaw;
+    (r) => {
+      const detail = deriveEpisodeDetail(episode, r as TmdbEpisodeDetailRaw);
+      episodeIdCache.set(cacheKey, detail.tmdbId);
+      return detail;
+    },
+  );
+}
+
+function deriveEpisodeDetail(episode: number, raw: TmdbEpisodeDetailRaw): EpisodeDetail {
   const detail: EpisodeDetail = {
     ...normalizeEpisode({ ...raw, episode_number: raw.episode_number ?? episode }),
     guestStars: normalizePeople(raw.guest_stars),
     cast: normalizePeople(raw.credits?.cast),
     crew: rankCrew(crewCredits(raw.crew)),
   };
-  episodeDetailCache.set(cacheKey, detail);
-  episodeIdCache.set(cacheKey, detail.tmdbId);
   return detail;
 }
 
@@ -714,7 +796,7 @@ export interface ShowCredits {
 // (hundreds of people, ~0.5 MB for a long-running show); only the head of
 // each list is kept in memory.
 const SHOW_CAST_LIMIT = 15;
-const showCreditsCache = new Map<number, ShowCredits>();
+const showCreditsCache = new Map<number, Hot<ShowCredits>>();
 
 /**
  * Show-level cast and crew from aggregate_credits (every season, with episode
@@ -730,12 +812,18 @@ export async function getShowCredits(
   showId: number,
   creators: { id: number; name: string; profilePath: string | null }[] = [],
 ): Promise<ShowCredits> {
-  const cached = showCreditsCache.get(showId);
-  if (cached) return cached;
+  return cached(showCreditsCache, showId, `/tv/${showId}/aggregate_credits`, (r) =>
+    deriveShowCredits(
+      r as { cast?: TmdbAggregateCastRaw[]; crew?: TmdbAggregateCrewRaw[] },
+      creators,
+    ),
+  );
+}
 
-  const raw = (await tmdbDetailJson(
-    `/tv/${showId}/aggregate_credits`,
-  )) as { cast?: TmdbAggregateCastRaw[]; crew?: TmdbAggregateCrewRaw[] };
+function deriveShowCredits(
+  raw: { cast?: TmdbAggregateCastRaw[]; crew?: TmdbAggregateCrewRaw[] },
+  creators: { id: number; name: string; profilePath: string | null }[],
+): ShowCredits {
   const cast = (raw.cast ?? [])
     .filter((p) => typeof p.id === "number" && p.name)
     .slice(0, SHOW_CAST_LIMIT)
@@ -775,9 +863,7 @@ export async function getShowCredits(
         episodeCount: p.total_episode_count,
       })),
   ]);
-  const credits = { cast, crew };
-  showCreditsCache.set(showId, credits);
-  return credits;
+  return { cast, crew };
 }
 
 export interface MovieDetail {
@@ -801,16 +887,16 @@ interface TmdbMovieRaw extends Omit<TmdbDetailRaw, "credits"> {
 
 // Top-billed cast only; a big film credits 100+ people.
 const MOVIE_CAST_LIMIT = 20;
-const movieDetailCache = new Map<number, MovieDetail>();
+const movieDetailCache = new Map<number, Hot<MovieDetail>>();
 
 /** A movie with its credits for the read-only movie page: one TMDB call. */
 export async function getMovieDetail(id: number): Promise<MovieDetail> {
-  const cached = movieDetailCache.get(id);
-  if (cached) return cached;
+  return cached(movieDetailCache, id, `/movie/${id}?append_to_response=credits`, (r) =>
+    deriveMovieDetail(r as TmdbMovieRaw),
+  );
+}
 
-  const raw = (await tmdbDetailJson(
-    `/movie/${id}?append_to_response=credits`,
-  )) as TmdbMovieRaw;
+function deriveMovieDetail(raw: TmdbMovieRaw): MovieDetail {
   const detail: MovieDetail = {
     tmdbId: raw.id,
     title: raw.title ?? "",
@@ -825,7 +911,6 @@ export async function getMovieDetail(id: number): Promise<MovieDetail> {
     cast: normalizePeople(raw.credits?.cast).slice(0, MOVIE_CAST_LIMIT),
     crew: rankCrew(crewCredits(raw.credits?.crew)),
   };
-  movieDetailCache.set(id, detail);
   return detail;
 }
 
@@ -1004,7 +1089,7 @@ function personRow(raw: TmdbPersonRaw, mediaType: MediaType): PersonCredit[] {
   return row.slice(0, PERSON_ROW_LIMIT);
 }
 
-const personDetailCache = new Map<number, PersonDetail>();
+const personDetailCache = new Map<number, Hot<PersonDetail>>();
 
 /**
  * A person with their TV and movie credits for the person page: one TMDB call
@@ -1012,12 +1097,15 @@ const personDetailCache = new Map<number, PersonDetail>();
  * memory trimmed to the two capped rows.
  */
 export async function getPersonDetail(id: number): Promise<PersonDetail> {
-  const cached = personDetailCache.get(id);
-  if (cached) return cached;
-
-  const raw = (await tmdbDetailJson(
+  return cached(
+    personDetailCache,
+    id,
     `/person/${id}?append_to_response=combined_credits`,
-  )) as unknown as TmdbPersonRaw;
+    (r) => derivePersonDetail(r as TmdbPersonRaw),
+  );
+}
+
+function derivePersonDetail(raw: TmdbPersonRaw): PersonDetail {
   const detail: PersonDetail = {
     tmdbId: raw.id,
     name: raw.name ?? "",
@@ -1030,7 +1118,6 @@ export async function getPersonDetail(id: number): Promise<PersonDetail> {
     movies: personRow(raw, "movie"),
     tvCreditIds: tvCreditIds(raw),
   };
-  personDetailCache.set(id, detail);
   return detail;
 }
 
@@ -1079,7 +1166,7 @@ interface TmdbCreditRaw {
   };
 }
 
-const creditEpisodesCache = new Map<string, CreditEpisodes>();
+const creditEpisodesCache = new Map<string, Hot<CreditEpisodes>>();
 
 /**
  * `GET /credit/<id>` — one person's role on one show, with the episodes it
@@ -1089,12 +1176,15 @@ const creditEpisodesCache = new Map<string, CreditEpisodes>();
  * when it is non-empty and every listed season has an episode in it.
  */
 async function getCreditEpisodes(creditId: string): Promise<CreditEpisodes> {
-  const cached = creditEpisodesCache.get(creditId);
-  if (cached) return cached;
-
-  const raw = (await tmdbDetailJson(
+  return cached(
+    creditEpisodesCache,
+    creditId,
     `/credit/${encodeURIComponent(creditId)}`,
-  )) as unknown as TmdbCreditRaw;
+    (r) => deriveCreditEpisodes(r as TmdbCreditRaw),
+  );
+}
+
+function deriveCreditEpisodes(raw: TmdbCreditRaw): CreditEpisodes {
   const media = raw.media ?? {};
   const episodes: PersonEpisode[] = (media.episodes ?? [])
     .filter(
@@ -1128,7 +1218,6 @@ async function getCreditEpisodes(creditId: string): Promise<CreditEpisodes> {
     episodes,
     complete,
   };
-  creditEpisodesCache.set(creditId, result);
   return result;
 }
 

@@ -1,8 +1,9 @@
 /**
  * Next.js server-start hook. Runs once per server process, before any request.
  * Starts the appview (src/lib/appview/service.ts) — store, Jetstream
- * subscription, reconcile timer — on the Node runtime only. It is a no-op
- * without TVLOG_DATA_DIR and never throws: the app serves either way.
+ * subscription, reconcile timer — and opens the TMDB response cache's disk
+ * tier (src/lib/tmdbCache), on the Node runtime only. Both are no-ops
+ * without TVLOG_DATA_DIR and never throw: the app serves either way.
  */
 export async function register(): Promise<void> {
   // The import must sit inside this exact check: Next compiles this file for
@@ -21,6 +22,15 @@ export async function register(): Promise<void> {
       startAppview();
     } catch (err) {
       console.error("[appview] failed to start", {
+        name: err instanceof Error ? err.name : typeof err,
+      });
+    }
+    try {
+      // The TMDB response cache's disk tier (fail-soft: memory-only if not).
+      const { startTmdbCache } = await import("@/lib/tmdb");
+      startTmdbCache();
+    } catch (err) {
+      console.error("[tmdb-cache] failed to start", {
         name: err instanceof Error ? err.name : typeof err,
       });
     }
