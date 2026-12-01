@@ -274,7 +274,11 @@ export interface TmdbSeasonSummary {
   name: string;
   episodeCount: number;
   posterUrl: string | null;
+  // Raw TMDB path, for a larger size than posterUrl's w185 (tmdbImageUrl).
+  posterPath: string | null;
   airYear: string | null;
+  // TMDB's season overview ("" when it has none).
+  overview: string;
 }
 
 export interface ShowDetail {
@@ -304,6 +308,7 @@ interface TmdbSeasonRaw {
   episode_count?: number;
   poster_path?: string | null;
   air_date?: string | null;
+  overview?: string;
 }
 
 interface TmdbShowRaw extends TmdbDetailRaw {
@@ -346,7 +351,9 @@ export async function getShowDetail(id: number): Promise<ShowDetail> {
       posterUrl: s.poster_path
         ? `${TMDB_IMAGE_BASE_URL}/w185${s.poster_path}`
         : null,
+      posterPath: s.poster_path ?? null,
       airYear: yearFromDate(s.air_date ?? undefined),
+      overview: s.overview?.trim() ?? "",
     }))
     // Specials (season 0) sort to the end; real seasons ascending.
     .sort((a, b) => {

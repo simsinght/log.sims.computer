@@ -1,7 +1,14 @@
 import { Suspense } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getSeasonEpisodes, getShowDetail, isConfigured } from "@/lib/tmdb";
+import {
+  getSeasonEpisodes,
+  getShowDetail,
+  isConfigured,
+  tmdbImageUrl,
+} from "@/lib/tmdb";
+import ClampedText from "@/components/ClampedText";
 import { errFields } from "@/lib/atproto/spaces";
 import EpisodeList from "@/components/EpisodeList";
 import { SeasonProgress } from "@/components/WatchedMarkers";
@@ -75,37 +82,80 @@ export default async function SeasonPage({
   const nextSeason =
     index < show.seasons.length - 1 ? show.seasons[index + 1] : null;
 
+  // Header: the show's backdrop under the app header and the SEASON's
+  // poster beside the title block, as the show page does with the show's.
+  const posterUrl = tmdbImageUrl(season.posterPath, "w342") ?? show.posterUrl;
+  // A season with a real title ("Book One: Water") still says which season.
+  const titled =
+    seasonNumber >= 1 && !/^season\s+\d+$/i.test(season.name.trim());
+
   return (
     <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
-      <div className="container mx-auto max-w-3xl px-4 pb-16 pt-6">
-        <Link
-          href={showHref(show.tmdbId)}
-          prefetch={false}
-          className="text-sm text-gray-400 transition-colors hover:text-white"
-        >
-          {show.title}
-        </Link>
-        <h1 className="mt-1 text-2xl font-bold leading-tight tracking-tight">
-          {season.name}
-        </h1>
-        <div className="mt-1 flex items-center gap-3 text-sm text-gray-500">
-          <span>
-            {[
-              season.airYear,
-              season.episodeCount > 0
-                ? `${season.episodeCount} ${season.episodeCount === 1 ? "episode" : "episodes"}`
-                : null,
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-          </span>
-          <SeasonProgress
-            watchedCount={watchedHere}
-            episodeCount={season.episodeCount}
+      {show.backdropUrl && (
+        <div className="hero-under-header relative h-48 w-full sm:h-64">
+          <Image
+            src={show.backdropUrl}
+            alt=""
+            fill
+            sizes="100vw"
+            className="object-cover object-top opacity-40"
+            priority
           />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#0a0a0a] to-transparent" />
+        </div>
+      )}
+
+      <div className="container mx-auto max-w-3xl px-4 pb-16">
+        <div className={show.backdropUrl ? "relative -mt-7" : "pt-8"}>
+          <div className="flex gap-4">
+            {posterUrl && (
+              <div className="relative aspect-[2/3] w-24 shrink-0 overflow-hidden rounded-md bg-gray-800 sm:w-32">
+                <Image
+                  src={posterUrl}
+                  alt={`${show.title} ${season.name}`}
+                  fill
+                  sizes="128px"
+                  className="object-cover"
+                />
+              </div>
+            )}
+            <div className="min-w-0">
+              <Link
+                href={showHref(show.tmdbId)}
+                prefetch={false}
+                className="text-sm text-gray-400 transition-colors hover:text-white"
+              >
+                {show.title}
+              </Link>
+              <h1 className="mt-1 text-2xl font-bold leading-tight tracking-tight sm:text-3xl">
+                {season.name}
+              </h1>
+              <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-gray-500">
+                <span>
+                  {[
+                    titled ? `Season ${seasonNumber}` : null,
+                    season.airYear,
+                    season.episodeCount > 0
+                      ? `${season.episodeCount} ${season.episodeCount === 1 ? "episode" : "episodes"}`
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </span>
+                <SeasonProgress
+                  watchedCount={watchedHere}
+                  episodeCount={season.episodeCount}
+                />
+              </div>
+            </div>
+          </div>
+
+          {season.overview && (
+            <ClampedText text={season.overview} className="mt-4" />
+          )}
         </div>
 
-        <div className="mt-5">
+        <div className="mt-6">
           {episodes === null ? (
             <p className="text-sm text-red-300">Couldn&apos;t load episodes.</p>
           ) : (
