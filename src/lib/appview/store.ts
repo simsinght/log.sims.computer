@@ -1,0 +1,944 @@
+/**
+ * The appview's ONE SQL module. Every statement the appview runs lives here
+ * behind a typed function, so a later move to Postgres (or another driver) is
+ * contained to this file. No ORM.
+ *
+ * Driver: Node's built-in `node:sqlite` (DatabaseSync). Loaded through
+ * process.getBuiltinModule so neither the Next bundler nor the importer CLI has
+ * to know about it, and nothing native has to build in the Docker image (see
+ * docs/architecture.md → Appview for the comparison with better-sqlite3).
+ * Synchronous: every call is short and the app is a single process.
+ *
+ * The file holds users' record contents, including private diary notes. It is
+ * created 0600 inside the 0700 data dir, and nothing here logs values.
+ *
+ * Only relative imports (with .ts extensions), so scripts/appview-check.ts can
+ * load it under Node's native TS strip-types.
+ */
+import fs from "node:fs";
+import type { DatabaseSync, StatementSync } from "node:sqlite";
+import {
+  LIST,
+  LIST_ITEM,
+  WATCH,
+  WATCHLIST_ITEM,
+  deriveList,
+  deriveListItem,
+  deriveWatch,
+  deriveWatchlistItem,
+  type ListItemRow,
+  type WatchRow,
+} from "./derive.ts";
+
+export const DRIVER = "node:sqlite";
+
+export type Source = "repo" | "space";
+export type RoutingKind = "public" | "space";
+export type BackfillState = "never" | "running" | "complete" | "failed";
+
+export interface AccountRow {
+  did: string;
+  handle: string | null;
+  pds: string | null;
+  routing: RoutingKind;
+  diarySpace: string | null;
+  watchlistSpace: string | null;
+  addedAt: number;
+  backfillState: BackfillState;
+  backfillStartedAt: number | null;
+  backfillCompletedAt: number | null;
+  backfillError: string | null;
+  backfillPages: number | null;
+  backfillMs: number | null;
+  lastReconcileAt: number | null;
+}
+
+export interface StagedRecord {
+  collection: string;
+  rkey: string;
+  cid: string;
+  source: Source;
+  value: unknown;
+}
+
+export type ApplyResult = "inserted" | "updated" | "unchanged" | "skipped";
+
+// ---------------------------------------------------------------------------
+// Schema (user_version ladder). Append a step; never edit a shipped one.
+
+const MIGRATIONS: string[] = [
+  // 1: initial schema
+  `
+  CREATE TABLE accounts (
+    did TEXT PRIMARY KEY,
+    handle TEXT,
+    pds TEXT,
+    routing TEXT NOT NULL DEFAULT 'public',
+    diary_space TEXT,
+    watchlist_space TEXT,
+    added_at INTEGER NOT NULL,
+    backfill_state TEXT NOT NULL DEFAULT 'never',
+    backfill_started_at INTEGER,
+    backfill_completed_at INTEGER,
+    backfill_error TEXT,
+    backfill_pages INTEGER,
+    backfill_ms INTEGER,
+    last_reconcile_at INTEGER
+  );
+
+  -- Raw copy of every indexed record (the source for re-deriving rows).
+  CREATE TABLE records (
+    did TEXT NOT NULL,
+    collection TEXT NOT NULL,
+    rkey TEXT NOT NULL,
+    cid TEXT NOT NULL,
+    source TEXT NOT NULL,
+    json TEXT NOT NULL,
+    indexed_at INTEGER NOT NULL,
+    PRIMARY KEY (did, collection, rkey)
+  ) WITHOUT ROWID;
+
+  -- computer.sims.log.watch, one row per play.
+  CREATE TABLE watches (
+    did TEXT NOT NULL,
+    rkey TEXT NOT NULL,
+    tmdb_id TEXT NOT NULL,
+    media_type TEXT NOT NULL,
+    season INTEGER,
+    episode INTEGER,
+    watched_at TEXT NOT NULL,
+    watched_ms INTEGER NOT NULL,
+    rewatch INTEGER NOT NULL,
+    tags TEXT NOT NULL,
+    note TEXT,
+    has_note INTEGER NOT NULL,
+    subject_uri TEXT,
+    created_at TEXT,
+    PRIMARY KEY (did, rkey)
+  ) WITHOUT ROWID;
+  CREATE INDEX watches_by_time ON watches (did, watched_ms DESC, rkey DESC);
+  CREATE INDEX watches_by_show ON watches (did, tmdb_id, watched_ms);
+  CREATE INDEX watches_by_episode ON watches (did, tmdb_id, season, episode, watched_ms);
+  CREATE INDEX watches_with_note ON watches (did, tmdb_id) WHERE has_note = 1;
+
+  CREATE TABLE watch_tags (
+    did TEXT NOT NULL,
+    rkey TEXT NOT NULL,
+    tag TEXT NOT NULL,
+    PRIMARY KEY (did, rkey, tag)
+  ) WITHOUT ROWID;
+  CREATE INDEX watch_tags_by_tag ON watch_tags (did, tag);
+
+  -- social.popfeed.feed.listItem + computer.sims.log.watchlistItem.
+  CREATE TABLE list_items (
+    did TEXT NOT NULL,
+    collection TEXT NOT NULL,
+    rkey TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    list_type TEXT NOT NULL,
+    list_uri TEXT,
+    creative_work_type TEXT NOT NULL,
+    tmdb_id TEXT NOT NULL,
+    imdb_id TEXT,
+    title TEXT,
+    poster_url TEXT,
+    release_date TEXT,
+    added_at TEXT NOT NULL,
+    added_ms INTEGER NOT NULL,
+    episode_count INTEGER NOT NULL,
+    PRIMARY KEY (did, collection, rkey)
+  ) WITHOUT ROWID;
+  CREATE INDEX list_items_by_list ON list_items (did, list_type, added_ms DESC);
+  CREATE INDEX list_items_by_show ON list_items (did, tmdb_id);
+
+  -- listItem.watchedEpisodes, one row per (season, episode).
+  CREATE TABLE list_item_episodes (
+    did TEXT NOT NULL,
+    rkey TEXT NOT NULL,
+    season INTEGER NOT NULL,
+    episode INTEGER NOT NULL,
+    episode_tmdb_id TEXT,
+    PRIMARY KEY (did, rkey, season, episode)
+  ) WITHOUT ROWID;
+
+  CREATE TABLE lists (
+    did TEXT NOT NULL,
+    rkey TEXT NOT NULL,
+    list_type TEXT NOT NULL,
+    name TEXT NOT NULL,
+    created_at TEXT,
+    PRIMARY KEY (did, rkey)
+  ) WITHOUT ROWID;
+  CREATE INDEX lists_by_type ON lists (did, list_type);
+
+  -- Pages read by a running backfill, swapped in atomically at its end.
+  CREATE TABLE backfill_stage (
+    did TEXT NOT NULL,
+    collection TEXT NOT NULL,
+    rkey TEXT NOT NULL,
+    cid TEXT NOT NULL,
+    source TEXT NOT NULL,
+    json TEXT NOT NULL,
+    PRIMARY KEY (did, collection, rkey)
+  ) WITHOUT ROWID;
+
+  -- Small key/value state (the Jetstream cursor).
+  CREATE TABLE ingest_state (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+  `,
+];
+
+export const SCHEMA_VERSION = MIGRATIONS.length;
+
+// ---------------------------------------------------------------------------
+
+type SqliteModule = typeof import("node:sqlite");
+
+function loadSqlite(): SqliteModule {
+  const mod = process.getBuiltinModule?.("node:sqlite") as SqliteModule | undefined;
+  if (!mod?.DatabaseSync) {
+    throw new Error(`node:sqlite is not available in Node ${process.version}`);
+  }
+  return mod;
+}
+
+// CIDs from the SDK serialize as {"/": "..."}; listRecords/Jetstream JSON uses
+// {"$link": "..."}. Store one form so raw JSON is comparable across sources.
+function toJson(value: unknown): string {
+  return JSON.stringify(value, (_k, v) => {
+    if (v && typeof v === "object" && !Array.isArray(v)) {
+      const keys = Object.keys(v);
+      if (keys.length === 1 && keys[0] === "/" && typeof v["/"] === "string") {
+        return { $link: v["/"] };
+      }
+    }
+    return v;
+  });
+}
+
+export type Store = ReturnType<typeof openStore>;
+
+/**
+ * Opens (creating 0600 if needed) and migrates the database at `file`.
+ * Throws on any failure; the caller decides to run without an appview.
+ */
+export function openStore(file: string) {
+  const { DatabaseSync } = loadSqlite();
+  if (file !== ":memory:") {
+    // Create the file ourselves so it is 0600 from the first byte; SQLite
+    // creates the -wal/-shm files with the database file's permissions.
+    const fd = fs.openSync(file, "a", 0o600);
+    fs.closeSync(fd);
+    fs.chmodSync(file, 0o600);
+  }
+  const db: DatabaseSync = new DatabaseSync(file);
+  db.exec("PRAGMA journal_mode = WAL");
+  db.exec("PRAGMA synchronous = NORMAL");
+  // The app is the only writer, on one connection, so a lock can only come
+  // from outside (e.g. a sqlite3 shell). Calls are synchronous and block the
+  // event loop while they wait: give up fast and let the caller log it.
+  db.exec("PRAGMA busy_timeout = 250");
+  db.exec("PRAGMA foreign_keys = OFF");
+  migrate(db);
+  return makeStore(db, file);
+}
+
+function userVersion(db: DatabaseSync): number {
+  const row = db.prepare("PRAGMA user_version").get() as { user_version: number };
+  return row.user_version;
+}
+
+function migrate(db: DatabaseSync): void {
+  let v = userVersion(db);
+  if (v > MIGRATIONS.length) {
+    throw new Error(`appview schema v${v} is newer than this build (v${MIGRATIONS.length})`);
+  }
+  while (v < MIGRATIONS.length) {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      db.exec(MIGRATIONS[v]);
+      db.exec(`PRAGMA user_version = ${v + 1}`);
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    }
+    v++;
+  }
+}
+
+function makeStore(db: DatabaseSync, file: string) {
+  const cache = new Map<string, StatementSync>();
+  const q = (sql: string): StatementSync => {
+    let s = cache.get(sql);
+    if (!s) {
+      s = db.prepare(sql);
+      cache.set(sql, s);
+    }
+    return s;
+  };
+
+  let depth = 0;
+  function tx<T>(fn: () => T): T {
+    if (depth > 0) return fn();
+    db.exec("BEGIN IMMEDIATE");
+    depth++;
+    try {
+      const out = fn();
+      db.exec("COMMIT");
+      return out;
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    } finally {
+      depth--;
+    }
+  }
+
+  // --- derived rows --------------------------------------------------------
+
+  function deleteDerived(did: string, collection: string, rkey: string): void {
+    if (collection === WATCH) {
+      q("DELETE FROM watches WHERE did = ? AND rkey = ?").run(did, rkey);
+      q("DELETE FROM watch_tags WHERE did = ? AND rkey = ?").run(did, rkey);
+    } else if (collection === LIST_ITEM || collection === WATCHLIST_ITEM) {
+      q("DELETE FROM list_items WHERE did = ? AND collection = ? AND rkey = ?").run(
+        did,
+        collection,
+        rkey,
+      );
+      if (collection === LIST_ITEM) {
+        q("DELETE FROM list_item_episodes WHERE did = ? AND rkey = ?").run(did, rkey);
+      }
+    } else if (collection === LIST) {
+      q("DELETE FROM lists WHERE did = ? AND rkey = ?").run(did, rkey);
+    }
+  }
+
+  function insertWatch(did: string, w: WatchRow): void {
+    q(
+      `INSERT INTO watches (did, rkey, tmdb_id, media_type, season, episode,
+         watched_at, watched_ms, rewatch, tags, note, has_note, subject_uri, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      did,
+      w.rkey,
+      w.tmdbId,
+      w.mediaType,
+      w.season,
+      w.episode,
+      w.watchedAt,
+      w.watchedMs,
+      w.rewatch ? 1 : 0,
+      JSON.stringify(w.tags),
+      w.note,
+      w.note ? 1 : 0,
+      w.subjectUri,
+      w.createdAt,
+    );
+    const tagStmt = q("INSERT OR IGNORE INTO watch_tags (did, rkey, tag) VALUES (?, ?, ?)");
+    for (const t of w.tags) tagStmt.run(did, w.rkey, t);
+  }
+
+  function insertListItem(did: string, collection: string, r: ListItemRow): void {
+    q(
+      `INSERT INTO list_items (did, collection, rkey, kind, list_type, list_uri,
+         creative_work_type, tmdb_id, imdb_id, title, poster_url, release_date,
+         added_at, added_ms, episode_count)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      did,
+      collection,
+      r.rkey,
+      r.kind,
+      r.listType,
+      r.listUri,
+      r.creativeWorkType,
+      r.tmdbId,
+      r.imdbId,
+      r.title,
+      r.posterUrl,
+      r.releaseDate,
+      r.addedAt,
+      r.addedMs,
+      r.episodes.length,
+    );
+    const ep = q(
+      `INSERT OR IGNORE INTO list_item_episodes (did, rkey, season, episode, episode_tmdb_id)
+       VALUES (?, ?, ?, ?, ?)`,
+    );
+    for (const e of r.episodes) ep.run(did, r.rkey, e.season, e.episode, e.tmdbId);
+  }
+
+  function insertDerived(did: string, collection: string, rkey: string, value: unknown): void {
+    if (collection === WATCH) {
+      const w = deriveWatch(rkey, value);
+      if (w) insertWatch(did, w);
+    } else if (collection === LIST_ITEM) {
+      const r = deriveListItem(rkey, value);
+      if (r) insertListItem(did, collection, r);
+    } else if (collection === WATCHLIST_ITEM) {
+      const r = deriveWatchlistItem(rkey, value);
+      if (r) insertListItem(did, collection, r);
+    } else if (collection === LIST) {
+      const l = deriveList(rkey, value);
+      if (l) {
+        q(
+          "INSERT INTO lists (did, rkey, list_type, name, created_at) VALUES (?, ?, ?, ?, ?)",
+        ).run(did, l.rkey, l.listType, l.name, l.createdAt);
+      }
+    }
+  }
+
+  // --- record writes -------------------------------------------------------
+
+  function upsertRecordRaw(
+    did: string,
+    collection: string,
+    rkey: string,
+    cid: string,
+    source: Source,
+    json: string,
+    value: unknown,
+  ): ApplyResult {
+    const prev = q(
+      "SELECT cid, source FROM records WHERE did = ? AND collection = ? AND rkey = ?",
+    ).get(did, collection, rkey) as { cid: string; source: string } | undefined;
+    if (prev && prev.cid === cid && prev.source === source) return "unchanged";
+    q(
+      `INSERT INTO records (did, collection, rkey, cid, source, json, indexed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (did, collection, rkey) DO UPDATE SET
+         cid = excluded.cid, source = excluded.source, json = excluded.json,
+         indexed_at = excluded.indexed_at`,
+    ).run(did, collection, rkey, cid, source, json, Date.now());
+    deleteDerived(did, collection, rkey);
+    insertDerived(did, collection, rkey, value);
+    return prev ? "updated" : "inserted";
+  }
+
+  function deleteRecordRaw(did: string, collection: string, rkey: string): boolean {
+    const res = q("DELETE FROM records WHERE did = ? AND collection = ? AND rkey = ?").run(
+      did,
+      collection,
+      rkey,
+    );
+    deleteDerived(did, collection, rkey);
+    return Number(res.changes) > 0;
+  }
+
+  return {
+    file,
+
+    schemaVersion(): number {
+      return userVersion(db);
+    },
+
+    sqliteVersion(): string {
+      return (db.prepare("SELECT sqlite_version() AS v").get() as { v: string }).v;
+    },
+
+    close(): void {
+      db.close();
+    },
+
+    // --- accounts ----------------------------------------------------------
+
+    upsertAccount(a: {
+      did: string;
+      handle: string | null;
+      pds: string | null;
+      routing: RoutingKind;
+      diarySpace: string | null;
+      watchlistSpace: string | null;
+    }): void {
+      q(
+        `INSERT INTO accounts (did, handle, pds, routing, diary_space, watchlist_space, added_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (did) DO UPDATE SET
+           handle = COALESCE(excluded.handle, accounts.handle),
+           pds = COALESCE(excluded.pds, accounts.pds),
+           routing = excluded.routing,
+           diary_space = excluded.diary_space,
+           watchlist_space = excluded.watchlist_space`,
+      ).run(a.did, a.handle, a.pds, a.routing, a.diarySpace, a.watchlistSpace, Date.now());
+    },
+
+    getAccount(did: string): AccountRow | null {
+      const r = q("SELECT * FROM accounts WHERE did = ?").get(did) as
+        | Record<string, unknown>
+        | undefined;
+      return r ? toAccount(r) : null;
+    },
+
+    listAccounts(): AccountRow[] {
+      return (q("SELECT * FROM accounts ORDER BY did").all() as Record<string, unknown>[]).map(
+        toAccount,
+      );
+    },
+
+    countAccounts(): number {
+      return (q("SELECT COUNT(*) AS n FROM accounts").get() as { n: number }).n;
+    },
+
+    markBackfillStarted(did: string, at: number): void {
+      q(
+        `UPDATE accounts SET backfill_state = 'running', backfill_started_at = ?,
+           backfill_error = NULL WHERE did = ?`,
+      ).run(at, did);
+    },
+
+    markBackfillFailed(did: string, error: string): void {
+      // Keep a previous completion: the index is still as good as it was.
+      q(
+        `UPDATE accounts SET backfill_state =
+           CASE WHEN backfill_completed_at IS NULL THEN 'failed' ELSE 'complete' END,
+           backfill_error = ? WHERE did = ?`,
+      ).run(error, did);
+    },
+
+    // --- live writes (Jetstream, write-through) ----------------------------
+
+    applyUpsert(
+      did: string,
+      collection: string,
+      rkey: string,
+      cid: string,
+      source: Source,
+      value: unknown,
+    ): ApplyResult {
+      return tx(() => upsertRecordRaw(did, collection, rkey, cid, source, toJson(value), value));
+    },
+
+    applyDelete(did: string, collection: string, rkey: string): boolean {
+      return tx(() => deleteRecordRaw(did, collection, rkey));
+    },
+
+    // --- backfill staging --------------------------------------------------
+
+    clearStage(did: string): void {
+      q("DELETE FROM backfill_stage WHERE did = ?").run(did);
+    },
+
+    stagePage(did: string, rows: StagedRecord[]): void {
+      tx(() => {
+        const s = q(
+          `INSERT OR REPLACE INTO backfill_stage (did, collection, rkey, cid, source, json)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+        );
+        for (const r of rows) s.run(did, r.collection, r.rkey, r.cid, r.source, toJson(r.value));
+      });
+    },
+
+    /**
+     * Replaces the account's rows for `collections` with what was staged, in
+     * one transaction: staged records are upserted (re-derived only when the
+     * cid changed), indexed records that weren't staged are deleted. Keys in
+     * `skip` (touched by a live write while the backfill ran) are left as
+     * the live write put them.
+     */
+    commitStage(
+      did: string,
+      collections: string[],
+      skip: Set<string>,
+      stats: { pages: number; ms: number; at: number },
+    ): { inserted: number; updated: number; unchanged: number; deleted: number } {
+      return tx(() => {
+        const out = { inserted: 0, updated: 0, unchanged: 0, deleted: 0 };
+        const staged = q(
+          "SELECT collection, rkey, cid, source, json FROM backfill_stage WHERE did = ?",
+        ).all(did) as { collection: string; rkey: string; cid: string; source: Source; json: string }[];
+        const keep = new Set<string>();
+        for (const r of staged) {
+          const key = `${r.collection}/${r.rkey}`;
+          keep.add(key);
+          if (skip.has(key)) continue;
+          const res = upsertRecordRaw(did, r.collection, r.rkey, r.cid, r.source, r.json, JSON.parse(r.json));
+          out[res === "skipped" ? "unchanged" : res]++;
+        }
+        for (const c of collections) {
+          const existing = q("SELECT rkey FROM records WHERE did = ? AND collection = ?").all(
+            did,
+            c,
+          ) as { rkey: string }[];
+          for (const { rkey } of existing) {
+            const key = `${c}/${rkey}`;
+            if (keep.has(key) || skip.has(key)) continue;
+            deleteRecordRaw(did, c, rkey);
+            out.deleted++;
+          }
+        }
+        q("DELETE FROM backfill_stage WHERE did = ?").run(did);
+        q(
+          `UPDATE accounts SET backfill_state = 'complete', backfill_completed_at = ?,
+             last_reconcile_at = ?, backfill_error = NULL, backfill_pages = ?, backfill_ms = ?
+           WHERE did = ?`,
+        ).run(stats.at, stats.at, stats.pages, stats.ms, did);
+        return out;
+      });
+    },
+
+    // --- ingest state ------------------------------------------------------
+
+    getState(key: string): string | null {
+      const r = q("SELECT value FROM ingest_state WHERE key = ?").get(key) as
+        | { value: string }
+        | undefined;
+      return r?.value ?? null;
+    },
+
+    setState(key: string, value: string): void {
+      q(
+        `INSERT INTO ingest_state (key, value) VALUES (?, ?)
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
+      ).run(key, value);
+    },
+
+    // --- diagnostics -------------------------------------------------------
+
+    recordCounts(did: string): Record<string, number> {
+      const rows = q(
+        "SELECT collection, COUNT(*) AS n FROM records WHERE did = ? GROUP BY collection",
+      ).all(did) as { collection: string; n: number }[];
+      return Object.fromEntries(rows.map((r) => [r.collection, r.n]));
+    },
+
+    derivedCounts(did: string): { watches: number; tvEpisodeWatches: number; notes: number; listItems: number; lists: number } {
+      const one = (sql: string) => (q(sql).get(did) as { n: number }).n;
+      return {
+        watches: one("SELECT COUNT(*) AS n FROM watches WHERE did = ?"),
+        tvEpisodeWatches: one(
+          `SELECT COUNT(*) AS n FROM watches WHERE did = ? AND media_type = 'tv'
+             AND season IS NOT NULL AND episode IS NOT NULL AND tmdb_id != ''`,
+        ),
+        notes: one("SELECT COUNT(*) AS n FROM watches WHERE did = ? AND has_note = 1"),
+        listItems: one("SELECT COUNT(*) AS n FROM list_items WHERE did = ?"),
+        lists: one("SELECT COUNT(*) AS n FROM lists WHERE did = ?"),
+      };
+    },
+
+    /** rkey + cid of every indexed record in one collection, rkey-sorted. */
+    recordKeys(did: string, collection: string): { rkey: string; cid: string }[] {
+      return q(
+        "SELECT rkey, cid FROM records WHERE did = ? AND collection = ? ORDER BY rkey",
+      ).all(did, collection) as { rkey: string; cid: string }[];
+    },
+
+    /** The rkeys the in-memory watch index would hold (TV episode watches). */
+    tvEpisodeWatchRkeys(did: string): string[] {
+      return (
+        q(
+          `SELECT rkey FROM watches WHERE did = ? AND media_type = 'tv'
+             AND season IS NOT NULL AND episode IS NOT NULL AND tmdb_id != ''
+           ORDER BY rkey`,
+        ).all(did) as { rkey: string }[]
+      ).map((r) => r.rkey);
+    },
+
+    fileBytes(): number {
+      let n = 0;
+      for (const f of [file, `${file}-wal`]) {
+        try {
+          n += fs.statSync(f).size;
+        } catch {
+          // absent
+        }
+      }
+      return n;
+    },
+
+    // --- read API (not yet used by pages) ----------------------------------
+
+    /**
+     * One page of the diary in true watched order (newest first), keyset-
+     * paginated on (watched_ms, rkey) so a page boundary never skips or
+     * repeats a row. Pass the returned cursor back for the next page.
+     */
+    watchesPage(did: string, opts: { limit: number; cursor?: string | null }): {
+      watches: WatchRow[];
+      cursor: string | null;
+    } {
+      const limit = Math.min(Math.max(Math.trunc(opts.limit) || 1, 1), 500);
+      const c = decodeCursor(opts.cursor);
+      const rows = (
+        c
+          ? q(
+              `SELECT * FROM watches WHERE did = ? AND (watched_ms, rkey) < (?, ?)
+               ORDER BY watched_ms DESC, rkey DESC LIMIT ?`,
+            ).all(did, c.ms, c.rkey, limit + 1)
+          : q(
+              `SELECT * FROM watches WHERE did = ?
+               ORDER BY watched_ms DESC, rkey DESC LIMIT ?`,
+            ).all(did, limit + 1)
+      ) as Record<string, unknown>[];
+      const page = rows.slice(0, limit).map(toWatch);
+      const last = page[page.length - 1];
+      return {
+        watches: page,
+        cursor: rows.length > limit && last ? `${last.watchedMs}:${last.rkey}` : null,
+      };
+    },
+
+    /** All of one show's watches, in episode order then watched order. */
+    showWatches(did: string, tmdbId: number | string): WatchRow[] {
+      return (
+        q(
+          `SELECT * FROM watches WHERE did = ? AND tmdb_id = ?
+           ORDER BY season, episode, watched_ms, rkey`,
+        ).all(did, String(tmdbId)) as Record<string, unknown>[]
+      ).map(toWatch);
+    },
+
+    /** Per-show totals and per-season first/last watch for one show. */
+    showAggregate(did: string, tmdbId: number | string): ShowAggregate | null {
+      const id = String(tmdbId);
+      const total = q(
+        `SELECT COUNT(*) AS plays,
+           COUNT(DISTINCT CASE WHEN season IS NOT NULL AND episode IS NOT NULL
+             THEN season || '-' || episode END) AS episodes,
+           MIN(NULLIF(watched_ms, 0)) AS first_ms, MAX(watched_ms) AS last_ms
+         FROM watches WHERE did = ? AND tmdb_id = ?`,
+      ).get(did, id) as { plays: number; episodes: number; first_ms: number | null; last_ms: number | null };
+      if (!total.plays) return null;
+      const seasons = q(
+        `SELECT season, COUNT(*) AS plays, COUNT(DISTINCT episode) AS episodes,
+           MIN(NULLIF(watched_ms, 0)) AS first_ms, MAX(watched_ms) AS last_ms
+         FROM watches WHERE did = ? AND tmdb_id = ? AND season IS NOT NULL AND episode IS NOT NULL
+         GROUP BY season ORDER BY season`,
+      ).all(did, id) as { season: number; plays: number; episodes: number; first_ms: number | null; last_ms: number | null }[];
+      return {
+        tmdbId: id,
+        plays: total.plays,
+        distinctEpisodes: total.episodes,
+        firstWatchedMs: total.first_ms,
+        lastWatchedMs: total.last_ms || null,
+        seasons: seasons.map((s) => ({
+          season: s.season,
+          plays: s.plays,
+          distinctEpisodes: s.episodes,
+          firstWatchedMs: s.first_ms,
+          lastWatchedMs: s.last_ms || null,
+        })),
+      };
+    },
+
+    /** Every show the account has watched, most recently watched first. */
+    showsByLastWatched(did: string, opts: { limit: number; offset?: number }): ShowSummary[] {
+      return (
+        q(
+          `SELECT tmdb_id, media_type, COUNT(*) AS plays,
+             COUNT(DISTINCT CASE WHEN season IS NOT NULL AND episode IS NOT NULL
+               THEN season || '-' || episode END) AS episodes,
+             MIN(NULLIF(watched_ms, 0)) AS first_ms, MAX(watched_ms) AS last_ms
+           FROM watches WHERE did = ? AND tmdb_id != ''
+           GROUP BY tmdb_id, media_type
+           ORDER BY last_ms DESC, tmdb_id LIMIT ? OFFSET ?`,
+        ).all(did, opts.limit, opts.offset ?? 0) as {
+          tmdb_id: string;
+          media_type: string;
+          plays: number;
+          episodes: number;
+          first_ms: number | null;
+          last_ms: number;
+        }[]
+      ).map((r) => ({
+        tmdbId: r.tmdb_id,
+        mediaType: r.media_type,
+        plays: r.plays,
+        distinctEpisodes: r.episodes,
+        firstWatchedMs: r.first_ms,
+        lastWatchedMs: r.last_ms || null,
+      }));
+    },
+
+    /**
+     * When each episode of a show was first watched, keyed "<season>-<episode>"
+     * (watchIndex.firstWatchedAt's key). Undated watches are skipped.
+     */
+    firstWatchPerEpisode(did: string, tmdbId: number | string): Record<string, string> {
+      const rows = q(
+        `SELECT season, episode, watched_at FROM watches w
+         WHERE did = ? AND tmdb_id = ? AND season IS NOT NULL AND episode IS NOT NULL
+           AND watched_ms > 0
+           AND watched_ms = (SELECT MIN(watched_ms) FROM watches x
+             WHERE x.did = w.did AND x.tmdb_id = w.tmdb_id AND x.season = w.season
+               AND x.episode = w.episode AND x.watched_ms > 0)
+         ORDER BY season, episode`,
+      ).all(did, String(tmdbId)) as { season: number; episode: number; watched_at: string }[];
+      const out: Record<string, string> = {};
+      for (const r of rows) out[`${r.season}-${r.episode}`] ??= r.watched_at;
+      return out;
+    },
+
+    /** Notes for a show, optionally narrowed to a season or one episode. */
+    notes(
+      did: string,
+      tmdbId: number | string,
+      at?: { season?: number; episode?: number },
+    ): WatchRow[] {
+      const args: (string | number)[] = [did, String(tmdbId)];
+      let where = "did = ? AND tmdb_id = ? AND has_note = 1";
+      if (at?.season !== undefined) {
+        where += " AND season = ?";
+        args.push(at.season);
+        if (at.episode !== undefined) {
+          where += " AND episode = ?";
+          args.push(at.episode);
+        }
+      }
+      return (
+        q(`SELECT * FROM watches WHERE ${where} ORDER BY season, episode, watched_ms, rkey`).all(
+          ...args,
+        ) as Record<string, unknown>[]
+      ).map(toWatch);
+    },
+
+    /** The account's list entries for one work, across every list. */
+    listItemsForShow(did: string, tmdbId: number | string): ListItemWithEpisodes[] {
+      const rows = q(
+        "SELECT * FROM list_items WHERE did = ? AND tmdb_id = ? ORDER BY added_ms DESC, rkey",
+      ).all(did, String(tmdbId)) as Record<string, unknown>[];
+      return rows.map((r) => withEpisodes(r));
+    },
+
+    /**
+     * Entries on one list type (e.g. "tv_show_watchlist",
+     * "currently_watching_tv_shows", "shared_watchlist"), newest first.
+     */
+    listItemsByType(did: string, listType: string): ListItemWithEpisodes[] {
+      const rows = q(
+        "SELECT * FROM list_items WHERE did = ? AND list_type = ? ORDER BY added_ms DESC, rkey",
+      ).all(did, listType) as Record<string, unknown>[];
+      return rows.map((r) => withEpisodes(r));
+    },
+
+    /** The account's Popfeed list containers. */
+    lists(did: string): { rkey: string; listType: string; name: string; createdAt: string | null }[] {
+      return (
+        q("SELECT rkey, list_type, name, created_at FROM lists WHERE did = ? ORDER BY list_type, rkey").all(
+          did,
+        ) as { rkey: string; list_type: string; name: string; created_at: string | null }[]
+      ).map((r) => ({ rkey: r.rkey, listType: r.list_type, name: r.name, createdAt: r.created_at }));
+    },
+  };
+
+  function withEpisodes(r: Record<string, unknown>): ListItemWithEpisodes {
+    const item = toListItem(r);
+    const episodes =
+      r.collection === LIST_ITEM && item.episodeCount > 0
+        ? (
+            q(
+              `SELECT season, episode, episode_tmdb_id FROM list_item_episodes
+               WHERE did = ? AND rkey = ? ORDER BY season, episode`,
+            ).all(r.did as string, item.rkey) as { season: number; episode: number; episode_tmdb_id: string | null }[]
+          ).map((e) => ({ season: e.season, episode: e.episode, tmdbId: e.episode_tmdb_id }))
+        : [];
+    return { ...item, episodes };
+  }
+}
+
+export interface ShowSummary {
+  tmdbId: string;
+  mediaType: string;
+  plays: number;
+  distinctEpisodes: number;
+  firstWatchedMs: number | null;
+  lastWatchedMs: number | null;
+}
+
+export interface ShowAggregate {
+  tmdbId: string;
+  plays: number;
+  distinctEpisodes: number;
+  firstWatchedMs: number | null;
+  lastWatchedMs: number | null;
+  seasons: {
+    season: number;
+    plays: number;
+    distinctEpisodes: number;
+    firstWatchedMs: number | null;
+    lastWatchedMs: number | null;
+  }[];
+}
+
+export interface ListItemWithEpisodes {
+  collection: string;
+  rkey: string;
+  kind: string;
+  listType: string;
+  listUri: string | null;
+  creativeWorkType: string;
+  tmdbId: string;
+  imdbId: string | null;
+  title: string | null;
+  posterUrl: string | null;
+  releaseDate: string | null;
+  addedAt: string;
+  episodeCount: number;
+  episodes: { season: number; episode: number; tmdbId: string | null }[];
+}
+
+function decodeCursor(c: string | null | undefined): { ms: number; rkey: string } | null {
+  if (!c) return null;
+  const i = c.indexOf(":");
+  if (i <= 0) return null;
+  const ms = Number(c.slice(0, i));
+  const rkey = c.slice(i + 1);
+  return Number.isFinite(ms) && rkey ? { ms, rkey } : null;
+}
+
+function toWatch(r: Record<string, unknown>): WatchRow {
+  return {
+    rkey: r.rkey as string,
+    tmdbId: r.tmdb_id as string,
+    mediaType: r.media_type as string,
+    season: (r.season as number | null) ?? null,
+    episode: (r.episode as number | null) ?? null,
+    watchedAt: r.watched_at as string,
+    watchedMs: r.watched_ms as number,
+    rewatch: r.rewatch === 1,
+    tags: JSON.parse((r.tags as string) || "[]") as string[],
+    note: (r.note as string | null) ?? null,
+    subjectUri: (r.subject_uri as string | null) ?? null,
+    createdAt: (r.created_at as string | null) ?? null,
+  };
+}
+
+function toListItem(r: Record<string, unknown>): Omit<ListItemWithEpisodes, "episodes"> {
+  return {
+    collection: r.collection as string,
+    rkey: r.rkey as string,
+    kind: r.kind as string,
+    listType: r.list_type as string,
+    listUri: (r.list_uri as string | null) ?? null,
+    creativeWorkType: r.creative_work_type as string,
+    tmdbId: r.tmdb_id as string,
+    imdbId: (r.imdb_id as string | null) ?? null,
+    title: (r.title as string | null) ?? null,
+    posterUrl: (r.poster_url as string | null) ?? null,
+    releaseDate: (r.release_date as string | null) ?? null,
+    addedAt: r.added_at as string,
+    episodeCount: r.episode_count as number,
+  };
+}
+
+function toAccount(r: Record<string, unknown>): AccountRow {
+  return {
+    did: r.did as string,
+    handle: (r.handle as string | null) ?? null,
+    pds: (r.pds as string | null) ?? null,
+    routing: r.routing === "space" ? "space" : "public",
+    diarySpace: (r.diary_space as string | null) ?? null,
+    watchlistSpace: (r.watchlist_space as string | null) ?? null,
+    addedAt: r.added_at as number,
+    backfillState: r.backfill_state as BackfillState,
+    backfillStartedAt: (r.backfill_started_at as number | null) ?? null,
+    backfillCompletedAt: (r.backfill_completed_at as number | null) ?? null,
+    backfillError: (r.backfill_error as string | null) ?? null,
+    backfillPages: (r.backfill_pages as number | null) ?? null,
+    backfillMs: (r.backfill_ms as number | null) ?? null,
+    lastReconcileAt: (r.last_reconcile_at as number | null) ?? null,
+  };
+}

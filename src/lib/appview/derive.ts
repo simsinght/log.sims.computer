@@ -1,0 +1,195 @@
+/**
+ * Pure record JSON → derived row functions, one per indexed collection. No
+ * imports and no I/O, so `node scripts/appview-check.ts` can exercise them
+ * standalone. A function returns null for a value that isn't usable as that
+ * collection at all; a usable-but-sparse record still yields a row (the raw
+ * JSON stays in `records` either way).
+ *
+ * The field rules mirror what the app's readers do today (records.ts
+ * toWatchRecord / listWatchlist / listCurrentlyWatching, watchIndex.ts
+ * toEpisodeWatch), so a later reader can switch to these rows without a
+ * behaviour change.
+ */
+
+// The collections the appview indexes. Strings duplicated from
+// src/lib/atproto/records.ts on purpose (that module pulls in TMDB and the
+// SDK); scripts/appview-check.ts asserts they stay equal.
+export const WATCH = "computer.sims.log.watch";
+export const LIST_ITEM = "social.popfeed.feed.listItem";
+export const LIST = "social.popfeed.feed.list";
+export const WATCHLIST_ITEM = "computer.sims.log.watchlistItem";
+
+export const INDEXED_COLLECTIONS = [WATCH, LIST_ITEM, LIST, WATCHLIST_ITEM] as const;
+export type IndexedCollection = (typeof INDEXED_COLLECTIONS)[number];
+
+// Collections that can appear on the public firehose (Jetstream). The shared
+// watchlist only ever lives in a space.
+export const PUBLIC_COLLECTIONS = [WATCH, LIST_ITEM, LIST] as const;
+
+export function isIndexedCollection(c: string): c is IndexedCollection {
+  return (INDEXED_COLLECTIONS as readonly string[]).includes(c);
+}
+
+export interface WatchRow {
+  rkey: string;
+  tmdbId: string;
+  mediaType: string;
+  season: number | null;
+  episode: number | null;
+  watchedAt: string;
+  // Date.parse(watchedAt), or 0 when absent/unparseable (sorts last).
+  watchedMs: number;
+  rewatch: boolean;
+  tags: string[];
+  note: string | null;
+  subjectUri: string | null;
+  createdAt: string | null;
+}
+
+export interface ListItemEpisode {
+  season: number;
+  episode: number;
+  tmdbId: string | null;
+}
+
+export interface ListItemRow {
+  rkey: string;
+  // "popfeed" for social.popfeed.feed.listItem, "shared" for the shared
+  // watchlist's computer.sims.log.watchlistItem.
+  kind: "popfeed" | "shared";
+  listType: string;
+  listUri: string | null;
+  creativeWorkType: string;
+  tmdbId: string;
+  imdbId: string | null;
+  title: string | null;
+  posterUrl: string | null;
+  // Popfeed releaseDate; for a shared entry, its four-digit year.
+  releaseDate: string | null;
+  addedAt: string;
+  addedMs: number;
+  episodes: ListItemEpisode[];
+}
+
+export interface ListRow {
+  rkey: string;
+  listType: string;
+  name: string;
+  createdAt: string | null;
+}
+
+type Obj = Record<string, unknown>;
+
+function isObj(v: unknown): v is Obj {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function str(v: unknown): string | null {
+  return typeof v === "string" ? v : null;
+}
+
+function int(v: unknown): number | null {
+  return typeof v === "number" && Number.isInteger(v) ? v : null;
+}
+
+function ms(v: unknown): number {
+  if (typeof v !== "string") return 0;
+  const t = Date.parse(v);
+  return Number.isNaN(t) ? 0 : t;
+}
+
+/** A computer.sims.log.watch record (one play: movie, or a TV episode). */
+export function deriveWatch(rkey: string, value: unknown): WatchRow | null {
+  if (!rkey || !isObj(value)) return null;
+  const note = str(value.note);
+  const subject = isObj(value.subject) ? str(value.subject.uri) : null;
+  return {
+    rkey,
+    tmdbId: value.tmdbId === undefined || value.tmdbId === null ? "" : String(value.tmdbId),
+    mediaType: value.mediaType === "tv" ? "tv" : "movie",
+    season: int(value.season),
+    episode: int(value.episode),
+    watchedAt: str(value.watchedAt) ?? "",
+    watchedMs: ms(value.watchedAt),
+    rewatch: value.rewatch === true,
+    tags: Array.isArray(value.tags)
+      ? value.tags.filter((t): t is string => typeof t === "string")
+      : [],
+    // Same rule as watchIndex: a whitespace-only note is no note.
+    note: note && note.trim() ? note : null,
+    subjectUri: subject,
+    createdAt: str(value.createdAt),
+  };
+}
+
+function episodesOf(v: unknown): ListItemEpisode[] {
+  if (!Array.isArray(v)) return [];
+  const seen = new Set<string>();
+  const out: ListItemEpisode[] = [];
+  for (const e of v) {
+    if (!isObj(e)) continue;
+    const season = int(e.seasonNumber);
+    const episode = int(e.episodeNumber);
+    if (season === null || episode === null) continue;
+    const key = `${season}-${episode}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ season, episode, tmdbId: e.tmdbId == null ? null : String(e.tmdbId) });
+  }
+  return out;
+}
+
+/** A social.popfeed.feed.listItem record (one work on one list). */
+export function deriveListItem(rkey: string, value: unknown): ListItemRow | null {
+  if (!rkey || !isObj(value)) return null;
+  const ids = isObj(value.identifiers) ? value.identifiers : {};
+  // tmdbId, or the legacy tmdbTvSeriesId key (matchesWork honours both).
+  const rawId = ids.tmdbId ?? ids.tmdbTvSeriesId;
+  return {
+    rkey,
+    kind: "popfeed",
+    listType: str(value.listType) ?? "",
+    listUri: str(value.listUri),
+    creativeWorkType: str(value.creativeWorkType) ?? "",
+    tmdbId: rawId === undefined || rawId === null ? "" : String(rawId),
+    imdbId: str(ids.imdbId),
+    title: str(value.title),
+    posterUrl: str(value.posterUrl),
+    releaseDate: str(value.releaseDate),
+    addedAt: str(value.addedAt) ?? "",
+    addedMs: ms(value.addedAt),
+    episodes: episodesOf(value.watchedEpisodes),
+  };
+}
+
+/** A computer.sims.log.watchlistItem (shared-watchlist entry, space only). */
+export function deriveWatchlistItem(rkey: string, value: unknown): ListItemRow | null {
+  if (!rkey || !isObj(value)) return null;
+  const tmdbId = value.tmdbId == null ? "" : String(value.tmdbId);
+  return {
+    rkey,
+    kind: "shared",
+    listType: "shared_watchlist",
+    listUri: null,
+    creativeWorkType: value.mediaType === "movie" ? "movie" : "tv_show",
+    tmdbId,
+    imdbId: null,
+    title: str(value.title),
+    posterUrl: str(value.posterUrl),
+    releaseDate: str(value.year),
+    addedAt: str(value.addedAt) ?? "",
+    addedMs: ms(value.addedAt),
+    episodes: [],
+  };
+}
+
+/** A social.popfeed.feed.list record (the list container). */
+export function deriveList(rkey: string, value: unknown): ListRow | null {
+  if (!rkey || !isObj(value)) return null;
+  return {
+    rkey,
+    listType: str(value.listType) ?? "",
+    name: str(value.name) ?? "",
+    createdAt: str(value.createdAt),
+  };
+}
