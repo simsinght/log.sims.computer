@@ -43,6 +43,18 @@ COPY --from=builder --chown=node:node /app/public ./public
 # Without TVLOG_DATA_DIR the app keeps sign-ins in memory (lost on restart).
 RUN mkdir -p /data && chown node:node /data && chmod 700 /data
 
+# Next's image optimizer caches resized posters/stills under
+# .next/cache/images, which would be lost on every deploy. Point it at the data
+# volume instead: a symlink to /data/image-cache, created at start (an existing
+# volume isn't re-seeded from the image, so the directory can't be baked in).
+# If /data isn't writable the link is replaced by a plain directory and images
+# are cached in the container as before. Bounded by images.maximumDiskCacheSize
+# (next.config.ts). Holds only public TMDB/Bluesky CDN images.
+RUN mkdir -p /app/.next/cache \
+  && ln -s /data/image-cache /app/.next/cache/images \
+  && chown -R node:node /app/.next/cache
+
 USER node
 EXPOSE 3000
-CMD ["node", "server.js"]
+# exec: node stays PID 1 and receives signals, as with a bare `node server.js`.
+CMD ["sh", "-c", "mkdir -p -m 700 /data/image-cache 2>/dev/null || { rm -f /app/.next/cache/images; mkdir -p /app/.next/cache/images; }; exec node server.js"]
