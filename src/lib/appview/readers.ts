@@ -17,7 +17,13 @@ import type { Agent } from "@atproto/api";
 import type { RecordRouting } from "@/lib/atproto/routing";
 import {
   getShowListItem,
+  listWatchesWindow,
+  listWatchlist,
   LIST_ITEM_COLLECTION,
+  newestWatches,
+  toCurrentlyWatching,
+  toWatchlistShows,
+  type WatchlistShow,
   pickShowItem,
   toShowListItem,
   toWatchRecord,
@@ -48,6 +54,12 @@ import {
   RECENT_ROW_LIMIT,
   type RecentSeason,
 } from "@/lib/recentWatches";
+import {
+  getWatching,
+  watchingFrom,
+  WATCHING_RECENT_LIMIT,
+  type WatchingResult,
+} from "@/lib/watching";
 import { getStore, indexReadiness, readyStore } from "./service";
 import type { RawRecord, Store } from "./store";
 
@@ -263,6 +275,50 @@ export function showDiaryWatchesFromIndex(store: Store, did: string, tmdbId: num
     if (w) out.push(w);
   }
   return out.sort(byEpisodeThenWatched);
+}
+
+/**
+ * The home's Watching grid. Index: the stored currently-watching listItems
+ * (in listRecords order) and the same recent-watch window the PDS path reads
+ * (newest 100 diary records by rkey, ranked by watchedAt, top 50), through
+ * the same transforms — so the ranking is unchanged. PDS: getWatching (the
+ * 60 s listItem cache / a ~7-page scan, plus one diary page).
+ */
+export async function watching(agent: Caller, routing: RecordRouting): Promise<WatchingResult> {
+  const did = agent.did;
+  const store = readyStore(did, routing);
+  if (!store) return served("watching", "pds", await getWatching(agent, did, routing.diary));
+  const { items, recent } = watchingInputsFromIndex(store, did);
+  return served("watching", "index", await watchingFrom(items, recent));
+}
+
+export function watchingInputsFromIndex(store: Store, did: string) {
+  return {
+    items: toCurrentlyWatching(store.listItemRecords(did, { listType: "currently_watching_tv_shows" })),
+    recent: newestWatches(
+      store
+        .watchRecordsByRkey(did, listWatchesWindow(WATCHING_RECENT_LIMIT))
+        .map((r) => ({ uri: watchUri(did, r.rkey), value: r.value })),
+      WATCHING_RECENT_LIMIT,
+    ),
+  };
+}
+
+/**
+ * /watchlist and the profile's Watchlist row. Index (public watchlist only):
+ * the stored tv_show_watchlist listItems through listWatchlist's own
+ * transform. PDS: listWatchlist — always for a shared (space) watchlist,
+ * whose other members' entries aren't indexed.
+ */
+export async function watchlist(agent: Caller, routing: RecordRouting): Promise<WatchlistShow[]> {
+  const did = agent.did;
+  const store = routing.watchlist.mode === "public" ? readyStore(did, routing) : null;
+  if (!store) return served("watchlist", "pds", await listWatchlist(agent, did, routing.watchlist));
+  return served("watchlist", "index", watchlistFromIndex(store, did));
+}
+
+export function watchlistFromIndex(store: Store, did: string): WatchlistShow[] {
+  return toWatchlistShows(store.listItemRecords(did, { listType: "tv_show_watchlist" }));
 }
 
 /** For /api/appview/status: the caller's readiness, as the readers see it. */

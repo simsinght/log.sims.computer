@@ -1,7 +1,8 @@
 import { requireAgent } from "@/lib/requireAuth";
 import { getSession } from "@/lib/session";
 import { resolveRouting } from "@/lib/atproto/routing";
-import { listWatchlist, type WatchlistShow } from "@/lib/atproto/records";
+import type { WatchlistShow } from "@/lib/atproto/records";
+import { watchlist } from "@/lib/appview/readers";
 import WatchlistGrid from "@/components/WatchlistGrid";
 
 export const dynamic = "force-dynamic";
@@ -13,7 +14,7 @@ export default async function WatchlistPage() {
   let shows: WatchlistShow[] = [];
   try {
     const routing = await resolveRouting(agent, session);
-    shows = await listWatchlist(agent, agent.did, routing.watchlist);
+    shows = await watchlist(agent, routing);
   } catch {
     shows = [];
   }

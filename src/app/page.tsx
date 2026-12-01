@@ -4,7 +4,8 @@ import { getAuthedAgent } from "@/lib/atproto/agent";
 import { getSession } from "@/lib/session";
 import { resolveRouting } from "@/lib/atproto/routing";
 import { errFields } from "@/lib/atproto/spaces";
-import { getWatching, type WatchingResult } from "@/lib/watching";
+import type { WatchingResult } from "@/lib/watching";
+import { watching as readWatching } from "@/lib/appview/readers";
 import Watching from "@/components/Watching";
 
 export const dynamic = "force-dynamic";
@@ -36,7 +37,7 @@ export default async function Home() {
   let watching: WatchingResult = { shows: [], inProgressCount: 0 };
   try {
     const routing = await resolveRouting(agent, session);
-    watching = await getWatching(agent, agent.did, routing.diary);
+    watching = await readWatching(agent as typeof agent & { did: string }, routing);
   } catch (err) {
     console.error("[home] watching failed; rendering empty", {
       did: agent.did,

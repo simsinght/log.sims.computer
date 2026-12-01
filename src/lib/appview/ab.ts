@@ -21,13 +21,18 @@ import {
   showDiaryWatchesFromIndex,
   showListItemFromIndex,
   showsPageFromIndex,
+  watchingInputsFromIndex,
+  watchlistFromIndex,
 } from "./readers";
+import { getWatching, watchingFrom } from "@/lib/watching";
 import { byEpisodeThenWatched, type EpisodeWatch } from "@/lib/watchIndex";
 import { isEpisodeWatch, pickRecentSeasons } from "@/lib/recentWatches";
 import {
   LIST_ITEM_COLLECTION,
   listAllRecords,
+  listCurrentlyWatching,
   listWatches,
+  listWatchlist,
   pickShowItem,
   toShowListItem,
   type ShowListItem,
@@ -250,6 +255,43 @@ export async function abShowState(agent: Caller, routing: RecordRouting, store: 
   };
 }
 
+/**
+ * Home Watching: the inputs (currently-watching items in order, the
+ * recent-watch window) and the finished grid, index vs PDS; plus the public
+ * watchlist (/watchlist, profile row). Titles/posters are not compared by
+ * value — ids, order, episode lists and counts are.
+ */
+export async function abLists(agent: Caller, routing: RecordRouting, store: Store, detail: boolean) {
+  const did = agent.did;
+  const idx = watchingInputsFromIndex(store, did);
+  const pItems = await listCurrentlyWatching(agent, did);
+  const pRecent = await listWatches(agent, did, 50, routing.diary);
+  const itemKey = (i: { tmdbId: number; addedAt: string; watchedEpisodes: { seasonNumber: number; episodeNumber: number }[] }) =>
+    `${i.tmdbId} ${i.addedAt} ${i.watchedEpisodes.map((e) => `${e.seasonNumber}x${e.episodeNumber}`).join(",")}`;
+  const recentKey = (w: WatchRecord) => watchKey(w);
+  const [gi, gp] = [await watchingFrom(idx.items, idx.recent), await getWatching(agent, did, routing.diary)];
+  const gridKey = (r: Awaited<ReturnType<typeof getWatching>>) => [
+    `count ${r.inProgressCount}`,
+    ...r.shows.map((s) => `${s.tmdbId} next ${s.next.seasonNumber}x${s.next.episodeNumber}`),
+  ];
+  const out: Record<string, unknown> = {
+    watchingItems: compareLines(idx.items.map(itemKey), pItems.map(itemKey), detail),
+    watchingRecent: compareLines(idx.recent.map(recentKey), pRecent.map(recentKey), detail),
+    watchingGrid: compareLines(gridKey(gi), gridKey(gp), detail),
+  };
+  if (routing.watchlist.mode === "public") {
+    const wl = (w: { tmdbId: number; addedAt: string; year: string | null }) => `${w.tmdbId} ${w.addedAt} ${w.year}`;
+    out.watchlist = compareLines(
+      watchlistFromIndex(store, did).map(wl),
+      (await listWatchlist(agent, did, routing.watchlist)).map(wl),
+      detail,
+    );
+  } else {
+    out.watchlist = { skipped: "shared watchlist (space) is always read from the PDS" };
+  }
+  return out;
+}
+
 type Check = (agent: Caller, routing: RecordRouting, store: Store, detail: boolean) => Promise<unknown>;
 
 const CHECKS: Record<string, Check> = {
@@ -257,6 +299,7 @@ const CHECKS: Record<string, Check> = {
   shows: abShows,
   recent: abRecent,
   showState: abShowState,
+  lists: abLists,
 };
 
 /** Runs the named checks (all when `names` is null); a failing check reports its error name. */
