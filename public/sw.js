@@ -1,35 +1,645 @@
-// Minimal service worker for tvlog: installability + an offline fallback only.
-// It caches NOTHING but the static offline page. Real content, API, and auth
-// traffic always go to the network (an atproto-backed app must never serve
-// stale auth or data), so only document navigations are intercepted, and only
-// to substitute the offline page when the network is unreachable.
+// tvlog service worker: installability, an offline floor, and read-only saved
+// copies of recently visited pages for when the server can't be reached.
+// Design and rules: docs/architecture.md "Offline". In short:
+//
+//   - Online behaviour is unchanged: pages and payloads are network-first and
+//     the network answer always wins when it arrives. A saved copy is served
+//     only when the network fails, answers with a gateway error (Cloudflare
+//     52x while the NAS is down), or (documents only, when a saved copy
+//     exists) takes longer than NAV_TIMEOUT_MS.
+//   - Saved pages belong to one account. The middleware stamps signed-in
+//     responses with an opaque account key (x-tvlog-acct) and the build id
+//     (x-tvlog-build); only stamped responses are saved, into caches named
+//     after the account. Sign-out (seen as POST /api/auth/logout, or told by
+//     the page) or a different account wipes every per-account cache.
+//   - Never cached: /api/*, /login, non-GET, redirects, errors, cross-origin,
+//     Next prefetches.
+//
+// No cookies are read here; the worker only sees response headers.
 
+const VERSION = "v2";
 const OFFLINE_URL = "/offline.html";
-const CACHE = "tvlog-offline-v1";
+const OFFLINE_CACHE = `tvlog-offline-${VERSION}`;
+const STATIC_CACHE = "tvlog-static";
+const META_CACHE = "tvlog-meta";
+const META_KEY = "/__tvlog/meta";
+const USER_PREFIX = "tvlog-u-"; // tvlog-u-<acct>-pages | -img | -rsc-<build>
+const SAVED_LIST_PATH = "/__tvlog/saved-pages";
+
+const ACCOUNT_HEADER = "x-tvlog-acct";
+const BUILD_HEADER = "x-tvlog-build";
+const SAVED_AT_HEADER = "x-tvlog-saved-at";
+const TAG_HEADER = "x-tvlog-tag"; // build tag on static entries
+const FROM_CACHE_HEADER = "x-tvlog-from-cache";
+const ACCOUNT_RE = /^[0-9a-f]{16}$/;
+
+const NAV_TIMEOUT_MS = 4000; // documents, only when a saved copy exists
+const RSC_TIMEOUT_DOWN_MS = 2500; // payloads, only while the server looks down
+const DOWN_WINDOW_MS = 30000; // "server looks down" after a failure this recent
+const MAX_PAGES = 150;
+const MAX_PAYLOADS = 300;
+const MAX_IMAGES = 300;
+const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+const IMAGE_REVALIDATE_MS = 7 * 24 * 60 * 60 * 1000;
+// Statuses meaning "the server isn't there" (Cloudflare 52x/530 when the NAS
+// is down or unreachable, a proxy's 502/504) — not app errors.
+const GATEWAY_STATUSES = new Set([502, 504, 520, 521, 522, 523, 524, 525, 526, 527, 530]);
+
+// ---------------------------------------------------------------------------
+// Meta state: whose pages may be served, and which builds are current.
+// Persisted in the Cache API (the worker can be stopped at any time).
+
+let metaPromise = null;
+let lastFailureAt = 0;
+let signedOutAt = 0; // responses to requests sent before this are never saved
+const savedDocsByClient = new Map(); // resultingClientId -> savedAt
+
+function loadMeta() {
+  if (!metaPromise) {
+    metaPromise = caches
+      .open(META_CACHE)
+      .then((c) => c.match(META_KEY))
+      .then((r) => (r ? r.json() : null))
+      .catch(() => null)
+      .then((m) => ({ account: null, build: null, prevBuild: null, ...(m || {}) }));
+  }
+  return metaPromise;
+}
+
+async function saveMeta(meta) {
+  metaPromise = Promise.resolve(meta);
+  const c = await caches.open(META_CACHE);
+  await c.put(
+    META_KEY,
+    new Response(JSON.stringify(meta), { headers: { "content-type": "application/json" } }),
+  );
+}
+
+const pagesCache = (acct) => `${USER_PREFIX}${acct}-pages`;
+const imagesCache = (acct) => `${USER_PREFIX}${acct}-img`;
+const payloadCache = (acct, build) => `${USER_PREFIX}${acct}-rsc-${build}`;
+
+async function wipeUserCaches() {
+  const keys = await caches.keys();
+  await Promise.all(keys.filter((k) => k.startsWith(USER_PREFIX)).map((k) => caches.delete(k)));
+  savedDocsByClient.clear();
+}
+
+// Serialised so concurrent responses/messages can't interleave a wipe and a save.
+let stateQueue = Promise.resolve();
+function enqueue(task) {
+  stateQueue = stateQueue.then(task).catch(() => {});
+  return stateQueue;
+}
+
+function setAccount(account) {
+  if (account === null) signedOutAt = Date.now();
+  return enqueue(async () => {
+    const meta = await loadMeta();
+    if (meta.account === account) return;
+    // A different account, or none: nothing saved for anyone may remain.
+    // Readers see the new account at once, before the wipe finishes.
+    const next = { ...meta, account };
+    metaPromise = Promise.resolve(next);
+    await wipeUserCaches();
+    await saveMeta(next);
+  });
+}
+
+// A response from a new build: keep the current and previous builds' assets
+// and saved documents, drop payloads from any other build.
+function noteBuild(build) {
+  return enqueue(async () => {
+    const meta = await loadMeta();
+    if (!build || meta.build === build) return;
+    const next = { ...meta, prevBuild: meta.build, build };
+    await saveMeta(next);
+    await pruneForBuilds(next);
+  });
+}
+
+async function pruneForBuilds(meta) {
+  const keep = new Set([meta.build, meta.prevBuild].filter(Boolean));
+  keep.add("shell");
+  // Assets fetched before the first build was known (the first visits).
+  if (!meta.prevBuild) keep.add("unknown");
+  const keys = await caches.keys();
+  await Promise.all(
+    keys
+      .filter(
+        (k) =>
+          k.startsWith(USER_PREFIX) && k.includes("-rsc-") && !k.endsWith(`-rsc-${meta.build}`),
+      )
+      .map((k) => caches.delete(k)),
+  );
+  await deleteEntriesWhere(STATIC_CACHE, (res) => !keep.has(res.headers.get(TAG_HEADER)));
+  for (const k of keys.filter((k) => k.startsWith(USER_PREFIX) && k.endsWith("-pages"))) {
+    await deleteEntriesWhere(k, (res) => !keep.has(res.headers.get(BUILD_HEADER)));
+  }
+}
+
+async function deleteEntriesWhere(cacheName, predicate) {
+  if (!(await caches.has(cacheName))) return;
+  const cache = await caches.open(cacheName);
+  for (const req of await cache.keys()) {
+    const res = await cache.match(req);
+    if (!res || predicate(res)) await cache.delete(req);
+  }
+}
+
+// Oldest-first eviction (Cache API keys come back in insertion order and a
+// put replaces + appends), plus a max age.
+async function trim(cacheName, max, maxAgeMs) {
+  if (!(await caches.has(cacheName))) return;
+  const cache = await caches.open(cacheName);
+  const reqs = await cache.keys();
+  let excess = reqs.length - max;
+  for (const req of reqs) {
+    if (excess > 0) {
+      await cache.delete(req);
+      excess--;
+      continue;
+    }
+    if (!maxAgeMs) break;
+    const res = await cache.match(req);
+    const at = Number(res && res.headers.get(SAVED_AT_HEADER));
+    if (!at || Date.now() - at > maxAgeMs) await cache.delete(req);
+  }
+}
+
+const trimTimers = new Map();
+function scheduleTrim(cacheName, max, maxAgeMs) {
+  if (trimTimers.has(cacheName)) return;
+  trimTimers.set(
+    cacheName,
+    setTimeout(() => {
+      trimTimers.delete(cacheName);
+      trim(cacheName, max, maxAgeMs).catch(() => {});
+    }, 3000),
+  );
+}
+
+function pruneAll() {
+  return enqueue(async () => {
+    const meta = await loadMeta();
+    const keys = await caches.keys();
+    await Promise.all(
+      keys
+        .filter(
+          (k) =>
+            k !== OFFLINE_CACHE &&
+            k !== STATIC_CACHE &&
+            k !== META_CACHE &&
+            !(meta.account && k.startsWith(`${USER_PREFIX}${meta.account}-`)),
+        )
+        .map((k) => caches.delete(k)),
+    );
+    if (meta.build) await pruneForBuilds(meta);
+    if (meta.account) {
+      await trim(pagesCache(meta.account), MAX_PAGES, MAX_AGE_MS);
+      await trim(imagesCache(meta.account), MAX_IMAGES, 0);
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Lifecycle: same as before this worker cached pages — a new worker takes
+// over at once (skipWaiting + claim). Nothing here reloads pages.
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(
-    caches.open(CACHE).then((cache) => cache.add(OFFLINE_URL)),
-  );
+  event.waitUntil(caches.open(OFFLINE_CACHE).then((cache) => cache.add(OFFLINE_URL)));
   self.skipWaiting();
 });
 
 self.addEventListener("activate", (event) => {
-  event.waitUntil(
-    caches
-      .keys()
-      .then((keys) =>
-        Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))),
-      )
-      .then(() => self.clients.claim()),
-  );
+  event.waitUntil(pruneAll().then(() => self.clients.claim()));
 });
 
-self.addEventListener("fetch", (event) => {
-  // Only handle top-level navigations; leave every other request (assets,
-  // API/auth fetches, RSC payloads) untouched so nothing is cached or altered.
-  if (event.request.mode !== "navigate") return;
-  event.respondWith(
-    fetch(event.request).catch(() => caches.match(OFFLINE_URL)),
-  );
+// ---------------------------------------------------------------------------
+// Messages from pages
+
+self.addEventListener("message", (event) => {
+  const data = event.data || {};
+  if (data.type === "account") {
+    // The root layout says who is signed in (null when signed out).
+    const account = typeof data.key === "string" && ACCOUNT_RE.test(data.key) ? data.key : null;
+    event.waitUntil(setAccount(account));
+  } else if (data.type === "signout") {
+    event.waitUntil(setAccount(null));
+  } else if (data.type === "hello" && event.source) {
+    const savedAt = savedDocsByClient.get(event.source.id);
+    if (savedAt) event.source.postMessage({ type: "tvlog:saved", savedAt });
+  }
 });
+
+function notify(clientId, message) {
+  if (!clientId) return;
+  self.clients
+    .get(clientId)
+    .then((c) => c && c.postMessage(message))
+    .catch(() => {});
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+
+function markFailure() {
+  lastFailureAt = Date.now();
+}
+function serverLooksDown() {
+  return Date.now() - lastFailureAt < DOWN_WINDOW_MS;
+}
+
+function timeout(ms) {
+  return new Promise((resolve) => setTimeout(() => resolve("timeout"), ms));
+}
+
+// The network attempt: resolves to the response, or null when the server
+// can't be reached (network error or gateway status).
+function tryNetwork(req) {
+  return fetch(req).then(
+    (res) => {
+      if (GATEWAY_STATUSES.has(res.status)) {
+        markFailure();
+        return null;
+      }
+      lastFailureAt = 0;
+      return res;
+    },
+    () => {
+      markFailure();
+      return null;
+    },
+  );
+}
+
+// A storable copy of a network response with our bookkeeping headers.
+function stamped(res, extra) {
+  const headers = new Headers();
+  for (const h of ["content-type", ACCOUNT_HEADER, BUILD_HEADER]) {
+    const v = res.headers.get(h);
+    if (v) headers.set(h, v);
+  }
+  for (const [k, v] of Object.entries(extra)) headers.set(k, v);
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+}
+
+// What the page gets when we answer from a saved copy: same body, tagged, with
+// a Server-Timing entry the page reads for its own navigation.
+function fromCache(res) {
+  const headers = new Headers(res.headers);
+  headers.set(FROM_CACHE_HEADER, "1");
+  const savedAt = res.headers.get(SAVED_AT_HEADER) || "0";
+  headers.set("server-timing", `tvlog-saved;desc="${savedAt}"`);
+  return new Response(res.body, { status: 200, statusText: "OK", headers });
+}
+
+function savable(res) {
+  return (
+    res &&
+    res.status === 200 &&
+    res.type === "basic" &&
+    !res.redirected &&
+    !res.headers.has("set-cookie")
+  );
+}
+
+// Signed-in page responses carry the account key; adopt it (a different key
+// than the current one wipes the old account's caches first) and note the build.
+async function accountFor(res, sentAt) {
+  const acct = res.headers.get(ACCOUNT_HEADER);
+  if (!acct || !ACCOUNT_RE.test(acct)) return null;
+  // A response that was in flight across a sign-out must not re-adopt the
+  // account that just signed out.
+  if (sentAt <= signedOutAt) return null;
+  await setAccount(acct);
+  const build = res.headers.get(BUILD_HEADER);
+  if (build) await noteBuild(build);
+  return acct;
+}
+
+function pageKey(url) {
+  const u = new URL(url);
+  u.hash = "";
+  u.searchParams.delete("_rsc");
+  return u.toString();
+}
+
+async function savedPage(url) {
+  const meta = await loadMeta();
+  if (!meta.account) return undefined;
+  // caches.match with cacheName never creates a cache (caches.open would).
+  const res = await caches.match(pageKey(url), {
+    cacheName: pagesCache(meta.account),
+    ignoreVary: true,
+  });
+  if (!res) return undefined;
+  const at = Number(res.headers.get(SAVED_AT_HEADER));
+  if (!at || Date.now() - at > MAX_AGE_MS) return undefined;
+  return res;
+}
+
+// ---------------------------------------------------------------------------
+// Fetch routing
+
+self.addEventListener("fetch", (event) => {
+  const req = event.request;
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+
+  if (req.method !== "GET") {
+    if (url.pathname.startsWith("/api/")) event.respondWith(handleWrite(event));
+    return;
+  }
+  if (req.headers.has("range")) return;
+  if (url.pathname.startsWith("/api/")) return; // never cached, never touched
+  if (url.pathname === "/sw.js") return;
+
+  if (url.pathname === SAVED_LIST_PATH) {
+    event.respondWith(savedList());
+    return;
+  }
+  if (req.mode === "navigate") {
+    event.respondWith(handleNavigation(event, url));
+    return;
+  }
+  if (req.headers.get("rsc") === "1") {
+    // Prefetches are partial (up to loading.tsx): leave them alone entirely.
+    if (req.headers.has("next-router-prefetch") || req.headers.has("next-router-segment-prefetch")) {
+      return;
+    }
+    event.respondWith(handlePayload(event));
+    return;
+  }
+  if (url.pathname.startsWith("/_next/static/")) {
+    event.respondWith(handleStatic(event));
+    return;
+  }
+  if (url.pathname === "/_next/image") {
+    event.respondWith(handleImage(event));
+    return;
+  }
+  if (
+    url.pathname.startsWith("/icons/") ||
+    url.pathname === "/icon.svg" ||
+    url.pathname === "/apple-icon.png" ||
+    url.pathname === "/manifest.webmanifest" ||
+    url.pathname === OFFLINE_URL
+  ) {
+    event.respondWith(handleShell(event));
+  }
+});
+
+// Writes (any non-GET /api call) always go to the network. If the device is
+// offline we fail at once without sending anything; if the request can't
+// reach the server we answer with a JSON error the existing callers already
+// display, and ask the page to toast it. A request that reached the server is
+// never cut short (it may have been saved).
+async function handleWrite(event) {
+  const req = event.request;
+  const url = new URL(req.url);
+  if (url.pathname === "/api/auth/logout") {
+    event.waitUntil(setAccount(null));
+    return fetch(req);
+  }
+  const offline = () => {
+    markFailure();
+    notify(event.clientId, { type: "tvlog:write-offline" });
+    return new Response(JSON.stringify({ error: "You're offline — not saved" }), {
+      status: 503,
+      headers: { "content-type": "application/json", [FROM_CACHE_HEADER]: "offline" },
+    });
+  };
+  if (self.navigator && self.navigator.onLine === false) return offline();
+  try {
+    const res = await fetch(req);
+    if (GATEWAY_STATUSES.has(res.status)) return offline();
+    return res;
+  } catch {
+    return offline();
+  }
+}
+
+async function handleNavigation(event, url) {
+  const req = event.request;
+  const saveable = url.pathname !== "/login";
+  const sentAt = Date.now();
+  const saved = saveable ? await savedPage(req.url) : undefined;
+  // Redirects come back as opaque redirects and pass straight to the browser.
+  const network = tryNetwork(req);
+
+  const saveFrom = async (res) => {
+    if (!saveable || !savable(res)) return;
+    if (!(res.headers.get("content-type") || "").includes("text/html")) return;
+    const acct = await accountFor(res, sentAt);
+    if (!acct) return;
+    const name = pagesCache(acct);
+    const cache = await caches.open(name);
+    await cache.put(pageKey(req.url), stamped(res, { [SAVED_AT_HEADER]: String(Date.now()) }));
+    scheduleTrim(name, MAX_PAGES, MAX_AGE_MS);
+  };
+
+  const first = saved ? await Promise.race([network, timeout(NAV_TIMEOUT_MS)]) : await network;
+
+  if (first && first !== "timeout") {
+    event.waitUntil(saveFrom(first.clone()).catch(() => {}));
+    return first;
+  }
+
+  if (saved) {
+    if (first === "timeout") {
+      markFailure();
+      // The late answer still refreshes the saved copy, and tells the page so
+      // it can refresh itself (it also polls while showing a saved copy).
+      event.waitUntil(
+        network
+          .then((res) => {
+            if (!res) return;
+            notify(event.resultingClientId, { type: "tvlog:fresh-available" });
+            return saveFrom(res);
+          })
+          .catch(() => {}),
+      );
+    }
+    if (event.resultingClientId) {
+      savedDocsByClient.set(event.resultingClientId, Number(saved.headers.get(SAVED_AT_HEADER)));
+      if (savedDocsByClient.size > 50) {
+        savedDocsByClient.delete(savedDocsByClient.keys().next().value);
+      }
+    }
+    return fromCache(saved);
+  }
+
+  const offline = await caches.match(OFFLINE_URL);
+  return offline || Response.error();
+}
+
+async function handlePayload(event) {
+  const req = event.request;
+  const meta = await loadMeta();
+  // Key: the full URL. Next's `_rsc` param is a hash of the router headers
+  // (state tree, Next-Url, prefetch flags), so a URL match is an exact match.
+  const key = req.url;
+  const sentAt = Date.now();
+  const saved =
+    meta.account && meta.build
+      ? await caches.match(key, {
+          cacheName: payloadCache(meta.account, meta.build),
+          ignoreVary: true,
+        })
+      : undefined;
+
+  const network = tryNetwork(req);
+  // Only while the server is known to be down do we stop waiting early.
+  const first =
+    saved && serverLooksDown()
+      ? await Promise.race([network, timeout(RSC_TIMEOUT_DOWN_MS)])
+      : await network;
+
+  if (first && first !== "timeout") {
+    notify(event.clientId, { type: "tvlog:fresh" });
+    const copy = first.clone();
+    event.waitUntil(
+      (async () => {
+        if (!savable(copy)) return;
+        if (!(copy.headers.get("content-type") || "").startsWith("text/x-component")) return;
+        const acct = await accountFor(copy, sentAt);
+        const build = copy.headers.get(BUILD_HEADER);
+        if (!acct || !build) return;
+        const name = payloadCache(acct, build);
+        const cache = await caches.open(name);
+        await cache.put(key, stamped(copy, { [SAVED_AT_HEADER]: String(Date.now()) }));
+        scheduleTrim(name, MAX_PAYLOADS, MAX_AGE_MS);
+      })().catch(() => {}),
+    );
+    return first;
+  }
+
+  if (saved) {
+    notify(event.clientId, {
+      type: "tvlog:saved",
+      savedAt: Number(saved.headers.get(SAVED_AT_HEADER)),
+    });
+    return fromCache(saved);
+  }
+  // No saved payload: a network error makes Next fall back to a full document
+  // load of the same URL, which handleNavigation answers from a saved page.
+  return Response.error();
+}
+
+// Content-hashed build assets: cache-first. Entries are tagged with the latest
+// build that used them; assets of builds older than the previous one go.
+async function handleStatic(event) {
+  const req = event.request;
+  const meta = await loadMeta();
+  const cache = await caches.open(STATIC_CACHE);
+  const hit = await cache.match(req, { ignoreVary: true });
+  if (hit) {
+    if (meta.build && hit.headers.get(TAG_HEADER) !== meta.build) {
+      const copy = hit.clone();
+      event.waitUntil(cache.put(req, stamped(copy, { [TAG_HEADER]: meta.build })).catch(() => {}));
+    }
+    return hit;
+  }
+  const res = await fetch(req);
+  if (savable(res)) {
+    const copy = res.clone();
+    event.waitUntil(
+      cache.put(req, stamped(copy, { [TAG_HEADER]: meta.build || "unknown" })).catch(() => {}),
+    );
+  }
+  return res;
+}
+
+// Optimized images (posters, avatars): their URLs are content-addressed, so
+// cache-first, re-fetched in the background after a week; capped by count.
+async function handleImage(event) {
+  const req = event.request;
+  const meta = await loadMeta();
+  if (!meta.account) return fetch(req);
+  const name = imagesCache(meta.account);
+  const hit = await caches.match(req, { cacheName: name, ignoreVary: true });
+  const refresh = async () => {
+    const res = await fetch(req);
+    if (savable(res) && (res.headers.get("content-type") || "").startsWith("image/")) {
+      const copy = res.clone();
+      const current = await loadMeta();
+      if (current.account === meta.account) {
+        const cache = await caches.open(name);
+        await cache.put(req, stamped(copy, { [SAVED_AT_HEADER]: String(Date.now()) }));
+        scheduleTrim(name, MAX_IMAGES, 0);
+      }
+    }
+    return res;
+  };
+  if (hit) {
+    const at = Number(hit.headers.get(SAVED_AT_HEADER));
+    if (!at || Date.now() - at > IMAGE_REVALIDATE_MS) event.waitUntil(refresh().catch(() => {}));
+    return hit;
+  }
+  return refresh();
+}
+
+// Icons, manifest, offline page: network-first, saved copy when unreachable.
+async function handleShell(event) {
+  const req = event.request;
+  const cache = await caches.open(STATIC_CACHE);
+  try {
+    const res = await fetch(req);
+    if (savable(res)) {
+      const copy = res.clone();
+      event.waitUntil(cache.put(req, stamped(copy, { [TAG_HEADER]: "shell" })).catch(() => {}));
+    }
+    return res;
+  } catch {
+    const hit =
+      (await cache.match(req, { ignoreVary: true })) ||
+      (new URL(req.url).pathname === OFFLINE_URL ? await caches.match(OFFLINE_URL) : undefined);
+    return hit || Response.error();
+  }
+}
+
+// The offline page lists saved pages (most recent first) for the active account.
+async function savedList() {
+  const meta = await loadMeta();
+  const pages = [];
+  if (meta.account && (await caches.has(pagesCache(meta.account)))) {
+    const cache = await caches.open(pagesCache(meta.account));
+    const reqs = (await cache.keys()).reverse().slice(0, 30);
+    for (const req of reqs) {
+      const res = await cache.match(req);
+      if (!res) continue;
+      const u = new URL(req.url);
+      pages.push({
+        url: u.pathname + u.search,
+        title: pageTitle(await res.text()),
+        savedAt: Number(res.headers.get(SAVED_AT_HEADER)) || 0,
+      });
+    }
+  }
+  return new Response(JSON.stringify({ pages }), {
+    headers: { "content-type": "application/json", "cache-control": "no-store" },
+  });
+}
+
+function pageTitle(html) {
+  const pick = (re) => {
+    const m = html.match(re);
+    if (!m) return "";
+    return m[1]
+      .replace(/<!--[\s\S]*?-->/g, "")
+      .replace(/<[^>]+>/g, "")
+      .replace(/&amp;/g, "&")
+      .replace(/&#x27;|&#39;/g, "'")
+      .replace(/&quot;/g, '"')
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/\s+/g, " ")
+      .trim();
+  };
+  let title = pick(/<h1[^>]*>([\s\S]*?)<\/h1>/i) || pick(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  // Some headings repeat their text in a hidden measuring span.
+  const half = title.length / 2;
+  if (Number.isInteger(half) && title.slice(0, half) === title.slice(half)) title = title.slice(0, half);
+  return title;
+}
