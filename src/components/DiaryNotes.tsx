@@ -3,13 +3,12 @@
 import { useEffect, useId, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { sectionHeading } from "@/components/ProfileRows";
 
 // The lexicon's limit on computer.sims.log.watch#note (also enforced by
 // PUT /api/log/note).
 const MAX_NOTE = 300;
 
-const sectionHeading =
-  "text-sm font-semibold uppercase tracking-wide text-gray-500";
 
 export interface NoteWatch {
   rkey: string;
@@ -88,8 +87,9 @@ async function saveNote(rkey: string, note: string): Promise<string | null> {
 }
 
 /**
- * The note text field with Save / Cancel (and Delete for an existing note).
- * Saving an empty field clears the note.
+ * The note text field with Save / Cancel (and Delete for an existing note),
+ * flat on the page: an underlined field, no panel. Saving an empty field
+ * clears the note.
  */
 function NoteEditor({
   rkey,
@@ -139,37 +139,34 @@ function NoteEditor({
         rows={4}
         autoFocus
         placeholder="What did you think?"
-        className="block w-full resize-y rounded-lg border border-gray-700 bg-[#0a0a0a] px-3 py-2 text-base leading-relaxed text-gray-100 placeholder-gray-600 outline-none focus:border-gray-500"
+        className="block w-full resize-y border-0 border-b border-gray-700 bg-transparent px-0 py-1 text-base leading-relaxed text-gray-100 placeholder-gray-600 outline-none focus:border-gray-400"
       />
-      <div className="mt-1 flex justify-end">
-        <span
-          className={`text-xs tabular-nums ${tooLong ? "text-red-300" : "text-gray-600"}`}
-        >
-          {count}/{MAX_NOTE}
-        </span>
-      </div>
       {error && (
-        <p className="mt-2 rounded-lg border border-red-900/60 bg-red-950/30 px-3 py-2 text-sm text-red-300">
+        <p role="alert" className="mt-2 text-sm text-red-300">
           {error}
         </p>
       )}
-      <div className="mt-2 flex items-center gap-2">
+      <div className="flex items-center gap-1">
         {initial && (
           <button
             type="button"
             onClick={() => submit("", "delete")}
             disabled={saving !== null}
-            className="-ml-3 min-h-11 px-3 text-sm font-medium text-red-300 transition-colors hover:text-red-200 disabled:opacity-50"
+            className="-ml-2 min-h-11 px-2 text-sm text-red-300/80 transition-colors hover:text-red-200 disabled:opacity-50"
           >
             {saving === "delete" ? "Deleting…" : "Delete note"}
           </button>
         )}
-        <span className="flex-1" />
+        <span
+          className={`flex-1 text-right text-xs tabular-nums ${tooLong ? "text-red-300" : "text-gray-600"}`}
+        >
+          {count}/{MAX_NOTE}
+        </span>
         <button
           type="button"
           onClick={onCancel}
           disabled={saving !== null}
-          className="min-h-11 rounded-full px-4 text-sm font-medium text-gray-300 transition-colors hover:text-white disabled:opacity-50"
+          className="ml-2 min-h-11 px-2 text-sm text-gray-400 transition-colors hover:text-white disabled:opacity-50"
         >
           Cancel
         </button>
@@ -177,7 +174,7 @@ function NoteEditor({
           type="button"
           onClick={() => submit(value, "save")}
           disabled={saving !== null || tooLong || unchanged}
-          className="min-h-11 rounded-full bg-white px-5 text-sm font-semibold text-black transition-colors hover:bg-gray-200 disabled:opacity-50"
+          className="-mr-2 min-h-11 px-2 text-sm font-semibold text-white transition-colors hover:text-gray-200 disabled:text-gray-600"
         >
           {saving === "save" ? "Saving…" : "Save"}
         </button>
@@ -187,40 +184,39 @@ function NoteEditor({
 }
 
 /**
- * One of the user's notes: a quiet panel (so it never reads as TMDB's
- * synopsis), its heading line, the text with its line breaks, and an Edit
- * button that turns the panel into the editor in place.
+ * One note as a flat list row: a muted meta line, then the text with its
+ * line breaks. When `editable` (the viewer's own note — the only kind shown
+ * today), the text is a button that turns into the editor in place; anything
+ * interactive in `meta` (the episode link) stays a sibling, never nested.
  */
-function NoteCard({
+function NoteRow({
   rkey,
   note,
-  heading,
+  meta,
   editLabel,
+  editable,
   onChange,
 }: {
   rkey: string;
   note: string;
-  heading: React.ReactNode;
+  meta: React.ReactNode;
   editLabel: string;
+  editable: boolean;
   onChange: (note: string | null) => void;
 }) {
   const [editing, setEditing] = useState(false);
+  const textId = useId();
+  const text = (
+    <span
+      id={textId}
+      className="block whitespace-pre-wrap break-words text-sm leading-relaxed text-gray-300"
+    >
+      {note}
+    </span>
+  );
   return (
-    <div className="rounded-lg border border-white/10 bg-white/[0.04] px-3 pb-2.5 pt-2">
-      <div className="mb-1.5 flex items-center gap-2">
-        <div className="min-w-0 flex-1 text-xs text-gray-500">{heading}</div>
-        {!editing && (
-          <button
-            type="button"
-            onClick={() => setEditing(true)}
-            aria-label={editLabel}
-            className="-my-3 -mr-3 flex min-h-11 shrink-0 items-center gap-1.5 px-3 text-sm font-medium text-gray-400 transition-colors hover:text-white"
-          >
-            <PencilIcon className="h-3.5 w-3.5" />
-            Edit
-          </button>
-        )}
-      </div>
+    <li className="pb-3">
+      {meta}
       {editing ? (
         <NoteEditor
           rkey={rkey}
@@ -232,19 +228,48 @@ function NoteCard({
             onChange(next);
           }}
         />
+      ) : editable ? (
+        <button
+          type="button"
+          onClick={() => setEditing(true)}
+          aria-label={editLabel}
+          aria-describedby={textId}
+          className="block w-full rounded-sm text-left transition-opacity active:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+        >
+          {text}
+        </button>
       ) : (
-        <p className="whitespace-pre-wrap break-words text-sm leading-snug text-gray-200">
-          {note}
-        </p>
+        text
       )}
-    </div>
+    </li>
+  );
+}
+
+const metaLine = "block pb-1 pt-3 text-xs text-gray-500";
+
+/** The "Notes" heading and the hairline-divided rows under it. */
+function NotesList({
+  className,
+  children,
+}: {
+  className: string;
+  children: React.ReactNode;
+}) {
+  const headingId = useId();
+  return (
+    <section aria-labelledby={headingId} className={className}>
+      <h2 id={headingId} className={`mb-1 ${sectionHeading}`}>
+        Notes
+      </h2>
+      <ul className="divide-y divide-gray-800/70">{children}</ul>
+    </section>
   );
 }
 
 /**
- * The episode page's note(s): one panel per watch of this episode that has a
- * note (oldest first — a rewatch adds its own). With watches but no note yet,
- * an "Add a note" button writes one onto the most recent watch.
+ * The episode page's note(s): one row per watch of this episode that has a
+ * note (oldest first — a rewatch adds its own), dated. With watches but no
+ * note yet, an "Add a note" button writes one onto the most recent watch.
  */
 export function EpisodeNotes({
   label,
@@ -271,7 +296,7 @@ export function EpisodeNotes({
   if (withNotes.length === 0) {
     if (!latest) return null;
     return adding ? (
-      <div className="mt-4 rounded-lg border border-white/10 bg-white/[0.04] p-3">
+      <div className="mt-4">
         <NoteEditor
           rkey={latest.rkey}
           initial=""
@@ -296,86 +321,72 @@ export function EpisodeNotes({
   }
 
   return (
-    <div className="mt-6 space-y-2">
+    <NotesList className="mt-8">
       {withNotes.map((w) => (
-        <NoteCard
+        <NoteRow
           key={w.rkey}
           rkey={w.rkey}
           note={w.note as string}
+          editable
           editLabel={`Edit note for ${label}`}
-          heading={
-            <>
-              <span className="font-semibold uppercase tracking-wide">
-                Your note
-              </span>
-              {w.watchedAt && (
-                <>
-                  <span className="text-gray-600"> · </span>
-                  <WatchDate iso={w.watchedAt} />
-                </>
-              )}
-            </>
+          meta={
+            <div className={metaLine}>
+              {w.watchedAt ? <WatchDate iso={w.watchedAt} /> : "\u00a0"}
+            </div>
           }
           onChange={(note) => update(w.rkey, note)}
         />
       ))}
-    </div>
+    </NotesList>
   );
 }
 
 /**
  * The "Notes" section at the bottom of the show and season pages: every note
  * the user wrote on the show's (or season's) episodes, in episode order, each
- * linking to its episode and editable in place. Renders nothing when there
- * are none (or the last one is deleted).
+ * headed by a link to its episode and editable in place. Renders nothing when
+ * there are none (or the last one is deleted).
  */
 export function NotesSection({ items: initial }: { items: NoteListItem[] }) {
   const [items, setItems] = useState(initial);
-  const headingId = useId();
   if (items.length === 0) return null;
 
   return (
-    <section aria-labelledby={headingId} className="mt-8">
-      <h2 id={headingId} className={`mb-3 ${sectionHeading}`}>
-        Notes
-        <span className="ml-2 font-normal normal-case tracking-normal text-gray-600">
-          {items.length}
-        </span>
-      </h2>
-      <div className="space-y-2">
-        {items.map((item) => (
-          <NoteCard
-            key={item.rkey}
-            rkey={item.rkey}
-            note={item.note}
-            editLabel={`Edit note for ${item.label}`}
-            heading={
-              // Label and date together are the link: a 44px+ tap target.
-              <Link
-                href={item.href}
-                prefetch={false}
-                className="group block py-1.5"
-              >
-                <span className="block truncate text-sm font-medium text-gray-200 transition-colors group-hover:text-white">
-                  {item.label}
-                </span>
-                {item.watchedAt && (
-                  <span className="block">
+    <NotesList className="mt-8">
+      {items.map((item) => (
+        <NoteRow
+          key={item.rkey}
+          rkey={item.rkey}
+          note={item.note}
+          editable
+          editLabel={`Edit note for ${item.label}`}
+          meta={
+            // Label and date together are the link.
+            <Link
+              href={item.href}
+              prefetch={false}
+              className={`${metaLine} flex gap-1.5 transition-colors hover:text-gray-300`}
+            >
+              <span className="min-w-0 truncate">{item.label}</span>
+              {item.watchedAt && (
+                <>
+                  <span className="text-gray-600">·</span>
+                  <span className="shrink-0">
                     <WatchDate iso={item.watchedAt} />
                   </span>
-                )}
-              </Link>
-            }
-            onChange={(note) =>
-              setItems((list) =>
-                note
-                  ? list.map((i) => (i.rkey === item.rkey ? { ...i, note } : i))
-                  : list.filter((i) => i.rkey !== item.rkey),
-              )
-            }
-          />
-        ))}
-      </div>
-    </section>
+                </>
+              )}
+            </Link>
+          }
+          onChange={(note) =>
+            setItems((list) =>
+              note
+                ? list.map((i) => (i.rkey === item.rkey ? { ...i, note } : i))
+                : list.filter((i) => i.rkey !== item.rkey),
+            )
+          }
+        />
+      ))}
+    </NotesList>
   );
 }
