@@ -20,6 +20,15 @@ export function showHref(tmdbId: number): string {
   return `/show/${tmdbId}`;
 }
 
+// The show page filtered to the episodes a person (TMDB person id) is in —
+// where a show card on that person's page leads. The page drops the filter
+// silently when it can't name the episodes (a series regular, a bad id).
+export const SHOW_PERSON_PARAM = "with";
+
+export function showWithPersonHref(tmdbId: number, personId: number): string {
+  return `/show/${tmdbId}?${SHOW_PERSON_PARAM}=${personId}`;
+}
+
 export function seasonHref(tmdbId: number, season: number): string {
   return `/show/${tmdbId}/season/${season}`;
 }

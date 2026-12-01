@@ -809,10 +809,14 @@ export interface PersonDetail {
   profileUrl: string | null;
   shows: PersonCredit[];
   movies: PersonCredit[];
+  // TMDB credit ids per TV show id — every role and job, not just the capped
+  // Shows row — for the show page's "episodes with this person" filter.
+  tvCreditIds: Record<number, string[]>;
 }
 
 interface TmdbPersonCreditRaw {
   id?: number;
+  credit_id?: string;
   media_type?: string;
   title?: string;
   name?: string;
@@ -981,9 +985,158 @@ export async function getPersonDetail(id: number): Promise<PersonDetail> {
     profileUrl: tmdbImageUrl(raw.profile_path, PROFILE_SIZE),
     shows: personRow(raw, "tv"),
     movies: personRow(raw, "movie"),
+    tvCreditIds: tvCreditIds(raw),
   };
   personDetailCache.set(id, detail);
   return detail;
+}
+
+function tvCreditIds(raw: TmdbPersonRaw): Record<number, string[]> {
+  const byShow: Record<number, string[]> = {};
+  const credits = raw.combined_credits ?? {};
+  for (const c of [...(credits.cast ?? []), ...(credits.crew ?? [])]) {
+    if (c.media_type !== "tv" || typeof c.id !== "number" || !c.credit_id) {
+      continue;
+    }
+    const ids = (byShow[c.id] ??= []);
+    if (!ids.includes(c.credit_id)) ids.push(c.credit_id);
+  }
+  return byShow;
+}
+
+/** One episode a person is credited on, straight from TMDB's credit record. */
+export interface PersonEpisode {
+  seasonNumber: number;
+  episodeNumber: number;
+  name: string;
+  airDate: string | null;
+  runtime: number | null;
+  stillPath: string | null;
+}
+
+interface CreditEpisodes {
+  showId: number | null;
+  // Character for an acting credit, job for a crew one.
+  role: string;
+  episodes: PersonEpisode[];
+  // False for a season-level credit (a series regular, a season's producer):
+  // TMDB then lists the seasons, not the episodes (its `episodes` holds only
+  // stray extras, e.g. specials), so the list doesn't say which episodes.
+  complete: boolean;
+}
+
+interface TmdbCreditRaw {
+  credit_type?: string;
+  job?: string;
+  media?: {
+    id?: number;
+    character?: string;
+    episodes?: (TmdbEpisodeRaw & { season_number?: number })[];
+    seasons?: { season_number?: number }[];
+  };
+}
+
+const creditEpisodesCache = new Map<string, CreditEpisodes>();
+
+/**
+ * `GET /credit/<id>` — one person's role on one show, with the episodes it
+ * covers. A guest credit lists its episodes (each with name, air date, still
+ * and runtime) and, sometimes, the seasons they fall in; a season-level credit
+ * lists seasons with no episodes in them. So the episode list is trusted only
+ * when it is non-empty and every listed season has an episode in it.
+ */
+async function getCreditEpisodes(creditId: string): Promise<CreditEpisodes> {
+  const cached = creditEpisodesCache.get(creditId);
+  if (cached) return cached;
+
+  const raw = (await tmdbDetailJson(
+    `/credit/${encodeURIComponent(creditId)}`,
+  )) as unknown as TmdbCreditRaw;
+  const media = raw.media ?? {};
+  const episodes: PersonEpisode[] = (media.episodes ?? [])
+    .filter(
+      (e) =>
+        typeof e.season_number === "number" &&
+        typeof e.episode_number === "number",
+    )
+    .map((e) => {
+      const ep = normalizeEpisode(e);
+      return {
+        seasonNumber: e.season_number as number,
+        episodeNumber: ep.episodeNumber,
+        name: ep.name,
+        airDate: ep.airDate,
+        runtime: ep.runtime,
+        stillPath: ep.stillPath,
+      };
+    });
+  const seasonsWithEpisodes = new Set(episodes.map((e) => e.seasonNumber));
+  const complete =
+    episodes.length > 0 &&
+    (media.seasons ?? []).every(
+      (s) =>
+        typeof s.season_number !== "number" ||
+        seasonsWithEpisodes.has(s.season_number),
+    );
+  const result: CreditEpisodes = {
+    showId: typeof media.id === "number" ? media.id : null,
+    role:
+      (raw.credit_type === "cast" ? media.character : raw.job)?.trim() ?? "",
+    episodes,
+    complete,
+  };
+  creditEpisodesCache.set(creditId, result);
+  return result;
+}
+
+export interface PersonShowEpisodes {
+  personId: number;
+  name: string;
+  profileUrl: string | null;
+  // Characters and jobs, most episodes first.
+  roles: string[];
+  // Every episode across the person's credits on the show, deduped, in
+  // season/episode order (specials included, wherever TMDB lists them).
+  episodes: PersonEpisode[];
+}
+
+/**
+ * The episodes of one show a person is in: the person (usually already cached
+ * from their page) plus one `/credit` call per role or job they had on it,
+ * unioned. null when they have no credit on the show or any of their credits
+ * is season-level — then the page can't say which episodes, so it shows the
+ * whole show instead.
+ */
+export async function getPersonShowEpisodes(
+  personId: number,
+  showId: number,
+): Promise<PersonShowEpisodes | null> {
+  const person = await getPersonDetail(personId);
+  const creditIds = person.tvCreditIds[showId] ?? [];
+  if (creditIds.length === 0) return null;
+  const credits = await Promise.all(creditIds.map(getCreditEpisodes));
+  if (credits.some((c) => !c.complete || c.showId !== showId)) return null;
+
+  const byKey = new Map<string, PersonEpisode>();
+  for (const c of credits) {
+    for (const e of c.episodes) {
+      byKey.set(`${e.seasonNumber}-${e.episodeNumber}`, e);
+    }
+  }
+  const roles = [...credits]
+    .sort((a, b) => b.episodes.length - a.episodes.length)
+    .map((c) => c.role)
+    .filter((r, i, all) => r && all.indexOf(r) === i);
+  return {
+    personId: person.tmdbId,
+    name: person.name,
+    profileUrl: person.profileUrl,
+    roles,
+    episodes: [...byKey.values()].sort(
+      (a, b) =>
+        a.seasonNumber - b.seasonNumber || a.episodeNumber - b.episodeNumber,
+    ),
+  };
 }
 
 export async function fetchPosterJpeg(

@@ -3,9 +3,11 @@ import Image from "next/image";
 import { notFound } from "next/navigation";
 import {
   getSeasonEpisodes,
+  getPersonShowEpisodes,
   getShowCredits,
   getShowDetail,
   isConfigured,
+  type PersonShowEpisodes,
   type TmdbEpisode,
   type ShowCredits,
 } from "@/lib/tmdb";
@@ -14,11 +16,14 @@ import WatchlistButton from "@/components/WatchlistButton";
 import SeasonList from "@/components/SeasonList";
 import EpisodeList from "@/components/EpisodeList";
 import PeopleRow from "@/components/PeopleRow";
+import PersonEpisodes, {
+  personEpisodeGroups,
+} from "@/components/PersonEpisodes";
 import { ShowNotes } from "@/components/ShowNotes";
 import { getShowWatchState } from "@/lib/showState";
 import { getShowDiaryWatches } from "@/lib/showNotes";
 import { firstWatchedAt } from "@/lib/watchIndex";
-import { parseRouteInt } from "@/lib/routes";
+import { SHOW_PERSON_PARAM, parseRouteInt } from "@/lib/routes";
 import {
   episodeRows,
   rowFallbackArt,
@@ -34,8 +39,10 @@ const sectionHeading =
 
 export default async function ShowPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ tmdbId: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   // Signed-in only (middleware redirects first; this also catches a cookie
   // whose OAuth session was wiped by a restart).
@@ -43,6 +50,11 @@ export default async function ShowPage({
   const { tmdbId: raw } = await params;
   const tmdbId = parseRouteInt(raw, 1);
   if (tmdbId === null || !isConfigured()) notFound();
+  // ?with=<personId>: only that person's episodes (from their page's Shows
+  // row). Anything unusable is ignored and the plain page renders.
+  const withRaw = (await searchParams)[SHOW_PERSON_PARAM];
+  const withPerson =
+    typeof withRaw === "string" ? parseRouteInt(withRaw, 1) : null;
 
   let show;
   try {
@@ -70,7 +82,7 @@ export default async function ShowPage({
 
   // The account state, the cast and (for a one-season show) the episodes are
   // independent; none of them may take the page down.
-  const [state, credits, inlineEpisodes] = await Promise.all([
+  const [state, credits, inlineEpisodes, personFilter] = await Promise.all([
     getShowWatchState(tmdbId, "show"),
     getShowCredits(tmdbId, show.creators).catch((err): ShowCredits => {
       console.error("[show] credits failed; rendering without them", {
@@ -91,7 +103,23 @@ export default async function ShowPage({
           },
         )
       : Promise.resolve(null),
+    withPerson === null
+      ? Promise.resolve(null)
+      : getPersonShowEpisodes(withPerson, tmdbId).catch(
+          (err): PersonShowEpisodes | null => {
+            console.error("[show] person episodes failed; unfiltered", {
+              tmdbId,
+              person: withPerson,
+              ...errFields(err),
+            });
+            return null;
+          },
+        ),
   ]);
+  // null (a regular, too many episodes, unknown person): the plain page.
+  const personGroups = personFilter
+    ? personEpisodeGroups(show, personFilter.episodes)
+    : null;
 
   // Inline episodes replace that one season's row; anything else (specials)
   // still gets a row.
@@ -150,14 +178,28 @@ export default async function ShowPage({
             </div>
           )}
 
-          {show.overview && (
+          {/* Filtered to a person, the episodes are the point: the overview
+              is left out so they start above the fold. */}
+          {show.overview && !personGroups && (
             <p className="mt-4 text-sm leading-relaxed text-gray-300">
               {show.overview}
             </p>
           )}
         </div>
 
-        {onlySeason && inlineEpisodes && (
+        {personFilter && personGroups && (
+          <PersonEpisodes
+            show={show}
+            filter={personFilter}
+            groups={personGroups}
+            watched={state.watched}
+            signedIn={state.signedIn}
+            today={todayIso()}
+            diary={diary}
+          />
+        )}
+
+        {!personGroups && onlySeason && inlineEpisodes && (
           <section className="mt-8">
             <h2 className={sectionHeading}>Episodes</h2>
             <EpisodeList
@@ -176,7 +218,7 @@ export default async function ShowPage({
           </section>
         )}
 
-        {(listedSeasons.length > 0 || !onlySeason) && (
+        {!personGroups && (listedSeasons.length > 0 || !onlySeason) && (
           <section className="mt-8">
             <h2 className={sectionHeading}>
               {onlySeason && inlineEpisodes ? "More" : "Seasons"}

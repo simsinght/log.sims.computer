@@ -3,6 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { personHref } from "@/lib/routes";
+import { initials } from "@/lib/format";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { TmdbPerson } from "@/lib/tmdb";
 
@@ -14,14 +15,6 @@ export interface PeopleGroup {
 
 const sectionHeading =
   "text-sm font-semibold uppercase tracking-wide text-gray-500";
-
-function initials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return "?";
-  const first = parts[0][0];
-  const last = parts.length > 1 ? parts[parts.length - 1][0] : "";
-  return (first + last).toUpperCase();
-}
 
 function PersonCard({
   person,
