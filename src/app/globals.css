@@ -206,7 +206,8 @@ body {
  * Phones: a page's title block moves up into the app header's 56px row
  * (/history's "History", /profile's name), centred on the page beside the
  * wordmark instead of taking a row of its own. It stacks above the header's
- * background, and lets taps through so the wordmark link still works. The
+ * background, and lets taps through so the wordmark link still works (a
+ * control inside it, like /history's view switch, opts back in). The
  * page's top padding must be 0 at this width (the pull is exactly the header
  * height); give the title line a 3.5rem line-height to centre it in the row.
  * Desktop keeps titles in normal flow below the header (which holds the

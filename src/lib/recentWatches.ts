@@ -15,9 +15,9 @@ const CARD_IMAGE_SIZE = "w780";
 // Most TMDB lookups in flight at once: a /history page can name up to 50
 // shows + 50 seasons, and TMDB rate-limits per IP (~40-50 req/s), so a burst
 // of 100 risks 429s (which would show as "TV #id" fallbacks).
-const TMDB_CONCURRENCY = 16;
+export const TMDB_CONCURRENCY = 16;
 
-async function mapLimit<T, R>(
+export async function mapLimit<T, R>(
   items: T[],
   limit: number,
   fn: (item: T) => Promise<R>,

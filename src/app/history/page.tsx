@@ -6,7 +6,8 @@ import { resolveRouting } from "@/lib/atproto/routing";
 import { errFields } from "@/lib/atproto/spaces";
 import { getHistoryPage, type HistoryPage } from "@/lib/history";
 import HistoryList, { HistorySkeleton } from "@/components/HistoryList";
-import PageTitle from "@/components/PageTitle";
+import HistoryTitle from "@/components/HistoryTitle";
+import { HistoryPanels, HistoryViewProvider } from "@/components/HistoryView";
 
 export const dynamic = "force-dynamic";
 
@@ -14,7 +15,9 @@ export const dynamic = "force-dynamic";
 // listRecords request) streams in behind <Suspense>; later pages come from
 // GET /api/history. A failed read shows a line instead of throwing the page —
 // and, through resolveRouting, never falls back from a diary space to the
-// public repo.
+// public repo. The Shows view is fetched by the browser from
+// GET /api/history/shows (the watch index) only when chosen, so this page
+// never waits on it.
 async function FirstPage({
   agent,
   session,
@@ -45,10 +48,16 @@ export default async function HistoryPage() {
   return (
     <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
       <div className="container mx-auto max-w-3xl px-4 pb-12 pt-0 sm:pt-8">
-        <PageTitle>History</PageTitle>
-        <Suspense fallback={<HistorySkeleton />}>
-          <FirstPage agent={agent} session={session} />
-        </Suspense>
+        <HistoryViewProvider>
+          <HistoryTitle />
+          <HistoryPanels
+            episodes={
+              <Suspense fallback={<HistorySkeleton />}>
+                <FirstPage agent={agent} session={session} />
+              </Suspense>
+            }
+          />
+        </HistoryViewProvider>
       </div>
     </div>
   );
