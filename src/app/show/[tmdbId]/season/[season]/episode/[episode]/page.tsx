@@ -13,6 +13,9 @@ import {
 import { errFields } from "@/lib/atproto/spaces";
 import EpisodeArt from "@/components/EpisodeArt";
 import EpisodeActions from "@/components/EpisodeActions";
+import EpisodeTitleRow, {
+  type SharePlacement,
+} from "@/components/EpisodeTitleRow";
 import PeopleRow from "@/components/PeopleRow";
 import ClampedText from "@/components/ClampedText";
 import { EpisodeNote } from "@/components/ShowNotes";
@@ -34,6 +37,15 @@ export const dynamic = "force-dynamic";
 // The header spans the max-w-3xl column (768px); w1280 covers that at ~1.7x
 // and a full-width phone at 3x, without pulling a 4K original upstream.
 const HEADER_IMAGE_SIZE = "w1280";
+
+// The server's guess at whether the title fits on one line with the Share
+// button beside the Log control, so a full page load usually paints the right
+// placement before EpisodeTitleRow measures it. Tuned for a 390px phone: the
+// bold 20px title runs ~9.6px a character, and the inline layout leaves it
+// ~246px beside "Log", ~205px beside the wider "Watched" pill.
+function guessSharePlacement(title: string, watched: boolean): SharePlacement {
+  return title.length * 9.6 <= (watched ? 205 : 246) - 8 ? "inline" : "stacked";
+}
 
 function NeighbourLink({
   tmdbId,
@@ -177,37 +189,21 @@ export default async function EpisodePage({
         <div className="px-4 sm:px-0">
           {/* Breadcrumb, title and date/runtime as one block, with the Log
               control centred against it on the right rather than on a row of
-              its own. */}
-          <div className="mt-4 flex items-center gap-3">
-            <div className="min-w-0 flex-1">
-              {/* Narrower beside the Log control, so a long show title is
-                  what truncates; the season name always stays readable. */}
-              <p className="flex min-w-0 text-sm text-gray-400">
-                <Link
-                  href={showHref(show.tmdbId)}
-                  prefetch={false}
-                  className="truncate transition-colors hover:text-white"
-                >
-                  {show.title}
-                </Link>
-                <span className="shrink-0 whitespace-pre text-gray-600"> · </span>
-                <Link
-                  href={seasonHref(show.tmdbId, seasonNumber)}
-                  prefetch={false}
-                  className="max-w-[70%] shrink-0 truncate transition-colors hover:text-white"
-                >
-                  {season.name}
-                </Link>
-              </p>
-              <h1 className="mt-1 break-words text-xl font-bold leading-tight tracking-tight sm:text-2xl">
-                <span className="text-gray-500">{label} · </span>
-                {name}
-              </h1>
-              {meta && <p className="mt-1 text-sm text-gray-500">{meta}</p>}
-            </div>
-
-            {state.signedIn && (
-              <div className="shrink-0">
+              its own, and the Share button beside it (or under it when the
+              title takes two lines). */}
+          <EpisodeTitleRow
+            shareTitle={`${show.title} — ${label} · ${name}`}
+            sharePath={episodeHref(show.tmdbId, seasonNumber, episodeNumber)}
+            initialPlacement={guessSharePlacement(
+              `${label} · ${name}`,
+              state.watched.some(
+                (w) =>
+                  w.seasonNumber === seasonNumber &&
+                  w.episodeNumber === episodeNumber,
+              ),
+            )}
+            actions={
+              state.signedIn && (
                 <EpisodeActions
                   tmdbId={show.tmdbId}
                   title={show.title}
@@ -219,9 +215,44 @@ export default async function EpisodePage({
                   watched={state.watched}
                   seasonEpisodeCounts={seasonEpisodeCounts(show.seasons)}
                 />
-              </div>
-            )}
-          </div>
+              )
+            }
+          >
+            {/* Narrower beside the Log control, so a long show title is
+                what truncates; the season name always stays readable. */}
+            <p className="flex min-w-0 text-sm text-gray-400">
+              <Link
+                href={showHref(show.tmdbId)}
+                prefetch={false}
+                className="truncate transition-colors hover:text-white"
+              >
+                {show.title}
+              </Link>
+              <span className="shrink-0 whitespace-pre text-gray-600"> · </span>
+              <Link
+                href={seasonHref(show.tmdbId, seasonNumber)}
+                prefetch={false}
+                className="max-w-[70%] shrink-0 truncate transition-colors hover:text-white"
+              >
+                {season.name}
+              </Link>
+            </p>
+            <h1 className="relative mt-1 break-words text-xl font-bold leading-tight tracking-tight sm:text-2xl">
+              <span className="text-gray-500">{label} · </span>
+              {name}
+              {/* The title on one line, unseen: EpisodeTitleRow measures it to
+                  decide whether the Share button fits beside the Log control. */}
+              <span
+                aria-hidden="true"
+                className="pointer-events-none invisible absolute inset-0 select-none overflow-hidden"
+              >
+                <span data-title-probe className="whitespace-nowrap">
+                  {label} · {name}
+                </span>
+              </span>
+            </h1>
+            {meta && <p className="mt-1 text-sm text-gray-500">{meta}</p>}
+          </EpisodeTitleRow>
 
           {/* Straight under the title/Log control: below the people lists it
               sat a long scroll down on a phone. */}
