@@ -17,6 +17,16 @@ import type { Agent } from "@atproto/api";
 import type { RecordRouting } from "@/lib/atproto/routing";
 import { WATCH_COLLECTION, toWatchRecord } from "@/lib/atproto/records";
 import { getHistoryPage, historyEntries, HISTORY_PAGE_SIZE, type HistoryPage } from "@/lib/history";
+import { getAllWatches } from "@/lib/watchIndex";
+import {
+  decodeShowsCursor,
+  encodeShowsCursor,
+  enrichShowGroups,
+  getHistoryShowsPage,
+  SHOWS_PAGE_SIZE,
+  type HistoryShowsPage,
+} from "@/lib/historyShows";
+import type { StatWatch } from "@/lib/showStats";
 import { getStore, indexReadiness, readyStore } from "./service";
 import type { RawRecord, Store } from "./store";
 
@@ -84,6 +94,68 @@ export async function historyPage(
     ...(page.cursor ? { cursor: INDEX_CURSOR + page.cursor } : {}),
     ordered: true,
   });
+}
+
+/**
+ * A /history Shows page: every show with a TV episode watch, newest watch
+ * first, with lifetime stats. Index: one grouped query for the page's shows
+ * (keyset on the same cursor the watch-index path uses — the two orders are
+ * the same definition, so a cursor from either works on both) and one for
+ * their episodes' first watches; no diary scan, so no cold "counting" wait.
+ * PDS: the in-memory watch index (built by a full diary scan when cold).
+ */
+export async function historyShowsPage(
+  agent: Caller,
+  routing: RecordRouting,
+  cursor?: string,
+): Promise<HistoryShowsPage> {
+  const did = agent.did;
+  const store = readyStore(did, routing);
+  if (!store) {
+    const watches = await getAllWatches(agent, did, routing.diary);
+    return served("shows", "pds", await getHistoryShowsPage(watches, cursor));
+  }
+  return served("shows", "index", await showsPageFromIndex(store, did, cursor));
+}
+
+export async function showsPageFromIndex(
+  store: Store,
+  did: string,
+  cursor?: string,
+): Promise<HistoryShowsPage> {
+  const after = cursor ? decodeShowsCursor(cursor) : null;
+  const rows = store.showsByLastEpisodeWatch(did, {
+    limit: SHOWS_PAGE_SIZE + 1,
+    after: after
+      ? { lastMs: Number.isFinite(after.last) ? after.last : null, tmdbId: after.tmdbId }
+      : null,
+  });
+  const page = rows.slice(0, SHOWS_PAGE_SIZE);
+  const watchesByShow = new Map<string, StatWatch[]>();
+  for (const e of store.firstEpisodeWatches(did, page.map((r) => r.tmdbId))) {
+    let list = watchesByShow.get(e.tmdbId);
+    if (!list) watchesByShow.set(e.tmdbId, (list = []));
+    list.push({
+      season: e.season,
+      episode: e.episode,
+      // The first dated watch, or "" — showStats counts it but times nothing.
+      watchedAt: e.firstMs === null ? "" : new Date(e.firstMs).toISOString(),
+    });
+  }
+  const shows = await enrichShowGroups(
+    page.map((r) => ({
+      tmdbId: r.tmdbId,
+      lastIso: r.lastAt,
+      watches: watchesByShow.get(String(r.tmdbId)) ?? [],
+    })),
+  );
+  const last = page[page.length - 1];
+  return {
+    shows,
+    ...(rows.length > SHOWS_PAGE_SIZE && last
+      ? { cursor: encodeShowsCursor({ last: last.lastMs ?? -Infinity, tmdbId: last.tmdbId }) }
+      : {}),
+  };
 }
 
 /** For /api/appview/status: the caller's readiness, as the readers see it. */

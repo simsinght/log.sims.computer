@@ -14,6 +14,9 @@ import type { Agent } from "@atproto/api";
 import type { RecordRouting } from "@/lib/atproto/routing";
 import { listWatchPage, toWatchRecord, WATCH_COLLECTION, type WatchRecord } from "@/lib/atproto/records";
 import type { Store } from "./store";
+import { getAllWatches } from "@/lib/watchIndex";
+import { getHistoryShowsPage, type HistoryShow, type HistoryShowsPage } from "@/lib/historyShows";
+import { showsPageFromIndex } from "./readers";
 
 type Caller = Agent & { did: string };
 
@@ -116,10 +119,40 @@ export async function abHistory(
   return { ...res, pdsPagesOutOfOrder: outOfOrder };
 }
 
+async function walkShows(page: (cursor?: string) => Promise<HistoryShowsPage>): Promise<HistoryShow[]> {
+  const out: HistoryShow[] = [];
+  let cursor: string | undefined;
+  for (let i = 0; i < 1000; i++) {
+    const p = await page(cursor);
+    out.push(...p.shows);
+    cursor = p.cursor;
+    if (!cursor) break;
+  }
+  return out;
+}
+
+function showKey(s: HistoryShow): string {
+  const t = Date.parse(s.lastWatchedAt);
+  return [s.tmdbId, Number.isNaN(t) ? "-" : t, JSON.stringify(s.stats)].join(" ");
+}
+
+/**
+ * /history Shows: every page through the index against every page through
+ * the in-memory watch index (the PDS path; builds it if cold). Compares
+ * order, last-watched instant and the full stats object per show.
+ */
+export async function abShows(agent: Caller, routing: RecordRouting, store: Store, detail: boolean) {
+  const pdsWatches = await getAllWatches(agent, agent.did, routing.diary);
+  const pds = await walkShows((c) => getHistoryShowsPage(pdsWatches, c));
+  const index = await walkShows((c) => showsPageFromIndex(store, agent.did, c));
+  return compareLines(index.map(showKey), pds.map(showKey), detail);
+}
+
 type Check = (agent: Caller, routing: RecordRouting, store: Store, detail: boolean) => Promise<unknown>;
 
 const CHECKS: Record<string, Check> = {
   history: abHistory,
+  shows: abShows,
 };
 
 /** Runs the named checks (all when `names` is null); a failing check reports its error name. */
