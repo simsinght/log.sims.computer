@@ -143,6 +143,7 @@ export async function POST(request: NextRequest) {
       watchedAt,
       season,
       episode,
+      tags,
       note,
     });
 

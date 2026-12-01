@@ -36,6 +36,7 @@ export interface EpisodeWatch {
   episode: number;
   watchedAt: string;
   note?: string;
+  tags?: string[];
 }
 
 const STALE_MS = 15 * 60 * 1000;
@@ -52,8 +53,10 @@ interface Entry {
 const g = globalThis as unknown as { __tvlogWatchIndex?: Map<string, Entry> };
 const index = (g.__tvlogWatchIndex ??= new Map<string, Entry>());
 
-// Write-throughs that arrive while an entry is (re)building.
-const pending = new WeakMap<Entry, EpisodeWatch[]>();
+// Write-throughs that arrive while an entry is (re)building: an upserted
+// watch, or the rkey of a deleted one.
+type PendingWrite = EpisodeWatch | { deleted: string };
+const pending = new WeakMap<Entry, PendingWrite[]>();
 
 function keyFor(did: string, dest: WriteDestination): string {
   return dest.kind === "space" ? `${did}|space|${dest.spaceUri}` : `${did}|public`;
@@ -72,6 +75,9 @@ export function toEpisodeWatch(
   const tmdbId = String(v.tmdbId ?? "");
   if (!tmdbId) return null;
   const note = typeof v.note === "string" && v.note.trim() ? v.note : undefined;
+  const tags = Array.isArray(v.tags)
+    ? v.tags.filter((t): t is string => typeof t === "string" && t !== "")
+    : [];
   return {
     rkey,
     tmdbId,
@@ -79,6 +85,7 @@ export function toEpisodeWatch(
     episode: v.episode,
     watchedAt: typeof v.watchedAt === "string" ? v.watchedAt : "",
     note,
+    ...(tags.length > 0 ? { tags } : {}),
   };
 }
 
@@ -115,11 +122,14 @@ function build(
   const started = Date.now();
   // Write-through that lands mid-scan may or may not be in the scan's pages;
   // replay it onto the fresh result so it isn't lost.
-  const pendingWrites: EpisodeWatch[] = [];
+  const pendingWrites: PendingWrite[] = [];
   pending.set(entry, pendingWrites);
   entry.building = scan(agent, did, dest)
     .then((watches) => {
-      for (const w of pendingWrites) upsertInto(watches, w);
+      for (const w of pendingWrites) {
+        if ("deleted" in w) removeFrom(watches, w.deleted);
+        else upsertInto(watches, w);
+      }
       entry.watches = watches;
       entry.builtAt = started;
       return watches;
@@ -135,6 +145,11 @@ function upsertInto(list: EpisodeWatch[], w: EpisodeWatch): void {
   const i = list.findIndex((x) => x.rkey === w.rkey);
   if (i >= 0) list[i] = w;
   else list.push(w);
+}
+
+function removeFrom(list: EpisodeWatch[], rkey: string): void {
+  const i = list.findIndex((x) => x.rkey === rkey);
+  if (i >= 0) list.splice(i, 1);
 }
 
 async function allWatches(
@@ -237,6 +252,21 @@ export function recordWatchWrite(
   if (!w) return;
   if (entry.watches) upsertInto(entry.watches, w);
   pending.get(entry)?.push(w);
+}
+
+/**
+ * Write-through for one watch record the app just deleted. A no-op when the
+ * index isn't built.
+ */
+export function recordWatchDelete(
+  did: string,
+  dest: WriteDestination,
+  rkey: string,
+): void {
+  const entry = index.get(keyFor(did, dest));
+  if (!entry) return;
+  if (entry.watches) removeFrom(entry.watches, rkey);
+  pending.get(entry)?.push({ deleted: rkey });
 }
 
 /** Drops the account's index after a bulk write (catch-up, import). */
