@@ -15,7 +15,7 @@ import {
   listRecords as seamListRecords,
   type WriteDestination,
 } from "@/lib/atproto/write";
-import { readyStore } from "@/lib/appview/service";
+import { noteIndexReadFailure, readyStore } from "@/lib/appview/service";
 import type { WatchlistRoute } from "@/lib/atproto/routing";
 import { SpaceCredentialManager } from "@/lib/atproto/space-credentials";
 import { episodeAlreadyWatched } from "@/lib/nextEpisode";
@@ -135,12 +135,18 @@ export async function ensureList(
   // The appview's copy of the list containers when it is ready (same order
   // a listRecords scan meets them in); the scan otherwise.
   const store = readyStore(did);
-  const lists = store
-    ? store.listRecordsRaw(did).map((r) => ({
+  let indexed: { uri: string; value: Record<string, unknown> }[] | null = null;
+  if (store) {
+    try {
+      indexed = store.listRecordsRaw(did).map((r) => ({
         uri: `at://${did}/${LIST_COLLECTION}/${r.rkey}`,
         value: r.value,
-      }))
-    : await listAllRecords(agent, did, LIST_COLLECTION);
+      }));
+    } catch (err) {
+      noteIndexReadFailure(err);
+    }
+  }
+  const lists = indexed ?? (await listAllRecords(agent, did, LIST_COLLECTION));
   const existing = lists.find((r) => r.value.listType === listType);
   if (existing) {
     listUriCache.set(cacheKey, existing.uri);
@@ -207,9 +213,14 @@ async function findWorkItem(
 
   const store = readyStore(did);
   if (store) {
-    const located = store
-      .listItemRecords(did, { tmdbId: idStr })
-      .find((r) => fits(r.value));
+    let located: { rkey: string; value: Record<string, unknown> } | undefined;
+    try {
+      located = store
+        .listItemRecords(did, { tmdbId: idStr })
+        .find((r) => fits(r.value));
+    } catch (err) {
+      noteIndexReadFailure(err);
+    }
     // No match in the index is NOT trusted for a write: fall through to the
     // scan, so a listItem another client created moments ago (not yet in the
     // index) is still found and the show never gets a second item.

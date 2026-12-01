@@ -477,6 +477,7 @@ export type Readiness =
         | "spaces-not-served"
         | "space-not-fresh"
         | "ingest-down"
+    | "read-failed"
         | "error";
     };
 
@@ -498,8 +499,26 @@ export type Readiness =
  *    must be under SPACE_FRESH_MS old.
  * Never throws.
  */
+// A read query that throws (file locked past the busy timeout, I/O error, the
+// file gone) trips this for a minute: every reader answers from the PDS until
+// it clears, instead of failing page after page on the same broken store.
+const READ_FAILURE_COOLDOWN_MS = 60_000;
+const readFailure = globalThis as unknown as { __tvlogIndexReadFailedUntil?: number };
+
+/** Called by a reader whose index query threw; logs the error code only. */
+export function noteIndexReadFailure(err: unknown): void {
+  readFailure.__tvlogIndexReadFailedUntil = Date.now() + READ_FAILURE_COOLDOWN_MS;
+  const e = err as { code?: string; name?: string };
+  console.error("[appview] index read failed; serving from the PDS", {
+    code: e?.code ?? e?.name ?? "unknown",
+  });
+}
+
 export function indexReadiness(did: string, routing?: RecordRouting): Readiness {
   try {
+    if ((readFailure.__tvlogIndexReadFailedUntil ?? 0) > Date.now()) {
+      return { ready: false, reason: "read-failed" };
+    }
     const store = getStore();
     if (!store) return { ready: false, reason: "disabled" };
     const account = store.getAccount(did);

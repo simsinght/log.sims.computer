@@ -60,7 +60,7 @@ import {
   WATCHING_RECENT_LIMIT,
   type WatchingResult,
 } from "@/lib/watching";
-import { getStore, indexReadiness, readyStore } from "./service";
+import { getStore, indexReadiness, noteIndexReadFailure, readyStore } from "./service";
 import type { RawRecord, Store } from "./store";
 
 type Caller = Agent & { did: string };
@@ -82,9 +82,14 @@ function asWatchRecords(did: string, records: RawRecord[]) {
 // re-read runs or a stale mark waits for one (it can only be missing the
 // newest changes), so only "has this account ever been fully indexed" counts.
 function pagingStore(did: string): Store | null {
-  const store = getStore();
-  const account = store?.getAccount(did);
-  return store && account?.backfillCompletedAt ? store : null;
+  try {
+    const store = getStore();
+    const account = store?.getAccount(did);
+    return store && account?.backfillCompletedAt ? store : null;
+  } catch (err) {
+    noteIndexReadFailure(err);
+    return null;
+  }
 }
 
 // TVLOG_READER_LOG=1 logs which path answered each read (reader name and
@@ -93,6 +98,25 @@ const LOG_PATHS = process.env.TVLOG_READER_LOG === "1";
 function served<T>(reader: string, path: "index" | "pds", value: T): T {
   if (LOG_PATHS) console.info(`[readers] ${reader} ${path}`);
   return value;
+}
+
+// Every reader goes through this: answer from the index when a store was
+// handed over, and if that answer throws for any reason, note it and answer
+// from the PDS path instead — an unavailable index must never fail a page.
+async function indexOrPds<T>(
+  reader: string,
+  store: Store | null,
+  fromIndex: (store: Store) => T | Promise<T>,
+  fromPds: () => Promise<T>,
+): Promise<T> {
+  if (store) {
+    try {
+      return served(reader, "index", await fromIndex(store));
+    } catch (err) {
+      noteIndexReadFailure(err);
+    }
+  }
+  return served(reader, "pds", await fromPds());
 }
 
 /**
@@ -118,15 +142,24 @@ export async function historyPage(
   if (!store) {
     return served("history", "pds", await getHistoryPage(agent, did, routing.diary, cursor));
   }
-  const page = store.watchRecordsPage(did, {
-    limit: HISTORY_PAGE_SIZE,
-    cursor: fromIndex ? cursor!.slice(INDEX_CURSOR.length) : null,
-  });
-  return served("history", "index", {
-    entries: await historyEntries(asWatchRecords(did, page.records), "as-given"),
-    ...(page.cursor ? { cursor: INDEX_CURSOR + page.cursor } : {}),
-    ordered: true,
-  });
+  // An index failure restarts the walk on the PDS (an index cursor has no PDS
+  // position); the client de-duplicates rows it already has.
+  return indexOrPds(
+    "history",
+    store,
+    async (store) => {
+      const page = store.watchRecordsPage(did, {
+        limit: HISTORY_PAGE_SIZE,
+        cursor: fromIndex ? cursor!.slice(INDEX_CURSOR.length) : null,
+      });
+      return {
+        entries: await historyEntries(asWatchRecords(did, page.records), "as-given"),
+        ...(page.cursor ? { cursor: INDEX_CURSOR + page.cursor } : {}),
+        ordered: true,
+      } as HistoryPage;
+    },
+    () => getHistoryPage(agent, did, routing.diary, fromIndex ? undefined : cursor),
+  );
 }
 
 /**
@@ -144,11 +177,12 @@ export async function historyShowsPage(
 ): Promise<HistoryShowsPage> {
   const did = agent.did;
   const store = readyStore(did, routing);
-  if (!store) {
-    const watches = await getAllWatches(agent, did, routing.diary);
-    return served("shows", "pds", await getHistoryShowsPage(watches, cursor));
-  }
-  return served("shows", "index", await showsPageFromIndex(store, did, cursor));
+  return indexOrPds(
+    "shows",
+    store,
+    (store) => showsPageFromIndex(store, did, cursor),
+    async () => getHistoryShowsPage(await getAllWatches(agent, did, routing.diary), cursor),
+  );
 }
 
 export async function showsPageFromIndex(
@@ -205,10 +239,12 @@ export async function recentSeasons(
 ): Promise<RecentSeason[]> {
   const did = agent.did;
   const store = readyStore(did, routing);
-  if (!store) {
-    return served("recent", "pds", await getRecentSeasons(agent, did, routing.diary, limit));
-  }
-  return served("recent", "index", await enrichRecentSeasons(recentSeasonKeysFromIndex(store, did, limit)));
+  return indexOrPds(
+    "recent",
+    store,
+    (store) => enrichRecentSeasons(recentSeasonKeysFromIndex(store, did, limit)),
+    () => getRecentSeasons(agent, did, routing.diary, limit),
+  );
 }
 
 export function recentSeasonKeysFromIndex(store: Store, did: string, limit: number) {
@@ -236,8 +272,12 @@ function* episodeWatchesForCards(store: Store, did: string) {
 export async function showListItem(agent: Caller, tmdbId: number): Promise<ShowListItem | null> {
   const did = agent.did;
   const store = readyStore(did);
-  if (!store) return served("show-state", "pds", await getShowListItem(agent, did, tmdbId));
-  return served("show-state", "index", showListItemFromIndex(store, did, tmdbId));
+  return indexOrPds(
+    "show-state",
+    store,
+    (store) => showListItemFromIndex(store, did, tmdbId),
+    () => getShowListItem(agent, did, tmdbId),
+  );
 }
 
 export function showListItemFromIndex(store: Store, did: string, tmdbId: number): ShowListItem | null {
@@ -260,10 +300,12 @@ export async function showDiaryWatches(
 ): Promise<EpisodeWatch[]> {
   const did = agent.did;
   const store = readyStore(did, routing);
-  if (!store) {
-    return served("show-diary", "pds", await getShowWatches(agent, did, routing.diary, tmdbId));
-  }
-  return served("show-diary", "index", showDiaryWatchesFromIndex(store, did, tmdbId));
+  return indexOrPds(
+    "show-diary",
+    store,
+    (store) => showDiaryWatchesFromIndex(store, did, tmdbId),
+    () => getShowWatches(agent, did, routing.diary, tmdbId),
+  );
 }
 
 export function showDiaryWatchesFromIndex(store: Store, did: string, tmdbId: number): EpisodeWatch[] {
@@ -287,9 +329,15 @@ export function showDiaryWatchesFromIndex(store: Store, did: string, tmdbId: num
 export async function watching(agent: Caller, routing: RecordRouting): Promise<WatchingResult> {
   const did = agent.did;
   const store = readyStore(did, routing);
-  if (!store) return served("watching", "pds", await getWatching(agent, did, routing.diary));
-  const { items, recent } = watchingInputsFromIndex(store, did);
-  return served("watching", "index", await watchingFrom(items, recent));
+  return indexOrPds(
+    "watching",
+    store,
+    (store) => {
+      const { items, recent } = watchingInputsFromIndex(store, did);
+      return watchingFrom(items, recent);
+    },
+    () => getWatching(agent, did, routing.diary),
+  );
 }
 
 export function watchingInputsFromIndex(store: Store, did: string) {
@@ -313,8 +361,12 @@ export function watchingInputsFromIndex(store: Store, did: string) {
 export async function watchlist(agent: Caller, routing: RecordRouting): Promise<WatchlistShow[]> {
   const did = agent.did;
   const store = routing.watchlist.mode === "public" ? readyStore(did, routing) : null;
-  if (!store) return served("watchlist", "pds", await listWatchlist(agent, did, routing.watchlist));
-  return served("watchlist", "index", watchlistFromIndex(store, did));
+  return indexOrPds(
+    "watchlist",
+    store,
+    (store) => watchlistFromIndex(store, did),
+    () => listWatchlist(agent, did, routing.watchlist),
+  );
 }
 
 export function watchlistFromIndex(store: Store, did: string): WatchlistShow[] {
