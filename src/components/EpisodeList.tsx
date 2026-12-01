@@ -216,11 +216,7 @@ export default function EpisodeList({
                     </button>
                   ) : (
                     <span className="self-center">
-                      <LogControl
-                        label={label}
-                        isWatched={false}
-                        onClick={openLog}
-                      />
+                      <LogControl label={label} onClick={openLog} />
                     </span>
                   ))}
               </div>

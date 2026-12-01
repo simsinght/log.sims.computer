@@ -2,45 +2,70 @@
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { showToast } from "@/components/Toaster";
+import {
+  CheckIcon,
+  LogControl,
+  LogPlus,
+  logPlusPad,
+} from "@/components/WatchedMarkers";
+import { useEpisodeLog, type EpisodeLogProps } from "@/components/EpisodeActions";
 
-// The episode page's title block (breadcrumb, title, date) with the Log control
-// on its right and a Share button that sits either beside the Log control or
-// under it:
+// The episode page's title block (breadcrumb, title, date) with the log
+// control and a Share button on its right. The log control is slim: a bare
+// "+" when unwatched, a green "✓ Watched" followed by the "+" when watched
+// (one button, "Log again S1E2"). The Share icon sits either to the left of
+// it or under it:
 //
-// - "inline": the title fits on one line even with the share icon beside the
-//   Log control, so the icon goes there, on the same row.
-// - "stacked": it doesn't, so the icon drops under the Log control (lining up
-//   with the title's second line) and the title keeps the width it would have
-//   without the icon.
+// - "inline": the icon beside the control, on the same row. Chosen whenever
+//   that costs the title no extra line: it fits on one line beside the icon,
+//   or it wraps to the same number of lines either way (so a long title that
+//   wraps anyway still gets the icon on the row).
+// - "stacked": the icon beside the control would make the title wrap (or
+//   wrap once more), so it drops under the control and the title keeps the
+//   width it would have without the icon.
 //
 // The choice comes from a hidden single-line copy of the title (the element
-// marked `data-title-probe` inside `children`) measured against the width the
-// title would get in the inline layout. None of those measurements depend on
-// which layout is showing, so the choice can't oscillate. It is made in a layout
-// effect, so on a client navigation it lands before the first paint; on a full
-// load the server's guess (`initialPlacement`, from the title's length) shows
-// until hydration and is only corrected when it was wrong. A stacked icon takes
-// no width from the title column, so a title never re-wraps when the stacked
-// placement replaces an inline guess.
+// marked `data-title-probe` inside `children`), plus two throwaway wrapped
+// copies of it laid out at the inline and stacked widths. None of those
+// measurements depend on which layout is showing, so the choice can't
+// oscillate. It is made in a layout effect, so on a client navigation (and
+// when the control flips between its two states) it lands before the first
+// paint; on a full load the server's guess (`initialPlacement`, from the
+// title's length) shows until hydration and is only corrected when it was
+// wrong, which can re-wrap the title once at hydration.
 
 // The share icon's layout footprint (its 44px tap target is pulled in with
-// negative margins) and the gaps around the Log control; these must match the
-// classes below.
+// negative margins) and the gaps around the log control; these must match
+// the classes below.
 const ICON_FOOTPRINT = 22;
 const ROW_GAP = 12; // gap-3 between the title block and the right column
-const INLINE_GAP = 12; // gap-3 between the share icon and the Log control
+const INLINE_GAP = 12; // gap-3 between the share icon and the log control
 
 export type SharePlacement = "inline" | "stacked";
 
+// The height the probe's text takes wrapped at `width`, in the title's font.
+function wrappedHeight(probe: HTMLElement, width: number): number {
+  const host = probe.parentElement;
+  if (!host || width <= 0) return Infinity;
+  const copy = document.createElement("span");
+  copy.textContent = probe.textContent;
+  copy.style.cssText = `position:absolute;left:0;top:0;display:block;visibility:hidden;white-space:normal;overflow-wrap:break-word;width:${width}px`;
+  host.appendChild(copy);
+  const h = copy.getBoundingClientRect().height;
+  copy.remove();
+  return h;
+}
+
 export default function EpisodeTitleRow({
   children,
-  actions,
+  log,
   shareTitle,
   sharePath,
   initialPlacement,
 }: {
   children: ReactNode;
-  actions: ReactNode;
+  // null when signed out: no log control, just the Share icon.
+  log: EpisodeLogProps | null;
   shareTitle: string;
   sharePath: string;
   initialPlacement: SharePlacement;
@@ -48,58 +73,85 @@ export default function EpisodeTitleRow({
   const rowRef = useRef<HTMLDivElement>(null);
   const actionsRef = useRef<HTMLDivElement>(null);
   const [placement, setPlacement] = useState<SharePlacement>(initialPlacement);
+  const { isWatched, open, dialog } = useEpisodeLog(log);
+  const label = log ? `S${log.season}E${log.episode}` : "";
 
   useLayoutEffect(() => {
     const row = rowRef.current;
     const probe = row?.querySelector<HTMLElement>("[data-title-probe]");
     if (!row || !probe) return;
     const measure = () => {
-      const actionsWidth = actionsRef.current?.getBoundingClientRect().width ?? 0;
-      const titleWidth =
-        row.clientWidth -
-        ROW_GAP -
-        actionsWidth -
-        INLINE_GAP -
-        ICON_FOOTPRINT;
+      const actionsWidth =
+        actionsRef.current?.getBoundingClientRect().width ?? 0;
+      const available = row.clientWidth - ROW_GAP;
+      const inlineWidth = available - actionsWidth - INLINE_GAP - ICON_FOOTPRINT;
+      const stackedWidth = available - Math.max(actionsWidth, ICON_FOOTPRINT);
       const needed = probe.getBoundingClientRect().width;
       // A pixel of slack: sub-pixel text widths must not tip a title that
       // only just fits into wrapping beside the icon.
-      setPlacement(needed + 1 <= titleWidth ? "inline" : "stacked");
+      if (needed + 1 <= inlineWidth) return setPlacement("inline");
+      const inlineHeight = wrappedHeight(probe, inlineWidth - 1);
+      const stackedHeight = wrappedHeight(probe, stackedWidth);
+      setPlacement(inlineHeight <= stackedHeight ? "inline" : "stacked");
     };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(row);
     ro.observe(probe); // web font swaps change the text's width
-    if (actionsRef.current) ro.observe(actionsRef.current); // Log -> Watched
+    if (actionsRef.current) ro.observe(actionsRef.current);
     return () => ro.disconnect();
-  }, []);
+  }, [isWatched]);
 
   const inline = placement === "inline";
 
   return (
-    <div ref={rowRef} className="mt-4 flex items-center gap-3">
-      <div className="min-w-0 flex-1">{children}</div>
-      {/* Stacked: the pill, then the icon 3px under it; the icon's 44px tap
-          target starts at the pill's bottom edge and its extra height hangs
-          below without taking layout space (the 69px column stays shorter than
-          the title block, so the row's height doesn't change). */}
-      <div
-        className={`flex shrink-0 ${
-          inline ? "flex-row-reverse items-center gap-3" : "flex-col items-end"
-        }`}
-      >
-        <div ref={actionsRef}>{actions}</div>
-        <ShareButton
-          title={shareTitle}
-          path={sharePath}
-          className={
-            inline
-              ? "-m-[11px] p-[11px]"
-              : "-mx-[11px] -mb-[19px] px-[11px] pb-[19px] pt-[3px]"
-          }
-        />
+    <>
+      <div ref={rowRef} className="mt-4 flex items-center gap-3">
+        <div className="min-w-0 flex-1">{children}</div>
+        <div
+          className={`flex shrink-0 ${
+            inline ? "flex-row-reverse items-center gap-3" : "flex-col items-end"
+          }`}
+        >
+          <div ref={actionsRef}>
+            {log &&
+              (isWatched ? (
+                // "✓ Watched" (the season rows' green text) and the "+" as
+                // one button; the padding makes a 44px tap target and is
+                // pulled back in, so it takes no layout space.
+                <button
+                  type="button"
+                  onClick={open}
+                  aria-label={`Log again ${label}`}
+                  className={`flex items-center gap-2 transition-opacity hover:opacity-80 active:opacity-50 ${logPlusPad(true)}`}
+                >
+                  <span className="flex items-center gap-1 text-sm font-medium text-green-300">
+                    <CheckIcon className="h-3.5 w-3.5" />
+                    Watched
+                  </span>
+                  <LogPlus large />
+                </button>
+              ) : (
+                <LogControl label={label} onClick={open} large />
+              ))}
+          </div>
+          {/* Stacked: the icon under the control, its 44px tap target
+              starting where the control's ends (10px below it) and hanging
+              below without taking layout space (the column stays shorter
+              than the title block, so the row's height doesn't change). */}
+          <ShareButton
+            title={shareTitle}
+            path={sharePath}
+            className={
+              inline
+                ? "-m-[11px] p-[11px]"
+                : "-mx-[11px] -mb-[12px] px-[11px] pb-[12px] pt-[10px]"
+            }
+          />
+        </div>
       </div>
-    </div>
+      {dialog}
+    </>
   );
 }
 

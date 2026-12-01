@@ -29,7 +29,7 @@ export default function Loading() {
                 <div className="h-4 w-3/4 rounded bg-[#1c1c1c]" />
                 <div className="mt-2 h-3 w-20 rounded bg-[#141414]" />
               </div>
-              <div className="h-6 w-12 shrink-0 rounded-full bg-[#1c1c1c]" />
+              <div className="h-5 w-5 shrink-0 rounded bg-[#1c1c1c]" />
             </div>
           ))}
         </div>

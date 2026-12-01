@@ -12,7 +12,6 @@ import {
 } from "@/lib/tmdb";
 import { errFields } from "@/lib/atproto/spaces";
 import EpisodeArt from "@/components/EpisodeArt";
-import EpisodeActions from "@/components/EpisodeActions";
 import EpisodeTitleRow, {
   type SharePlacement,
 } from "@/components/EpisodeTitleRow";
@@ -38,13 +37,21 @@ export const dynamic = "force-dynamic";
 // and a full-width phone at 3x, without pulling a 4K original upstream.
 const HEADER_IMAGE_SIZE = "w1280";
 
-// The server's guess at whether the title fits on one line with the Share
-// button beside the Log control, so a full page load usually paints the right
-// placement before EpisodeTitleRow measures it. Tuned for a 390px phone: the
-// bold 20px title runs ~9.6px a character, and the inline layout leaves it
-// ~246px beside "Log", ~205px beside the wider "Watched" pill.
+// The server's guess at the Share icon's placement (see EpisodeTitleRow), so
+// a full page load usually paints the right one before EpisodeTitleRow
+// measures it. Tuned for a 390px phone: the bold 20px title runs ~9.6px a
+// character in a 346px column; the log control is ~24px ("+") or ~94px
+// ("✓ Watched +"), the icon 22px plus a 12px gap. Inline when the title fits
+// on one line beside the icon, or wraps to the same number of lines either way.
 function guessSharePlacement(title: string, watched: boolean): SharePlacement {
-  return title.length * 9.6 <= (watched ? 205 : 246) - 8 ? "inline" : "stacked";
+  const control = watched ? 94 : 24;
+  const inlineWidth = 346 - control - 12 - 22 - 8;
+  const stackedWidth = 346 - Math.max(control, 22) - 8;
+  const width = title.length * 9.6;
+  if (width <= inlineWidth) return "inline";
+  return Math.ceil(width / inlineWidth) <= Math.ceil(width / stackedWidth)
+    ? "inline"
+    : "stacked";
 }
 
 function NeighbourLink({
@@ -202,20 +209,20 @@ export default async function EpisodePage({
                   w.episodeNumber === episodeNumber,
               ),
             )}
-            actions={
-              state.signedIn && (
-                <EpisodeActions
-                  tmdbId={show.tmdbId}
-                  title={show.title}
-                  year={show.year}
-                  season={seasonNumber}
-                  episode={episodeNumber}
-                  episodeName={episode.name}
-                  airDate={episode.airDate}
-                  watched={state.watched}
-                  seasonEpisodeCounts={seasonEpisodeCounts(show.seasons)}
-                />
-              )
+            log={
+              state.signedIn
+                ? {
+                    tmdbId: show.tmdbId,
+                    title: show.title,
+                    year: show.year,
+                    season: seasonNumber,
+                    episode: episodeNumber,
+                    episodeName: episode.name,
+                    airDate: episode.airDate,
+                    watched: state.watched,
+                    seasonEpisodeCounts: seasonEpisodeCounts(show.seasons),
+                  }
+                : null
             }
           >
             {/* Narrower beside the Log control, so a long show title is
