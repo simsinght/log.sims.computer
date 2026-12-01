@@ -14,7 +14,9 @@ At the reference account's scale (5,541 watch records, ~650 listItems, ~76 curre
 
 ## TMDB caches
 
-All in `src/lib/tmdb.ts`: module-level `Map`s (title, work detail, show detail, season episodes, episode ids, episode detail + credits, show cast, person + credits, per-credit episodes, movie + credits). Set `TMDB_LOG_REQUESTS=1` to log every outbound TMDB API call (path only) when measuring. Single-process, **no TTL, no size bound, never invalidated** — acceptable because TMDB data is effectively immutable and growth is bounded by library size, but they are lost on every restart. `search()` is the exception: **not cached at all** — each debounced search keystroke is a live TMDB call.
+> **2026-12-01 — persisted.** Behind the in-memory maps there is now a disk tier (`tmdb-cache.sqlite` under `TVLOG_DATA_DIR`) with per-shape TTLs, stale-while-revalidate and stale-on-error ([architecture → TMDB cache](./architecture.md#tmdb-cache)). The "cold" TMDB counts below now apply only to a response the disk tier has never seen (or older than its fresh + grace window); after a restart or deploy they are ~0 ([measured below](#measured-tmdb-cache-across-restarts-2026-12-01)).
+
+All in `src/lib/tmdb.ts`: module-level `Map`s (title, work detail, show detail, season episodes, episode ids, episode detail + credits, show cast, person + credits, per-credit episodes, movie + credits), all routed through one helper (`cached()`). Set `TMDB_LOG_REQUESTS=1` to log every outbound TMDB API call (path only) when measuring. Without the disk tier they behave as they always did: single-process, **no TTL, no size bound, never invalidated**, lost on every restart. With it, a hot entry expires with its response's fresh window (12 h show/season, 24 h episode, 3 days credits/movie/person) and is refreshed in the background. `search()` is the exception: **not cached at all** — each debounced search keystroke is a live TMDB call.
 
 ## Per-surface costs
 
@@ -75,6 +77,21 @@ Index-side query cost (`EXPLAIN QUERY PLAN` on the same data; each uses an index
 
 A/B (`GET /api/appview/status?ab=1`, test account, both paths computed in one request): history 5,656 watches in identical true order (and 6 of the 58 rkey-order PDS pages held rows that belong above earlier pages — the old reorder caveat); Shows 156 shows identical in order, last watch and stats; Recently watched identical to the whole diary in true order; show state and per-show diary watches identical for all 651 works; Watching items/ranking window/finished grid and the watchlist identical; write lookups (list containers, watchlist removal) identical. No mismatches.
 
+## Measured: TMDB cache across restarts (2026-12-01)
+
+Test account, local production build (`next start`) with `TMDB_LOG_REQUESTS=1` and a scratch `TVLOG_DATA_DIR`, one phone-emulated pass over home, a show (`/show/1396`), a season, an episode, a person (`/person/17419`), a movie (`/movie/603`), `/profile`, `/history` (Episodes) and `/api/history/shows` (Shows). Counts are outbound TMDB API requests for the whole pass.
+
+| Pass | TMDB requests | Disk tier after |
+|---|---|---|
+| Cold (empty cache file, new process) | **70** (home 46, show/season/episode/person/movie 1 each, profile 0, history 5, Shows 14) | 70 rows, 483 KB |
+| Same process again | 0 (all memory hits) | — |
+| **After a server restart** | **0** (70 disk hits, then memory) | unchanged |
+| TMDB down, every row aged 10 days (past fresh + grace), API pointed at a refused port | 25 attempts (24 concurrent from the home before the first failure opened the circuit, 1 on the show page), then none; **every page rendered** from stale copies (112 served) | unchanged |
+| Same, API pointed at a host that accepts and never answers | 25 attempts, each cut at the 4 s fallback timeout; every page rendered; an uncached show (`/show/1399`) 404s after the 10 s timeout, as it would have (later) before | unchanged |
+| Docker image, fresh volume: cold, then `docker restart`, same pass | 70 → **0**; all 184 `/_next/image` responses after the restart were `X-Nextjs-Cache: HIT` (178 files under `/data/image-cache`, 3.9 MB) | 70 rows |
+
+Before this change every restart or deploy paid the cold column again, and a TMDB request that hung had no timeout.
+
 ## The latent bug worth knowing about
 
 The app-path `listAllRecords` (`src/lib/atproto/records.ts`) caps at **20 pages = 2,000 records**; the importer's copy caps at 500. At ~10× current library size (~6,500 listItems), the app path **silently truncates**: watchlist, currently-watching, and show-state lookups start returning wrong answers with no error, while the importer keeps working. Any fix for the scan cost below also retires this.
@@ -85,6 +102,6 @@ The app-path `listAllRecords` (`src/lib/atproto/records.ts`) caps at **20 pages 
 
 1. **Per-DID in-memory listItem cache with write-through invalidation.** *Partly done:* the read-only list surfaces (home, `/profile` Watchlist row, `/watchlist`) share a 60 s, invalidate-on-write cache (above). Show/season/episode pages, every log and every watchlist toggle still pay the full scan (`findWorkItem`); extending the cache to show state, and patching it on write instead of dropping it, is the remaining step.
 2. **A `watchedAt`-indexed diary read.** The home no longer reads the diary (that double `listWatches` is gone), and `/history` pages through the whole diary without reading it all — but in rkey order, so `/api/diary` and the user page's Recently watched row still carry the real limitation: it only ever sees the 100 highest-rkey watch records, then sorts within that window — recent watches whose rkey falls outside it are silently absent.
-3. **Bound + TTL the TMDB caches; cache `search()`.** The only unbounded growth and the only fully-uncached TMDB path.
+3. ~~**Bound + TTL the TMDB caches**~~ (done for the disk tier: bounded and TTL'd; the in-memory maps now expire entries with it but still have no size bound). **Cache `search()`** — still the only fully-uncached TMDB path.
 
 The end state was always the appview (`docs/architecture.md`: Jetstream → SQLite) — that is what turns these questions into indexed local queries and is the right move once a second instance or a larger library outgrows in-process caching. Items 1–2 are the cheap interim that keeps the no-database property.

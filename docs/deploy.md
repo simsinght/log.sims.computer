@@ -28,7 +28,9 @@ container on port 3000**.
   signing key (`oauth-signing-key.json`), app-password tokens
   (`password-sessions.json`) — and the appview index (`appview.sqlite` +
   `-wal`/`-shm`: signed-in users' records, private diary notes included;
-  disposable, rebuilt from the PDS if deleted) — so keep it private and out of
+  disposable, rebuilt from the PDS if deleted), plus two disposable caches with
+  no user data: TMDB API responses (`tmdb-cache.sqlite`, ≤ 50 MB) and Next's
+  optimized images (`image-cache/`, ≤ 512 MB, created at container start) — so keep it private and out of
   any shared or backed-up-in-the-clear folder. `GET /api/healthz` answers
   `"sessions": "durable"` when it is in use, `"memory"` when not (unset or
   unwritable; the log then says why).
@@ -49,9 +51,10 @@ container on port 3000**.
 Sign-ins survive restarts and redeploys as long as the `tvlog-data` volume
 does (the session cookie lasts 400 days). Without `TVLOG_DATA_DIR` every
 restart signs everyone out: the OAuth sessions are in memory and the signing
-key is regenerated. In-flight logins (the OAuth state, ~minutes) and the TMDB
-caches are in memory either way (single-process assumption; see
-`docs/access-patterns.md`). Losing the volume just means signing in again.
+key is regenerated. In-flight logins (the OAuth state, ~minutes) are in memory
+either way. With the volume, TMDB responses and optimized images survive a
+redeploy too, so a new container starts warm (`docs/architecture.md` → TMDB
+cache). Losing the volume just means signing in again.
 
 ## Gotchas learned the hard way
 

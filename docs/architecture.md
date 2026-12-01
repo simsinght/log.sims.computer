@@ -67,13 +67,14 @@ Invariants worth knowing without reading code:
 - **Two auth paths**: OAuth (confidential client, DPoP) for humans; app-password sessions for the importer and automation. `/api/auth/test-login` is env-gated — active only where `ATP_TEST_*` secrets exist (preview), absent in production.
 - **Sign-in state**: the iron-session cookie (400 days) names the DID; the tokens behind it live server-side — OAuth sessions and the client signing key, plus the latest rotated app-password tokens — in JSON files under `TVLOG_DATA_DIR` (`src/lib/durableStore.ts`), so a restart doesn't sign anyone out. Unset (dev), they are in memory. The device remembers accounts in `localStorage` (`tvlog.rememberedAccounts`) for one-tap "Continue as" on `/login`.
 - **Client reuse**: `experimental.staleTimes` (`next.config.ts`) keeps each visited page's RSC payload in the browser for 5 minutes, so going back to a page, or tapping into one again, within that window paints it instantly with no server render. The price is that every client mutation must call `router.refresh()` on success, which drops that cache: the log sheet's callers (Watching card, episode row, episode page — catch-up included), note save/delete, watchlist add/remove (show page and `/watchlist` grid), spaces changes in Settings, and the end of an import. Sign-in and sign-out are full page loads, which start with an empty cache. A new write path that skips `router.refresh()` shows stale pages for up to 5 minutes. The service worker still caches no pages.
-- **Single-process assumptions**: OAuth login state (one round trip) and the TMDB cache are in-memory. Fine for one instance; these can move to the appview's store. The appview itself is single-process too: one SQLite connection and one Jetstream socket per process.
+- **Single-process assumptions**: OAuth login state (one round trip) is in-memory, and the TMDB cache's hot tier is per process (its disk tier is one SQLite file). Fine for one instance. The appview itself is single-process too: one SQLite connection and one Jetstream socket per process.
 
 ## Deeper dives
 
 - [Lexicons — what we speak, and to whom](./lexicons.md)
 - [Record model & Popfeed interop](./records.md)
 - [Appview — the local index](#appview), below
+- [TMDB cache](#tmdb-cache), below
 - Deploy topology (nimbus, Cloudflare) — *not built yet; same*
 
 ## Appview
@@ -137,3 +138,36 @@ Every reader takes the signed-in caller's agent — its DID is the only key any 
 **Next slices.** (a) Serve spaces accounts (enable and test the recency rule) and index other members' shared-watchlist entries. (b) Retire `watchIndex.ts` and `listItemCache.ts` once the index path has run in production for a while. (c) Index followed accounts, for social notes. (d) `/api/diary` and `/api/tags` still read one `listRecords` page.
 
 **If the index fails mid-flight.** Readiness covers the index being absent, incomplete or stale. Separately, every reader wraps its index answer (`indexOrPds` in `src/lib/appview/readers.ts`, and the write lookups in `records.ts`): a query that throws — file locked past the busy timeout, I/O error, corruption — is logged by error code only, answered from the PDS path instead, and trips a 60-second cooldown (`noteIndexReadFailure`) during which all readers use the PDS. The store is in-process SQLite, so there is no network call that can hang; the worst case is a 250 ms busy timeout before the fallback.
+
+## TMDB cache
+
+TMDB responses survive restarts and deploys, so most page loads make no TMDB call and known shows keep rendering while TMDB is slow or down.
+
+```mermaid
+flowchart LR
+  CALL["getShowDetail, getSeasonEpisodes, …<br/>(src/lib/tmdb.ts)"] --> MEM["hot tier:<br/>per-call Maps"]
+  MEM -->|"miss / expired"| DISK[("tmdb-cache.sqlite")]
+  DISK -->|"miss / expired"| TMDB[("TMDB API")]
+```
+
+**One choke point.** Every cached call goes through `cached()` → `memo` in `src/lib/tmdbCache/cache.ts`: the call's in-memory `Map` (derived objects, synchronous-fast), then the disk tier (raw TMDB JSON, gzipped, keyed by path + sorted query with no credentials — `/tv/1396/season/2`), then one TMDB request shared by concurrent identical callers. Through it: title, work detail, show detail, season episodes, episode detail + credits, episode id, show `aggregate_credits`, movie + credits, person + `combined_credits`, `/credit/<id>`. **Not** through it: `search()` (uncached, as before) and poster downloads (`fetchPosterJpeg`). All SQL is in `src/lib/tmdbCache/store.ts` (same conventions as the appview store: `node:sqlite`, 0600, WAL, 250 ms busy timeout, `user_version` ladder); the file is separate from `appview.sqlite` because it holds no user data and can be deleted at any time.
+
+**Freshness.** Per request shape; a response is served as-is while fresh, then — within an equal grace window — served at once and refreshed in the background (de-duplicated per key, run in the server's root async context like the appview's re-reads); past that the request waits for TMDB.
+
+| Request | Fresh | Then served while refreshing, up to |
+|---|---|---|
+| `/tv/<id>` (show detail: seasons, last aired) | 12 h | 24 h |
+| `/tv/<id>/season/<n>` | 12 h | 24 h |
+| `/tv/<id>/season/<n>/episode/<e>` (± credits) | 24 h | 48 h |
+| `/tv/<id>/aggregate_credits`, `/movie/<id>`, `/person/<id>`, `/credit/<id>` | 3 days | 6 days |
+| `/search/*` | never stored | — |
+
+Before this, every one of these was kept in memory with no expiry until the process restarted; that is still exactly the behaviour when the disk tier is off. `getEpisodeTmdbId` keeps its own never-expiring map (ids don't change) and reads through the disk tier.
+
+**When TMDB fails.** Requests now time out (10 s; 4 s when a cached copy could stand in). On a timeout, network error, 429 or 5xx, an expired copy up to **30 days** old (TMDB's terms cap caching at 6 months) is served instead and the path shape is logged (`/tv/:id/season/:id`); after a failure a 30 s circuit serves copies without trying TMDB, so an outage costs one timeout, not one per page. A 404 is never papered over, errors are never stored, and with no copy the call fails as before (e.g. an unknown show's page 404s, after the timeout).
+
+**Bounds.** ≤ 20,000 rows and ≤ 50 MB of gzipped bodies; a sweep at server start and every 6 h deletes rows older than 30 days, then least-recently-used rows over either limit. Measured: 70 responses (a full tour of the test account) = 483 KB, ~7 KB each; the largest were a prolific actor's person + credits (62 KB) and a long season (34 KB).
+
+**Failure behaviour.** No `TVLOG_DATA_DIR` (dev, previews) or `TVLOG_TMDB_CACHE=off` → memory only, as before. A file that won't open (corrupted, or from a newer build) is deleted and recreated — it is only a cache; if that fails too, memory only. A read or write error at runtime is logged by error code and treated as a miss. `/api/healthz` → `tmdbCache: { enabled, rows, approxBytes, hits: { memory, disk }, misses, fetches, fetchErrors, staleServed: { revalidating, onError }, backgroundRefreshes, storeErrors }` (counters since start; no ids). `TMDB_LOG_REQUESTS=1` still logs actual outbound TMDB requests only; `TMDB_API_BASE_URL` overrides the API origin (e.g. `http://127.0.0.1:9/3` to rehearse an outage). Checks: `node scripts/tmdb-cache-check.ts`.
+
+**Images.** The `/_next/image` optimizer's disk cache lives on the data volume too: in the container `.next/cache/images` is a symlink to `/data/image-cache`, created at start (`infra/Dockerfile`; if `/data` isn't writable it falls back to a directory in the container). Bounded by `images.maximumDiskCacheSize` (512 MB, Next's LRU). A redeploy no longer re-downloads and re-encodes every poster and still.
