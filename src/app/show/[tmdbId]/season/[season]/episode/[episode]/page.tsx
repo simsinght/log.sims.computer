@@ -183,7 +183,7 @@ export default async function EpisodePage({
           posterUrl={show.posterUrl}
           sizes="(min-width: 768px) 768px, 100vw"
           priority
-          className="sm:rounded-lg"
+          className="hero-under-header sm:rounded-lg"
         />
 
         <div className="px-4 sm:px-0">

@@ -131,7 +131,7 @@ export default async function ShowPage({
   return (
     <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
       {show.backdropUrl && (
-        <div className="relative h-48 w-full sm:h-64">
+        <div className="hero-under-header relative h-48 w-full sm:h-64">
           <Image
             src={show.backdropUrl}
             alt=""

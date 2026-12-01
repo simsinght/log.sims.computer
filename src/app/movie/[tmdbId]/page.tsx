@@ -39,7 +39,7 @@ export default async function MoviePage({
   return (
     <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
       {movie.backdropUrl && (
-        <div className="relative h-48 w-full sm:h-64">
+        <div className="hero-under-header relative h-48 w-full sm:h-64">
           <Image
             src={movie.backdropUrl}
             alt=""

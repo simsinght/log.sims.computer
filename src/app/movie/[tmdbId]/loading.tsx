@@ -1,7 +1,7 @@
 export default function Loading() {
   return (
     <div className="flex-1 animate-pulse bg-[#0a0a0a] text-[#ededed]">
-      <div className="h-48 w-full bg-[#141414] sm:h-64" />
+      <div className="hero-under-header h-48 w-full bg-[#141414] sm:h-64" />
 
       <div className="container mx-auto max-w-3xl px-4 pb-16">
         <div className="relative -mt-7">
