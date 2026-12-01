@@ -191,9 +191,8 @@ interface RepoRecord {
 // still the authority: the record is re-read from the PDS by rkey, so a
 // read-modify-write starts from the PDS copy (poster blob ref included), never
 // the index's. A located record that is gone or no longer matches falls back
-// to the full scan. When the index has no match, that answer stands (the
-// app's own writes are in it before their routes return; other clients'
-// arrive within seconds over Jetstream — see indexReadiness).
+// to the full scan, and so does "no match in the index" — a miss costs a scan
+// (the first log of a new show) but can never create a duplicate item.
 async function findWorkItem(
   agent: Agent,
   did: string,
@@ -211,16 +210,20 @@ async function findWorkItem(
     const located = store
       .listItemRecords(did, { tmdbId: idStr })
       .find((r) => fits(r.value));
-    if (!located) return null;
-    const fresh = await seamGetRecord(agent, PUBLIC_REPO, {
-      repo: did,
-      collection: LIST_ITEM_COLLECTION,
-      rkey: located.rkey,
-    });
-    if (fresh && fits(fresh.value)) return fresh;
-    console.warn("[records] indexed listItem moved on the PDS; scanning", {
-      found: Boolean(fresh),
-    });
+    // No match in the index is NOT trusted for a write: fall through to the
+    // scan, so a listItem another client created moments ago (not yet in the
+    // index) is still found and the show never gets a second item.
+    if (located) {
+      const fresh = await seamGetRecord(agent, PUBLIC_REPO, {
+        repo: did,
+        collection: LIST_ITEM_COLLECTION,
+        rkey: located.rkey,
+      });
+      if (fresh && fits(fresh.value)) return fresh;
+      console.warn("[records] indexed listItem moved on the PDS; scanning", {
+        found: Boolean(fresh),
+      });
+    }
   }
 
   const items = await listAllRecords(agent, did, LIST_ITEM_COLLECTION);
