@@ -169,6 +169,18 @@ async function allWatches(
   return entry.watches;
 }
 
+/**
+ * Every episode watch in the index (the live array: callers must not mutate
+ * it). The /history Shows view's source.
+ */
+export function getAllWatches(
+  agent: Agent,
+  did: string,
+  dest: WriteDestination,
+): Promise<readonly EpisodeWatch[]> {
+  return allWatches(agent, did, dest);
+}
+
 /** This show's episode watches, in episode order (then watch order). */
 export async function getShowWatches(
   agent: Agent,

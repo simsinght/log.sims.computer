@@ -290,6 +290,12 @@ export interface ShowDetail {
   seasons: TmdbSeasonSummary[];
   // TMDB's created_by, which arrives with the show detail at no extra cost.
   creators: { id: number; name: string; profilePath: string | null }[];
+  // The newest aired episode (TMDB's last_episode_to_air), null before the
+  // first airs; with `seasons` it gives the count of aired episodes.
+  lastAired: { season: number; episode: number } | null;
+  // TMDB's typical episode length in minutes (mean of episode_run_time),
+  // null when it lists none — as it does for most newer shows.
+  episodeRunTime: number | null;
 }
 
 interface TmdbSeasonRaw {
@@ -304,9 +310,16 @@ interface TmdbShowRaw extends TmdbDetailRaw {
   overview?: string;
   seasons?: TmdbSeasonRaw[];
   created_by?: { id?: number; name?: string; profile_path?: string | null }[];
+  last_episode_to_air?: { season_number?: number; episode_number?: number } | null;
+  episode_run_time?: number[];
 }
 
 const showDetailCache = new Map<number, ShowDetail>();
+
+function meanPositive(xs: number[] | undefined): number | null {
+  const ok = (xs ?? []).filter((x) => typeof x === "number" && x > 0);
+  return ok.length ? ok.reduce((a, b) => a + b, 0) / ok.length : null;
+}
 
 export async function getShowDetail(id: number): Promise<ShowDetail> {
   const cached = showDetailCache.get(id);
@@ -361,6 +374,15 @@ export async function getShowDetail(id: number): Promise<ShowDetail> {
         name: c.name as string,
         profilePath: c.profile_path ?? null,
       })),
+    lastAired:
+      typeof raw.last_episode_to_air?.season_number === "number" &&
+      typeof raw.last_episode_to_air?.episode_number === "number"
+        ? {
+            season: raw.last_episode_to_air.season_number,
+            episode: raw.last_episode_to_air.episode_number,
+          }
+        : null,
+    episodeRunTime: meanPositive(raw.episode_run_time),
   };
   showDetailCache.set(id, detail);
   return detail;
@@ -402,6 +424,20 @@ function normalizeEpisode(e: TmdbEpisodeRaw): TmdbEpisode {
 
 const seasonEpisodesCache = new Map<string, TmdbEpisode[]>();
 const episodeIdCache = new Map<string, string | null>();
+
+/**
+ * A season's mean episode runtime in minutes, ONLY from the season cache: no
+ * request when the season hasn't been fetched yet (undefined), null when
+ * TMDB lists no runtimes for it.
+ */
+export function cachedSeasonRuntime(
+  showId: number,
+  seasonNumber: number,
+): number | null | undefined {
+  const cached = seasonEpisodesCache.get(`${showId}:${seasonNumber}`);
+  if (!cached) return undefined;
+  return meanPositive(cached.map((e) => e.runtime ?? 0));
+}
 
 export async function getSeasonEpisodes(
   showId: number,

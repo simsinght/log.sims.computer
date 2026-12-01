@@ -40,6 +40,7 @@ export default async function RootLayout({
   return (
     <html lang="en">
       <body>
+        <div className="top-edge-strip" aria-hidden="true" />
         <Suspense fallback={null}>
           <AppChrome signedIn={Boolean(session.did)} />
         </Suspense>

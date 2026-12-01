@@ -206,7 +206,8 @@ body {
  * Phones: a page's title block moves up into the app header's 56px row
  * (/history's "History", /profile's name), centred on the page beside the
  * wordmark instead of taking a row of its own. It stacks above the header's
- * background, and lets taps through so the wordmark link still works. The
+ * background, and lets taps through so the wordmark link still works (a
+ * control inside it, like /history's view switch, opts back in). The
  * page's top padding must be 0 at this width (the pull is exactly the header
  * height); give the title line a 3.5rem line-height to centre it in the row.
  * Desktop keeps titles in normal flow below the header (which holds the
@@ -219,4 +220,26 @@ body {
     margin-top: -3.5rem;
     pointer-events: none;
   }
+}
+
+/*
+ * iOS 26+ home-screen apps draw a soft blur under the status bar from the first
+ * frame, which softens whatever sits in the top ~40px of the page (the wordmark,
+ * a title in the header row). WebKit swaps that blur for a solid colour when an
+ * opaque position:fixed box spans the top edge — so this is that box: 12px of
+ * the page background, invisible at rest. Left off on pages whose image runs to
+ * the top (it would cut a dark band across the image). Unverified on a device.
+ */
+.top-edge-strip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 12px;
+  z-index: 60;
+  background: #0a0a0a;
+  pointer-events: none;
+}
+body:has(.hero-under-header) .top-edge-strip {
+  display: none;
 }
