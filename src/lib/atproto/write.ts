@@ -21,6 +21,7 @@ import {
   parseSpaceUri,
   formatSpaceRecordUri,
 } from "./space-uri.ts";
+import { notifyWrite, rkeyFromUri } from "./writeObserver.ts";
 
 export type WriteDestination =
   | { kind: "publicRepo" }
@@ -65,7 +66,7 @@ export async function createRecord(
       record: params.record,
       validate: params.validate,
     });
-    return reshape(res.data);
+    return observed(dest, params, reshape(res.data));
   }
   const res = await agent.com.atproto.repo.createRecord({
     repo: params.repo,
@@ -74,7 +75,7 @@ export async function createRecord(
     record: params.record,
     validate: params.validate,
   });
-  return reshape(res.data);
+  return observed(dest, params, reshape(res.data));
 }
 
 export async function putRecord(
@@ -91,7 +92,7 @@ export async function putRecord(
       record: params.record,
       validate: params.validate,
     });
-    return reshape(res.data);
+    return observed(dest, params, reshape(res.data));
   }
   const res = await agent.com.atproto.repo.putRecord({
     repo: params.repo,
@@ -100,7 +101,7 @@ export async function putRecord(
     record: params.record,
     validate: params.validate,
   });
-  return reshape(res.data);
+  return observed(dest, params, reshape(res.data));
 }
 
 export async function deleteRecord(
@@ -115,6 +116,7 @@ export async function deleteRecord(
       collection: params.collection,
       rkey: params.rkey,
     });
+    notifyWrite({ op: "delete", did: params.repo, dest, ...pick(params) });
     return;
   }
   await agent.com.atproto.repo.deleteRecord({
@@ -122,6 +124,7 @@ export async function deleteRecord(
     collection: params.collection,
     rkey: params.rkey,
   });
+  notifyWrite({ op: "delete", did: params.repo, dest, ...pick(params) });
 }
 
 export async function applyWritesCreate(
@@ -130,7 +133,7 @@ export async function applyWritesCreate(
   params: { repo: string; creates: BatchCreate[]; validate?: boolean },
 ): Promise<void> {
   if (dest.kind === "space") {
-    await agent.com.atproto.space.applyWrites({
+    const res = await agent.com.atproto.space.applyWrites({
       space: normalizeSpaceUri(dest.spaceUri),
       repo: params.repo,
       validate: params.validate,
@@ -141,9 +144,10 @@ export async function applyWritesCreate(
         value: c.value,
       })) as never,
     });
+    observedBatch(dest, params, res.data.results);
     return;
   }
-  await agent.com.atproto.repo.applyWrites({
+  const res = await agent.com.atproto.repo.applyWrites({
     repo: params.repo,
     validate: params.validate,
     writes: params.creates.map((c) => ({
@@ -153,6 +157,7 @@ export async function applyWritesCreate(
       value: c.value,
     })) as never,
   });
+  observedBatch(dest, params, res.data.results);
 }
 
 export interface SeamRecord {
@@ -253,6 +258,59 @@ export async function getRecord(
     if ((err as { error?: unknown })?.error === "RecordNotFound") return null;
     throw err;
   }
+}
+
+// Write-through (./writeObserver): report each successful write. Never throws.
+function observed(
+  dest: WriteDestination,
+  params: WriteParams,
+  result: WriteResult,
+): WriteResult {
+  notifyWrite({
+    op: "upsert",
+    did: params.repo,
+    dest,
+    collection: params.collection,
+    rkey: params.rkey ?? rkeyFromUri(result.uri),
+    cid: result.cid,
+    record: params.record,
+  });
+  return result;
+}
+
+function pick(params: { collection: string; rkey: string }) {
+  return { collection: params.collection, rkey: params.rkey };
+}
+
+// applyWrites results come back in request order (one per create); without
+// them (older hosts), ask the listener to re-read instead.
+function observedBatch(
+  dest: WriteDestination,
+  params: { repo: string; creates: BatchCreate[] },
+  results: readonly object[] | undefined,
+): void {
+  if (!results || results.length !== params.creates.length) {
+    notifyWrite({
+      op: "unknownBatch",
+      did: params.repo,
+      dest,
+      collections: [...new Set(params.creates.map((c) => c.collection))],
+    });
+    return;
+  }
+  params.creates.forEach((c, i) => {
+    const r = results[i] as { uri?: unknown; cid?: unknown };
+    if (typeof r?.uri !== "string" || typeof r.cid !== "string") return;
+    notifyWrite({
+      op: "upsert",
+      did: params.repo,
+      dest,
+      collection: c.collection,
+      rkey: rkeyFromUri(r.uri),
+      cid: r.cid,
+      record: c.value,
+    });
+  });
 }
 
 function reshape(data: {
