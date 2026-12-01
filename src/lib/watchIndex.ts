@@ -189,6 +189,27 @@ export async function getShowWatches(
 }
 
 /**
+ * The earliest watchedAt per episode, keyed "<season>-<episode>" (the same key
+ * as WatchedMarkers' episodeKey): when each episode was first watched. Pure,
+ * over watches already read (e.g. getShowWatches' result); watches without a
+ * parseable watchedAt are skipped.
+ */
+export function firstWatchedAt(watches: EpisodeWatch[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  const times: Record<string, number> = {};
+  for (const w of watches) {
+    const t = Date.parse(w.watchedAt);
+    if (Number.isNaN(t)) continue;
+    const key = `${w.season}-${w.episode}`;
+    if (!(key in times) || t < times[key]) {
+      times[key] = t;
+      out[key] = w.watchedAt;
+    }
+  }
+  return out;
+}
+
+/**
  * Write-through for one watch record the app just created or rewrote. A no-op
  * when the index isn't built (the eventual build will read the record anyway).
  */

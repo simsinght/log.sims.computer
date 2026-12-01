@@ -132,7 +132,8 @@ export default function LogDialog({
 }: {
   target: LogTarget;
   onClose: () => void;
-  onLogged?: () => void;
+  // Called with the watch's watchedAt (ISO) once the log succeeded.
+  onLogged?: (watchedAt: string) => void;
 }) {
   const [when, setWhen] = useState<When>("now");
   const [pickedDate, setPickedDate] = useState<Date>(() => todayNoon());
@@ -596,7 +597,7 @@ export default function LogDialog({
             : `Logged ${target.title}.`,
         );
       }
-      onLogged?.();
+      onLogged?.(watchedAt);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to log");

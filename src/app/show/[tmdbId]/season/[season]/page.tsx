@@ -7,6 +7,8 @@ import EpisodeList from "@/components/EpisodeList";
 import { SeasonProgress } from "@/components/WatchedMarkers";
 import { ShowNotes } from "@/components/ShowNotes";
 import { getShowWatchState } from "@/lib/showState";
+import { getShowDiaryWatches } from "@/lib/showNotes";
+import { firstWatchedAt } from "@/lib/watchIndex";
 import { parseRouteInt, seasonHref, showHref } from "@/lib/routes";
 import {
   episodeRows,
@@ -39,6 +41,15 @@ export default async function SeasonPage({
   }
   const season = show.seasons.find((s) => s.seasonNumber === seasonNumber);
   if (!season) notFound();
+
+  // The diary read behind the Notes section, started here and not awaited: it
+  // also gives the rows each episode's first-watched date, which stream in
+  // after the page (the first read after a restart builds the watch index).
+  // Never rejects.
+  const diary = getShowDiaryWatches(tmdbId, "notes");
+  const firstWatched = diary.then((ws) =>
+    firstWatchedAt(ws.filter((w) => w.season === seasonNumber)),
+  );
 
   const [state, episodes] = await Promise.all([
     getShowWatchState(tmdbId, "season"),
@@ -109,6 +120,7 @@ export default async function SeasonPage({
               seasonEpisodeCounts={seasonEpisodeCounts(show.seasons)}
               signedIn={state.signedIn}
               today={todayIso()}
+              firstWatched={firstWatched}
             />
           )}
         </div>
@@ -116,7 +128,11 @@ export default async function SeasonPage({
         {/* After the episodes, above the season links that close the page;
             streams in (the first read builds the diary index). */}
         <Suspense fallback={null}>
-          <ShowNotes tmdbId={show.tmdbId} season={seasonNumber} />
+          <ShowNotes
+            tmdbId={show.tmdbId}
+            season={seasonNumber}
+            diary={diary}
+          />
         </Suspense>
 
         {(prevSeason || nextSeason) && (

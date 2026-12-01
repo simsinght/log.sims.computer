@@ -1,11 +1,15 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { Suspense, use, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import LogDialog, { LogTarget } from "@/components/LogDialog";
 import EpisodeArt from "@/components/EpisodeArt";
-import { LogControl, episodeKey } from "@/components/WatchedMarkers";
+import {
+  CheckIcon,
+  LogControl,
+  episodeKey,
+} from "@/components/WatchedMarkers";
 import { episodeMetaLabel } from "@/lib/format";
 import { episodeHref } from "@/lib/routes";
 import type { EpisodeRef } from "@/lib/nextEpisode";
@@ -19,12 +23,56 @@ export interface EpisodeRow {
   stillUrl: string | null;
 }
 
+// "Jun 2, 2025" for a watch time, in the viewer's timezone. Rendered only
+// after mount (like WatchedAgo): the server can't know the viewer's timezone,
+// so formatting it there would mismatch at hydration.
+function LocalDate({ iso }: { iso: string | undefined }) {
+  const [text, setText] = useState("");
+  useEffect(() => {
+    const t = iso ? Date.parse(iso) : NaN;
+    setText(
+      Number.isNaN(t)
+        ? ""
+        : new Date(t).toLocaleDateString("en-US", {
+            month: "short",
+            day: "numeric",
+            year: "numeric",
+          }),
+    );
+  }, [iso]);
+  return <>{text}</>;
+}
+
+function earliest(a: string | undefined, b: string | undefined) {
+  if (!a) return b;
+  if (!b) return a;
+  return Date.parse(b) < Date.parse(a) ? b : a;
+}
+
+// The first-watched date under "Watched": the earlier of the server's
+// (streamed in from the diary index) and one just logged on this page.
+function FirstWatched({
+  dates,
+  dateKey,
+  local,
+}: {
+  dates: Promise<Record<string, string>> | undefined;
+  dateKey: string;
+  local: string | undefined;
+}) {
+  const server = dates ? use(dates)[dateKey] : undefined;
+  return <LocalDate iso={earliest(server, local)} />;
+}
+
 /**
  * One season's episodes as rows: a still thumbnail, number, title and air
  * date · runtime linking to the episode page, plus the Log / Watched control
- * on the right (outside the link). Used by the season page and, for a show with a
- * single season, inline on the show page. Owns the log sheet, with the same
- * in-place flip + refresh the old expandable season list had.
+ * on the right (outside the links). A watched episode's control is plain text
+ * — a green "✓ Watched" over the date it was first watched, lined up with the
+ * title and air-date lines — and is still the button that logs it again. Used
+ * by the season page and, for a show with a single season, inline on the show
+ * page. Owns the log sheet, with the same in-place flip + refresh the old
+ * expandable season list had.
  */
 export default function EpisodeList({
   tmdbId,
@@ -38,6 +86,7 @@ export default function EpisodeList({
   seasonEpisodeCounts,
   signedIn,
   today,
+  firstWatched,
 }: {
   tmdbId: number;
   title: string;
@@ -51,10 +100,14 @@ export default function EpisodeList({
   seasonEpisodeCounts: Record<number, number>;
   signedIn: boolean;
   today: string;
+  // Earliest watchedAt per "<season>-<episode>", streamed from the diary
+  // index; until it lands (or without it) the date line stays blank.
+  firstWatched?: Promise<Record<string, string>>;
 }) {
   const router = useRouter();
   const [logTarget, setLogTarget] = useState<LogTarget | null>(null);
-  const [justLogged, setJustLogged] = useState<string[]>([]);
+  // Episode key -> watchedAt of the watch logged here.
+  const [justLogged, setJustLogged] = useState<Record<string, string>>({});
 
   // Episodes logged here are merged over the server-rendered set so a row
   // flips immediately; router.refresh() then brings back the authoritative
@@ -63,7 +116,7 @@ export default function EpisodeList({
     const keys = new Set(
       watched.map((w) => episodeKey(w.seasonNumber, w.episodeNumber)),
     );
-    for (const key of justLogged) keys.add(key);
+    for (const key of Object.keys(justLogged)) keys.add(key);
     return keys;
   }, [watched, justLogged]);
 
@@ -76,15 +129,40 @@ export default function EpisodeList({
       <ul className="divide-y divide-gray-800/70">
         {episodes.map((ep) => {
           const label = `S${seasonNumber}E${ep.episodeNumber}`;
-          const isWatched = watchedKeys.has(
-            episodeKey(seasonNumber, ep.episodeNumber),
-          );
+          const key = episodeKey(seasonNumber, ep.episodeNumber);
+          const isWatched = watchedKeys.has(key);
+          const href = episodeHref(tmdbId, seasonNumber, ep.episodeNumber);
+          const openLog = () =>
+            setLogTarget({
+              tmdbId,
+              mediaType: "tv",
+              title,
+              year,
+              season: seasonNumber,
+              episode: ep.episodeNumber,
+              episodeName: ep.name,
+              airDate: ep.airDate,
+              progress: {
+                watched: [...watchedKeys].map((k) => {
+                  const [s, e] = k.split("-").map(Number);
+                  return { seasonNumber: s, episodeNumber: e };
+                }),
+                seasonEpisodeCounts,
+              },
+            });
           return (
-            <li key={ep.episodeNumber} className="flex items-center gap-3 py-2.5">
+            <li key={ep.episodeNumber} className="group flex items-center gap-3 py-2.5">
+              {/* The thumbnail is a second link to the same page, kept out of
+                  the tab order and the accessibility tree: the text link
+                  below is the row's one real link. Splitting them lets the
+                  text and the control on the right share a bottom edge, so
+                  "Watched" and its date line up with the title and air date. */}
               <Link
-                href={episodeHref(tmdbId, seasonNumber, ep.episodeNumber)}
+                href={href}
                 prefetch={false}
-                className="group flex min-w-0 flex-1 items-center gap-3"
+                tabIndex={-1}
+                aria-hidden="true"
+                className="shrink-0"
               >
                 <EpisodeArt
                   stillUrl={ep.stillUrl}
@@ -93,7 +171,9 @@ export default function EpisodeList({
                   sizes="112px"
                   className="!w-24 shrink-0 rounded sm:!w-28"
                 />
-                <span className="min-w-0 flex-1">
+              </Link>
+              <div className="flex min-w-0 flex-1 items-end gap-3">
+                <Link href={href} prefetch={false} className="min-w-0 flex-1">
                   <span
                     className={`line-clamp-2 text-sm leading-snug group-hover:text-white ${
                       isWatched ? "text-gray-400" : ""
@@ -107,33 +187,42 @@ export default function EpisodeList({
                   <span className="mt-0.5 block truncate text-xs text-gray-500">
                     {episodeMetaLabel(ep.airDate, ep.runtime, today)}
                   </span>
-                </span>
-              </Link>
-              {signedIn && (
-                <LogControl
-                  label={label}
-                  isWatched={isWatched}
-                  onClick={() =>
-                    setLogTarget({
-                      tmdbId,
-                      mediaType: "tv",
-                      title,
-                      year,
-                      season: seasonNumber,
-                      episode: ep.episodeNumber,
-                      episodeName: ep.name,
-                      airDate: ep.airDate,
-                      progress: {
-                        watched: [...watchedKeys].map((key) => {
-                          const [s, e] = key.split("-").map(Number);
-                          return { seasonNumber: s, episodeNumber: e };
-                        }),
-                        seasonEpisodeCounts,
-                      },
-                    })
-                  }
-                />
-              )}
+                </Link>
+                {signedIn &&
+                  (isWatched ? (
+                    // Two plain lines, no pill: the title line's height over
+                    // the air-date line's. The negative margin grows the tap
+                    // target (>= 44px) without moving the text.
+                    <button
+                      type="button"
+                      onClick={openLog}
+                      aria-label={`Log again ${label}`}
+                      className="-my-2 -mr-2 flex shrink-0 flex-col items-end py-2 pl-2 pr-2 text-right transition-opacity active:opacity-70"
+                    >
+                      <span className="flex h-[1.203125rem] items-center gap-1 text-xs font-medium text-green-300">
+                        <CheckIcon className="h-3 w-3" />
+                        Watched
+                      </span>
+                      <span className="mt-0.5 h-4 whitespace-nowrap text-xs text-gray-500">
+                        <Suspense fallback={<LocalDate iso={justLogged[key]} />}>
+                          <FirstWatched
+                            dates={firstWatched}
+                            dateKey={key}
+                            local={justLogged[key]}
+                          />
+                        </Suspense>
+                      </span>
+                    </button>
+                  ) : (
+                    <span className="self-center">
+                      <LogControl
+                        label={label}
+                        isWatched={false}
+                        onClick={openLog}
+                      />
+                    </span>
+                  ))}
+              </div>
             </li>
           );
         })}
@@ -143,11 +232,12 @@ export default function EpisodeList({
         <LogDialog
           target={logTarget}
           onClose={() => setLogTarget(null)}
-          onLogged={() => {
+          onLogged={(watchedAt) => {
             const key = episodeKey(logTarget.season, logTarget.episode);
-            setJustLogged((prev) =>
-              prev.includes(key) ? prev : [...prev, key],
-            );
+            setJustLogged((prev) => ({
+              ...prev,
+              [key]: earliest(prev[key], watchedAt) ?? watchedAt,
+            }));
             router.refresh();
           }}
         />
