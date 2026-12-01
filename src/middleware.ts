@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { unsealData } from "iron-session";
 import { SESSION_COOKIE, sessionOptions } from "@/lib/sessionOptions";
 import { PATH_HEADER, isPublicPath, loginPath } from "@/lib/authGate";
+import { ACCOUNT_HEADER, BUILD_HEADER, BUILD_ID, accountKey } from "@/lib/offlineHeaders";
 
 // Default-deny gate: everything except the public allowlist in
 // @/lib/authGate needs a session cookie that unseals with the server's
@@ -27,14 +28,32 @@ async function sessionDid(request: NextRequest): Promise<string | null> {
   }
 }
 
+// Signed-in responses carry the account key and build id, which the service
+// worker needs to save the page for offline use under the right account
+// (docs/architecture.md "Offline"). Responses without them are never saved.
+async function stampOffline(res: NextResponse, did: string): Promise<NextResponse> {
+  res.headers.set(ACCOUNT_HEADER, await accountKey(did));
+  res.headers.set(BUILD_HEADER, BUILD_ID);
+  return res;
+}
+
 export async function middleware(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
-  if (isPublicPath(pathname)) return NextResponse.next();
+  if (isPublicPath(pathname)) {
+    // `/` is public (the signed-out landing) but is also the signed-in home,
+    // the PWA's start URL: stamp it when signed in so it can be saved.
+    if (pathname === "/") {
+      const did = await sessionDid(request);
+      if (did) return stampOffline(NextResponse.next(), did);
+    }
+    return NextResponse.next();
+  }
 
-  if (await sessionDid(request)) {
+  const did = await sessionDid(request);
+  if (did) {
     const headers = new Headers(request.headers);
     headers.set(PATH_HEADER, `${pathname}${search}`);
-    return NextResponse.next({ request: { headers } });
+    return stampOffline(NextResponse.next({ request: { headers } }), did);
   }
 
   // Data and the image optimizer answer 401 rather than an HTML redirect.
