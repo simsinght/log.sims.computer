@@ -5,6 +5,7 @@ import { parseRouteInt } from "@/lib/routes";
 import { formatRuntime } from "@/lib/format";
 import { requireAgent } from "@/lib/requireAuth";
 import PeopleRow from "@/components/PeopleRow";
+import LetterboxdLink from "@/components/LetterboxdLink";
 
 export const dynamic = "force-dynamic";
 
@@ -75,6 +76,7 @@ export default async function MoviePage({
                   {movie.genres.join(", ")}
                 </p>
               )}
+              <LetterboxdLink tmdbId={tmdbId} />
             </div>
           </div>
 
