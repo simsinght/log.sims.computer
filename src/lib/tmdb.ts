@@ -737,6 +737,255 @@ export async function getShowCredits(
   return credits;
 }
 
+export interface MovieDetail {
+  tmdbId: number;
+  title: string;
+  year: string | null;
+  runtime: number | null;
+  genres: string[];
+  overview: string;
+  posterUrl: string | null;
+  backdropUrl: string | null;
+  cast: TmdbPerson[];
+  crew: TmdbPerson[];
+}
+
+interface TmdbMovieRaw extends Omit<TmdbDetailRaw, "credits"> {
+  overview?: string;
+  runtime?: number | null;
+  credits?: { cast?: TmdbCastRaw[]; crew?: TmdbCrewRaw[] };
+}
+
+// Top-billed cast only; a big film credits 100+ people.
+const MOVIE_CAST_LIMIT = 20;
+const movieDetailCache = new Map<number, MovieDetail>();
+
+/** A movie with its credits for the read-only movie page: one TMDB call. */
+export async function getMovieDetail(id: number): Promise<MovieDetail> {
+  const cached = movieDetailCache.get(id);
+  if (cached) return cached;
+
+  const raw = (await tmdbDetailJson(
+    `/movie/${id}?append_to_response=credits`,
+  )) as TmdbMovieRaw;
+  const detail: MovieDetail = {
+    tmdbId: raw.id,
+    title: raw.title ?? "",
+    year: yearFromDate(raw.release_date),
+    runtime:
+      typeof raw.runtime === "number" && raw.runtime > 0 ? raw.runtime : null,
+    genres: (raw.genres ?? []).map((g) => g.name).filter(Boolean),
+    overview: raw.overview ?? "",
+    posterUrl: tmdbImageUrl(raw.poster_path, "w500"),
+    backdropUrl: tmdbImageUrl(raw.backdrop_path, "original"),
+    // TMDB's cast order is billing order.
+    cast: normalizePeople(raw.credits?.cast).slice(0, MOVIE_CAST_LIMIT),
+    crew: rankCrew(crewCredits(raw.credits?.crew)),
+  };
+  movieDetailCache.set(id, detail);
+  return detail;
+}
+
+/** One title in a person's Shows or Movies row. */
+export interface PersonCredit {
+  tmdbId: number;
+  mediaType: MediaType;
+  title: string;
+  year: string | null;
+  posterUrl: string | null;
+  // Character(s) for an acting credit, job(s) for a crew credit.
+  role: string;
+  // TV only: episodes across this person's credits on the show.
+  episodeCount: number | null;
+}
+
+export interface PersonDetail {
+  tmdbId: number;
+  name: string;
+  knownFor: string | null;
+  birthday: string | null;
+  deathday: string | null;
+  biography: string;
+  profileUrl: string | null;
+  shows: PersonCredit[];
+  movies: PersonCredit[];
+}
+
+interface TmdbPersonCreditRaw {
+  id?: number;
+  media_type?: string;
+  title?: string;
+  name?: string;
+  release_date?: string;
+  first_air_date?: string;
+  poster_path?: string | null;
+  genre_ids?: number[];
+  vote_count?: number;
+  episode_count?: number;
+  character?: string;
+  job?: string;
+  department?: string;
+}
+
+interface TmdbPersonRaw {
+  id: number;
+  name?: string;
+  known_for_department?: string;
+  birthday?: string | null;
+  deathday?: string | null;
+  biography?: string;
+  profile_path?: string | null;
+  combined_credits?: {
+    cast?: TmdbPersonCreditRaw[];
+    crew?: TmdbPersonCreditRaw[];
+  };
+}
+
+// Rows stop here; a prolific actor has 200+ credits.
+export const PERSON_ROW_LIMIT = 30;
+// Talk shows and news: guest spots that aren't roles.
+const NOISE_GENRES = new Set([10767, 10763]);
+// Appearing as themselves, or only in reused footage — not a role.
+const SELF_ROLE = /^(self|himself|herself|themselves)\b|\(archive footage\)/i;
+
+interface MergedCredit {
+  raw: TmdbPersonCreditRaw;
+  roles: { role: string; episodes: number }[];
+  episodes: number;
+}
+
+/**
+ * One entry per title (TMDB lists a title once per role or job), ordered
+ * most-relevant first:
+ *  1. real roles with a poster, then talk-show/news, "Self" and
+ *     archive-footage appearances, then anything without a poster;
+ *  2. within a tier, by TMDB vote count (how widely seen the title is — far
+ *     steadier than its day-to-day popularity); for TV discounted for short
+ *     stints (full weight from 10 episodes), so a one-off guest spot on a huge
+ *     show doesn't outrank a lead role on a smaller one.
+ */
+function rankPersonCredits(
+  credits: TmdbPersonCreditRaw[],
+  mediaType: MediaType,
+  personName: string,
+  kind: "cast" | "crew",
+): PersonCredit[] {
+  const byId = new Map<number, MergedCredit>();
+  for (const c of credits) {
+    if (typeof c.id !== "number" || c.media_type !== mediaType) continue;
+    const role = (kind === "cast" ? c.character : c.job)?.trim() ?? "";
+    const episodes = c.episode_count ?? 0;
+    let entry = byId.get(c.id);
+    if (!entry) {
+      entry = { raw: c, roles: [], episodes: 0 };
+      byId.set(c.id, entry);
+    }
+    const existing = entry.roles.find((r) => r.role === role);
+    if (existing) existing.episodes = Math.max(existing.episodes, episodes);
+    else if (role) entry.roles.push({ role, episodes });
+    // Different characters on one show are different episodes; one person's
+    // crew jobs (writer + executive producer) overlap, so take the largest.
+    entry.episodes =
+      kind === "cast"
+        ? entry.episodes + episodes
+        : Math.max(entry.episodes, episodes);
+  }
+
+  const isSelf = (role: string) => SELF_ROLE.test(role) || role === personName;
+  const scored = [...byId.values()].map((e) => {
+    const realRoles = e.roles.filter((r) => !isSelf(r.role));
+    const noise =
+      kind === "cast" &&
+      ((e.raw.genre_ids ?? []).some((g) => NOISE_GENRES.has(g)) ||
+        (e.roles.length > 0 && realRoles.length === 0));
+    // A real role hides a cameo as themselves on the same title.
+    if (kind === "cast" && realRoles.length > 0) e.roles = realRoles;
+    const tier = !e.raw.poster_path ? 2 : noise ? 1 : 0;
+    const votes = e.raw.vote_count ?? 0;
+    const score =
+      mediaType === "tv"
+        ? votes * Math.min(1, Math.max(1, e.episodes) / 10)
+        : votes;
+    return { e, tier, score };
+  });
+  scored.sort((a, b) => a.tier - b.tier || b.score - a.score);
+
+  return scored.map(({ e }) => {
+    const roles = [...e.roles]
+      .sort((a, b) =>
+        kind === "cast"
+          ? b.episodes - a.episodes
+          : jobRank(a.role, e.raw.department) -
+            jobRank(b.role, e.raw.department),
+      )
+      .map((r) => r.role);
+    return {
+      tmdbId: e.raw.id as number,
+      mediaType,
+      title: (mediaType === "movie" ? e.raw.title : e.raw.name) ?? "",
+      year: yearFromDate(
+        mediaType === "movie" ? e.raw.release_date : e.raw.first_air_date,
+      ),
+      posterUrl: tmdbImageUrl(e.raw.poster_path, "w342"),
+      // Character names often contain " / " themselves ("Natasha Romanoff /
+      // Black Widow"), so several roles are comma-separated.
+      role: roles.join(", "),
+      episodeCount: mediaType === "tv" && e.episodes > 0 ? e.episodes : null,
+    };
+  });
+}
+
+/**
+ * A row's credits. Actors get their acting credits (their crew credits only
+ * when they have no acting ones of that kind); anyone known for something
+ * else (directors, writers) gets their crew credits first, then any acting
+ * credits not already listed — a director's talk-show appearances shouldn't
+ * be the whole page.
+ */
+function personRow(raw: TmdbPersonRaw, mediaType: MediaType): PersonCredit[] {
+  const name = raw.name ?? "";
+  const credits = raw.combined_credits ?? {};
+  const cast = rankPersonCredits(credits.cast ?? [], mediaType, name, "cast");
+  const crew = rankPersonCredits(credits.crew ?? [], mediaType, name, "crew");
+  let row: PersonCredit[];
+  if ((raw.known_for_department ?? "Acting") === "Acting") {
+    row = cast.length > 0 ? cast : crew;
+  } else {
+    const seen = new Set(crew.map((c) => c.tmdbId));
+    row = [...crew, ...cast.filter((c) => !seen.has(c.tmdbId))];
+  }
+  return row.slice(0, PERSON_ROW_LIMIT);
+}
+
+const personDetailCache = new Map<number, PersonDetail>();
+
+/**
+ * A person with their TV and movie credits for the person page: one TMDB call
+ * (`combined_credits` appended — up to ~200 KB for a prolific actor), kept in
+ * memory trimmed to the two capped rows.
+ */
+export async function getPersonDetail(id: number): Promise<PersonDetail> {
+  const cached = personDetailCache.get(id);
+  if (cached) return cached;
+
+  const raw = (await tmdbDetailJson(
+    `/person/${id}?append_to_response=combined_credits`,
+  )) as unknown as TmdbPersonRaw;
+  const detail: PersonDetail = {
+    tmdbId: raw.id,
+    name: raw.name ?? "",
+    knownFor: raw.known_for_department || null,
+    birthday: raw.birthday || null,
+    deathday: raw.deathday || null,
+    biography: raw.biography?.trim() ?? "",
+    profileUrl: tmdbImageUrl(raw.profile_path, PROFILE_SIZE),
+    shows: personRow(raw, "tv"),
+    movies: personRow(raw, "movie"),
+  };
+  personDetailCache.set(id, detail);
+  return detail;
+}
+
 export async function fetchPosterJpeg(
   posterPath: string,
   size = "w500",
