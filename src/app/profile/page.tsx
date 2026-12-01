@@ -17,14 +17,13 @@ import {
   WatchlistRow,
   sectionHeading,
 } from "@/components/ProfileRows";
-import SignOutButton from "@/components/SignOutButton";
 import ProfileHeader, { profilePageClass } from "@/components/ProfileHeader";
 
 export const dynamic = "force-dynamic";
 
 // Both rows read the PDS (and TMDB for the recent row), so each streams in
-// behind its own Suspense boundary; the account header and the menu rows
-// paint straight away from the session cookie. A failed read renders the
+// behind its own Suspense boundary; the account header
+// paints straight away from the session cookie. A failed read renders the
 // row's empty line instead of throwing the page. Both rows stop at ROW_LIMIT
 // cards; each heading's "See all" opens the full list (/history, /watchlist).
 const ROW_LIMIT = RECENT_ROW_LIMIT;
@@ -68,26 +67,6 @@ function SeeAll({ href }: { href: string }) {
   );
 }
 
-const menuRow =
-  "flex min-h-12 w-full items-center justify-between px-4 text-left text-base text-gray-200 transition-colors hover:bg-gray-800 disabled:opacity-60";
-
-function Chevron() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className="h-4 w-4 text-gray-600"
-      aria-hidden="true"
-    >
-      <path d="m9 6 6 6-6 6" />
-    </svg>
-  );
-}
-
 export default async function ProfilePage() {
   const agent = await requireAgent();
   const session = await getSession();
@@ -125,17 +104,6 @@ export default async function ProfilePage() {
             <Watchlist agent={agent} session={session} />
           </Suspense>
         </section>
-
-        <nav
-          aria-label="Account"
-          className="mt-10 divide-y divide-gray-800 overflow-hidden rounded-lg border border-gray-800 bg-[#141414]"
-        >
-          <Link href="/settings" className={menuRow}>
-            Settings
-            <Chevron />
-          </Link>
-          <SignOutButton className={menuRow} />
-        </nav>
       </div>
     </div>
   );
