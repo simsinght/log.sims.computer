@@ -28,8 +28,10 @@ import { getWatching, watchingFrom } from "@/lib/watching";
 import { byEpisodeThenWatched, type EpisodeWatch } from "@/lib/watchIndex";
 import { isEpisodeWatch, pickRecentSeasons } from "@/lib/recentWatches";
 import {
+  LIST_COLLECTION,
   LIST_ITEM_COLLECTION,
   listAllRecords,
+  matchesWork,
   listCurrentlyWatching,
   listWatches,
   listWatchlist,
@@ -292,6 +294,37 @@ export async function abLists(agent: Caller, routing: RecordRouting, store: Stor
   return out;
 }
 
+/**
+ * What the write routes look up before writing: ensureList's list container
+ * per list type, and removeFromWatchlist's item (a TV show on the watchlist),
+ * index pick vs scan pick. (The per-show pick for log/catch-up is the
+ * showState check's listItem comparison.)
+ */
+export async function abWriteLocate(agent: Caller, _routing: RecordRouting, store: Store, detail: boolean) {
+  const did = agent.did;
+  const types = ["watched_movies", "currently_watching_tv_shows", "watched_tv_shows", "movie_watchlist", "tv_show_watchlist"];
+  const scannedLists = await listAllRecords(agent, did, LIST_COLLECTION);
+  const idxLists = store.listRecordsRaw(did);
+  const lists = compareLines(
+    types.map((t) => `${t} ${idxLists.find((r) => r.value.listType === t)?.rkey ?? "-"}`),
+    types.map((t) => `${t} ${scannedLists.find((r) => r.value.listType === t)?.uri.split("/").pop() ?? "-"}`),
+    detail,
+  );
+  const scannedItems = await listAllRecords(agent, did, LIST_ITEM_COLLECTION);
+  const onWatchlist = (v: Record<string, unknown>, id: string) =>
+    matchesWork(v, "tv_show", id) && v.listType === "tv_show_watchlist";
+  const ids = [...new Set(store.listItemRecords(did, {}).map((r) => {
+    const i = r.value.identifiers as Record<string, unknown> | undefined;
+    return String(i?.tmdbId ?? i?.tmdbTvSeriesId ?? "");
+  }))].filter(Boolean).sort();
+  const removal = compareLines(
+    ids.map((id) => `${id} ${store.listItemRecords(did, { tmdbId: id }).find((r) => onWatchlist(r.value, id))?.rkey ?? "-"}`),
+    ids.map((id) => `${id} ${scannedItems.find((r) => onWatchlist(r.value, id))?.uri.split("/").pop() ?? "-"}`),
+    detail,
+  );
+  return { ensureList: lists, watchlistRemoval: removal };
+}
+
 type Check = (agent: Caller, routing: RecordRouting, store: Store, detail: boolean) => Promise<unknown>;
 
 const CHECKS: Record<string, Check> = {
@@ -300,6 +333,7 @@ const CHECKS: Record<string, Check> = {
   recent: abRecent,
   showState: abShowState,
   lists: abLists,
+  writeLocate: abWriteLocate,
 };
 
 /** Runs the named checks (all when `names` is null); a failing check reports its error name. */
