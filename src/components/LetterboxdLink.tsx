@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import { letterboxdFallbackUrl, letterboxdFilmUrl } from "@/lib/letterboxd";
 
-// Icon only: Letterboxd's three overlapping dots on its own dark tile.
+// Icon only: Letterboxd's three overlapping dots, no tile or label.
 function Anchor({ href }: { href: string }) {
   return (
     <a
@@ -10,9 +10,9 @@ function Anchor({ href }: { href: string }) {
       rel="noopener noreferrer"
       aria-label="Open on Letterboxd"
       title="Letterboxd"
-      className="mt-2 flex h-11 w-11 items-center justify-center rounded-xl border border-white/10 bg-[#14181c] transition-transform active:scale-95"
+      className="mt-1 inline-flex h-11 items-center pr-3 transition-opacity active:opacity-60"
     >
-      <svg viewBox="0 0 40 14" aria-hidden="true" className="w-8">
+      <svg viewBox="0 0 40 14" aria-hidden="true" className="w-10">
         <circle cx="9" cy="7" r="7" fill="#ff8000" />
         <circle cx="31" cy="7" r="7" fill="#40bcf4" />
         <circle cx="20" cy="7" r="7" fill="#00e054" />
