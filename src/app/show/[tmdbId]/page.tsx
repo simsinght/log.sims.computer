@@ -16,6 +16,8 @@ import EpisodeList from "@/components/EpisodeList";
 import PeopleRow from "@/components/PeopleRow";
 import { ShowNotes } from "@/components/ShowNotes";
 import { getShowWatchState } from "@/lib/showState";
+import { getShowDiaryWatches } from "@/lib/showNotes";
+import { firstWatchedAt } from "@/lib/watchIndex";
 import { parseRouteInt } from "@/lib/routes";
 import {
   episodeRows,
@@ -53,6 +55,18 @@ export default async function ShowPage({
   // season's episodes right here instead of making you tap through to it.
   const realSeasons = show.seasons.filter((s) => s.seasonNumber >= 1);
   const onlySeason = realSeasons.length === 1 ? realSeasons[0] : null;
+
+  // The diary read behind the Notes section, started here and not awaited: it
+  // also gives a one-season show's inline episode rows their first-watched
+  // dates, which stream in after the page. Never rejects.
+  const diary = getShowDiaryWatches(tmdbId, "notes");
+  const firstWatched = onlySeason
+    ? diary.then((ws) =>
+        firstWatchedAt(
+          ws.filter((w) => w.season === onlySeason.seasonNumber),
+        ),
+      )
+    : undefined;
 
   // The account state, the cast and (for a one-season show) the episodes are
   // independent; none of them may take the page down.
@@ -157,6 +171,7 @@ export default async function ShowPage({
               seasonEpisodeCounts={seasonEpisodeCounts(show.seasons)}
               signedIn={state.signedIn}
               today={todayIso()}
+              firstWatched={firstWatched}
             />
           </section>
         )}
@@ -188,7 +203,7 @@ export default async function ShowPage({
 
         {/* Streams in after the page: the first read builds the diary index. */}
         <Suspense fallback={null}>
-          <ShowNotes tmdbId={show.tmdbId} />
+          <ShowNotes tmdbId={show.tmdbId} diary={diary} />
         </Suspense>
       </div>
     </div>

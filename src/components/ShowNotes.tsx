@@ -4,6 +4,7 @@
 // full pass over the diary), and the rest of the page shouldn't wait on it.
 import { getSeasonEpisodes } from "@/lib/tmdb";
 import { getShowDiaryWatches } from "@/lib/showNotes";
+import type { EpisodeWatch } from "@/lib/watchIndex";
 import { episodeHref } from "@/lib/routes";
 import {
   EpisodeNotes,
@@ -21,15 +22,21 @@ function episodeLabel(season: number, episode: number, name?: string): string {
 /**
  * Every note on the show's episodes — or one season's, with `season` — in
  * episode order (specials last), oldest watch first within an episode.
+ * `diary` is the page's own getShowDiaryWatches read when it already started
+ * one (for the episode rows' first-watched dates), so the two share it.
  */
 export async function ShowNotes({
   tmdbId,
   season,
+  diary,
 }: {
   tmdbId: number;
   season?: number;
+  diary?: Promise<EpisodeWatch[]>;
 }) {
-  const watches = (await getShowDiaryWatches(tmdbId, "notes")).filter(
+  const watches = (
+    await (diary ?? getShowDiaryWatches(tmdbId, "notes"))
+  ).filter(
     (w) => w.note && (season === undefined || w.season === season),
   );
   if (watches.length === 0) return null;
