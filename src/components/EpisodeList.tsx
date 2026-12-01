@@ -142,6 +142,7 @@ export default function EpisodeList({
               episode: ep.episodeNumber,
               episodeName: ep.name,
               airDate: ep.airDate,
+              watched: isWatched,
               progress: {
                 watched: [...watchedKeys].map((k) => {
                   const [s, e] = k.split("-").map(Number);
@@ -239,6 +240,17 @@ export default function EpisodeList({
               [key]: earliest(prev[key], watchedAt) ?? watchedAt,
             }));
             router.refresh();
+          }}
+          onEdited={({ unwatched }) => {
+            if (!unwatched) return;
+            // A log made here and then deleted must not keep the row
+            // flipped; the refresh brings the shelf's own answer.
+            const key = episodeKey(logTarget.season, logTarget.episode);
+            setJustLogged((prev) => {
+              const next = { ...prev };
+              delete next[key];
+              return next;
+            });
           }}
         />
       )}
