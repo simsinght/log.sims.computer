@@ -17,7 +17,7 @@ export const rowClass =
 
 // With the 12px gap, restores the 16px right inset at the end of a row (end
 // padding on a scroller is unreliable in Safari).
-function RowEnd() {
+export function RowEnd() {
   return <li aria-hidden className="w-1 shrink-0" />;
 }
 

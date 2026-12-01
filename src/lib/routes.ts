@@ -1,8 +1,20 @@
-// In-app URLs for shows, seasons and episodes, so the shape lives in one place.
+// In-app URLs for shows, seasons, episodes, people and movies, so the shape
+// lives in one place.
 // Links to these are numerous (every episode row, every home card), so they
 // are rendered with prefetch={false} like the existing /show links: RSC
 // prefetches of force-dynamic pages only fetch the loading skeleton and get
 // aborted noisily as rows scroll past.
+
+// A cast or crew member's page (TMDB person id): their shows and movies.
+export function personHref(tmdbId: number): string {
+  return `/person/${tmdbId}`;
+}
+
+// The read-only movie page (TMDB movie id) — reached only from a person page;
+// tvlog logs TV, so movies are for looking at, never logging.
+export function movieHref(tmdbId: number): string {
+  return `/movie/${tmdbId}`;
+}
 
 export function showHref(tmdbId: number): string {
   return `/show/${tmdbId}`;

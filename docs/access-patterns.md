@@ -12,7 +12,7 @@ At the reference account's scale (5,541 watch records, ~650 listItems, ~76 curre
 
 ## TMDB caches
 
-All in `src/lib/tmdb.ts`: module-level `Map`s (title, work detail, show detail, season episodes, episode ids, episode detail + credits, show cast). Set `TMDB_LOG_REQUESTS=1` to log every outbound TMDB API call (path only) when measuring. Single-process, **no TTL, no size bound, never invalidated** — acceptable because TMDB data is effectively immutable and growth is bounded by library size, but they are lost on every restart. `search()` is the exception: **not cached at all** — each debounced search keystroke is a live TMDB call.
+All in `src/lib/tmdb.ts`: module-level `Map`s (title, work detail, show detail, season episodes, episode ids, episode detail + credits, show cast, person + credits, movie + credits). Set `TMDB_LOG_REQUESTS=1` to log every outbound TMDB API call (path only) when measuring. Single-process, **no TTL, no size bound, never invalidated** — acceptable because TMDB data is effectively immutable and growth is bounded by library size, but they are lost on every restart. `search()` is the exception: **not cached at all** — each debounced search keystroke is a live TMDB call.
 
 ## Per-surface costs
 
@@ -23,6 +23,8 @@ All in `src/lib/tmdb.ts`: module-level `Map`s (title, work detail, show detail, 
 | Show page | **7** (full listItem scan to resolve ONE show's state) | 2 (+1 for a one-season show) → 0 | show detail + `aggregate_credits` (top 15 cast + top 20 crew kept; creators come from the show detail); a one-season show also fetches that season for its inline episode list |
 | Season page | **7** (same scan) | 1–2 → 0 | show detail + the season (shared cache with the home's next-episode walk) |
 | Episode page | **7** (same scan) | 1–3 → 0 | show detail + season (existence, prev/next) + the episode with `credits` (guest stars, cast and crew all from that one response); from a home card only the episode call is cold |
+| Person page (`/person/<id>`) | 0 | 1 → 0 | `/person/<id>?append_to_response=combined_credits` — photo, bio and both rows (Shows, Movies) from that one response (up to ~200 KB for a prolific actor); kept in memory trimmed to the two rows, ≤30 cards each. No account reads at all |
+| Movie page (`/movie/<id>`) | 0 | 1 → 0 | `/movie/<id>?append_to_response=credits` (top 20 cast + top 20 crew kept). Read-only — no account reads or writes. A separate cache from `getWorkDetail`, which drops the overview, runtime and cast |
 | Notes (show / season / episode pages) | **0 warm**; a **full diary scan** cold (56 pages on the reference account) | 0 (+1 cached season listing per noted season on the show page) | `src/lib/watchIndex.ts`: per-DID in-memory index of TV episode watches, built once, written through by `POST /api/log` and `PUT /api/log/note`, dropped by catch-up and import, refreshed in the background after 15 min. Streams behind `<Suspense>` so a cold build never delays the page |
 | Search | 0 | 1 per debounced query, **uncached** | repeated/backspaced queries re-hit TMDB |
 | Watchlist page | **0–7** (full scan, filtered; 0 when the listItem cache is warm) | 0 | display fields denormalized on records; the space-routed shared watchlist is not cached |
