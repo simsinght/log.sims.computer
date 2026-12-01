@@ -165,18 +165,18 @@ export default async function ShowPage({
               {show.year && (
                 <p className="mt-1 text-gray-400">{show.year}</p>
               )}
+              {/* Beside the poster, under the year. */}
+              {state.listState && (
+                <div className="mt-3">
+                  <WatchlistButton
+                    tmdbId={show.tmdbId}
+                    title={show.title}
+                    initialState={state.listState}
+                  />
+                </div>
+              )}
             </div>
           </div>
-
-          {state.listState && (
-            <div className="mt-4">
-              <WatchlistButton
-                tmdbId={show.tmdbId}
-                title={show.title}
-                initialState={state.listState}
-              />
-            </div>
-          )}
 
           {/* Filtered to a person, the episodes are the point: the overview
               is left out so they start above the fold. */}
