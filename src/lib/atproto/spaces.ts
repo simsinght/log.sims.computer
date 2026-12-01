@@ -15,6 +15,7 @@ import type { Agent } from "@atproto/api";
 import { formatSpaceUri, parseSpaceUri } from "@/lib/atproto/space-uri";
 import { resolveIdentity } from "@/lib/atproto/identity";
 import type { AppSession } from "@/lib/session";
+import { noteSignIn } from "@/lib/appview/service";
 
 // A space's `type` is an NSID describing its modality; `skey` differentiates
 // multiple spaces of the same type under one owner. tvlog fixes both so the
@@ -432,6 +433,8 @@ export async function initSpacesForSession(
   session: AppSession,
 ): Promise<void> {
   const did = agent.did;
+  // Both sign-in paths come through here: tell the appview (never throws).
+  noteSignIn(did);
   // The probe targets the account's own diary space URI, so it needs the DID.
   if (!did) return;
   try {

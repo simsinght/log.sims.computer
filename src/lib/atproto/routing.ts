@@ -22,6 +22,7 @@ import {
   watchlistSpaceExists,
   watchlistSpaceUri,
 } from "@/lib/atproto/spaces";
+import { noteRouting } from "@/lib/appview/service";
 
 export type WatchlistRoute =
   | { mode: "public" }
@@ -117,7 +118,7 @@ export async function resolveRouting(
     // Ordinary (non-allowlisted) account, e.g. bsky.social: capability is
     // cached on the session at sign-in (initSpacesForSession). Only a definitive
     // `true` routes into spaces; undefined/false stays public — unchanged.
-    if (session.spacesCapable !== true) return PUBLIC_ROUTING(ownerDid);
+    if (session.spacesCapable !== true) return indexed(PUBLIC_ROUTING(ownerDid));
   } else {
     // Allowlisted spaces host: the diary is private by design, so fail closed.
     await assertSpacesUsable(agent, ownerDid, session);
@@ -144,5 +145,12 @@ export async function resolveRouting(
     watchlist = { mode: "public" };
   }
 
-  return { ownerDid, diary, watchlist };
+  return indexed({ ownerDid, diary, watchlist });
+
+  // Appview (shadow mode): register the account / kick a backfill. Returns
+  // at once and never throws.
+  function indexed(routing: RecordRouting): RecordRouting {
+    noteRouting(agent, session, routing);
+    return routing;
+  }
 }
