@@ -1,9 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { showToast } from "@/components/Toaster";
 import WheelDatePicker from "@/components/WheelDatePicker";
 import { hasEarlierUnwatched, type EpisodeRef } from "@/lib/nextEpisode";
+import { useScrollLock } from "@/lib/useScrollLock";
 
 export interface LogTarget {
   tmdbId: number;
@@ -14,6 +16,9 @@ export interface LogTarget {
   episode: number;
   episodeName?: string;
   airDate?: string | null;
+  // The episode is already watched (on the shelf): the primary reads "Log
+  // again" and "Edit existing" opens its diary logs.
+  watched?: boolean;
   // The show's watch progress as the opener already knows it (show page,
   // Watching card). Lets the sheet decide whether "Catch up" has anything to
   // backfill without a request; when absent, the sheet asks the catch-up
@@ -84,6 +89,57 @@ function parseTags(raw: string): string[] {
 
 type When = "now" | "other";
 
+// One diary log of the episode, as GET /api/log/watches returns it.
+interface ExistingWatch {
+  rkey: string;
+  watchedAt: string;
+  tags: string[];
+  note: string | null;
+}
+
+type View =
+  | { kind: "log" }
+  | { kind: "loading" }
+  | { kind: "list"; watches: ExistingWatch[] }
+  | { kind: "edit"; watch: ExistingWatch; siblings: ExistingWatch[] }
+  | { kind: "none" }
+  | { kind: "failed"; message: string };
+
+function sameTags(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((t, i) => t === b[i]);
+}
+
+// "Mon, Nov 30, 2026 · 9:41 PM" in the viewer's timezone.
+function watchLabel(iso: string): string {
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return "Unknown date";
+  const d = new Date(t);
+  const date = d.toLocaleDateString("en-US", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+  const time = d.toLocaleTimeString("en-US", {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  return `${date} · ${time}`;
+}
+
+// `day` (a calendar date) at `timeOf`'s time of day.
+function onDayAt(day: Date, timeOf: Date): Date {
+  return new Date(
+    day.getFullYear(),
+    day.getMonth(),
+    day.getDate(),
+    timeOf.getHours(),
+    timeOf.getMinutes(),
+    timeOf.getSeconds(),
+    0,
+  );
+}
+
 interface EpisodePosition {
   season: number;
   episode: number;
@@ -129,12 +185,22 @@ export default function LogDialog({
   target,
   onClose,
   onLogged,
+  onEdited,
 }: {
   target: LogTarget;
   onClose: () => void;
   // Called with the watch's watchedAt (ISO) once the log succeeded.
   onLogged?: (watchedAt: string) => void;
+  // Called after an existing log was saved or deleted; `unwatched` when that
+  // delete took the episode off the shelf.
+  onEdited?: (result: { unwatched: boolean }) => void;
 }) {
+  const router = useRouter();
+  const headingId = useId();
+  const [view, setView] = useState<View>({ kind: "log" });
+  const [editDate, setEditDate] = useState<Date>(() => new Date());
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const watchesSeq = useRef(0);
   const [when, setWhen] = useState<When>("now");
   const [pickedDate, setPickedDate] = useState<Date>(() => todayNoon());
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -455,6 +521,7 @@ export default function LogDialog({
   );
 
   const panelRef = useRef<HTMLDivElement>(null);
+  useScrollLock(true, panelRef);
   const headerRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const drag = useRef<SheetDrag | null>(null);
@@ -529,6 +596,144 @@ export default function LogDialog({
     }
     panel.style.transition = "transform .2s cubic-bezier(.32,.72,0,1)";
     panel.style.transform = "translateY(0)";
+  }
+
+  function resetFields(watch?: ExistingWatch) {
+    setChips(watch?.tags ?? []);
+    setDraft("");
+    setHighlight(-1);
+    setNote(watch?.note ?? "");
+    setError(null);
+    setConfirmDelete(false);
+    scrollRef.current?.scrollTo({ top: 0 });
+  }
+
+  function openEdit(watch: ExistingWatch, siblings: ExistingWatch[]) {
+    const t = Date.parse(watch.watchedAt);
+    setEditDate(Number.isNaN(t) ? new Date() : new Date(t));
+    resetFields(watch);
+    setDetailsOpen(true);
+    setView({ kind: "edit", watch, siblings });
+  }
+
+  function backToLog() {
+    ++watchesSeq.current;
+    resetFields();
+    setDetailsOpen(false);
+    setView({ kind: "log" });
+  }
+
+  function backFromEdit(siblings: ExistingWatch[]) {
+    if (siblings.length > 1) {
+      resetFields();
+      setView({ kind: "list", watches: siblings });
+    } else {
+      backToLog();
+    }
+  }
+
+  async function onEditExisting() {
+    const seq = ++watchesSeq.current;
+    setError(null);
+    setView({ kind: "loading" });
+    try {
+      const qs = new URLSearchParams({
+        show: String(target.tmdbId),
+        season: String(target.season),
+        episode: String(target.episode),
+      });
+      const res = await fetch(`/api/log/watches?${qs}`, { cache: "no-store" });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error ?? "Couldn't load your logs");
+      const watches: ExistingWatch[] = Array.isArray(body.watches)
+        ? body.watches
+        : [];
+      if (seq !== watchesSeq.current) return;
+      if (watches.length === 0) setView({ kind: "none" });
+      else if (watches.length === 1) openEdit(watches[0], watches);
+      else setView({ kind: "list", watches });
+    } catch (err) {
+      if (seq !== watchesSeq.current) return;
+      setView({
+        kind: "failed",
+        message: err instanceof Error ? err.message : "Couldn't load your logs",
+      });
+    }
+  }
+
+  // What Save would send: only the fields that differ from the record as
+  // loaded, so an untouched field is never rewritten from a stale copy.
+  function editChanges(watch: ExistingWatch): Record<string, unknown> {
+    const changes: Record<string, unknown> = {};
+    if (editDate.getTime() !== Date.parse(watch.watchedAt)) {
+      changes.watchedAt = editDate.toISOString();
+    }
+    if (!sameTags(tags, watch.tags)) changes.tags = tags;
+    if (note.trim() !== (watch.note ?? "").trim()) changes.note = note.trim();
+    return changes;
+  }
+
+  async function onSave(watch: ExistingWatch) {
+    const changes = editChanges(watch);
+    if (Object.keys(changes).length === 0) {
+      onClose();
+      return;
+    }
+    setSubmitting(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/log/watch", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rkey: watch.rkey, ...changes }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.error ?? "Failed to save");
+      }
+      showToast(`Saved ${episodeLabel}.`);
+      onEdited?.({ unwatched: false });
+      router.refresh();
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!confirmDelete) return;
+    const timer = window.setTimeout(() => setConfirmDelete(false), 4000);
+    return () => window.clearTimeout(timer);
+  }, [confirmDelete]);
+
+  async function onDelete(watch: ExistingWatch) {
+    if (!confirmDelete) {
+      setConfirmDelete(true);
+      return;
+    }
+    setConfirmDelete(false);
+    setSubmitting(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/log/watch", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rkey: watch.rkey }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error ?? "Failed to delete");
+      if (typeof body.warning === "string") showToast(body.warning, "warning");
+      else showToast(`Deleted a log of ${episodeLabel}.`);
+      onEdited?.({ unwatched: body.unwatched === true });
+      router.refresh();
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete");
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   async function onSubmit() {
@@ -606,9 +811,345 @@ export default function LogDialog({
     }
   }
 
+  const editing = view.kind === "edit" ? view : null;
+  const editDirty = editing
+    ? Object.keys(editChanges(editing.watch)).length > 0
+    : false;
+
+  // Tags and note: the same fields when logging and when editing a log.
+  const tagsAndNote = (
+    <div className="space-y-3 pb-1 pt-1">
+      <div className="block">
+        <span className="mb-1.5 block text-sm text-gray-400">Tags</span>
+        <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-white/[0.06] px-2 py-1.5">
+          {chips.map((tag) => (
+            <span
+              key={tag}
+              className="inline-flex items-center gap-1 rounded-full bg-white/10 py-1 pl-2.5 pr-1 text-xs text-gray-200"
+            >
+              {tag}
+              <button
+                type="button"
+                // Keep focus in the input: this button unmounts
+                // with its chip, which would drop focus to <body>.
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => removeChip(tag)}
+                aria-label={`Remove tag ${tag}`}
+                className="flex h-4 w-4 items-center justify-center rounded-full text-gray-400 transition-colors hover:bg-white/10 hover:text-white"
+              >
+                <span aria-hidden="true" className="text-sm leading-none">
+                  &times;
+                </span>
+              </button>
+            </span>
+          ))}
+          <input
+            type="text"
+            value={draft}
+            onChange={(e) => onDraftChange(e.target.value)}
+            onKeyDown={onTagKeyDown}
+            onFocus={onTagFocus}
+            onBlur={onTagBlur}
+            placeholder={
+              chips.length === 0 ? "with-alex at-home rewatch…" : "Add another…"
+            }
+            aria-label="Add a tag"
+            role="combobox"
+            aria-expanded={showSuggestions}
+            aria-controls="tag-suggestion-list"
+            aria-autocomplete="list"
+            autoComplete="off"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            className="min-w-[8ch] flex-1 bg-transparent px-1 py-1 text-sm placeholder-gray-600 outline-none"
+          />
+        </div>
+        {showSuggestions && (
+          <div
+            id="tag-suggestion-list"
+            role="listbox"
+            aria-label="Tag suggestions"
+            className="mt-2 flex flex-wrap gap-1.5"
+          >
+            {suggestions.map((s, i) => (
+              <button
+                key={s}
+                type="button"
+                role="option"
+                aria-selected={i === highlight}
+                // Options are reached with the arrow keys, not
+                // Tab: tabbing onto one blurs the input, which
+                // unmounts the row and drops focus to <body>.
+                tabIndex={-1}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => chooseSuggestion(s)}
+                className={`rounded-full px-2.5 py-1 text-xs transition-colors ${
+                  i === highlight
+                    ? "bg-white/25 text-white"
+                    : "bg-white/[0.07] text-gray-300 hover:bg-white/15 hover:text-white"
+                }`}
+              >
+                {s}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <label className="block">
+        <span className="mb-1.5 block text-sm text-gray-400">Note</span>
+        <textarea
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          rows={2}
+          placeholder="Optional"
+          className="block w-full resize-none rounded-xl bg-white/[0.06] px-3 py-2 text-sm placeholder-gray-600 outline-none"
+        />
+      </label>
+    </div>
+  );
+
+  const errorLine = error && (
+    <p role="alert" className="text-sm text-red-300">
+      {error}
+    </p>
+  );
+
+  const primaryClass =
+    "w-full rounded-xl bg-white px-4 py-3.5 text-[15px] font-semibold text-black transition-colors active:bg-gray-200 hover:bg-gray-200 disabled:opacity-50";
+  // Plain text buttons under the primary: no pill, at least 44px to tap.
+  const textButtonClass =
+    "flex min-h-[44px] items-center justify-center px-3 text-sm text-gray-400 transition-colors hover:text-gray-200 active:text-gray-200 disabled:opacity-50";
+
+  let body: React.ReactNode;
+  let footer: React.ReactNode;
+
+  if (view.kind === "log") {
+    body = (
+      <>
+        <div
+          role="radiogroup"
+          aria-label="When did you watch this?"
+          className="grid grid-cols-2 gap-1 rounded-xl bg-white/[0.06] p-1"
+        >
+          {(["now", "other"] as const).map((option) => (
+            <button
+              key={option}
+              type="button"
+              role="radio"
+              aria-checked={when === option}
+              onClick={() => setWhen(option)}
+              className={`rounded-[9px] px-3 py-2 text-sm font-medium transition-colors ${
+                when === option
+                  ? "bg-white text-black"
+                  : "text-gray-400 hover:text-gray-200"
+              }`}
+            >
+              {option === "now" ? "Now" : "Earlier"}
+            </button>
+          ))}
+        </div>
+
+        {when === "other" && (
+          <div>
+            <WheelDatePicker value={pickedDate} onChange={setPickedDate} />
+            {airDate && (
+              <button
+                type="button"
+                onClick={() => setPickedDate(airDate)}
+                aria-label="Use air date"
+                className={`${textButtonClass} mx-auto -mb-2`}
+              >
+                Aired {airDateLabel} · use this date
+              </button>
+            )}
+          </div>
+        )}
+
+        {catchUpEligible && (
+          <label className="flex cursor-pointer items-start gap-3 py-1">
+            <input
+              type="checkbox"
+              checked={catchUp}
+              onChange={(e) => onToggleCatchUp(e.target.checked)}
+              aria-label="Catch up"
+              className="mt-0.5 h-4 w-4 shrink-0 rounded accent-white"
+            />
+            <span className="min-w-0">
+              <span className="block text-sm text-gray-200">Catch up</span>
+              <span className="mt-0.5 block text-xs text-gray-500">
+                {catchUpHelperText(catchUpPlan, episodeLabel)}
+              </span>
+            </span>
+          </label>
+        )}
+
+        <div className="border-t border-white/[0.07]">
+          <button
+            type="button"
+            onClick={() => setDetailsOpen((v) => !v)}
+            aria-expanded={detailsOpen}
+            className="flex min-h-[44px] w-full items-center justify-between gap-2 text-sm text-gray-400 transition-colors hover:text-gray-200"
+          >
+            <span>Add tags or a note</span>
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className={`h-4 w-4 shrink-0 transition-transform ${
+                detailsOpen ? "rotate-180" : ""
+              }`}
+              aria-hidden="true"
+            >
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </button>
+          {detailsOpen && tagsAndNote}
+        </div>
+
+        {errorLine}
+      </>
+    );
+    footer = (
+      <>
+        <button onClick={onSubmit} disabled={submitting} className={primaryClass}>
+          {submitting ? "Logging…" : target.watched ? "Log again" : "Log watch"}
+        </button>
+        {target.watched && (
+          <button
+            type="button"
+            onClick={onEditExisting}
+            disabled={submitting}
+            className={`${textButtonClass} -mb-2 mt-1 w-full`}
+          >
+            Edit existing
+          </button>
+        )}
+      </>
+    );
+  } else if (view.kind === "loading") {
+    body = (
+      <p role="status" className="py-6 text-center text-sm text-gray-500">
+        Loading your logs…
+      </p>
+    );
+    footer = (
+      <button type="button" onClick={backToLog} className={`${textButtonClass} -my-2 w-full`}>
+        Back
+      </button>
+    );
+  } else if (view.kind === "list") {
+    body = (
+      <div>
+        <p className="mb-1 text-sm text-gray-400">
+          {view.watches.length} logs · newest first
+        </p>
+        <ul className="divide-y divide-white/[0.07]">
+          {view.watches.map((w) => {
+            const extra = [w.tags.join(" "), w.note ?? ""]
+              .filter(Boolean)
+              .join(" · ");
+            return (
+              <li key={w.rkey}>
+                <button
+                  type="button"
+                  onClick={() => openEdit(w, view.watches)}
+                  className="block min-h-[52px] w-full py-3 text-left transition-opacity active:opacity-60"
+                >
+                  <span className="block text-sm tabular-nums text-gray-100">
+                    {watchLabel(w.watchedAt)}
+                  </span>
+                  {extra && (
+                    <span className="mt-0.5 block truncate text-xs text-gray-500">
+                      {extra}
+                    </span>
+                  )}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    );
+    footer = (
+      <button type="button" onClick={backToLog} className={`${textButtonClass} -my-2 w-full`}>
+        Back
+      </button>
+    );
+  } else if (view.kind === "none" || view.kind === "failed") {
+    body = (
+      <p className="py-4 text-sm leading-relaxed text-gray-400">
+        {view.kind === "none"
+          ? "This episode is marked watched, but there's no diary log of it to edit. Imports can leave it that way."
+          : view.message}
+      </p>
+    );
+    footer = (
+      <button type="button" onClick={backToLog} className={`${textButtonClass} -my-2 w-full`}>
+        Back
+      </button>
+    );
+  } else {
+    const { watch, siblings } = view;
+    body = (
+      <>
+        <div>
+          <WheelDatePicker value={editDate} onChange={setEditDate} showTime />
+          {airDate && (
+            <button
+              type="button"
+              onClick={() => setEditDate(onDayAt(airDate, editDate))}
+              aria-label="Use air date"
+              className={`${textButtonClass} mx-auto -mb-2`}
+            >
+              Aired {airDateLabel} · use this date
+            </button>
+          )}
+        </div>
+        <div className="border-t border-white/[0.07] pt-2">{tagsAndNote}</div>
+        {errorLine}
+      </>
+    );
+    footer = (
+      <>
+        <button
+          onClick={() => onSave(watch)}
+          disabled={submitting || !editDirty}
+          className={primaryClass}
+        >
+          {submitting ? "Saving…" : "Save"}
+        </button>
+        <div className="-mb-2 mt-1 flex justify-between">
+          <button
+            type="button"
+            onClick={() => backFromEdit(siblings)}
+            disabled={submitting}
+            className={`${textButtonClass} -ml-3`}
+          >
+            Back
+          </button>
+          <button
+            type="button"
+            onClick={() => onDelete(watch)}
+            disabled={submitting}
+            className={`${textButtonClass} -mr-3 ${
+              confirmDelete ? "!text-red-300" : ""
+            }`}
+          >
+            {confirmDelete ? "Tap again to delete" : "Delete log"}
+          </button>
+        </div>
+      </>
+    );
+  }
+
   return (
     <div
-      className="tvlog-backdrop fixed inset-0 z-[100] flex items-end justify-center bg-black/70 sm:items-center sm:p-4"
+      className="tvlog-backdrop fixed inset-0 z-[100] flex items-end justify-center bg-black/60 sm:items-center sm:p-4"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -618,22 +1159,19 @@ export default function LogDialog({
         ref={panelRef}
         role="dialog"
         aria-modal="true"
+        aria-labelledby={headingId}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerEnd}
         onPointerCancel={onPointerEnd}
-        className="tvlog-panel flex max-h-[92vh] w-full flex-col overflow-hidden rounded-t-2xl border border-gray-800 bg-[#141414] text-[#ededed] shadow-xl sm:max-w-md sm:rounded-xl"
-        style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
+        className="tvlog-panel flex [-webkit-tap-highlight-color:transparent] max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-[30px] bg-[#161616] text-[#ededed] sm:max-w-md sm:rounded-[28px]"
       >
         <div ref={headerRef} className="shrink-0 touch-none">
-          <div className="mx-auto mt-2.5 h-1 w-9 rounded-full bg-gray-700 sm:hidden" />
+          <div className="mx-auto mt-2 h-[5px] w-9 rounded-full bg-white/20 sm:hidden" />
 
-          <div className="flex items-start justify-between gap-4 px-6 pb-4 pt-4">
-            <div>
-              <p className="text-xs uppercase tracking-wide text-gray-500">
-                Log
-              </p>
-              <h2 className="mt-1 text-lg font-semibold leading-tight">
+          <div className="flex items-start justify-between gap-3 px-5 pb-4 pt-4 sm:pt-6">
+            <div id={headingId} className="min-w-0">
+              <h2 className="text-lg font-semibold leading-tight">
                 {target.title}
                 {target.year && (
                   <span className="ml-2 text-sm font-normal text-gray-500">
@@ -642,13 +1180,13 @@ export default function LogDialog({
                 )}
               </h2>
               <p className="mt-1 text-sm text-gray-400">
-                S{target.season}E{target.episode}
+                {episodeLabel}
                 {target.episodeName ? ` · ${target.episodeName}` : ""}
               </p>
             </div>
             <button
               onClick={onClose}
-              className="shrink-0 text-2xl leading-none text-gray-500 transition-colors hover:text-gray-300"
+              className="-mr-2 -mt-2 flex h-11 w-11 shrink-0 items-center justify-center text-2xl leading-none text-gray-500 transition-colors hover:text-gray-300"
               aria-label="Close"
             >
               &times;
@@ -656,226 +1194,16 @@ export default function LogDialog({
           </div>
         </div>
 
-        {(
-          <div className="flex min-h-0 flex-1 flex-col">
-            <div
-              ref={scrollRef}
-              className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-6"
-            >
-              <div
-                role="radiogroup"
-                aria-label="When did you watch this?"
-                className="grid grid-cols-2 gap-1 rounded-lg border border-gray-800 bg-[#0a0a0a] p-1"
-              >
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={when === "now"}
-                  onClick={() => setWhen("now")}
-                  className={`rounded-md px-3 py-2 text-sm font-medium transition-colors ${
-                    when === "now"
-                      ? "bg-white text-black"
-                      : "text-gray-400 hover:text-gray-200"
-                  }`}
-                >
-                  Now
-                </button>
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={when === "other"}
-                  onClick={() => setWhen("other")}
-                  className={`rounded-md px-3 py-2 text-sm font-medium transition-colors ${
-                    when === "other"
-                      ? "bg-white text-black"
-                      : "text-gray-400 hover:text-gray-200"
-                  }`}
-                >
-                  Earlier
-                </button>
-              </div>
-
-              {when === "other" && (
-                <div className="space-y-2">
-                  <WheelDatePicker
-                    value={pickedDate}
-                    onChange={setPickedDate}
-                  />
-                  {airDate && (
-                    <button
-                      type="button"
-                      onClick={() => setPickedDate(airDate)}
-                      aria-label="Use air date"
-                      className="w-full rounded-lg border border-gray-800 px-3 py-2 text-xs text-gray-400 transition-colors hover:border-gray-600 hover:text-gray-200"
-                    >
-                      Aired {airDateLabel} · use this date
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {catchUpEligible && (
-                <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-gray-800 px-3 py-2.5">
-                  <input
-                    type="checkbox"
-                    checked={catchUp}
-                    onChange={(e) => onToggleCatchUp(e.target.checked)}
-                    aria-label="Catch up"
-                    className="mt-0.5 h-4 w-4 shrink-0 rounded border-gray-700 bg-[#0a0a0a]"
-                  />
-                  <span className="min-w-0">
-                    <span className="block text-sm text-gray-200">
-                      Catch up
-                    </span>
-                    <span className="mt-0.5 block text-xs text-gray-500">
-                      {catchUpHelperText(catchUpPlan, episodeLabel)}
-                    </span>
-                  </span>
-                </label>
-              )}
-
-              <div className="border-t border-gray-800">
-                <button
-                  type="button"
-                  onClick={() => setDetailsOpen((v) => !v)}
-                  aria-expanded={detailsOpen}
-                  className="flex w-full items-center justify-between gap-2 py-2.5 text-sm text-gray-400 transition-colors hover:text-gray-200"
-                >
-                  <span>Add tags or a note</span>
-                  <svg
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    className={`h-4 w-4 shrink-0 transition-transform ${
-                      detailsOpen ? "rotate-180" : ""
-                    }`}
-                    aria-hidden="true"
-                  >
-                    <path d="m6 9 6 6 6-6" />
-                  </svg>
-                </button>
-
-                {detailsOpen && (
-                  <div className="space-y-3 pb-1 pt-1">
-                    <div className="block">
-                      <span className="mb-1 block text-sm text-gray-400">
-                        Tags
-                      </span>
-                      <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-gray-800 bg-[#0a0a0a] px-2 py-1.5 focus-within:border-gray-600">
-                        {chips.map((tag) => (
-                          <span
-                            key={tag}
-                            className="inline-flex items-center gap-1 rounded-full bg-gray-800 py-1 pl-2.5 pr-1 text-xs text-gray-200"
-                          >
-                            {tag}
-                            <button
-                              type="button"
-                              // Keep focus in the input: this button unmounts
-                              // with its chip, which would drop focus to <body>.
-                              onMouseDown={(e) => e.preventDefault()}
-                              onClick={() => removeChip(tag)}
-                              aria-label={`Remove tag ${tag}`}
-                              className="flex h-4 w-4 items-center justify-center rounded-full text-gray-400 transition-colors hover:bg-gray-700 hover:text-white"
-                            >
-                              <span aria-hidden="true" className="text-sm leading-none">
-                                &times;
-                              </span>
-                            </button>
-                          </span>
-                        ))}
-                        <input
-                          type="text"
-                          value={draft}
-                          onChange={(e) => onDraftChange(e.target.value)}
-                          onKeyDown={onTagKeyDown}
-                          onFocus={onTagFocus}
-                          onBlur={onTagBlur}
-                          placeholder={
-                            chips.length === 0
-                              ? "with-alex at-home rewatch…"
-                              : "Add another…"
-                          }
-                          aria-label="Add a tag"
-                          role="combobox"
-                          aria-expanded={showSuggestions}
-                          aria-controls="tag-suggestion-list"
-                          aria-autocomplete="list"
-                          autoComplete="off"
-                          autoCapitalize="none"
-                          autoCorrect="off"
-                          spellCheck={false}
-                          className="min-w-[8ch] flex-1 bg-transparent px-1 py-1 text-sm placeholder-gray-600 outline-none"
-                        />
-                      </div>
-                      {showSuggestions && (
-                        <div
-                          id="tag-suggestion-list"
-                          role="listbox"
-                          aria-label="Tag suggestions"
-                          className="mt-2 flex flex-wrap gap-1.5"
-                        >
-                          {suggestions.map((s, i) => (
-                            <button
-                              key={s}
-                              type="button"
-                              role="option"
-                              aria-selected={i === highlight}
-                              // Options are reached with the arrow keys, not
-                              // Tab: tabbing onto one blurs the input, which
-                              // unmounts the row and drops focus to <body>.
-                              tabIndex={-1}
-                              onMouseDown={(e) => e.preventDefault()}
-                              onClick={() => chooseSuggestion(s)}
-                              className={`rounded-full border px-2.5 py-1 text-xs transition-colors ${
-                                i === highlight
-                                  ? "border-gray-500 bg-gray-700 text-white"
-                                  : "border-gray-700 bg-[#0a0a0a] text-gray-300 hover:border-gray-500 hover:text-white"
-                              }`}
-                            >
-                              {s}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-
-                    <label className="block">
-                      <span className="mb-1 block text-sm text-gray-400">
-                        Note
-                      </span>
-                      <textarea
-                        value={note}
-                        onChange={(e) => setNote(e.target.value)}
-                        rows={2}
-                        placeholder="Optional"
-                        className="w-full resize-none rounded-lg border border-gray-800 bg-[#0a0a0a] px-3 py-2 text-sm placeholder-gray-600 outline-none focus:border-gray-600"
-                      />
-                    </label>
-                  </div>
-                )}
-              </div>
-
-              {error && (
-                <div className="rounded-lg border border-red-900/60 bg-red-950/30 px-3 py-2 text-sm text-red-300">
-                  {error}
-                </div>
-              )}
-            </div>
-
-            <div className="px-6 pb-6 pt-4">
-              <button
-                onClick={onSubmit}
-                disabled={submitting}
-                className="w-full rounded-lg bg-white px-4 py-3 text-sm font-semibold text-black transition-colors hover:bg-gray-200 disabled:opacity-50"
-              >
-                {submitting ? "Logging…" : "Log watch"}
-              </button>
-            </div>
+        <div className="flex min-h-0 flex-1 flex-col">
+          <div
+            ref={scrollRef}
+            className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-5"
+          >
+            {body}
           </div>
-        )}
+
+          <div className="tvlog-footer px-5 pt-4">{footer}</div>
+        </div>
       </div>
     </div>
   );
@@ -886,8 +1214,15 @@ const tvlogStyles = `
 @keyframes tvlogSheet { from { transform: translateY(100%) } to { transform: translateY(0) } }
 @keyframes tvlogDialog { from { opacity: 0; transform: translateY(8px) scale(.98) } to { opacity: 1; transform: none } }
 .tvlog-backdrop { animation: tvlogBackdrop .2s ease-out; }
-.tvlog-panel { animation: tvlogSheet .28s cubic-bezier(.32,.72,0,1); }
-@media (min-width: 640px) { .tvlog-panel { animation: tvlogDialog .18s ease-out; } }
+.tvlog-panel { animation: tvlogSheet .32s cubic-bezier(.32,.72,0,1); }
+.tvlog-footer { padding-bottom: calc(env(safe-area-inset-bottom) + 16px); }
+@media (min-width: 640px) {
+  .tvlog-panel { animation: tvlogDialog .18s ease-out; }
+  .tvlog-footer { padding-bottom: 20px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tvlog-backdrop, .tvlog-panel { animation: none; }
+}
 .wheel-col { scrollbar-width: none; -ms-overflow-style: none; }
 .wheel-col::-webkit-scrollbar { display: none; }
 `;

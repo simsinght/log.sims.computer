@@ -63,6 +63,7 @@ export default function EpisodeActions({
             episode,
             episodeName,
             airDate,
+            watched: isWatched,
             progress: {
               watched:
                 justLogged && !serverWatched
@@ -75,6 +76,9 @@ export default function EpisodeActions({
           onLogged={() => {
             setJustLogged(true);
             router.refresh();
+          }}
+          onEdited={({ unwatched }) => {
+            if (unwatched) setJustLogged(false);
           }}
         />
       )}
