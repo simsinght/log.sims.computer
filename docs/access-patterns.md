@@ -69,7 +69,7 @@ Test account (public repo; 5,656 watch records = 58 `listRecords` pages, 652 lis
 | Season page | 66 → 8 | **0 → 0** |
 | Episode page | 66 → 8 | **0 → 0** |
 | Catch-up dry run (a write route's lookup) | 8 → 8 | **1 `getRecord` → 1** |
-| Log a watch / watchlist add / remove (lookup before the write) | 8 listItem pages (+1–2 list pages once per process) | **1 `getRecord`** (0 when the work has no item yet) + the writes |
+| Log a watch / watchlist add / remove (lookup before the write) | 8 listItem pages (+1–2 list pages once per process) | **1 `getRecord`** when the index has the work's item; when it has none (first log of a show) the full 8-page scan still runs, so a miss can never create a duplicate item; + the writes |
 
 Index-side query cost (`EXPLAIN QUERY PLAN` on the same data; each uses an index on the account's range, never a table scan): a history page ~0.1 ms, the 100-record ranking window ~0.1 ms, one show's watches ~0.15 ms, one show's listItems ~0.03 ms, the currently-watching list ~0.7 ms (JSON parse of 83 records), Recently watched ~0.3 ms, a Shows page ~2 ms + ~1 ms for its first watches (the one query that reads every TV watch of the account — ~5,100 index entries — because "every show by last watch" has no narrower index).
 
