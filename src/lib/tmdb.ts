@@ -156,7 +156,7 @@ function tmdbCache(): TmdbCache {
     cache = createTmdbCache({
       ...common,
       store: null,
-      disabledReason: process.env.TVLOG_TMDB_CACHE === "off" ? "TVLOG_TMDB_CACHE=off" : "no TVLOG_DATA_DIR",
+      disabledReason: process.env.TVLOG_TMDB_CACHE === "off" ? "TVLOG_TMDB_CACHE=off" : "no usable TVLOG_DATA_DIR",
     });
   } else {
     try {

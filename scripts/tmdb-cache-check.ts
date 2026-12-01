@@ -182,6 +182,13 @@ console.log("stale on error");
   const before = fake.total();
   await c2.memo(new Map(), 7, "/tv/7", derive);
   check("circuit open: next request skips TMDB entirely", fake.total() === before && c2.stats().staleServed.onError === 2);
+  {
+    const m = new Map<number, Hot<ReturnType<typeof derive>>>();
+    await c2.memo(m, 7, "/tv/7", derive);
+    const hitsBefore = c2.stats().hits.memory;
+    await c2.memo(m, 7, "/tv/7", derive);
+    check("copy served on error is then answered from memory while the circuit is open", c2.stats().hits.memory === hitsBefore + 1);
+  }
   clock += CIRCUIT_OPEN_MS + 1;
   fake.fail = { upstream: 429 };
   const w = await c2.memo(new Map(), 7, "/tv/7", derive);

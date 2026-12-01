@@ -153,9 +153,13 @@ export interface TmdbCacheOptions {
 export type TmdbCache = ReturnType<typeof createTmdbCache>;
 
 function errCode(err: unknown): string {
-  const e = err as { code?: string; name?: string; upstream?: number; errcode?: number };
+  const e = err as { code?: string; name?: string; upstream?: number; errcode?: number; message?: string };
+  // tmdb.ts's TmdbError messages are fixed strings ("TMDB request failed
+  // (timeout)"); any other error's message could echo a URL, so never logged.
+  const reason = e?.name === "TmdbError" ? e.message?.match(/\(([^)]*)\)$/)?.[1] : undefined;
   return (
-    [e?.name, e?.code, e?.errcode, e?.upstream].filter((x) => x !== undefined && x !== "").join(":") || "unknown"
+    [e?.name, e?.code, e?.errcode, e?.upstream ?? reason].filter((x) => x !== undefined && x !== "").join(":") ||
+    "unknown"
   );
 }
 
@@ -309,9 +313,13 @@ export function createTmdbCache(opts: TmdbCacheOptions) {
     }
   }
 
-  function hotEntry<T>(value: T, key: string, fetchedAt: number): Hot<T> {
+  function hotEntry<T>(value: T, key: string, fetchedAt: number, servedOnError = false): Hot<T> {
     const policy = enabled ? policyFor(key) : null;
-    return { value, fetchedAt, freshUntil: policy ? fetchedAt + policy.freshMs : Infinity };
+    if (!policy) return { value, fetchedAt, freshUntil: Infinity };
+    // A copy served because TMDB failed: keep answering from memory until
+    // the circuit closes, then try TMDB again.
+    if (servedOnError) return { value, fetchedAt, freshUntil: now() + CIRCUIT_OPEN_MS };
+    return { value, fetchedAt, freshUntil: fetchedAt + policy.freshMs };
   }
 
   function refreshInto<K, T>(map: Map<K, Hot<T>>, k: K, path: string, key: string, derive: (raw: unknown) => T): void {
@@ -362,7 +370,7 @@ export function createTmdbCache(opts: TmdbCacheOptions) {
     const current = map.get(k);
     if (current && current.fetchedAt > loaded.fetchedAt) return current.value;
     const value = derive(loaded.raw);
-    map.set(k, hotEntry(value, key, loaded.fetchedAt));
+    map.set(k, hotEntry(value, key, loaded.fetchedAt, loaded.stale === "error"));
     if (loaded.stale === "grace") refreshInto(map, k, path, key, derive);
     return value;
   }
