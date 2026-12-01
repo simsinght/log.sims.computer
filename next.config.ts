@@ -1,7 +1,29 @@
 import type { NextConfig } from "next";
 
+// One build id per `next build`, shared by Next (generateBuildId) and our own
+// code (inlined as process.env.TVLOG_BUILD_ID): the middleware stamps it on
+// page responses so the service worker can tell builds apart and drop saved
+// payloads/assets from old deploys (docs/architecture.md "Offline"). Set on
+// process.env the first time this file is evaluated so the build's worker
+// processes, which inherit the env, agree on the same value.
+const buildId = (process.env.TVLOG_BUILD_ID ||= `b${Date.now().toString(36)}`);
+
 const nextConfig: NextConfig = {
   output: "standalone",
+  generateBuildId: async () => buildId,
+  env: { TVLOG_BUILD_ID: buildId },
+  async headers() {
+    return [
+      {
+        // The service worker script must never be served stale by the HTTP
+        // cache or Cloudflare, or a fixed worker could fail to reach phones.
+        source: "/sw.js",
+        headers: [
+          { key: "Cache-Control", value: "no-cache, no-store, must-revalidate" },
+        ],
+      },
+    ];
+  },
   experimental: {
     // Client router cache: reuse a visited page's RSC payload for 5 minutes
     // instead of refetching it (and flashing loading.tsx) on every forward

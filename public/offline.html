@@ -34,6 +34,45 @@
         color: #9ca3af;
         font-size: 1rem;
       }
+      .saved {
+        margin-top: 2.5rem;
+        width: 100%;
+        max-width: 22rem;
+        text-align: left;
+      }
+      .saved h2 {
+        margin: 0 0 0.5rem;
+        font-size: 0.75rem;
+        font-weight: 600;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+        color: #6b7280;
+      }
+      .saved ul {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+      }
+      .saved a {
+        display: flex;
+        justify-content: space-between;
+        gap: 1rem;
+        padding: 0.6rem 0;
+        border-bottom: 1px solid #1f2937;
+        color: #ededed;
+        text-decoration: none;
+        font-size: 0.9rem;
+      }
+      .saved a span:first-child {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .saved a span:last-child {
+        flex: none;
+        color: #6b7280;
+        font-size: 0.8rem;
+      }
       button {
         margin-top: 2rem;
         border: 0;
@@ -52,6 +91,41 @@
       <h1>tvlog</h1>
       <p>tvlog is offline. Check your connection and try again.</p>
       <button onclick="location.reload()">Retry</button>
+      <nav class="saved" id="saved" hidden aria-label="Saved pages">
+        <h2>Saved on this device</h2>
+        <ul id="saved-list"></ul>
+      </nav>
     </div>
+    <script>
+      // Pages the service worker saved for the signed-in account (see sw.js).
+      (function () {
+        if (!navigator.serviceWorker || !navigator.serviceWorker.controller) return;
+        fetch("/__tvlog/saved-pages")
+          .then(function (r) { return r.ok ? r.json() : { pages: [] }; })
+          .then(function (data) {
+            var pages = (data && data.pages) || [];
+            if (!pages.length) return;
+            var list = document.getElementById("saved-list");
+            pages.forEach(function (p) {
+              var a = document.createElement("a");
+              a.href = p.url;
+              var name = document.createElement("span");
+              name.textContent = p.title && p.title !== "tvlog" ? p.title : p.url === "/" ? "Home" : p.url;
+              var when = document.createElement("span");
+              var d = new Date(p.savedAt);
+              when.textContent = d.toDateString() === new Date().toDateString()
+                ? d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+                : d.toLocaleDateString([], { month: "short", day: "numeric" });
+              a.appendChild(name);
+              a.appendChild(when);
+              var li = document.createElement("li");
+              li.appendChild(a);
+              list.appendChild(li);
+            });
+            document.getElementById("saved").hidden = false;
+          })
+          .catch(function () {});
+      })();
+    </script>
   </body>
 </html>

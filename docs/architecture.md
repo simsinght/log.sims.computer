@@ -69,13 +69,53 @@ Invariants worth knowing without reading code:
 - **Client reuse**: `experimental.staleTimes` (`next.config.ts`) keeps each visited page's RSC payload in the browser for 5 minutes, so going back to a page, or tapping into one again, within that window paints it instantly with no server render. The price is that every client mutation must call `router.refresh()` on success, which drops that cache: the log sheet's callers (Watching card, episode row, episode page — catch-up included), note save/delete, watchlist add/remove (show page and `/watchlist` grid), spaces changes in Settings, and the end of an import. Sign-in and sign-out are full page loads, which start with an empty cache. A new write path that skips `router.refresh()` shows stale pages for up to 5 minutes. The service worker still caches no pages.
 - **Single-process assumptions**: OAuth login state (one round trip) is in-memory, and the TMDB cache's hot tier is per process (its disk tier is one SQLite file). Fine for one instance. The appview itself is single-process too: one SQLite connection and one Jetstream socket per process.
 
+- **Client reuse**: `experimental.staleTimes` (`next.config.ts`) keeps each visited page's RSC payload in the browser for 5 minutes, so going back to a page, or tapping into one again, within that window paints it instantly with no server render. The price is that every client mutation must call `router.refresh()` on success, which drops that cache: the log sheet's callers (Watching card, episode row, episode page — catch-up included), note save/delete, watchlist add/remove (show page and `/watchlist` grid), spaces changes in Settings, and the end of an import. Sign-in and sign-out are full page loads, which start with an empty cache. A new write path that skips `router.refresh()` shows stale pages for up to 5 minutes. The service worker also keeps saved copies of visited pages, but serves them only when the server can't be reached — see [Offline](#offline).
+- **Single-process assumptions**: OAuth login state (one round trip) and the TMDB cache are in-memory. Fine for one instance; these can move to the appview's store. The appview itself is single-process too: one SQLite connection and one Jetstream socket per process.
+
 ## Deeper dives
 
 - [Lexicons — what we speak, and to whom](./lexicons.md)
 - [Record model & Popfeed interop](./records.md)
 - [Appview — the local index](#appview), below
 - [TMDB cache](#tmdb-cache), below
+
+- [Offline — saved pages in the service worker](#offline), below
 - Deploy topology (nimbus, Cloudflare) — *not built yet; same*
+
+## Offline
+
+When the server can't be reached (NAS down, no signal), the installed app still opens and shows recently visited pages, read-only, marked as a saved copy. All of it lives in `public/sw.js` (production builds only).
+
+```mermaid
+flowchart LR
+  PAGE["page / client nav"] --> SW["service worker"]
+  SW -->|"network first"| SRV["tvlog server"]
+  SW -.->|"only if unreachable"| SAVED[("saved copies<br/>(per account)")]
+  SRV -->|"200 + x-tvlog-acct"| SAVED
+```
+
+**Rules.**
+
+| Request | Strategy | Saved when |
+| --- | --- | --- |
+| Page navigation (HTML) | network first; saved copy on network error, gateway status (502/504/52x/530 — Cloudflare while the NAS is down) or, when a saved copy exists, after 4 s; otherwise `/offline.html` (which lists saved pages) | 200 `text/html`, not redirected, carries `x-tvlog-acct`, not `/login` |
+| RSC payload (`RSC: 1`, client navigation / `router.refresh()`) | network first, no timeout unless the server failed in the last 30 s (then 2.5 s); saved payload on failure; none saved → network error, which makes Next do a full document load that the row above answers | 200 `text/x-component` with `x-tvlog-acct`; keyed by the full URL (`_rsc` is Next's hash of the router-state headers, so a URL match is an exact match); one cache per build |
+| Prefetch (`Next-Router-Prefetch`) | not touched | never |
+| `/_next/static/**` | cache first (content-hashed) | 200; tagged with the build that last used it; current + previous build kept |
+| `/_next/image` | cache first, background refresh after 7 days (URLs are content-addressed) | 200 `image/*`, max 300 (oldest evicted) |
+| icons, manifest, `/offline.html` | network first, saved copy offline | 200 |
+| `/api/*` GET, `/sw.js`, range requests, cross-origin | not touched | never |
+| `/api/*` non-GET (writes) | network; device offline or server unreachable → `503 {"error":"You're offline — not saved"}` plus a toast. Never aborted once sent (it may have been saved) | never |
+
+Saved pages: max 150 URLs and 30 days, payloads max 300 per build; pruned after saves and on worker activation.
+
+**Whose data.** The middleware stamps every signed-in response (gated paths, and `/` when signed in) with `x-tvlog-acct` — the first 16 hex of SHA-256 of the DID (`src/lib/offlineHeaders.ts`) — and `x-tvlog-build`. Only stamped responses are saved, into `tvlog-u-<acct>-pages|-img|-rsc-<build>` caches. The root layout also posts the key to the worker on every load (null when signed out). Any change of account — including to none — deletes every `tvlog-u-*` cache; so does `POST /api/auth/logout` passing through the worker. With no known account nothing is served from saved pages. The worker never reads cookies. Build assets (`tvlog-static`) contain no user data and survive sign-out.
+
+**Builds.** `next.config.ts` fixes one build id per `next build` (`generateBuildId`, inlined as `TVLOG_BUILD_ID`). The first response from a new build drops payload caches of other builds, static assets and saved pages of builds older than the previous one. A replayed payload from another build would also be caught by Next itself (it compares the payload's build id and falls back to a full load). The worker keeps the existing `skipWaiting` + `clients.claim` takeover and never reloads pages. `/sw.js` is served `Cache-Control: no-cache, no-store, must-revalidate` so neither the HTTP cache nor Cloudflare can pin an old worker.
+
+**What the user sees.** Online: nothing different — the network answer always wins when it arrives (a document that takes over 4 s while a saved copy exists is the one exception: the saved copy shows, the late answer refreshes it and the page refreshes itself). Saved copy: a slim pill top-right, "Offline · saved copy from 2:14 PM" (`src/components/OfflineIndicator.tsx`; documents mark themselves via a `Server-Timing: tvlog-saved` entry, payloads via a worker message). While shown, the page probes `/api/auth/session` every 15 s (and on `online` / becoming visible) and calls `router.refresh()` once it answers; the fresh payload clears the pill. Never-visited page: `/offline.html` with links to up to 30 saved pages.
+
+**iOS.** Installed web apps keep their own storage (not Safari's 7-day no-use rule) with the browser's quota, but WebKit can still evict under storage pressure, so a saved copy is best-effort. A standalone cold start goes through the worker, so the start URL `/` is served from the saved home when the server is down. Navigation preload is deliberately not used (it would add a second request path for OAuth navigations); range requests are passed through untouched.
 
 ## Appview
 
@@ -156,8 +196,8 @@ flowchart LR
 
 | Request | Fresh | Then served while refreshing, up to |
 |---|---|---|
-| `/tv/<id>` (show detail: seasons, last aired) | 12 h | 24 h |
-| `/tv/<id>/season/<n>` | 12 h | 24 h |
+| `/tv/<id>` (show detail: seasons, last aired) | 3 h | 24 h |
+| `/tv/<id>/season/<n>` | 3 h | 24 h |
 | `/tv/<id>/season/<n>/episode/<e>` (± credits) | 24 h | 48 h |
 | `/tv/<id>/aggregate_credits`, `/movie/<id>`, `/person/<id>`, `/credit/<id>` | 3 days | 6 days |
 | `/search/*` | never stored | — |

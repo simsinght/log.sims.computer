@@ -6,6 +6,8 @@ import { getSession } from "@/lib/session";
 import ServiceWorkerRegister from "@/components/ServiceWorkerRegister";
 import RememberAccount from "@/components/RememberAccount";
 import Toaster from "@/components/Toaster";
+import OfflineIndicator from "@/components/OfflineIndicator";
+import { accountKey } from "@/lib/offlineHeaders";
 
 export const metadata: Metadata = {
   title: "tvlog",
@@ -36,6 +38,7 @@ export default async function RootLayout({
   // Cookie-only read (no PDS round-trip) so the header renders in the same
   // paint as the page instead of appearing after a client session fetch.
   const session = await getSession();
+  const offlineKey = session.did ? await accountKey(session.did) : null;
 
   return (
     <html lang="en">
@@ -45,7 +48,7 @@ export default async function RootLayout({
           <AppChrome signedIn={Boolean(session.did)} />
         </Suspense>
         {children}
-        <ServiceWorkerRegister />
+        <ServiceWorkerRegister accountKey={offlineKey} />
         {session.did && session.handle && session.method && (
           <RememberAccount
             did={session.did}
@@ -56,6 +59,7 @@ export default async function RootLayout({
           />
         )}
         <Toaster />
+        <OfflineIndicator />
       </body>
     </html>
   );

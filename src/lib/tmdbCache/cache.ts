@@ -57,9 +57,9 @@ export interface Policy {
  */
 export const POLICIES: { pattern: RegExp; name: string; policy: Policy }[] = [
   // Show detail: seasons, last_episode_to_air — changes when episodes air.
-  { name: "tv", pattern: /^\/tv\/\d+$/, policy: { freshMs: 12 * HOUR, graceMs: 12 * HOUR } },
+  { name: "tv", pattern: /^\/tv\/\d+$/, policy: { freshMs: 3 * HOUR, graceMs: 21 * HOUR } },
   // A season's episode list: new episodes, air dates, stills.
-  { name: "season", pattern: /^\/tv\/\d+\/season\/\d+$/, policy: { freshMs: 12 * HOUR, graceMs: 12 * HOUR } },
+  { name: "season", pattern: /^\/tv\/\d+\/season\/\d+$/, policy: { freshMs: 3 * HOUR, graceMs: 21 * HOUR } },
   // One episode (+ credits): settles once aired.
   {
     name: "episode",
