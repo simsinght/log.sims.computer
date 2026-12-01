@@ -11,7 +11,7 @@ export default function Loading() {
               <div className="mt-2 h-4 w-32 rounded bg-[#141414]" />
             </div>
             {/* The log pill (its width is LOG_PILL_WIDTH). */}
-            <div className="h-8 w-[76px] shrink-0 rounded-full bg-[#1c1c1c]" />
+            <div className="h-8 w-14 shrink-0 rounded-full bg-[#1c1c1c]" />
           </div>
 
           <div className="mt-4 space-y-2">

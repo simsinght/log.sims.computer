@@ -126,15 +126,14 @@ export function LogControl({
 
 // The episode page's log control: a solid white pill with a dark "+" in it,
 // the same for a watched and an unwatched episode (a watched one gets the
-// green "✓ Watched" above it). Wide enough that the label sits over it as
-// one unit. Decorative: the enclosing button carries the accessible name and
+// green "✓ Watched" above it, on the breadcrumb's line). Decorative: the enclosing button carries the accessible name and
 // the pressed state (`group`). Keep LOG_PILL_WIDTH in step with the class.
-export const LOG_PILL_WIDTH = 76;
+export const LOG_PILL_WIDTH = 56;
 export function LogPill() {
   return (
     <span
       aria-hidden="true"
-      className="flex h-8 w-[76px] shrink-0 items-center justify-center rounded-full bg-white text-black transition-colors group-hover:bg-gray-200 group-active:bg-gray-400"
+      className="flex h-8 w-14 shrink-0 items-center justify-center rounded-full bg-white text-black transition-colors group-hover:bg-gray-200 group-active:bg-gray-400"
     >
       <PlusIcon className="block h-[18px] w-[18px]" strokeWidth={2.5} />
     </span>

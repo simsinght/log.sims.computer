@@ -49,8 +49,10 @@ const HEADER_IMAGE_SIZE = "w1280";
 function guessSharePlacement(title: string, signedIn: boolean): SharePlacement {
   const column = 370;
   const control = signedIn ? LOG_PILL_WIDTH : 0;
-  const inlineWidth = column - control - 12 - 22 - 8;
-  const stackedWidth = column - Math.max(control, 22) - 8;
+  // "✓ Watched" (~73px) can be the column's widest line when stacked.
+  const label = signedIn ? 73 : 0;
+  const inlineWidth = column - Math.max(label, control + 12 + 22) - 8;
+  const stackedWidth = column - Math.max(label, control, 22) - 8;
   const width = title.length * 9.6;
   if (width <= inlineWidth) return "inline";
   return Math.ceil(width / inlineWidth) <= Math.ceil(width / stackedWidth)

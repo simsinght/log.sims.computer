@@ -6,19 +6,16 @@ import { CheckIcon, LogPill } from "@/components/WatchedMarkers";
 import { useEpisodeLog, type EpisodeLogProps } from "@/components/EpisodeActions";
 
 // The episode page's title block (breadcrumb, title, date) with the log
-// control and a Share button on its right. The log control is a white pill
-// with a "+" in it; when the episode is watched a green "✓ Watched" sits
-// centred above the pill, the two one button ("Log again S1E2"). The column
-// is the pill's width either way. The Share icon sits either to the left of
-// the pill (centred on it, not on the label) or under it:
+// control and a Share button on its right. The log control is a small white
+// pill with a "+" in it, level with the title's first line; when the episode
+// is watched a green "✓ Watched" sits on the breadcrumb's line above it,
+// right-aligned over the pill and the Share icon. The Share icon sits either
+// to the left of the pill or under it:
 //
-// - "inline": the icon beside the control, on the same row. Chosen whenever
-//   that costs the title no extra line: it fits on one line beside the icon,
-//   or it wraps to the same number of lines either way (so a long title that
-//   wraps anyway still gets the icon on the row).
-// - "stacked": the icon beside the control would make the title wrap (or
-//   wrap once more), so it drops under the control and the title keeps the
-//   width it would have without the icon.
+// - "inline": the icon beside the pill. Chosen whenever that costs the title
+//   no extra line.
+// - "stacked": the icon beside the pill would make the title wrap (or wrap
+//   once more), so it drops under the pill.
 //
 // The choice comes from a hidden single-line copy of the title (the element
 // marked `data-title-probe` inside `children`), plus two throwaway wrapped
@@ -68,6 +65,7 @@ export default function EpisodeTitleRow({
 }) {
   const rowRef = useRef<HTMLDivElement>(null);
   const actionsRef = useRef<HTMLDivElement>(null);
+  const labelRef = useRef<HTMLSpanElement>(null);
   const [placement, setPlacement] = useState<SharePlacement>(initialPlacement);
   const { isWatched, open, dialog } = useEpisodeLog(log);
   const label = log ? `S${log.season}E${log.episode}` : "";
@@ -80,8 +78,15 @@ export default function EpisodeTitleRow({
       const actionsWidth =
         actionsRef.current?.getBoundingClientRect().width ?? 0;
       const available = row.clientWidth - ROW_GAP;
-      const inlineWidth = available - actionsWidth - INLINE_GAP - ICON_FOOTPRINT;
-      const stackedWidth = available - Math.max(actionsWidth, ICON_FOOTPRINT);
+      // The column is as wide as its widest line: the label's (when
+      // watched), or the pill with or without the icon beside it.
+      const labelWidth = isWatched
+        ? (labelRef.current?.getBoundingClientRect().width ?? 0)
+        : 0;
+      const inlineWidth =
+        available - Math.max(labelWidth, actionsWidth + INLINE_GAP + ICON_FOOTPRINT);
+      const stackedWidth =
+        available - Math.max(labelWidth, actionsWidth, ICON_FOOTPRINT);
       const needed = probe.getBoundingClientRect().width;
       // A pixel of slack: sub-pixel text widths must not tip a title that
       // only just fits into wrapping beside the icon.
@@ -102,54 +107,57 @@ export default function EpisodeTitleRow({
 
   return (
     <>
-      <div ref={rowRef} className="mt-4 flex items-center gap-3">
+      {/* Top-aligned: the right column mirrors the title block's lines. Its
+          first line (20px, the breadcrumb's) holds "✓ Watched" when watched
+          and stays empty otherwise, so the pill sits level with the title's
+          first line in both states; the Share icon is beside the pill, or
+          under it when stacked. */}
+      <div ref={rowRef} className="mt-4 flex items-start gap-3">
         <div className="min-w-0 flex-1">{children}</div>
-        {/* Watched, the column is nudged 6px down (no layout effect) so
-            "✓ Watched" lines up with the title rather than the breadcrumb;
-            unwatched, the lone pill is centred on the block. */}
-        <div
-          className={`flex shrink-0 ${
-            inline ? "flex-row-reverse items-end gap-3" : "flex-col items-end"
-          } ${log && isWatched ? "translate-y-1.5" : ""}`}
-        >
-          <div ref={actionsRef}>
-            {log && (
-              // One button either way: the pill, with "✓ Watched" (the
-              // season rows' green text) centred over it when watched. The
-              // vertical padding makes the pill's tap target 44px tall and
-              // is pulled back in, so it takes no layout space.
-              <button
-                type="button"
-                onClick={open}
-                aria-label={`${isWatched ? "Log again" : "Log"} ${label}`}
-                className="group -my-1.5 flex flex-col items-center gap-1 py-1.5"
-              >
-                {isWatched && (
-                  <span className="flex items-center gap-1 text-sm font-medium leading-5 text-green-300 transition-opacity group-active:opacity-60">
-                    <CheckIcon className="h-3.5 w-3.5" />
-                    Watched
-                  </span>
-                )}
-                <LogPill />
-              </button>
-            )}
+        <div className="flex shrink-0 flex-col items-end">
+          {log && (
+            <span
+              ref={labelRef}
+              className={`flex h-5 items-center gap-1 whitespace-nowrap text-sm font-medium leading-5 text-green-300 ${
+                isWatched ? "" : "invisible"
+              }`}
+              aria-hidden={!isWatched}
+            >
+              <CheckIcon className="h-3.5 w-3.5" />
+              Watched
+            </span>
+          )}
+          <div
+            className={`flex ${log ? "mt-0.5" : ""} ${
+              inline ? "flex-row-reverse items-center gap-3" : "flex-col items-end"
+            }`}
+          >
+            <div ref={actionsRef}>
+              {log && (
+                // The vertical padding makes the pill's tap target 44px tall
+                // and is pulled back in, so it takes no layout space.
+                <button
+                  type="button"
+                  onClick={open}
+                  aria-label={`${isWatched ? "Log again" : "Log"} ${label}`}
+                  className="group -my-1.5 block py-1.5"
+                >
+                  <LogPill />
+                </button>
+              )}
+            </div>
+            {/* 44px tap target pulled in. Stacked: under the pill, its tap
+                target starting where the pill's ends. */}
+            <ShareButton
+              title={shareTitle}
+              path={sharePath}
+              className={
+                inline
+                  ? "-m-[11px] p-[11px]"
+                  : "-mx-[11px] -mb-[12px] px-[11px] pb-[12px] pt-[10px]"
+              }
+            />
           </div>
-          {/* Inline: bottom-aligned with the pill and lifted 5px so its
-              centre is the pill's (not the label's); 44px tap target pulled
-              in. Stacked: under the control, its tap target starting where
-              the control's ends (10px below the pill) and hanging below
-              without taking layout space. */}
-          <ShareButton
-            title={shareTitle}
-            path={sharePath}
-            className={
-              !inline
-                ? "-mx-[11px] -mb-[12px] px-[11px] pb-[12px] pt-[10px]"
-                : log
-                  ? "-mx-[11px] -mb-[6px] -mt-[11px] p-[11px]"
-                  : "-m-[11px] p-[11px]"
-            }
-          />
         </div>
       </div>
       {dialog}
