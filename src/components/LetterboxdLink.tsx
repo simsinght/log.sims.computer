@@ -1,24 +1,26 @@
 import { Suspense } from "react";
 import { letterboxdFallbackUrl, letterboxdFilmUrl } from "@/lib/letterboxd";
 
+// Icon only: Letterboxd's three overlapping dots on its own dark tile.
 function Anchor({ href }: { href: string }) {
   return (
     <a
       href={href}
       target="_blank"
       rel="noopener noreferrer"
-      className="-mx-3 mt-1 inline-flex min-h-11 items-center gap-1.5 px-3 text-sm text-gray-300 transition-opacity hover:text-white active:opacity-70"
+      aria-label="Open on Letterboxd"
+      title="Letterboxd"
+      className="mt-2 flex h-11 w-11 items-center justify-center rounded-xl border border-white/10 bg-[#14181c] transition-transform active:scale-95"
     >
-      {/* Letterboxd's three dots */}
-      <svg viewBox="0 0 30 12" aria-hidden="true" className="h-2.5 w-auto">
-        <circle cx="6" cy="6" r="6" fill="#ff8000" />
-        <circle cx="15" cy="6" r="6" fill="#00e054" />
-        <circle cx="24" cy="6" r="6" fill="#40bcf4" />
+      <svg viewBox="0 0 40 14" aria-hidden="true" className="w-8">
+        <circle cx="9" cy="7" r="7" fill="#ff8000" />
+        <circle cx="31" cy="7" r="7" fill="#40bcf4" />
+        <circle cx="20" cy="7" r="7" fill="#00e054" />
+        <g fill="#000" opacity="0.4">
+          <path d="M14.5 2.67A7 7 0 0 1 14.5 11.33A7 7 0 0 1 14.5 2.67Z" />
+          <path d="M25.5 2.67A7 7 0 0 1 25.5 11.33A7 7 0 0 1 25.5 2.67Z" />
+        </g>
       </svg>
-      Letterboxd
-      <span aria-hidden="true" className="text-gray-500">
-        ↗
-      </span>
     </a>
   );
 }
