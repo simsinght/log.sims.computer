@@ -15,9 +15,23 @@
  */
 import type { Agent } from "@atproto/api";
 import type { RecordRouting } from "@/lib/atproto/routing";
-import { WATCH_COLLECTION, toWatchRecord } from "@/lib/atproto/records";
+import {
+  getShowListItem,
+  LIST_ITEM_COLLECTION,
+  pickShowItem,
+  toShowListItem,
+  toWatchRecord,
+  WATCH_COLLECTION,
+  type ShowListItem,
+} from "@/lib/atproto/records";
 import { getHistoryPage, historyEntries, HISTORY_PAGE_SIZE, type HistoryPage } from "@/lib/history";
-import { getAllWatches } from "@/lib/watchIndex";
+import {
+  byEpisodeThenWatched,
+  getAllWatches,
+  getShowWatches,
+  toEpisodeWatch,
+  type EpisodeWatch,
+} from "@/lib/watchIndex";
 import {
   decodeShowsCursor,
   encodeShowsCursor,
@@ -197,6 +211,58 @@ function* episodeWatchesForCards(store: Store, did: string) {
     if (!w.watchedAt || !Number.isInteger(id) || id <= 0) continue;
     yield w;
   }
+}
+
+/**
+ * The account's listItem for a show (list state + watched episodes), for the
+ * show/season/episode pages. Index: the stored copies of that show's
+ * listItems, picked and shaped by the same code as the scan
+ * (pickShowItem/toShowListItem). PDS: getShowListItem (a full listItem scan,
+ * ~7-8 pages). Readiness without a routing check: listItems live in the
+ * public repo under either routing (and spaces accounts aren't served).
+ */
+export async function showListItem(agent: Caller, tmdbId: number): Promise<ShowListItem | null> {
+  const did = agent.did;
+  const store = readyStore(did);
+  if (!store) return served("show-state", "pds", await getShowListItem(agent, did, tmdbId));
+  return served("show-state", "index", showListItemFromIndex(store, did, tmdbId));
+}
+
+export function showListItemFromIndex(store: Store, did: string, tmdbId: number): ShowListItem | null {
+  const item = pickShowItem(store.listItemRecords(did, { tmdbId }), tmdbId);
+  return item
+    ? toShowListItem({ uri: `at://${did}/${LIST_ITEM_COLLECTION}/${item.rkey}`, cid: item.cid, value: item.value })
+    : null;
+}
+
+/**
+ * One show's TV episode watches (notes, first-watched dates), in episode
+ * order. Index: that show's stored diary records through the watch index's
+ * own toEpisodeWatch + order. PDS: the in-memory watch index (a full diary
+ * scan when cold).
+ */
+export async function showDiaryWatches(
+  agent: Caller,
+  routing: RecordRouting,
+  tmdbId: number,
+): Promise<EpisodeWatch[]> {
+  const did = agent.did;
+  const store = readyStore(did, routing);
+  if (!store) {
+    return served("show-diary", "pds", await getShowWatches(agent, did, routing.diary, tmdbId));
+  }
+  return served("show-diary", "index", showDiaryWatchesFromIndex(store, did, tmdbId));
+}
+
+export function showDiaryWatchesFromIndex(store: Store, did: string, tmdbId: number): EpisodeWatch[] {
+  const out: EpisodeWatch[] = [];
+  // Newest rkey first, as a cold-built watch index holds them, so ties in
+  // the stable sort below fall the same way.
+  for (const r of store.watchRecordsForShow(did, tmdbId)) {
+    const w = toEpisodeWatch(r.rkey, r.value);
+    if (w) out.push(w);
+  }
+  return out.sort(byEpisodeThenWatched);
 }
 
 /** For /api/appview/status: the caller's readiness, as the readers see it. */

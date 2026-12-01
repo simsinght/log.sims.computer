@@ -2,14 +2,16 @@ import { getAuthedAgent } from "@/lib/atproto/agent";
 import { getSession } from "@/lib/session";
 import { resolveRouting } from "@/lib/atproto/routing";
 import { errFields } from "@/lib/atproto/spaces";
-import { getShowWatches, type EpisodeWatch } from "@/lib/watchIndex";
+import type { EpisodeWatch } from "@/lib/watchIndex";
+import { showDiaryWatches } from "@/lib/appview/readers";
 
 /**
  * The signed-in account's diary watches for one show, for the Notes sections
  * and the episode page's note. Reads the diary wherever resolveRouting puts it
  * (the diary space for spaces accounts, the public repo otherwise) — so a
  * spaces account whose space can't be confirmed gets nothing rather than a
- * public-repo read. Never throws: a failure is logged and the page renders
+ * public-repo read. From the appview index when it's ready for the account,
+ * else the in-memory watch index. Never throws: a failure is logged and the page renders
  * without notes.
  */
 export async function getShowDiaryWatches(
@@ -22,7 +24,7 @@ export async function getShowDiaryWatches(
     did = agent?.did;
     if (!agent || !did) return [];
     const routing = await resolveRouting(agent, await getSession());
-    return await getShowWatches(agent, did, routing.diary, tmdbId);
+    return await showDiaryWatches(agent as typeof agent & { did: string }, routing, tmdbId);
   } catch (err) {
     console.error(`[${area}] diary notes read failed; rendering without notes`, {
       did,

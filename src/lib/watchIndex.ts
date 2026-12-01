@@ -190,14 +190,16 @@ export async function getShowWatches(
 ): Promise<EpisodeWatch[]> {
   const id = String(tmdbId);
   const watches = await allWatches(agent, did, dest);
-  return watches
-    .filter((w) => w.tmdbId === id)
-    .sort(
-      (a, b) =>
-        a.season - b.season ||
-        a.episode - b.episode ||
-        (a.watchedAt < b.watchedAt ? -1 : a.watchedAt > b.watchedAt ? 1 : 0),
-    );
+  return watches.filter((w) => w.tmdbId === id).sort(byEpisodeThenWatched);
+}
+
+/** getShowWatches' order: episode order, then watchedAt (stable for ties). */
+export function byEpisodeThenWatched(a: EpisodeWatch, b: EpisodeWatch): number {
+  return (
+    a.season - b.season ||
+    a.episode - b.episode ||
+    (a.watchedAt < b.watchedAt ? -1 : a.watchedAt > b.watchedAt ? 1 : 0)
+  );
 }
 
 /**

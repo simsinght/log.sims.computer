@@ -16,9 +16,22 @@ import { listWatchPage, toWatchRecord, WATCH_COLLECTION, type WatchRecord } from
 import type { Store } from "./store";
 import { getAllWatches } from "@/lib/watchIndex";
 import { getHistoryShowsPage, type HistoryShow, type HistoryShowsPage } from "@/lib/historyShows";
-import { recentSeasonKeysFromIndex, showsPageFromIndex } from "./readers";
+import {
+  recentSeasonKeysFromIndex,
+  showDiaryWatchesFromIndex,
+  showListItemFromIndex,
+  showsPageFromIndex,
+} from "./readers";
+import { byEpisodeThenWatched, type EpisodeWatch } from "@/lib/watchIndex";
 import { isEpisodeWatch, pickRecentSeasons } from "@/lib/recentWatches";
-import { listWatches } from "@/lib/atproto/records";
+import {
+  LIST_ITEM_COLLECTION,
+  listAllRecords,
+  listWatches,
+  pickShowItem,
+  toShowListItem,
+  type ShowListItem,
+} from "@/lib/atproto/records";
 
 type Caller = Agent & { did: string };
 
@@ -183,12 +196,67 @@ export async function abRecent(agent: Caller, routing: RecordRouting, store: Sto
   };
 }
 
+function itemKey(id: number, it: ShowListItem | null): string {
+  if (!it) return `${id} none`;
+  const rkey = it.uri.split("/").pop();
+  const eps = it.watchedEpisodes.map((e) => `${e.seasonNumber}x${e.episodeNumber}`).join(",");
+  return `${id} ${rkey} ${it.state} ${eps}`;
+}
+
+function noteHash(note: string | undefined): string {
+  return note ? createHash("sha256").update(note).digest("hex").slice(0, 8) : "-";
+}
+
+function diaryKey(id: number, ws: EpisodeWatch[]): string {
+  return `${id} ` + ws.map((w) => `${w.rkey}:${w.season}x${w.episode}@${w.watchedAt}#${noteHash(w.note)}`).join(",");
+}
+
+/**
+ * Show/season/episode pages, for EVERY show the account has a listItem or a
+ * watch for: (1) the show's listItem state + watched episodes, index vs the
+ * scan's pick over one full PDS listItem read (getShowListItem's exact
+ * logic, without re-scanning per show); (2) the show's episode watches
+ * (notes, first-watch input), index vs the in-memory watch index.
+ */
+export async function abShowState(agent: Caller, routing: RecordRouting, store: Store, detail: boolean) {
+  const did = agent.did;
+  const scanned = await listAllRecords(agent, did, LIST_ITEM_COLLECTION);
+  const pdsWatches = await getAllWatches(agent, did, routing.diary);
+  const ids = new Set<number>();
+  for (const r of scanned) {
+    const i = r.value.identifiers as Record<string, unknown> | undefined;
+    const n = Number(i?.tmdbId ?? i?.tmdbTvSeriesId);
+    if (Number.isInteger(n) && n > 0) ids.add(n);
+  }
+  for (const w of pdsWatches) ids.add(Number(w.tmdbId));
+  const sorted = [...ids].filter((n) => Number.isInteger(n) && n > 0).sort((a, b) => a - b);
+  const idxItems: string[] = [];
+  const pdsItems: string[] = [];
+  const idxDiary: string[] = [];
+  const pdsDiary: string[] = [];
+  for (const id of sorted) {
+    idxItems.push(itemKey(id, showListItemFromIndex(store, did, id)));
+    const picked = pickShowItem(scanned, id);
+    pdsItems.push(itemKey(id, picked ? toShowListItem(picked) : null));
+    idxDiary.push(diaryKey(id, showDiaryWatchesFromIndex(store, did, id)));
+    pdsDiary.push(
+      diaryKey(id, pdsWatches.filter((w) => w.tmdbId === String(id)).sort(byEpisodeThenWatched)),
+    );
+  }
+  return {
+    shows: sorted.length,
+    listItem: compareLines(idxItems, pdsItems, detail),
+    diary: compareLines(idxDiary, pdsDiary, detail, "pds = in-memory watch index"),
+  };
+}
+
 type Check = (agent: Caller, routing: RecordRouting, store: Store, detail: boolean) => Promise<unknown>;
 
 const CHECKS: Record<string, Check> = {
   history: abHistory,
   shows: abShows,
   recent: abRecent,
+  showState: abShowState,
 };
 
 /** Runs the named checks (all when `names` is null); a failing check reports its error name. */
