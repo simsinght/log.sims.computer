@@ -5,6 +5,7 @@ import Link from "next/link";
 import EpisodeArt from "@/components/EpisodeArt";
 import type { HistoryEntry, HistoryPage } from "@/lib/history";
 import { episodeHref } from "@/lib/routes";
+import { groupByTimeBucket } from "@/lib/timeBuckets";
 
 const dayHeading =
   "text-xs font-semibold uppercase tracking-wide text-gray-500";
@@ -19,53 +20,6 @@ function byWatchedAtDesc(a: HistoryEntry, b: HistoryEntry): number {
 function merge(have: HistoryEntry[], more: HistoryEntry[]): HistoryEntry[] {
   const seen = new Set(have.map((e) => e.uri));
   return [...have, ...more.filter((e) => !seen.has(e.uri))].sort(byWatchedAtDesc);
-}
-
-function localDayKey(d: Date): string {
-  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
-}
-
-function dayLabel(d: Date, now: Date): string {
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const day = new Date(d.getFullYear(), d.getMonth(), d.getDate());
-  const diffDays = Math.round((today.getTime() - day.getTime()) / 86400000);
-  if (diffDays === 0) return "Today";
-  if (diffDays === 1) return "Yesterday";
-  return d.toLocaleDateString("en-US", {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-    ...(d.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}),
-  });
-}
-
-function timeLabel(d: Date): string {
-  return d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-}
-
-interface Day {
-  key: string;
-  label: string;
-  rows: { entry: HistoryEntry; time: string }[];
-}
-
-// Viewer-timezone days. Only ever run after mount: the server can't know the
-// viewer's timezone (same reason WatchedAgo renders client-side).
-function groupByLocalDay(entries: HistoryEntry[]): Day[] {
-  const now = new Date();
-  const days: Day[] = [];
-  for (const entry of entries) {
-    const d = new Date(entry.watchedAt);
-    if (Number.isNaN(d.getTime())) continue;
-    const key = localDayKey(d);
-    let day = days[days.length - 1];
-    if (!day || day.key !== key) {
-      day = { key, label: dayLabel(d, now), rows: [] };
-      days.push(day);
-    }
-    day.rows.push({ entry, time: timeLabel(d) });
-  }
-  return days;
 }
 
 function RowBody({ entry, time }: { entry: HistoryEntry; time: string }) {
@@ -100,9 +54,10 @@ function RowBody({ entry, time }: { entry: HistoryEntry; time: string }) {
 }
 
 const rowClass = "flex min-h-14 items-center gap-3 py-2";
-// Phones: the "History" title sits in the app header's row (HistoryTitle), so the
-// list starts right under the header with just this much air.
-const listTop = "pt-3 sm:pt-0";
+// Phones: the "History" title sits in the app header's row (HistoryTitle) and
+// its Episodes/Shows pair hangs just below that row at the right, so the list
+// starts under the pair (the first heading sits beside its lower half).
+const listTop = "pt-6 sm:pt-0";
 
 export function HistorySkeleton({ rows = 8 }: { rows?: number }) {
   return (
@@ -163,16 +118,18 @@ export default function HistoryList({ initial }: { initial: HistoryPage }) {
   }
   if (!mounted) return <HistorySkeleton />;
 
-  const days = groupByLocalDay(entries);
+  // Viewer-timezone buckets (days, then months, a range, years): only ever
+  // after mount, as the server can't know the timezone (see WatchedAgo).
+  const groups = groupByTimeBucket(entries, (e) => e.watchedAt, new Date());
   return (
     <div className={listTop}>
-      {days.map((day) => (
-        <section key={day.key} className="mt-6 first:mt-0">
+      {groups.map(({ bucket, rows }) => (
+        <section key={bucket.key} className="mt-6 first:mt-0">
           <div className="flex items-center justify-between">
-            <h2 className={dayHeading}>{day.label}</h2>
+            <h2 className={dayHeading}>{bucket.label}</h2>
           </div>
           <ul className="mt-1 divide-y divide-gray-900">
-            {day.rows.map(({ entry, time }) => (
+            {rows.map(({ item: entry, stamp: time }) => (
               <li key={entry.uri}>
                 {entry.kind === "episode" ? (
                   <Link

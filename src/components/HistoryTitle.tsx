@@ -29,7 +29,8 @@ const ease = (t: number) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
 /**
  * /history's title and its Episodes/Shows switch. On phones the row sits in
  * the app header's row (.title-in-header): "History" truly centred, the two
- * labels stacked at the right edge of the content column, and two thin
+ * labels stacked at the right edge of the content column, straddling the
+ * row's bottom edge (the list leaves room for the lower one), and two thin
  * decorative lines — straight from the "tvlog" wordmark to the title, and an
  * S-curve from the title to the selected label, which glides to the other
  * label on a switch. Line ends come from measured text boxes (re-measured on
@@ -137,13 +138,14 @@ export default function HistoryTitle() {
         aria-pressed={view === v}
         disabled={view === null}
         onClick={() => setView(v)}
-        // Phones: the pair splits the 56px row at its middle (each target
-        // runs from the middle out past the row's edge by 4px: 32px tall, the
-        // text pushed toward the middle), and runs out into the page's 16px
-        // gutter on the right; the text stays on the column edge.
-        className={`flex min-w-[72px] justify-end pl-3 pr-4 text-[13px] leading-4 transition-colors sm:min-h-8 sm:min-w-0 sm:items-center sm:justify-start sm:p-0 sm:pl-1 ${
-          top ? "h-8 items-end pb-0.5" : "h-8 items-start pt-0.5"
-        } ${view === v ? "text-[#ededed]" : "text-gray-600 hover:text-gray-400"}`}
+        // Phones: two 36px targets, the text pushed toward where they meet,
+        // which is the 56px row's bottom edge — clear of the status-bar blur
+        // over the row's top — so "Episodes" sits level with the title's lower
+        // half and "Shows" just under the row. They run out into the page's
+        // 16px gutter on the right; the text stays on the column edge.
+        className={`flex h-9 min-w-[80px] justify-end pl-3 pr-4 text-[15px] leading-5 transition-colors sm:h-auto sm:min-h-8 sm:min-w-0 sm:items-center sm:justify-start sm:p-0 sm:pl-1 sm:text-[13px] sm:leading-4 ${
+          top ? "items-end pb-px" : "items-start pt-px"
+        } ${view === v ? "text-[#ededed]" : "text-gray-500 hover:text-gray-300"}`}
       >
         <span
           ref={(el) => {
@@ -167,7 +169,7 @@ export default function HistoryTitle() {
       <div
         role="group"
         aria-label="Group history by"
-        className={`pointer-events-auto absolute -top-1 right-0 -mr-4 flex flex-col items-end sm:static sm:m-0 sm:items-start ${
+        className={`pointer-events-auto absolute right-0 top-[18px] -mr-4 flex flex-col items-end sm:static sm:m-0 sm:items-start ${
           view === null ? "invisible" : ""
         }`}
       >
@@ -177,7 +179,7 @@ export default function HistoryTitle() {
       {geo && view && (
         <svg
           aria-hidden
-          className="pointer-events-none absolute left-0 top-0 h-full w-full overflow-visible text-gray-800"
+          className="pointer-events-none absolute left-0 top-0 h-full w-full overflow-visible text-gray-600/75"
           fill="none"
           stroke="currentColor"
           strokeWidth={1}
