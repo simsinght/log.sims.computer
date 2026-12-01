@@ -1,7 +1,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import type { PersonCredit } from "@/lib/tmdb";
-import { movieHref, showHref } from "@/lib/routes";
+import { movieHref, showWithPersonHref } from "@/lib/routes";
 import {
   RowEnd,
   WATCHLIST_CARD_WIDTH,
@@ -19,14 +19,18 @@ function meta(credit: PersonCredit): string {
 /**
  * A person's shows or movies as a horizontally scrolling row of poster cards —
  * the profile page's Watchlist row, plus the role and an episodes/year line.
- * Shows link to the show page, movies to the read-only movie page.
+ * Shows link to the show page filtered to this person's episodes, movies to
+ * the read-only movie page.
  */
 export default function CreditRow({
   credits,
   label,
+  personId,
 }: {
   credits: PersonCredit[];
   label: string;
+  // Whose page this is: a show card opens the show filtered to their episodes.
+  personId: number;
 }) {
   return (
     <ul
@@ -42,7 +46,9 @@ export default function CreditRow({
         >
           <Link
             href={
-              c.mediaType === "tv" ? showHref(c.tmdbId) : movieHref(c.tmdbId)
+              c.mediaType === "tv"
+                ? showWithPersonHref(c.tmdbId, personId)
+                : movieHref(c.tmdbId)
             }
             prefetch={false}
             className="block"

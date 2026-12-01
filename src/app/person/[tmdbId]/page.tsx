@@ -2,6 +2,7 @@ import Image from "next/image";
 import { notFound } from "next/navigation";
 import { getPersonDetail, isConfigured, type PersonDetail } from "@/lib/tmdb";
 import { parseRouteInt } from "@/lib/routes";
+import { initials } from "@/lib/format";
 import { requireAgent } from "@/lib/requireAuth";
 import ClampedText from "@/components/ClampedText";
 import CreditRow from "@/components/CreditRow";
@@ -34,13 +35,6 @@ function lifeLine(person: PersonDetail): string | null {
   }
   const age = yearsBetween(person.birthday, new Date());
   return age === null ? `Born ${born}` : `Born ${born} · ${age}`;
-}
-
-function initials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return "?";
-  const last = parts.length > 1 ? parts[parts.length - 1][0] : "";
-  return (parts[0][0] + last).toUpperCase();
 }
 
 /**
@@ -123,7 +117,11 @@ export default async function PersonPage({
               <h2 id={`${r.id}-heading`} className={`mb-3 ${sectionHeading}`}>
                 {r.label}
               </h2>
-              <CreditRow credits={r.credits} label={r.label} />
+              <CreditRow
+                credits={r.credits}
+                label={r.label}
+                personId={person.tmdbId}
+              />
             </section>
           ))
         )}
