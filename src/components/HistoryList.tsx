@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import EpisodeArt from "@/components/EpisodeArt";
 import type { HistoryEntry, HistoryPage } from "@/lib/history";
-import { episodeHref } from "@/lib/routes";
+import { episodeHref, showHref } from "@/lib/routes";
 
 const dayHeading =
   "text-xs font-semibold uppercase tracking-wide text-gray-500";
@@ -19,6 +19,23 @@ function byWatchedAtDesc(a: HistoryEntry, b: HistoryEntry): number {
 function merge(have: HistoryEntry[], more: HistoryEntry[]): HistoryEntry[] {
   const seen = new Set(have.map((e) => e.uri));
   return [...have, ...more.filter((e) => !seen.has(e.uri))].sort(byWatchedAtDesc);
+}
+
+type View = "episodes" | "shows";
+const VIEW_KEY = "tvlog.historyView";
+
+// The Shows view: one row per show (and per movie), its newest watch standing
+// for it. `entries` is newest first, so the first entry seen for a show is its
+// latest; regrouping everything loaded after each "Load more" means a show
+// never appears twice and moves up if a later page holds a newer watch.
+function latestPerTitle(entries: HistoryEntry[]): HistoryEntry[] {
+  const seen = new Set<string>();
+  return entries.filter((e) => {
+    const key = `${e.kind}:${e.tmdbId}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 function localDayKey(d: Date): string {
@@ -100,12 +117,47 @@ function RowBody({ entry, time }: { entry: HistoryEntry; time: string }) {
 }
 
 const rowClass = "flex min-h-14 items-center gap-3 py-2";
+// Phones: the "History" title sits in the app header's row (PageTitle), so the
+// list starts right under the header with just this much air.
+const listTop = "pt-3 sm:pt-0";
+
+/** "Episodes | Shows": two flat text labels, the active one in body colour. */
+function ViewSwitch({
+  view,
+  onChange,
+}: {
+  view: View;
+  onChange: (v: View) => void;
+}) {
+  const option = (v: View, label: string) => (
+    <button
+      type="button"
+      aria-pressed={view === v}
+      onClick={() => onChange(v)}
+      className={`flex min-h-11 items-center px-1.5 text-sm font-medium transition-colors ${
+        view === v ? "text-[#ededed]" : "text-gray-600 hover:text-gray-400"
+      }`}
+    >
+      {label}
+    </button>
+  );
+  return (
+    // 44px targets on a 16px line: the negative margin keeps the heading row
+    // (and so the list) where it would be without the switch.
+    <div role="group" aria-label="Group history by" className="-my-3.5 -mr-1.5 flex">
+      {option("episodes", "Episodes")}
+      {option("shows", "Shows")}
+    </div>
+  );
+}
 
 export function HistorySkeleton({ rows = 8 }: { rows?: number }) {
   return (
-    <div aria-hidden className="animate-pulse">
-      <div className="h-3 w-20 rounded bg-[#1c1c1c]" />
-      <ul className="mt-2">
+    <div aria-hidden className={`${listTop} animate-pulse`}>
+      <div className="flex h-4 items-center">
+        <div className="h-3 w-20 rounded bg-[#1c1c1c]" />
+      </div>
+      <ul className="mt-1">
         {Array.from({ length: rows }).map((_, i) => (
           <li key={i} className={rowClass}>
             <div className="aspect-video w-24 shrink-0 rounded bg-[#1c1c1c]" />
@@ -132,8 +184,23 @@ export default function HistoryList({ initial }: { initial: HistoryPage }) {
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
   const [mounted, setMounted] = useState(false);
+  const [view, setView] = useState<View>("episodes");
 
-  useEffect(() => setMounted(true), []);
+  // The list only renders after mount anyway (viewer timezone), so reading
+  // the remembered view here never flips what's on screen.
+  useEffect(() => {
+    try {
+      if (localStorage.getItem(VIEW_KEY) === "shows") setView("shows");
+    } catch {}
+    setMounted(true);
+  }, []);
+
+  function changeView(v: View) {
+    setView(v);
+    try {
+      localStorage.setItem(VIEW_KEY, v);
+    } catch {}
+  }
 
   async function loadMore() {
     if (!cursor || loading) return;
@@ -157,18 +224,27 @@ export default function HistoryList({ initial }: { initial: HistoryPage }) {
   }
   if (!mounted) return <HistorySkeleton />;
 
-  const days = groupByLocalDay(entries);
+  const days = groupByLocalDay(
+    view === "shows" ? latestPerTitle(entries) : entries,
+  );
   return (
-    <>
-      {days.map((day) => (
+    <div className={listTop}>
+      {days.map((day, i) => (
         <section key={day.key} className="mt-6 first:mt-0">
-          <h2 className={dayHeading}>{day.label}</h2>
+          <div className="flex items-center justify-between">
+            <h2 className={dayHeading}>{day.label}</h2>
+            {i === 0 && <ViewSwitch view={view} onChange={changeView} />}
+          </div>
           <ul className="mt-1 divide-y divide-gray-900">
             {day.rows.map(({ entry, time }) => (
               <li key={entry.uri}>
                 {entry.kind === "episode" ? (
                   <Link
-                    href={episodeHref(entry.tmdbId, entry.season, entry.episode)}
+                    href={
+                      view === "shows"
+                        ? showHref(entry.tmdbId)
+                        : episodeHref(entry.tmdbId, entry.season, entry.episode)
+                    }
                     prefetch={false}
                     className={rowClass}
                   >
@@ -206,6 +282,6 @@ export default function HistoryList({ initial }: { initial: HistoryPage }) {
           <p className="text-center text-sm text-gray-600">That’s everything.</p>
         )}
       </div>
-    </>
+    </div>
   );
 }
