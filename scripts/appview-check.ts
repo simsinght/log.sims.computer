@@ -270,6 +270,99 @@ s.setState("k", "2");
 check("state upsert", s.getState("k") === "2" && s.getState("missing") === null);
 s.close();
 
+console.log("store: reader queries (src/lib/appview/readers.ts) + account isolation");
+{
+  const rs = openStore(":memory:");
+  const A = "did:plc:alice";
+  const B = "did:plc:bob";
+  const w = (did: string, rkey: string, v: Record<string, unknown>) =>
+    rs.applyUpsert(did, WATCH, rkey, `c-${rkey}`, "repo", { mediaType: "tv", ...v });
+  // Alice: rkey (creation) order differs from watched order; a tie; an undated watch.
+  w(A, "3a1", { tmdbId: "10", season: 1, episode: 1, watchedAt: "2026-01-03T00:00:00Z" });
+  w(A, "3a2", { tmdbId: "10", season: 1, episode: 2, watchedAt: "2026-01-01T00:00:00Z" }); // backdated
+  w(A, "3a3", { tmdbId: "20", season: 2, episode: 5, watchedAt: "2026-01-03T00:00:00Z" }); // tie with 3a1
+  w(A, "3a4", { tmdbId: "30", season: 1, episode: 1 }); // undated
+  w(A, "3a5", { tmdbId: "10", season: 1, episode: 1, watchedAt: "2026-01-05T00:00:00Z", note: "again" });
+  rs.applyUpsert(A, WATCH, "3a6", "c-3a6", "repo", { mediaType: "movie", tmdbId: "603", watchedAt: "2026-01-04T00:00:00Z" });
+  // Bob: same shows, different times and notes.
+  w(B, "3b1", { tmdbId: "10", season: 1, episode: 1, watchedAt: "2026-02-01T00:00:00Z", note: "bob's" });
+  w(B, "3b2", { tmdbId: "99", season: 1, episode: 1, watchedAt: "2026-02-02T00:00:00Z" });
+  const li = (did: string, rkey: string, id: string, listType: string) =>
+    rs.applyUpsert(did, LIST_ITEM, rkey, `c-${rkey}`, "repo", {
+      identifiers: { tmdbId: id }, creativeWorkType: "tv_show", listType, addedAt: "2026-01-01T00:00:00Z",
+    });
+  li(A, "3l1", "10", "currently_watching_tv_shows");
+  li(A, "3l2", "40", "tv_show_watchlist");
+  li(A, "3l3", "10", "watched_tv_shows"); // a duplicate item for show 10, higher rkey
+  li(B, "3m1", "10", "tv_show_watchlist");
+  li(B, "3m2", "50", "currently_watching_tv_shows");
+  rs.applyUpsert(A, LIST, "3c1", "c-3c1", "repo", { name: "W", listType: "tv_show_watchlist" });
+  rs.applyUpsert(B, LIST, "3c2", "c-3c2", "repo", { name: "W", listType: "tv_show_watchlist" });
+
+  // Keyset walk, 2 per page: true watched order, ties by rkey desc, undated last.
+  const order: string[] = [];
+  let cursor: string | null = null;
+  let pages = 0;
+  do {
+    const p = rs.watchRecordsPage(A, { limit: 2, cursor });
+    order.push(...p.records.map((r) => r.rkey));
+    cursor = p.cursor;
+    pages++;
+  } while (cursor && pages < 10);
+  check("history keyset: watched order across pages", order.join() === "3a5,3a6,3a3,3a1,3a2,3a4", order);
+  check("history pages carry raw values", rs.watchRecordsPage(A, { limit: 1 }).records[0]?.value.note === "again");
+  check("rkey window = newest rkeys", rs.watchRecordsByRkey(A, 2).map((r) => r.rkey).join() === "3a6,3a5");
+  check("show watches newest rkey first", rs.watchRecordsForShow(A, 10).map((r) => r.rkey).join() === "3a5,3a2,3a1");
+  check("listItems by type", rs.listItemRecords(A, { listType: "tv_show_watchlist" }).map((r) => r.rkey).join() === "3l2");
+  check("listItems by show, newest rkey first", rs.listItemRecords(A, { tmdbId: 10 }).map((r) => r.rkey).join() === "3l3,3l1");
+  const showsA = rs.showsByLastEpisodeWatch(A, { limit: 10 });
+  check(
+    "shows order: newest watch, ties by id, undated last",
+    showsA.map((x) => `${x.tmdbId}:${x.lastMs === null ? "-" : x.lastAt}`).join() ===
+      "10:2026-01-05T00:00:00Z,20:2026-01-03T00:00:00Z,30:-",
+    showsA,
+  );
+  const page1 = rs.showsByLastEpisodeWatch(A, { limit: 1 });
+  const page2 = rs.showsByLastEpisodeWatch(A, { limit: 1, after: page1[0] });
+  const page3 = rs.showsByLastEpisodeWatch(A, { limit: 5, after: page2[0] });
+  const page4 = rs.showsByLastEpisodeWatch(A, { limit: 5, after: page3[page3.length - 1] });
+  check("shows keyset", [page1, page2, page3].flat().map((x) => x.tmdbId).join() === "10,20,30" && page4.length === 0);
+  const firsts = rs.firstEpisodeWatches(A, [10, 30]);
+  check(
+    "first watch per episode (undated -> null)",
+    firsts.map((f) => `${f.tmdbId}:${f.season}x${f.episode}:${f.firstMs}`).sort().join() ===
+      [`10:1x1:${Date.parse("2026-01-03T00:00:00Z")}`, `10:1x2:${Date.parse("2026-01-01T00:00:00Z")}`, "30:1x1:null"].join(),
+    firsts,
+  );
+  const recent = [...rs.episodeWatchesByTime(A)].map((x) => `${x.tmdbId}:${x.season}`);
+  check("episode watches by time (no movies)", recent.join() === "10:1,20:2,10:1,10:1,30:1", recent);
+
+  // Isolation: nothing keyed to Alice ever returns Bob's rows, and back.
+  const bobRkeys = new Set(["3b1", "3b2", "3m1", "3m2", "3c2"]);
+  const aliceAll = [
+    ...rs.watchRecordsPage(A, { limit: 100 }).records,
+    ...rs.watchRecordsByRkey(A, 100),
+    ...rs.watchRecordsForShow(A, 10),
+    ...rs.listItemRecords(A, {}),
+    ...rs.listItemRecords(A, { tmdbId: 10 }),
+    ...rs.listRecordsRaw(A),
+  ];
+  check("isolation: alice never sees bob's records", aliceAll.length > 0 && aliceAll.every((r) => !bobRkeys.has(r.rkey)));
+  check("isolation: bob's note not in alice's show", rs.watchRecordsForShow(A, 10).every((r) => r.value.note !== "bob's"));
+  check("isolation: alice's shows exclude bob's", rs.showsByLastEpisodeWatch(A, { limit: 10 }).every((x) => x.tmdbId !== 99));
+  check("isolation: first watches are per account", rs.firstEpisodeWatches(B, [10]).length === 1 && rs.firstEpisodeWatches(B, [10])[0].firstMs === Date.parse("2026-02-01T00:00:00Z"));
+  check("isolation: bob's list items", rs.listItemRecords(B, { tmdbId: 10 }).map((r) => r.rkey).join() === "3m1");
+  check("isolation: unknown account sees nothing", rs.watchRecordsPage("did:plc:nobody", { limit: 10 }).records.length === 0 && rs.listItemRecords("did:plc:nobody", {}).length === 0);
+
+  // Query plan: the per-list-type read uses its index, not the account's whole key range.
+  const plan = rs.explain(
+    `SELECT li.rkey FROM list_items li CROSS JOIN records r ON r.did = li.did AND r.collection = li.collection AND r.rkey = li.rkey WHERE li.did = ? AND li.collection = ? AND li.list_type = ?`,
+    A, LIST_ITEM, "tv_show_watchlist",
+  );
+  check("plan: listItems by type uses list_items_by_list", plan.some((d) => d.includes("list_items_by_list")), plan);
+  rs.close();
+}
+
 console.log("store: file permissions + WAL");
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "appview-check-"));
 fs.chmodSync(dir, 0o700);
