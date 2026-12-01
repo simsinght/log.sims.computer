@@ -1,5 +1,7 @@
 # Access patterns: who fetches what, and when
 
+> **2026-12-01:** a local index of signed-in accounts' records now exists in **shadow mode** ([architecture → Appview](./architecture.md#appview)): it fills and stays current, but nothing below reads it yet, so every cost in this doc still applies until the reader-migration slice.
+
 Audited 2026-08-15 against the UX v2 stack (`settings-import` @ dc49dac). This doc answers: per surface, what hits the user's PDS, what hits TMDB, and what is cached where.
 
 ## The two ground truths

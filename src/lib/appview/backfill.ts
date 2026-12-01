@@ -1,0 +1,135 @@
+/**
+ * Full re-read of one account's indexed collections into the appview, swapped
+ * in atomically at the end (so records deleted on the PDS disappear here too).
+ *
+ * Where each collection is read from follows the account's routing, exactly as
+ * the app reads it: the diary (computer.sims.log.watch) from the public repo or
+ * the user's diary space; Popfeed lists/listItems always from the public repo;
+ * the user's OWN shared-watchlist entries from the watchlist space when it
+ * exists. Public-repo reads are unauthenticated (listRecords is public), so a
+ * reconcile can run with no session; space reads need the user's agent and are
+ * skipped (rows kept as they are) without one.
+ *
+ * Sequential pages of 100, like the app's existing scans, one staging
+ * transaction per page.
+ */
+import { AtpAgent, type Agent } from "@atproto/api";
+import {
+  PUBLIC_REPO,
+  listRecords,
+  type WriteDestination,
+} from "@/lib/atproto/write";
+import { rkeyFromUri } from "@/lib/atproto/writeObserver";
+import { LIST, LIST_ITEM, WATCH, WATCHLIST_ITEM } from "./derive";
+import type { AccountRow, Source, StagedRecord, Store } from "./store";
+
+// Matches the importer's / watch index's ceiling: 50,000 records.
+const MAX_PAGES = 500;
+
+export interface PlanItem {
+  collection: string;
+  dest: WriteDestination;
+  source: Source;
+}
+
+export function planFor(account: AccountRow): PlanItem[] {
+  const plan: PlanItem[] = [
+    { collection: LIST_ITEM, dest: PUBLIC_REPO, source: "repo" },
+    { collection: LIST, dest: PUBLIC_REPO, source: "repo" },
+  ];
+  if (account.routing === "space" && account.diarySpace) {
+    plan.unshift({
+      collection: WATCH,
+      dest: { kind: "space", spaceUri: account.diarySpace },
+      source: "space",
+    });
+  } else {
+    plan.unshift({ collection: WATCH, dest: PUBLIC_REPO, source: "repo" });
+  }
+  if (account.watchlistSpace) {
+    plan.push({
+      collection: WATCHLIST_ITEM,
+      dest: { kind: "space", spaceUri: account.watchlistSpace },
+      source: "space",
+    });
+  }
+  return plan;
+}
+
+export interface BackfillResult {
+  pages: number;
+  records: number;
+  ms: number;
+  skippedCollections: string[];
+  inserted: number;
+  updated: number;
+  unchanged: number;
+  deleted: number;
+}
+
+export async function runBackfill(opts: {
+  store: Store;
+  account: AccountRow;
+  // The signed-in user's agent, when there is one: needed for space reads.
+  userAgent: Agent | null;
+  // Keys ("<collection>/<rkey>") written live while this ran; read at commit.
+  touched: Set<string>;
+}): Promise<BackfillResult> {
+  const { store, account, userAgent, touched } = opts;
+  if (!account.pds) throw new Error("account has no PDS URL");
+  const started = Date.now();
+  const publicAgent = new AtpAgent({ service: account.pds });
+
+  store.clearStage(account.did);
+  store.markBackfillStarted(account.did, started);
+
+  let pages = 0;
+  let records = 0;
+  const done: string[] = [];
+  const skipped: string[] = [];
+  try {
+    for (const item of planFor(account)) {
+      const agent = item.dest.kind === "space" ? userAgent : publicAgent;
+      if (!agent) {
+        skipped.push(item.collection);
+        continue;
+      }
+      let cursor: string | undefined;
+      for (let page = 0; page < MAX_PAGES; page++) {
+        const res = await listRecords(agent, item.dest, {
+          repo: account.did,
+          collection: item.collection,
+          limit: 100,
+          cursor,
+        });
+        pages++;
+        const rows: StagedRecord[] = res.records.map((r) => ({
+          collection: item.collection,
+          rkey: rkeyFromUri(r.uri),
+          cid: r.cid,
+          source: item.source,
+          value: r.value,
+        }));
+        store.stagePage(account.did, rows);
+        records += rows.length;
+        cursor = res.cursor;
+        if (!cursor || res.records.length === 0) break;
+        if (page === MAX_PAGES - 1) {
+          // Don't sweep a collection we couldn't read to the end.
+          throw new Error(`more than ${MAX_PAGES} pages of ${item.collection}`);
+        }
+      }
+      done.push(item.collection);
+    }
+    const ms = Date.now() - started;
+    const counts = store.commitStage(account.did, done, touched, {
+      pages,
+      ms,
+      at: Date.now(),
+    });
+    return { pages, records, ms, skippedCollections: skipped, ...counts };
+  } catch (err) {
+    store.clearStage(account.did);
+    throw err;
+  }
+}

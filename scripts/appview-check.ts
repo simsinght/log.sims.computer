@@ -1,0 +1,289 @@
+/**
+ * Standalone checks for the appview's pure derivations and its SQL module
+ * (src/lib/appview/{derive,store}.ts). No test framework: run with
+ * `node scripts/appview-check.ts` (Node >= 22.18, native TS strip-types and
+ * node:sqlite). Uses an in-memory database plus one temp file (for the
+ * permissions check). Exits non-zero on any failed check.
+ */
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {
+  LIST,
+  LIST_ITEM,
+  WATCH,
+  WATCHLIST_ITEM,
+  deriveList,
+  deriveListItem,
+  deriveWatch,
+  deriveWatchlistItem,
+} from "../src/lib/appview/derive.ts";
+import { SCHEMA_VERSION, openStore } from "../src/lib/appview/store.ts";
+import { buildUrl, isoToMicros, parseMessage } from "../src/lib/appview/jetstream.ts";
+import {
+  PUBLIC_REPO,
+  applyWritesCreate,
+  createRecord,
+  deleteRecord,
+  putRecord,
+} from "../src/lib/atproto/write.ts";
+import { setWriteListener, type WriteEvent } from "../src/lib/atproto/writeObserver.ts";
+
+let failures = 0;
+function check(name: string, cond: boolean, detail?: unknown): void {
+  if (cond) console.log(`  ok   ${name}`);
+  else {
+    failures++;
+    console.log(`  FAIL ${name}${detail === undefined ? "" : ` :: ${JSON.stringify(detail)}`}`);
+  }
+}
+
+// Collection names must match the app's (records.ts can't load standalone).
+const recordsSrc = fs.readFileSync(
+  new URL("../src/lib/atproto/records.ts", import.meta.url),
+  "utf8",
+);
+for (const [name, value] of [
+  ["WATCH_COLLECTION", WATCH],
+  ["LIST_ITEM_COLLECTION", LIST_ITEM],
+  ["LIST_COLLECTION", LIST],
+  ["WATCHLIST_ITEM_COLLECTION", WATCHLIST_ITEM],
+]) {
+  check(`collection ${name} matches records.ts`, recordsSrc.includes(`${name} = "${value}"`));
+}
+
+console.log("deriveWatch");
+const tvWatch = {
+  $type: WATCH,
+  subject: { uri: "at://did:plc:a/social.popfeed.feed.listItem/3x", cid: "bafy1" },
+  tmdbId: "1396",
+  mediaType: "tv",
+  watchedAt: "2026-11-30T20:00:00.000Z",
+  createdAt: "2026-11-30T20:01:00.000Z",
+  season: 2,
+  episode: 3,
+  tags: ["comfort", 7, "rewatch-worthy"],
+  note: "Great cold open",
+  rewatch: true,
+};
+const w = deriveWatch("3aaa", tvWatch);
+check("tv watch fields", !!w && w.tmdbId === "1396" && w.season === 2 && w.episode === 3 && w.mediaType === "tv", w);
+check("watchedMs parsed", w?.watchedMs === Date.parse("2026-11-30T20:00:00.000Z"));
+check("tags keep strings only", JSON.stringify(w?.tags) === '["comfort","rewatch-worthy"]', w?.tags);
+check("note + rewatch + subject", w?.note === "Great cold open" && w.rewatch && w.subjectUri === tvWatch.subject.uri);
+const movie = deriveWatch("3aab", { tmdbId: 603, mediaType: "movie", watchedAt: "nope", note: "   " });
+check("movie: numeric tmdbId stringified", movie?.tmdbId === "603" && movie.mediaType === "movie");
+check("unparseable watchedAt sorts last (0)", movie?.watchedMs === 0 && movie.watchedAt === "nope");
+check("whitespace note is no note", movie?.note === null);
+check("non-integer season ignored", deriveWatch("x", { mediaType: "tv", season: 1.5, episode: "2" })?.season === null);
+check("non-object -> null", deriveWatch("x", "str") === null && deriveWatch("", {}) === null);
+
+console.log("deriveListItem / deriveWatchlistItem / deriveList");
+const li = deriveListItem("3li", {
+  identifiers: { tmdbId: "1396", imdbId: "tt0903747" },
+  creativeWorkType: "tv_show",
+  listType: "currently_watching_tv_shows",
+  listUri: "at://did:plc:a/social.popfeed.feed.list/3l",
+  title: "Breaking Bad",
+  posterUrl: "https://cdn.bsky.app/img/x@jpeg",
+  releaseDate: "2008-01-20",
+  addedAt: "2026-01-01T00:00:00Z",
+  watchedEpisodes: [
+    { seasonNumber: 1, episodeNumber: 1, tmdbId: "62085" },
+    { seasonNumber: 1, episodeNumber: 1 },
+    { seasonNumber: 1, episodeNumber: 2 },
+    { seasonNumber: "1", episodeNumber: 3 },
+  ],
+});
+check("listItem fields", li?.tmdbId === "1396" && li.imdbId === "tt0903747" && li.listType === "currently_watching_tv_shows", li);
+check("watchedEpisodes deduped + validated", li?.episodes.length === 2 && li.episodes[0].tmdbId === "62085", li?.episodes);
+const legacy = deriveListItem("3lg", { identifiers: { tmdbTvSeriesId: "42" }, creativeWorkType: "tv_show" });
+check("legacy tmdbTvSeriesId honoured", legacy?.tmdbId === "42" && legacy.listType === "");
+const shared = deriveWatchlistItem("tmdb-1396", { tmdbId: "1396", mediaType: "tv", title: "BB", year: "2008", addedAt: "2026-02-02T00:00:00Z" });
+check("shared watchlist item", shared?.kind === "shared" && shared.listType === "shared_watchlist" && shared.releaseDate === "2008");
+const list = deriveList("3l", { name: "Currently Watching", listType: "currently_watching_tv_shows", createdAt: "2026-01-01T00:00:00Z" });
+check("list", list?.listType === "currently_watching_tv_shows" && list.name === "Currently Watching");
+
+console.log("store: migrations, upsert/delete, idempotency");
+const s = openStore(":memory:");
+check("schema version", s.schemaVersion() === SCHEMA_VERSION && SCHEMA_VERSION >= 1);
+const DID = "did:plc:test";
+s.upsertAccount({ did: DID, handle: "t.test", pds: "https://pds.test", routing: "public", diarySpace: null, watchlistSpace: null });
+check("account", s.getAccount(DID)?.backfillState === "never" && s.countAccounts() === 1);
+
+check("create inserts", s.applyUpsert(DID, WATCH, "3aaa", "cid1", "repo", tvWatch) === "inserted");
+check("same cid again is unchanged (Jetstream after write-through)", s.applyUpsert(DID, WATCH, "3aaa", "cid1", "repo", tvWatch) === "unchanged");
+check("tags table", s.notes(DID, 1396).length === 1);
+const edited = { ...tvWatch, note: undefined, tags: ["x"] };
+check("update re-derives", s.applyUpsert(DID, WATCH, "3aaa", "cid2", "repo", edited) === "updated");
+check("note gone after update", s.notes(DID, 1396).length === 0);
+check("delete", s.applyDelete(DID, WATCH, "3aaa") === true && s.derivedCounts(DID).watches === 0);
+check("delete again is a no-op", s.applyDelete(DID, WATCH, "3aaa") === false);
+
+console.log("store: read API");
+const mk = (rkey: string, season: number, episode: number, at: string, note?: string) =>
+  s.applyUpsert(DID, WATCH, rkey, `c-${rkey}`, "repo", {
+    tmdbId: "1396", mediaType: "tv", season, episode, watchedAt: at, createdAt: at, ...(note ? { note } : {}),
+  });
+mk("3a01", 1, 1, "2026-01-05T00:00:00Z");
+mk("3a02", 1, 2, "2026-01-06T00:00:00Z", "S1E2 note");
+mk("3a03", 1, 1, "2026-03-01T00:00:00Z"); // rewatch of 1x1, later
+mk("3a04", 2, 1, "2026-02-01T00:00:00Z");
+// Imported (high rkey) but watched long ago: rkey order != watched order.
+mk("3z99", 1, 3, "2025-12-31T00:00:00Z");
+s.applyUpsert(DID, WATCH, "3m01", "c-m", "repo", { tmdbId: "603", mediaType: "movie", watchedAt: "2026-02-15T00:00:00Z" });
+s.applyUpsert(DID, WATCH, "3u01", "c-u", "repo", { tmdbId: "603", mediaType: "movie", watchedAt: "" });
+
+const p1 = s.watchesPage(DID, { limit: 3 });
+check("page 1 in watched order", p1.watches.map((x) => x.rkey).join() === "3a03,3m01,3a04", p1.watches.map((x) => x.rkey));
+const p2 = s.watchesPage(DID, { limit: 3, cursor: p1.cursor });
+check("page 2 continues", p2.watches.map((x) => x.rkey).join() === "3a02,3a01,3z99", p2.watches.map((x) => x.rkey));
+const p3 = s.watchesPage(DID, { limit: 3, cursor: p2.cursor });
+check("page 3: undated last, end", p3.watches.map((x) => x.rkey).join() === "3u01" && p3.cursor === null, p3);
+
+const agg = s.showAggregate(DID, 1396);
+check("aggregate plays/distinct", agg?.plays === 5 && agg.distinctEpisodes === 4, agg);
+check("aggregate first/last", agg?.firstWatchedMs === Date.parse("2025-12-31T00:00:00Z") && agg.lastWatchedMs === Date.parse("2026-03-01T00:00:00Z"));
+check("per-season", agg?.seasons.length === 2 && agg.seasons[0].distinctEpisodes === 3 && agg.seasons[1].plays === 1, agg?.seasons);
+const fw = s.firstWatchPerEpisode(DID, 1396);
+check("first watch per episode", fw["1-1"] === "2026-01-05T00:00:00Z" && fw["2-1"] === "2026-02-01T00:00:00Z" && Object.keys(fw).length === 4, fw);
+check("notes by episode", s.notes(DID, 1396, { season: 1, episode: 2 }).length === 1 && s.notes(DID, 1396, { season: 2 }).length === 0);
+const shows = s.showsByLastWatched(DID, { limit: 10 });
+check("shows by last watched", shows.map((x) => x.tmdbId).join() === "1396,603", shows);
+
+s.applyUpsert(DID, LIST_ITEM, "3li", "c-li", "repo", {
+  identifiers: { tmdbId: "1396" }, creativeWorkType: "tv_show", listType: "currently_watching_tv_shows",
+  addedAt: "2026-01-01T00:00:00Z", watchedEpisodes: [{ seasonNumber: 1, episodeNumber: 1 }, { seasonNumber: 1, episodeNumber: 2 }],
+});
+s.applyUpsert(DID, LIST_ITEM, "3wl", "c-wl", "repo", {
+  identifiers: { tmdbId: "100" }, creativeWorkType: "tv_show", listType: "tv_show_watchlist", addedAt: "2026-04-01T00:00:00Z",
+});
+s.applyUpsert(DID, LIST, "3l", "c-l", "repo", { name: "TV Watchlist", listType: "tv_show_watchlist" });
+check("list items for show + episodes", s.listItemsForShow(DID, 1396)[0]?.episodes.length === 2);
+check("watchlist by type", s.listItemsByType(DID, "tv_show_watchlist").map((x) => x.tmdbId).join() === "100");
+check("lists", s.lists(DID).length === 1);
+// listItem put that migrates it out of the watchlist (same rkey, new cid).
+s.applyUpsert(DID, LIST_ITEM, "3wl", "c-wl2", "repo", {
+  identifiers: { tmdbId: "100" }, creativeWorkType: "tv_show", listType: "currently_watching_tv_shows", addedAt: "2026-04-01T00:00:00Z",
+  watchedEpisodes: [{ seasonNumber: 1, episodeNumber: 1 }],
+});
+check("update moves list type", s.listItemsByType(DID, "tv_show_watchlist").length === 0 && s.listItemsByType(DID, "currently_watching_tv_shows").length === 2);
+
+console.log("store: backfill staging swap");
+s.clearStage(DID);
+// PDS now: 3a01 unchanged, 3a02 edited, 3a99 new; everything else gone.
+s.stagePage(DID, [
+  { collection: WATCH, rkey: "3a01", cid: "c-3a01", source: "repo", value: { tmdbId: "1396", mediaType: "tv", season: 1, episode: 1, watchedAt: "2026-01-05T00:00:00Z" } },
+  { collection: WATCH, rkey: "3a02", cid: "c-3a02-v2", source: "repo", value: { tmdbId: "1396", mediaType: "tv", season: 1, episode: 2, watchedAt: "2026-01-06T00:00:00Z" } },
+]);
+s.stagePage(DID, [
+  { collection: WATCH, rkey: "3a99", cid: "c-3a99", source: "repo", value: { tmdbId: "1396", mediaType: "tv", season: 3, episode: 1, watchedAt: "2026-05-01T00:00:00Z" } },
+]);
+// A live write landed on 3m01 while the backfill ran: keep it.
+const res = s.commitStage(DID, [WATCH], new Set([`${WATCH}/3m01`]), { pages: 2, ms: 10, at: Date.now() });
+check("swap counts", res.inserted === 1 && res.updated === 1 && res.unchanged === 1 && res.deleted === 4, res);
+check("swap result rows", s.recordKeys(DID, WATCH).map((x) => x.rkey).join() === "3a01,3a02,3a99,3m01");
+check("other collections untouched", s.recordKeys(DID, LIST_ITEM).length === 2);
+check("account complete", s.getAccount(DID)?.backfillState === "complete" && s.getAccount(DID)?.backfillPages === 2);
+check("edited note gone after swap", s.notes(DID, 1396).length === 0);
+
+console.log("jetstream: v2 message parsing (shapes captured live 2026-12-01)");
+check("iso -> micros keeps µs", isoToMicros("2026-12-01T09:15:00.233344Z") === Date.parse("2026-12-01T09:15:00Z") * 1000 + 233344);
+check("iso without fraction", isoToMicros("2026-12-01T09:15:00Z") === Date.parse("2026-12-01T09:15:00Z") * 1000);
+check("bad iso", isoToMicros("yesterday") === null && isoToMicros(5) === null);
+const env = (payload: Record<string, unknown>) => JSON.stringify({ $type: "message", payload });
+const JD = "did:plc:jet";
+const commit = (operation: string, rkey: string, time: string, extra: Record<string, unknown> = {}) =>
+  env({ $type: "network.bsky.jetstream.subscribeEvents#commit", did: JD, operation, collection: WATCH, rkey, rev: "3n3l", seq: 1, time, witnessedAt: time, ...extra });
+const created = parseMessage(commit("create", "3j1", "2026-12-01T09:00:00.000001Z", { cid: "cA", record: { $type: WATCH, tmdbId: "1", mediaType: "tv", season: 1, episode: 1, watchedAt: "2026-12-01T08:00:00Z", note: "n" } }));
+check("commit create parsed", created.kind === "commit" && created.commit.operation === "create" && created.commit.cid === "cA" && !!created.commit.record);
+const del = parseMessage(commit("delete", "3j1", "2026-12-01T09:00:02Z"));
+check("delete carries no record/cid", del.kind === "commit" && del.commit.cid === null && del.commit.record === null);
+const sync = parseMessage(env({ $type: "network.bsky.jetstream.subscribeEvents#sync", did: JD, seq: 2, time: "2026-12-01T09:00:03Z" }));
+check("sync -> resync", sync.kind === "resync" && sync.did === JD);
+check("identity -> other", parseMessage(env({ $type: "network.bsky.jetstream.subscribeEvents#identity", did: JD, time: "2026-12-01T09:00:03Z" })).kind === "other");
+check("garbage commit -> other", parseMessage(env({ $type: "x#commit", did: JD })).kind === "other");
+let threw = false;
+try { parseMessage("{not json"); } catch { threw = true; }
+check("malformed JSON throws (client drops it)", threw);
+const url = new URL(buildUrl("wss://jetstream.us-east.bsky.network", { dids: ["did:plc:a", "did:plc:b"], collections: [WATCH, LIST], cursorUs: 123 }));
+check("url path", url.pathname === "/xrpc/network.bsky.jetstream.subscribeEvents");
+check("url filter", url.searchParams.getAll("dids").length === 2 && url.searchParams.getAll("collections").join() === `${WATCH},${LIST}` && url.searchParams.getAll("kinds").join() === "commit,sync" && url.searchParams.get("cursor") === "123");
+
+console.log("jetstream: event sequence applied like service.onEvent (create, dup, update, replayed create, delete)");
+const apply = (text: string) => {
+  const e = parseMessage(text);
+  if (e.kind !== "commit") return "n/a";
+  const c = e.commit;
+  if (c.operation === "delete") return s.applyDelete(c.did, c.collection, c.rkey) ? "deleted" : "absent";
+  return s.applyUpsert(c.did, c.collection, c.rkey, c.cid as string, "repo", c.record);
+};
+const createMsg = commit("create", "3j1", "2026-12-01T09:00:00Z", { cid: "cA", record: { tmdbId: "1", mediaType: "tv", season: 1, episode: 1, watchedAt: "2026-12-01T08:00:00Z", note: "first" } });
+const updateMsg = commit("update", "3j1", "2026-12-01T09:00:01Z", { cid: "cB", record: { tmdbId: "1", mediaType: "tv", season: 1, episode: 1, watchedAt: "2026-12-01T08:00:00Z", note: "edited" } });
+check("create", apply(createMsg) === "inserted");
+check("duplicate delivery is a no-op", apply(createMsg) === "unchanged");
+check("update", apply(updateMsg) === "updated" && s.notes(JD, 1)[0]?.note === "edited");
+// Rewind replay: the old create, then the update again -> converges.
+apply(createMsg);
+check("replay converges", apply(updateMsg) === "updated" && s.notes(JD, 1)[0]?.note === "edited");
+check("delete", apply(commit("delete", "3j1", "2026-12-01T09:00:02Z")) === "deleted" && s.derivedCounts(JD).watches === 0);
+check("replayed delete is a no-op", apply(commit("delete", "3j1", "2026-12-01T09:00:02Z")) === "absent");
+
+console.log("write-through: write.ts reports each successful write (fake agent, no network)");
+const events: WriteEvent[] = [];
+setWriteListener((e) => events.push(e));
+let batchResults: unknown = undefined;
+const repoNs = {
+  createRecord: async (p: { repo: string; collection: string; rkey?: string }) => ({ data: { uri: `at://${p.repo}/${p.collection}/${p.rkey ?? "3gen"}`, cid: "cC" } }),
+  putRecord: async (p: { repo: string; collection: string; rkey: string }) => ({ data: { uri: `at://${p.repo}/${p.collection}/${p.rkey}`, cid: "cP" } }),
+  deleteRecord: async () => ({ data: {} }),
+  applyWrites: async () => ({ data: { results: batchResults } }),
+};
+const failing = { com: { atproto: { repo: { ...repoNs, putRecord: async () => { throw new Error("boom"); } } } } };
+const fake = { com: { atproto: { repo: repoNs, space: { ...repoNs, createRecord: async (p: { repo: string; collection: string }) => ({ data: { uri: `at://${p.repo}/space/computer.sims.log.diary/diary/${p.repo}/${p.collection}/3sp`, cid: "cS" } }) } } } } as never;
+await createRecord(fake, PUBLIC_REPO, { repo: DID, collection: WATCH, record: { a: 1 } });
+check("create: rkey from returned uri", events[0]?.op === "upsert" && events[0].rkey === "3gen" && events[0].cid === "cC");
+await putRecord(fake, PUBLIC_REPO, { repo: DID, collection: LIST_ITEM, rkey: "3li", record: {} });
+check("put", events[1]?.op === "upsert" && events[1].rkey === "3li" && events[1].cid === "cP");
+await deleteRecord(fake, PUBLIC_REPO, { repo: DID, collection: LIST_ITEM, rkey: "3li" });
+check("delete", events[2]?.op === "delete" && events[2].rkey === "3li");
+const spaceDest = { kind: "space" as const, spaceUri: "at://did:plc:test/space/computer.sims.log.diary/diary" };
+await createRecord(fake, spaceDest, { repo: DID, collection: WATCH, record: {} });
+check("space create: rkey from space record uri, dest kept", events[3]?.op === "upsert" && events[3].rkey === "3sp" && events[3].dest.kind === "space");
+batchResults = [{ uri: `at://${DID}/${WATCH}/3b1`, cid: "b1" }, { uri: `at://${DID}/${WATCH}/3b2`, cid: "b2" }];
+await applyWritesCreate(fake, PUBLIC_REPO, { repo: DID, creates: [{ collection: WATCH, value: {} }, { collection: WATCH, value: {} }] });
+check("batch with results -> one upsert each", events.length === 6 && events[4].op === "upsert" && events[5].op === "upsert" && events[5].rkey === "3b2");
+batchResults = undefined;
+await applyWritesCreate(fake, PUBLIC_REPO, { repo: DID, creates: [{ collection: WATCH, value: {} }] });
+check("batch without results -> unknownBatch", events[6]?.op === "unknownBatch");
+let rethrown = false;
+try { await putRecord(failing as never, PUBLIC_REPO, { repo: DID, collection: WATCH, rkey: "x", record: {} }); } catch { rethrown = true; }
+check("failed write: no event, error still reaches caller", rethrown && events.length === 7);
+setWriteListener(() => { throw new Error("listener bug"); });
+const r = await createRecord(fake, PUBLIC_REPO, { repo: DID, collection: WATCH, record: {} });
+check("a throwing listener never breaks the write", r.cid === "cC");
+setWriteListener(undefined);
+
+console.log("store: ingest state");
+s.setState("k", "1");
+s.setState("k", "2");
+check("state upsert", s.getState("k") === "2" && s.getState("missing") === null);
+s.close();
+
+console.log("store: file permissions + WAL");
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "appview-check-"));
+fs.chmodSync(dir, 0o700);
+const file = path.join(dir, "appview.sqlite");
+const fsStore = openStore(file);
+fsStore.upsertAccount({ did: DID, handle: null, pds: null, routing: "public", diarySpace: null, watchlistSpace: null });
+const mode = (f: string) => (fs.statSync(f).mode & 0o777).toString(8);
+check("db file 0600", mode(file) === "600", mode(file));
+check("wal file 0600", fs.existsSync(`${file}-wal`) && mode(`${file}-wal`) === "600", fs.existsSync(`${file}-wal`) && mode(`${file}-wal`));
+fsStore.close();
+const reopened = openStore(file);
+check("reopen keeps data + version", reopened.countAccounts() === 1 && reopened.schemaVersion() === SCHEMA_VERSION);
+reopened.close();
+fs.rmSync(dir, { recursive: true, force: true });
+
+console.log(failures ? `\n${failures} FAILED` : "\nall ok");
+process.exit(failures ? 1 : 0);

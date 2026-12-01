@@ -26,8 +26,10 @@ container on port 3000**.
   root, which the app can't write). The volume holds credentials — OAuth
   refresh tokens + DPoP keys (`oauth-sessions.json`), the OAuth client's
   signing key (`oauth-signing-key.json`), app-password tokens
-  (`password-sessions.json`) — so keep it private and out of any shared or
-  backed-up-in-the-clear folder. `GET /api/healthz` answers
+  (`password-sessions.json`) — and the appview index (`appview.sqlite` +
+  `-wal`/`-shm`: signed-in users' records, private diary notes included;
+  disposable, rebuilt from the PDS if deleted) — so keep it private and out of
+  any shared or backed-up-in-the-clear folder. `GET /api/healthz` answers
   `"sessions": "durable"` when it is in use, `"memory"` when not (unset or
   unwritable; the log then says why).
   **Never set `ATP_TEST_*` in production** — their absence is what disables
