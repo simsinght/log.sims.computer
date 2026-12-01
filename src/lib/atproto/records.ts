@@ -154,7 +154,7 @@ export async function ensureList(
   return created.uri;
 }
 
-function matchesWork(
+export function matchesWork(
   value: Record<string, unknown>,
   creativeWorkType: string,
   idStr: string,
@@ -204,7 +204,15 @@ export async function getShowListItem(
   tmdbId: number,
 ): Promise<ShowListItem | null> {
   const existing = await findWorkItem(agent, did, "tv_show", tmdbId);
-  if (!existing) return null;
+  return existing ? toShowListItem(existing) : null;
+}
+
+/** getShowListItem's shape from a listItem record (pure; index or PDS). */
+export function toShowListItem(existing: {
+  uri: string;
+  cid: string;
+  value: Record<string, unknown>;
+}): ShowListItem {
   const raw = Array.isArray(existing.value.watchedEpisodes)
     ? (existing.value.watchedEpisodes as WatchedEpisode[])
     : [];
@@ -218,6 +226,18 @@ export async function getShowListItem(
         typeof e?.episodeNumber === "number",
     ),
   };
+}
+
+/**
+ * The first listItem matching a TV show in listRecords order — findWorkItem's
+ * pick, over records already read (the appview's copy). Pure.
+ */
+export function pickShowItem<T extends { value: Record<string, unknown> }>(
+  items: T[],
+  tmdbId: number,
+): T | null {
+  const idStr = String(tmdbId);
+  return items.find((r) => matchesWork(r.value, "tv_show", idStr)) ?? null;
 }
 
 function dedupeEpisodes(episodes: WatchedEpisode[]): WatchedEpisode[] {
@@ -525,7 +545,13 @@ export async function listCurrentlyWatching(
   agent: Agent,
   did: string,
 ): Promise<CurrentlyWatchingItem[]> {
-  const items = await readListItemsCached(agent, did);
+  return toCurrentlyWatching(await readListItemsCached(agent, did));
+}
+
+/** listCurrentlyWatching's result from listItem values in listRecords order (pure). */
+export function toCurrentlyWatching(
+  items: { value: Record<string, unknown> }[],
+): CurrentlyWatchingItem[] {
   const out: CurrentlyWatchingItem[] = [];
   for (const { value } of items) {
     if (value.listType !== "currently_watching_tv_shows") continue;
@@ -711,7 +737,13 @@ export async function listWatchlist(
 ): Promise<WatchlistShow[]> {
   if (wl.mode === "space") return listSharedWatchlist(agent, did, wl.spaceUri);
 
-  const items = await readListItemsCached(agent, did);
+  return toWatchlistShows(await readListItemsCached(agent, did));
+}
+
+/** listWatchlist's (public) result from listItem values in listRecords order (pure). */
+export function toWatchlistShows(
+  items: { value: Record<string, unknown> }[],
+): WatchlistShow[] {
   const out: WatchlistShow[] = [];
   for (const { value } of items) {
     if (value.listType !== "tv_show_watchlist") continue;
@@ -804,7 +836,7 @@ export interface WatchRecord {
   note?: string;
 }
 
-function toWatchRecord(r: { uri: string; value: Record<string, unknown> }): WatchRecord {
+export function toWatchRecord(r: { uri: string; value: Record<string, unknown> }): WatchRecord {
   const v = r.value;
   return {
     uri: r.uri,
@@ -836,12 +868,28 @@ export async function listWatches(
     collection: WATCH_COLLECTION,
     // listRecords caps limit at 100; over-fetch up to that ceiling (callers
     // asking for more get at most 100 candidates before the sort/slice).
-    limit: Math.min(Math.max(limit * 2, 100), 100),
+    limit: listWatchesWindow(limit),
   });
-  return res.records
+  return newestWatches(res.records, limit);
+}
+
+/**
+ * listWatches' answer from one listRecords page's records (newest rkey first):
+ * sorted by watchedAt, newest first, cut to `limit`. Pure.
+ */
+export function newestWatches(
+  records: { uri: string; value: Record<string, unknown> }[],
+  limit: number,
+): WatchRecord[] {
+  return records
     .map(toWatchRecord)
     .sort((a, b) => (a.watchedAt < b.watchedAt ? 1 : -1))
     .slice(0, limit);
+}
+
+/** How many records listWatches asks the PDS for (one listRecords page). */
+export function listWatchesWindow(limit: number): number {
+  return Math.min(Math.max(limit * 2, 100), 100);
 }
 
 /**

@@ -145,6 +145,9 @@ export interface JetstreamStatus {
   host: string | null;
   connectedSince: number | null;
   lastEventAt: number | null;
+  // When the socket last stopped being open (or the stream started); null
+  // while open. Readers use it to stop trusting the index after a long outage.
+  downSince: number | null;
   events: number;
   reconnects: number;
   dids: number;
@@ -165,6 +168,7 @@ export function createJetstream(opts: JetstreamOptions) {
     host: null,
     connectedSince: null,
     lastEventAt: null,
+    downSince: Date.now(),
     events: 0,
     reconnects: 0,
     dids: 0,
@@ -233,6 +237,7 @@ export function createJetstream(opts: JetstreamOptions) {
       if (ws !== sock) return;
       status.state = "open";
       status.connectedSince = Date.now();
+      status.downSince = null;
       backoff = BACKOFF_MIN_MS;
       log("connected", { host, dids: dids.length, resumed: !gap });
       armIdle();
@@ -273,6 +278,7 @@ export function createJetstream(opts: JetstreamOptions) {
       if (ws !== sock) return;
       ws = null;
       status.connectedSince = null;
+      status.downSince ??= Date.now();
       if (stopped) return;
       log("closed", { code: ev.code });
       scheduleRetry();
@@ -294,6 +300,8 @@ export function createJetstream(opts: JetstreamOptions) {
   function reconnect(delayMs: number): void {
     const old = ws;
     ws = null;
+    status.connectedSince = null;
+    status.downSince ??= Date.now();
     clearTimers();
     if (old) {
       try {

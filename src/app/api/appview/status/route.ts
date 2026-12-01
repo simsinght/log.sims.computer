@@ -7,16 +7,21 @@ import { listRecords, type WriteDestination } from "@/lib/atproto/write";
 import { rkeyFromUri } from "@/lib/atproto/writeObserver";
 import { appviewRuntime, getStore } from "@/lib/appview/service";
 import { planFor } from "@/lib/appview/backfill";
+import { readinessFor } from "@/lib/appview/readers";
+import { runAb } from "@/lib/appview/ab";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /**
- * Shadow-mode check of the appview for the CALLER ONLY: backfill state, row
- * counts, and agreement with (a) the in-memory watch index when it is warm and
- * (b) with ?live=1, a fresh read-only scan of the PDS. Counts and hashes only —
- * never record contents. POST re-runs the caller's backfill (read-only on the
- * PDS). ?wait=1 waits for a running backfill first.
+ * Check of the appview for the CALLER ONLY: backfill state, whether the
+ * readers would answer from the index (`ready`, with the reason when not),
+ * row counts, and agreement with (a) the in-memory watch index when it is
+ * warm, (b) with ?live=1, a fresh read-only scan of the PDS, and (c) with
+ * ?ab=1, every reader computed through both paths (?ab=<name,...> for some;
+ * ?detail=1 adds the first differing keys — ids only). Counts, hashes and ids
+ * only — never record contents. POST re-runs the caller's backfill
+ * (read-only on the PDS). ?wait=1 waits for a running backfill first.
  */
 export async function GET(request: NextRequest) {
   return handle(request, false);
@@ -105,9 +110,22 @@ async function handle(request: NextRequest, force: boolean) {
       }
     }
 
+    let ab: Record<string, unknown> | undefined;
+    const abParam = params.get("ab");
+    if (abParam) {
+      ab = await runAb(
+        agent as typeof agent & { did: string },
+        routing,
+        store,
+        abParam === "1" ? null : abParam.split(","),
+        params.get("detail") === "1",
+      );
+    }
+
     const js = rt.jetstream;
     return NextResponse.json({
       enabled: true,
+      ready: readinessFor(did, routing),
       ...(forced === undefined ? {} : { forced }),
       account: {
         routing: account.routing,
@@ -126,6 +144,7 @@ async function handle(request: NextRequest, force: boolean) {
       jetstream: js ? { state: js.state, host: js.host, events: js.events, reconnects: js.reconnects, dids: js.dids } : null,
       watchIndex,
       ...(live ? { live } : {}),
+      ...(ab ? { ab } : {}),
     });
   } catch (err) {
     console.error("[appview] status failed", {

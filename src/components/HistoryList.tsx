@@ -10,16 +10,19 @@ import { groupByTimeBucket } from "@/lib/timeBuckets";
 const dayHeading =
   "text-xs font-semibold uppercase tracking-wide text-gray-500";
 
-// Newest watchedAt first. Pages arrive in rkey (creation-time) order, so a
+// Newest watchedAt first. PDS pages arrive in rkey (creation-time) order, so a
 // backdated log or an imported watch on a later page can belong above rows
 // already shown; re-sorting everything loaded puts it under its own day.
+// Pages from the appview (`ordered`) are already in true watched order across
+// pages, so they are appended as they come.
 function byWatchedAtDesc(a: HistoryEntry, b: HistoryEntry): number {
   return a.watchedAt < b.watchedAt ? 1 : a.watchedAt > b.watchedAt ? -1 : 0;
 }
 
-function merge(have: HistoryEntry[], more: HistoryEntry[]): HistoryEntry[] {
+function merge(have: HistoryEntry[], page: HistoryPage): HistoryEntry[] {
   const seen = new Set(have.map((e) => e.uri));
-  return [...have, ...more.filter((e) => !seen.has(e.uri))].sort(byWatchedAtDesc);
+  const all = [...have, ...page.entries.filter((e) => !seen.has(e.uri))];
+  return page.ordered ? all : all.sort(byWatchedAtDesc);
 }
 
 function RowBody({ entry, time }: { entry: HistoryEntry; time: string }) {
@@ -82,7 +85,7 @@ export function HistorySkeleton({ rows = 8 }: { rows?: number }) {
 
 /**
  * The /history list: the first page arrives server-rendered as props; "Load
- * more" fetches the next one from GET /api/history with the PDS cursor. An
+ * more" fetches the next one from GET /api/history with the page's cursor. An
  * explicit button rather than infinite scroll, so a scroll to the bottom never
  * walks the diary by itself — each page is one deliberate request.
  */
@@ -104,7 +107,7 @@ export default function HistoryList({ initial }: { initial: HistoryPage }) {
       const res = await fetch(`/api/history?cursor=${encodeURIComponent(cursor)}`);
       if (!res.ok) throw new Error(String(res.status));
       const page = (await res.json()) as HistoryPage;
-      setEntries((have) => merge(have, page.entries));
+      setEntries((have) => merge(have, page));
       setCursor(page.cursor);
     } catch {
       setFailed(true);

@@ -4,14 +4,16 @@ import { requireAgent } from "@/lib/requireAuth";
 import { getSession, type AppSession } from "@/lib/session";
 import { resolveRouting } from "@/lib/atproto/routing";
 import { errFields } from "@/lib/atproto/spaces";
-import { getHistoryPage, type HistoryPage } from "@/lib/history";
+import type { HistoryPage } from "@/lib/history";
+import { historyPage } from "@/lib/appview/readers";
 import HistoryList, { HistorySkeleton } from "@/components/HistoryList";
 import HistoryTitle from "@/components/HistoryTitle";
 import { HistoryPanels, HistoryViewProvider } from "@/components/HistoryView";
 
 export const dynamic = "force-dynamic";
 
-// The full watch history, a page at a time: the first page (one diary
+// The full watch history, a page at a time: the first page (from the appview
+// index in true watched order when it's ready for the account, else one diary
 // listRecords request) streams in behind <Suspense>; later pages come from
 // GET /api/history. A failed read shows a line instead of throwing the page —
 // and, through resolveRouting, never falls back from a diary space to the
@@ -28,7 +30,7 @@ async function FirstPage({
   let page: HistoryPage;
   try {
     const routing = await resolveRouting(agent, session);
-    page = await getHistoryPage(agent, agent.did, routing.diary);
+    page = await historyPage(agent, routing);
   } catch (err) {
     console.error("[history] first page failed; rendering error line", {
       did: agent.did,

@@ -30,6 +30,9 @@ export interface HistoryPage {
   entries: HistoryEntry[];
   // Pass back to get the next page; absent at the end of the diary.
   cursor?: string;
+  // True when pages come in true watched order across pages (the appview):
+  // the client appends them instead of re-sorting what it has loaded.
+  ordered?: boolean;
 }
 
 function isMovieWatch(w: WatchRecord): boolean {
@@ -58,10 +61,11 @@ async function enrichMovies(watches: WatchRecord[]): Promise<HistoryEntry[]> {
 }
 
 /**
- * One page of the account's watch history: ONE diary listRecords request
- * (HISTORY_PAGE_SIZE records, from `cursor`), then TMDB lookups for just the
- * shows/seasons (and any movies) on that page — cached per process. The whole
- * diary is never read.
+ * One page of the account's watch history from the PDS: ONE diary
+ * listRecords request (HISTORY_PAGE_SIZE records, from `cursor`), then TMDB
+ * lookups for just the shows/seasons (and any movies) on that page — cached
+ * per process. The whole diary is never read. (The appview's true
+ * watched-order page is readers.historyPage; this is its fallback.)
  *
  * Ordering: listRecords pages are in rkey (creation-time) order, so the page
  * is re-sorted by watchedAt here. That fixes order *within* a page; a watch
@@ -79,13 +83,33 @@ export async function getHistoryPage(
     limit: HISTORY_PAGE_SIZE,
     cursor,
   });
+  return { entries: await historyEntries(page.watches), cursor: page.cursor };
+}
+
+/**
+ * A page's rows from its diary records: episode and movie rows with their
+ * TMDB enrichment. `order`:
+ *  - "watchedAt" (the PDS path, unchanged): re-sorted newest watchedAt first;
+ *  - "as-given": records already in true watched order (the appview's
+ *    keyset pages) keep that order exactly, ties included.
+ */
+export async function historyEntries(
+  watches: WatchRecord[],
+  order: "watchedAt" | "as-given" = "watchedAt",
+): Promise<HistoryEntry[]> {
   const [episodes, movies] = await Promise.all([
-    enrichEpisodeWatches(page.watches.filter(isEpisodeWatch), ROW_IMAGE_SIZE),
-    enrichMovies(page.watches.filter(isMovieWatch)),
+    enrichEpisodeWatches(watches.filter(isEpisodeWatch), ROW_IMAGE_SIZE),
+    enrichMovies(watches.filter(isMovieWatch)),
   ]);
   const entries: HistoryEntry[] = [
     ...episodes.map((e) => ({ kind: "episode" as const, ...e })),
     ...movies,
-  ].sort((a, b) => (a.watchedAt < b.watchedAt ? 1 : a.watchedAt > b.watchedAt ? -1 : 0));
-  return { entries, cursor: page.cursor };
+  ];
+  if (order === "as-given") {
+    const at = new Map(watches.map((w, i) => [w.uri, i]));
+    return entries.sort((a, b) => (at.get(a.uri) ?? 0) - (at.get(b.uri) ?? 0));
+  }
+  return entries.sort((a, b) =>
+    a.watchedAt < b.watchedAt ? 1 : a.watchedAt > b.watchedAt ? -1 : 0,
+  );
 }

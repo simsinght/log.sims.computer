@@ -2,10 +2,11 @@
  * The appview's process-wide runtime: opens the store, keeps the index current
  * (backfill → Jetstream → write-through → reconcile) and exposes status.
  *
- * SHADOW MODE: nothing reads the index yet. Every entry point here is
- * fire-and-forget and fail-soft — an appview problem (no data dir, DB locked,
- * stream down, odd record) is logged without record contents and never
- * reaches a page or a write.
+ * Every entry point here is fire-and-forget and fail-soft — an appview
+ * problem (no data dir, DB locked, stream down, odd record) is logged without
+ * record contents and never reaches a page or a write. Pages read the index
+ * through ./readers, and only for an account that readyStore() vouches for;
+ * otherwise they take their original PDS path.
  *
  * Who is indexed: only accounts that have signed in to tvlog (an account row
  * is created the first time resolveRouting runs for them).
@@ -39,6 +40,15 @@ const SPACE_RESYNC_MS = 15 * MINUTE;
 // Don't retry a failed backfill more often than this.
 const RETRY_FAILED_MS = 5 * MINUTE;
 const RECONCILE_TICK_MS = 30 * MINUTE;
+// Readers stop trusting a public account's index once the stream has been
+// down this long (writes from other clients would be missing).
+const INGEST_GRACE_MS = 5 * MINUTE;
+// Spaces-routed accounts: the index is only as fresh as the last re-read.
+const SPACE_FRESH_MS = SPACE_RESYNC_MS;
+// Spaces-routed accounts are NOT served from the index in this slice: their
+// path can't be tested here, so they keep the original PDS readers. Flip to
+// enable the recency rule below for them.
+const SERVE_SPACES_FROM_INDEX = false;
 
 type InitState = "uninitialized" | "ready" | "disabled";
 
@@ -55,6 +65,10 @@ interface AppviewGlobal {
   lastSpaceSync: Map<string, number>;
   signIns: Map<string, number>;
   dirty: Set<string>;
+  // did -> when the index was found to be missing something (a #sync, a batch
+  // write without results, a failed apply, a stream gap). Cleared by a
+  // backfill that started after it; readers fall back while it is set.
+  stale: Map<string, number>;
   dids: Set<string>;
   routingByDid: Map<string, AccountRow["routing"]>;
   gapRepairing: boolean;
@@ -74,10 +88,13 @@ const S: AppviewGlobal = (g.__tvlogAppview ??= {
   lastSpaceSync: new Map(),
   signIns: new Map(),
   dirty: new Set(),
+  stale: new Map(),
   dids: new Set(),
   routingByDid: new Map(),
   gapRepairing: false,
 });
+
+S.stale ??= new Map();
 
 function log(msg: string, fields?: Record<string, unknown>): void {
   if (fields) console.info(`[appview] ${msg}`, fields);
@@ -184,11 +201,18 @@ function onEvent(e: JetEvent): void {
   if (!(PUBLIC_COLLECTIONS as readonly string[]).includes(c.collection)) return;
   // A spaces account's diary is its space, not stray public watch records.
   if (c.collection === WATCH && S.routingByDid.get(c.did) === "space") return;
-  if (c.operation === "delete") {
-    store.applyDelete(c.did, c.collection, c.rkey);
-  } else {
-    if (!c.cid || !c.record) return;
-    store.applyUpsert(c.did, c.collection, c.rkey, c.cid, "repo", c.record);
+  try {
+    if (c.operation === "delete") {
+      store.applyDelete(c.did, c.collection, c.rkey);
+    } else {
+      if (!c.cid || !c.record) return;
+      store.applyUpsert(c.did, c.collection, c.rkey, c.cid, "repo", c.record);
+    }
+  } catch (err) {
+    // The index now misses this commit: readers fall back until a re-read.
+    logError("live apply failed; re-reading account", err);
+    requestResync(c.did);
+    return;
   }
   markTouched(c.did, c.collection, c.rkey);
 }
@@ -202,8 +226,10 @@ async function repairGap(openedUs: number): Promise<void> {
   S.gapRepairing = true;
   try {
     let ok = true;
-    for (const a of store.listAccounts()) {
-      if (a.routing !== "public") continue;
+    const accounts = store.listAccounts().filter((a) => a.routing === "public");
+    // Commits from the gap are missing until each re-read lands.
+    for (const a of accounts) markStale(a.did);
+    for (const a of accounts) {
       ok = (await backfill(a.did, null, "gap")) && ok;
     }
     if (ok) saveCursor(store, openedUs);
@@ -234,15 +260,23 @@ function onWrite(e: WriteEvent): void {
     else store.applyUpsert(e.did, e.collection, e.rkey, e.cid, source, e.record);
     markTouched(e.did, e.collection, e.rkey);
   } catch (err) {
-    logError("write-through failed (reconcile will repair)", err);
+    // The index lacks the app's own write: readers must not answer from it
+    // (read-your-writes) until a re-read repairs it.
+    logError("write-through failed; re-reading account", err);
+    requestResync(e.did);
   }
 }
 
 // Re-read an account soon: now if it's public (no session needed), else on
 // its next request.
 function requestResync(did: string): void {
+  markStale(did);
   if (S.routingByDid.get(did) === "public") void backfill(did, null, "resync");
   else S.dirty.add(did);
+}
+
+function markStale(did: string): void {
+  S.stale.set(did, Date.now());
 }
 
 // --- backfill / reconcile ---------------------------------------------------
@@ -255,7 +289,8 @@ function backfill(did: string, userAgent: Agent | null, why: string): Promise<bo
   if (!store) return Promise.resolve(false);
   const touched = new Set<string>();
   S.touched.set(did, touched);
-  S.lastAttempt.set(did, Date.now());
+  const startedAt = Date.now();
+  S.lastAttempt.set(did, startedAt);
   S.dirty.delete(did);
   const p = (async () => {
     const account = store.getAccount(did);
@@ -267,6 +302,11 @@ function backfill(did: string, userAgent: Agent | null, why: string): Promise<bo
     const fresh = store.getAccount(did) as AccountRow;
     const r = await runBackfill({ store, account: fresh, userAgent, touched });
     if (fresh.routing === "space" && userAgent) S.lastSpaceSync.set(did, Date.now());
+    // A re-read that skipped a collection (space, no agent) proves nothing.
+    if (r.skippedCollections.length === 0) {
+      const staleAt = S.stale.get(did);
+      if (staleAt !== undefined && staleAt <= startedAt) S.stale.delete(did);
+    }
     log("backfill complete", {
       why,
       pages: r.pages,
@@ -292,6 +332,16 @@ function backfill(did: string, userAgent: Agent | null, why: string): Promise<bo
     .finally(() => {
       S.running.delete(did);
       S.touched.delete(did);
+      // Marked stale while this ran (it may not have seen the change): go
+      // again for a public account; a spaces one re-reads on its next visit.
+      const staleAt = S.stale.get(did);
+      if (staleAt !== undefined && staleAt > startedAt) {
+        if (S.routingByDid.get(did) === "public") {
+          setTimeout(() => void backfill(did, null, "stale-again"), 1000).unref?.();
+        } else {
+          S.dirty.add(did);
+        }
+      }
     });
   S.running.set(did, tracked);
   return tracked.then(() => true, () => false);
@@ -383,6 +433,8 @@ export function noteRouting(
       if (since(lastAttempt) > RETRY_FAILED_MS) why = "initial";
     } else if (prev && (prev.routing !== kind || prev.diarySpace !== diarySpace || prev.watchlistSpace !== watchlistSpace)) {
       why = "routing-changed";
+      // The diary now lives elsewhere: the indexed copy is the old one.
+      markStale(did);
     } else if (S.dirty.has(did)) {
       why = "dirty";
     } else if (since(account.lastReconcileAt) > RECONCILE_EVERY_MS) {
@@ -397,6 +449,88 @@ export function noteRouting(
   } catch (err) {
     logError("routing hook failed", err);
   }
+}
+
+// --- readiness ----------------------------------------------------------------
+
+export type Readiness =
+  | { ready: true }
+  | {
+      ready: false;
+      reason:
+        | "disabled"
+        | "no-account"
+        | "backfill-not-complete"
+        | "stale"
+        | "routing-mismatch"
+        | "spaces-not-served"
+        | "space-not-fresh"
+        | "ingest-down"
+        | "error";
+    };
+
+/**
+ * THE rule for whether pages may answer `did`'s reads from the index (the one
+ * definition; ./readers asks it on every read):
+ *  - the appview is enabled and the account is registered;
+ *  - a full backfill has completed at least once (a later re-read swaps in
+ *    atomically, so the index stays readable while one runs);
+ *  - nothing has marked it stale since (a #sync, a batch write without
+ *    results, a failed write-through or live apply, a stream gap, a routing
+ *    change) — cleared by a re-read that started after the mark;
+ *  - when the caller knows the request's routing, the index was built for
+ *    the same routing;
+ *  - public-repo accounts: the Jetstream socket is open, or has been down for
+ *    under INGEST_GRACE_MS (other clients' writes arrive through it);
+ *  - spaces-routed accounts: not served in this slice (see
+ *    SERVE_SPACES_FROM_INDEX); when enabled, the last authenticated re-read
+ *    must be under SPACE_FRESH_MS old.
+ * Never throws.
+ */
+export function indexReadiness(did: string, routing?: RecordRouting): Readiness {
+  try {
+    const store = getStore();
+    if (!store) return { ready: false, reason: "disabled" };
+    const account = store.getAccount(did);
+    if (!account) return { ready: false, reason: "no-account" };
+    if (account.backfillCompletedAt === null) {
+      return { ready: false, reason: "backfill-not-complete" };
+    }
+    if (S.stale.has(did) || S.dirty.has(did)) return { ready: false, reason: "stale" };
+    if (routing) {
+      const kind = routing.diary.kind === "space" ? "space" : "public";
+      const diarySpace = routing.diary.kind === "space" ? routing.diary.spaceUri : null;
+      const watchlistSpace = routing.watchlist.mode === "space" ? routing.watchlist.spaceUri : null;
+      if (
+        account.routing !== kind ||
+        account.diarySpace !== diarySpace ||
+        account.watchlistSpace !== watchlistSpace
+      ) {
+        return { ready: false, reason: "routing-mismatch" };
+      }
+    }
+    const now = Date.now();
+    if (account.routing === "space") {
+      if (!SERVE_SPACES_FROM_INDEX) return { ready: false, reason: "spaces-not-served" };
+      const last = S.lastSpaceSync.get(did) ?? account.lastReconcileAt ?? 0;
+      if (now - last > SPACE_FRESH_MS) return { ready: false, reason: "space-not-fresh" };
+      return { ready: true };
+    }
+    const js = S.jet?.status();
+    if (!js) return { ready: false, reason: "ingest-down" };
+    if (js.state !== "open" && (js.downSince === null || now - js.downSince > INGEST_GRACE_MS)) {
+      return { ready: false, reason: "ingest-down" };
+    }
+    return { ready: true };
+  } catch (err) {
+    logError("readiness check failed", err);
+    return { ready: false, reason: "error" };
+  }
+}
+
+/** The store when `did`'s index is ready to answer reads (indexReadiness), else null. */
+export function readyStore(did: string, routing?: RecordRouting): Store | null {
+  return indexReadiness(did, routing).ready ? S.store : null;
 }
 
 // --- status -----------------------------------------------------------------
