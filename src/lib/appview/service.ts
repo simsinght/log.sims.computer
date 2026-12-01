@@ -96,6 +96,17 @@ const S: AppviewGlobal = (g.__tvlogAppview ??= {
 
 S.stale ??= new Map();
 
+// Runs `fn` in the server's root async context (captured by
+// src/instrumentation.ts), outside whichever request happened to trigger it.
+// Without this, a re-read started from a page render — or scheduled by a
+// timer that inherited one — runs inside that render's context, where
+// Next's fetch de-duplication can hand it the render's earlier listRecords
+// responses instead of reading the PDS again.
+function detached<T>(fn: () => T): T {
+  const root = (globalThis as { __tvlogRootContext?: <R>(f: () => R) => R }).__tvlogRootContext;
+  return root ? root(fn) : fn();
+}
+
 function log(msg: string, fields?: Record<string, unknown>): void {
   if (fields) console.info(`[appview] ${msg}`, fields);
   else console.info(`[appview] ${msg}`);
@@ -292,7 +303,7 @@ function backfill(did: string, userAgent: Agent | null, why: string): Promise<bo
   const startedAt = Date.now();
   S.lastAttempt.set(did, startedAt);
   S.dirty.delete(did);
-  const p = (async () => {
+  const p = detached(async () => {
     const account = store.getAccount(did);
     if (!account) return;
     if (!account.pds) {
@@ -318,7 +329,7 @@ function backfill(did: string, userAgent: Agent | null, why: string): Promise<bo
       deleted: r.deleted,
       skipped: r.skippedCollections.length,
     });
-  })();
+  });
   const tracked = p
     .catch((err) => {
       logError("backfill failed", err, { why });
