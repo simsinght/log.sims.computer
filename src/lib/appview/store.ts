@@ -188,13 +188,6 @@ const MIGRATIONS: string[] = [
     value TEXT NOT NULL
   );
   `,
-  // 2: covering index for the per-show TV-episode aggregates the readers run
-  // (/history Shows ordering, per-episode first watches). Index only: no
-  // derived column changed, so no re-backfill.
-  `
-  CREATE INDEX watches_tv_by_show ON watches (did, tmdb_id, season, episode, watched_ms, watched_at)
-    WHERE media_type = 'tv' AND season IS NOT NULL AND episode IS NOT NULL;
-  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
@@ -877,12 +870,13 @@ function makeStore(db: DatabaseSync, file: string) {
       return (
         q(
           `SELECT w.rkey AS rkey, r.cid AS cid, r.json AS json
-           FROM watches w JOIN records r
+           FROM watches w CROSS JOIN records r
              ON r.did = w.did AND r.collection = '${WATCH}' AND r.rkey = w.rkey
-           WHERE w.did = ? AND w.tmdb_id = ?
-           ORDER BY w.rkey DESC`,
+           WHERE w.did = ? AND w.tmdb_id = ?`,
         ).all(did, String(tmdbId)) as { rkey: string; cid: string; json: string }[]
-      ).map(toRaw);
+      )
+        .sort(byRkeyDesc)
+        .map(toRaw);
     },
 
     /**
@@ -904,12 +898,13 @@ function makeStore(db: DatabaseSync, file: string) {
       return (
         q(
           `SELECT li.rkey AS rkey, r.cid AS cid, r.json AS json
-           FROM list_items li JOIN records r
+           FROM list_items li CROSS JOIN records r
              ON r.did = li.did AND r.collection = li.collection AND r.rkey = li.rkey
-           WHERE ${where}
-           ORDER BY li.rkey DESC`,
+           WHERE ${where}`,
         ).all(...args) as { rkey: string; cid: string; json: string }[]
-      ).map(toRaw);
+      )
+        .sort(byRkeyDesc)
+        .map(toRaw);
     },
 
     /** The account's Popfeed list containers as raw values, newest rkey first. */
@@ -1088,6 +1083,13 @@ export interface RawRecord {
   rkey: string;
   cid: string;
   value: Record<string, unknown>;
+}
+
+// Sorted in JS rather than ORDER BY rkey: with it SQLite walks the account's
+// whole primary key instead of the narrow secondary index (CROSS JOIN pins
+// the indexed side as the outer loop). Byte order, like the PDS's.
+function byRkeyDesc(a: { rkey: string }, b: { rkey: string }): number {
+  return a.rkey < b.rkey ? 1 : a.rkey > b.rkey ? -1 : 0;
 }
 
 function toRaw(r: { rkey: string; cid: string; json: string }): RawRecord {
