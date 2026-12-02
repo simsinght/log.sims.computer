@@ -1,7 +1,7 @@
 /**
  * The single write interface for tvlog records. Every create/put/delete/batch
  * write to a repo goes through here with a WriteDestination, so a record type
- * (e.g. at.stim.tv.watch) can be written to the user's public repo
+ * (e.g. at.stim.tv.log) can be written to the user's public repo
  * (com.atproto.repo.*) or into a permissioned space (com.atproto.space.*)
  * without the call site knowing which.
  *

@@ -13,7 +13,7 @@
           "spaceType": "at.stim.tv.diary",
           "authority": "*",
           "skey": "diary",
-          "collection": ["at.stim.tv.watch"],
+          "collection": ["at.stim.tv.log"],
           "action": ["read", "create", "update", "delete"],
           "manage": ["create", "update", "delete"]
         },

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { sectionHeading } from "@/components/ProfileRows";
 
-// The lexicon's limit on at.stim.tv.watch#note (also enforced by
+// The lexicon's limit on at.stim.tv.log#note (also enforced by
 // PUT /api/log/note).
 const MAX_NOTE = 300;
 

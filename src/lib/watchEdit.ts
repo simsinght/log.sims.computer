@@ -1,6 +1,6 @@
 /**
  * Validation shared by the diary-record edit routes (/api/log/watch), against
- * the at.stim.tv.watch lexicon's limits.
+ * the at.stim.tv.log lexicon's limits.
  */
 
 // A record key as atproto allows it (diary records use TIDs).

@@ -25,7 +25,7 @@ function check(name: string, cond: boolean, detail?: unknown): void {
 const AUTH = "did:plc:alpha123";
 const WRITER = "did:plc:beta456";
 const spaceUri = `${SPACE_URI_SCHEME}${AUTH}/space/computer.sims.watchClub/watch-club`;
-const recordUri = `${spaceUri}/${WRITER}/at.stim.tv.watch/rkey-1`;
+const recordUri = `${spaceUri}/${WRITER}/at.stim.tv.log/rkey-1`;
 
 // space URI parse -> format round trip
 const sp = parseSpaceUri(spaceUri);
@@ -37,7 +37,7 @@ check("space format round-trips", formatSpaceUri(sp) === spaceUri, formatSpaceUr
 // record URI parse -> format round trip
 const rp = parseSpaceRecordUri(recordUri);
 check("record parse writerDid", rp.writerDid === WRITER, rp);
-check("record parse collection", rp.collection === "at.stim.tv.watch", rp);
+check("record parse collection", rp.collection === "at.stim.tv.log", rp);
 check("record parse rkey", rp.rkey === "rkey-1", rp);
 check("record format round-trips", formatSpaceRecordUri(rp) === recordUri, formatSpaceRecordUri(rp));
 

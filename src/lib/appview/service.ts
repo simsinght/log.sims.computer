@@ -397,7 +397,8 @@ async function reconcileDue(): Promise<void> {
 // --- lexicon-rename migration ---------------------------------------------
 
 /**
- * Moves the account's records from computer.sims.log.* to at.stim.tv.*
+ * Moves the account's diary records from computer.sims.log.watch and the
+ * short-lived at.stim.tv.watch to at.stim.tv.log
  * (src/lib/atproto/lexiconMigration) once, in the background, then drops the
  * old-collection rows from the index and re-reads the account so the index
  * holds the new-collection records. Completion is recorded per account in the

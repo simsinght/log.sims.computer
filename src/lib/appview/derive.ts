@@ -14,7 +14,7 @@
 // The collections the appview indexes. Strings duplicated from
 // src/lib/atproto/records.ts on purpose (that module pulls in TMDB and the
 // SDK); scripts/appview-check.ts asserts they stay equal.
-export const WATCH = "at.stim.tv.watch";
+export const WATCH = "at.stim.tv.log";
 export const LIST_ITEM = "social.popfeed.feed.listItem";
 export const LIST = "social.popfeed.feed.list";
 export const WATCHLIST_ITEM = "at.stim.tv.watchlistItem";
@@ -98,7 +98,7 @@ function ms(v: unknown): number {
   return Number.isNaN(t) ? 0 : t;
 }
 
-/** A at.stim.tv.watch record (one play: movie, or a TV episode). */
+/** A at.stim.tv.log record (one play: movie, or a TV episode). */
 export function deriveWatch(rkey: string, value: unknown): WatchRow | null {
   if (!rkey || !isObj(value)) return null;
   const note = str(value.note);

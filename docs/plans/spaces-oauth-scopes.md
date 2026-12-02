@@ -110,7 +110,7 @@ Semantics from `SpacePermission.matches()` / `withResolvedAuthority()` /
 ### Is `include:` the *only* route to space access? No — but it is the route.
 
 `space:` parses and matches as a first-class scope, so you *can* put
-`space:at.stim.tv.diary?authority=*&collection=at.stim.tv.watch&action=read,create,update,delete&manage=create,update,delete`
+`space:at.stim.tv.diary?authority=*&collection=at.stim.tv.log&action=read,create,update,delete&manage=create,update,delete`
 directly in the scope string. Two reasons `include:` is preferred anyway:
 
 - It bundles multiple space types + collections + actions + manage into one
@@ -244,7 +244,7 @@ last dot). For `at.stim.tv.permissions` the prefix is
 `at.stim.tv`. For a `space` permission, **only the space `type` is
 authority-checked** (collections may live under a different authority). tvlog's
 types (`at.stim.tv.diary`, `at.stim.tv.watchlist`) and its
-collections (`at.stim.tv.watch`, `at.stim.tv.watchlistItem`) all
+collections (`at.stim.tv.log`, `at.stim.tv.watchlistItem`) all
 sit under `at.stim.tv`, so they pass.
 
 ### The consent screen also resolves the `space` *type* lexicons
@@ -330,10 +330,10 @@ metadata that bsky.social sees at all (two clients, Q5).
 
 `src/lib/atproto/records.ts`: `LIST_COLLECTION = social.popfeed.feed.list`,
 `LIST_ITEM_COLLECTION = social.popfeed.feed.listItem`,
-`WATCH_COLLECTION = at.stim.tv.watch`,
+`WATCH_COLLECTION = at.stim.tv.log`,
 `WATCHLIST_ITEM_COLLECTION = at.stim.tv.watchlistItem`; `uploadBlob`
 with `image/jpeg`. Routing (`src/lib/atproto/routing.ts`): diary → the diary
-space (own-repo, collection `at.stim.tv.watch`); shared watchlist → the
+space (own-repo, collection `at.stim.tv.log`); shared watchlist → the
 watchlist space (collection `at.stim.tv.watchlistItem`); shelf
 (popfeed lists) stays public repo.
 
@@ -383,7 +383,7 @@ member holding the manage grant still cannot manage someone else's space.
           "spaceType": "at.stim.tv.diary",
           "authority": "*",
           "skey": "diary",
-          "collection": ["at.stim.tv.watch"],
+          "collection": ["at.stim.tv.log"],
           "action": ["read", "create", "update", "delete"],
           "manage": ["create", "update", "delete"]
         },
@@ -422,7 +422,7 @@ collection actually written into that space).
       "key": "literal:diary",
       "name": "tvlog diary",
       "description": "Your private watch diary — tags, notes, and mood.",
-      "collections": ["at.stim.tv.watch"]
+      "collections": ["at.stim.tv.log"]
     }
   }
 }
@@ -460,7 +460,7 @@ blob?accept=image/jpeg&accept=image/png&accept=image/webp
 ```
 
 `repo:<collection>` defaults to `action=create,update,delete`
-(`scopes/repo-permission.js`). `at.stim.tv.watch` is **not** needed as a
+(`scopes/repo-permission.js`). `at.stim.tv.log` is **not** needed as a
 `repo:` scope for spike accounts — it goes to the diary *space*, not the public
 repo. Drop these entirely if spike accounts never write the public shelf.
 
@@ -543,7 +543,7 @@ Do not ship this without that confirmation.
      (self), shared-watchlist create/read (self + cross-member via
      delegation→credential), membership add/remove.
    - *bsky.social regression*: login on bsky.social via the legacy client →
-     identical to today; public shelf + blob + `at.stim.tv.watch` public
+     identical to today; public shelf + blob + `at.stim.tv.log` public
      writes all work; spaces stay disabled.
    - *negative*: a `pds.sims.computer` account still holding an old
      `transition:generic` token is refused on `com.atproto.space.*` (proves the

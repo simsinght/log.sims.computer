@@ -1,6 +1,6 @@
 {
   "lexicon": 1,
-  "id": "at.stim.tv.watch",
+  "id": "at.stim.tv.log",
   "defs": {
     "main": {
       "type": "record",

@@ -77,7 +77,7 @@ export interface ImportPlan {
   existingLists: RepoRecord[];
   watchlistToCreate: WatchlistEntry[];
   counts: ImportCounts;
-  // Where the diary (at.stim.tv.watch) records live: read for
+  // Where the diary (at.stim.tv.log) records live: read for
   // idempotency here and written to by executeImport. The Popfeed shelf
   // (lists/listItems) always stays on the public repo.
   diary: WriteDestination;

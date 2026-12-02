@@ -7,7 +7,7 @@
       "key": "literal:diary",
       "title": "tvlog diary",
       "description": "Your private watch diary — tags, notes, and mood.",
-      "collections": ["at.stim.tv.watch"]
+      "collections": ["at.stim.tv.log"]
     }
   }
 }

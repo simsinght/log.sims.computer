@@ -7,7 +7,7 @@ flowchart TB
   subgraph repo ["Records in the user's PDS repo"]
     LIST["social.popfeed.feed.list<br/>watched_movies · currently_watching_tv_shows · watched_tv_shows<br/>movie_watchlist · tv_show_watchlist"]
     ITEM["social.popfeed.feed.listItem — one per work<br/>identifiers (tmdbId/imdbId) · display fields (posterUrl, genres, credits)<br/>watchedEpisodes for TV"]
-    WATCH["at.stim.tv.watch — one per play (the diary layer)<br/>watchedAt · tags · note · rewatch · season/episode"]
+    WATCH["at.stim.tv.log — one per play (the diary layer)<br/>watchedAt · tags · note · rewatch · season/episode"]
   end
   ITEM -->|listUri| LIST
   WATCH -->|"subject (strongRef)<br/>+ denormalized tmdbId"| ITEM
@@ -15,7 +15,7 @@ flowchart TB
 
 ## Rules
 
-- Anything Popfeed's lexicon can express lives in Popfeed records; `at.stim.tv.watch` adds only what it can't (per-watch tags and notes).
+- Anything Popfeed's lexicon can express lives in Popfeed records; `at.stim.tv.log` adds only what it can't (per-watch tags and notes).
 - Watch status is **list membership** — there is no status field on listItems. Movies land in `watched_movies`; shows logged per-episode sit in `currently_watching_tv_shows` until fully watched.
 - The **watchlist** is just another list: a show you mean to watch is a listItem in `tv_show_watchlist` (movies use `movie_watchlist`). Since a listItem is upserted per work on `identifiers.tmdbId` regardless of which list it's in, logging a watchlisted show's first episode rewrites that same record's `listType`/`listUri` into `currently_watching_tv_shows` — it *migrates* out of the watchlist in place rather than leaving a duplicate.
 - Records store ids and Popfeed display fields, never other resolved metadata; titles are resolved via TMDB at read time.
