@@ -1,5 +1,5 @@
 /**
- * Space lifecycle + membership for spike-PDS accounts. This slice owns the
+ * Space lifecycle + membership for accounts on an allowlisted spaces host. This slice owns the
  * *existence* of a user's spaces and who can access them — not the watch data
  * inside them (that routes through the write seam in ./write.ts). All calls
  * here are self-ops against the user's own PDS with the normal session
@@ -12,9 +12,14 @@
  * is a getSpace by URI rather than a listSpaces scan.
  */
 import type { Agent } from "@atproto/api";
-import { formatSpaceUri, parseSpaceUri } from "@/lib/atproto/space-uri";
+import {
+  formatSpaceUri,
+  normalizeSpaceUri,
+  parseSpaceUri,
+} from "@/lib/atproto/space-uri";
 import { resolveIdentity } from "@/lib/atproto/identity";
 import type { AppSession } from "@/lib/session";
+import { spacesExpectedFor } from "@/lib/atproto/spaces-hosts";
 import { noteSignIn } from "@/lib/appview/service";
 
 // A space's `type` is an NSID describing its modality; `skey` differentiates
@@ -62,8 +67,8 @@ export interface AppSpace {
 }
 
 // --- error classification -----------------------------------------------------
-// The alpha SDK surfaces XRPCError with `.status` + `.error`; we match on those
-// rather than instanceof so behaviour is stable across the additive alpha drift.
+// The SDK surfaces XRPCError with `.status` + `.error`; we match on those
+// rather than instanceof so behaviour is stable across SDK versions.
 
 interface Xrpcish {
   status?: number;
@@ -97,7 +102,10 @@ function isMethodUnsupported(err: unknown): boolean {
   // proxy target, answers 400 InvalidRequest "No service configured for <nsid>".
   // That is a definitive "this host has no such method" (e.g. a PDS on an older
   // or newer spaces API than this build).
-  return /no service configured for|methodnotimplemented|not implemented|xrpcnotsupported|not supported|unsupported/.test(
+  // InvalidSpaceUri ("Not a space uri") is the same mismatch the other way
+  // round: a PDS still on the alpha can't parse the beta's `at:space/` URIs
+  // (and a beta PDS can't parse the alpha's), so this build can't use it.
+  return /no service configured for|methodnotimplemented|not implemented|xrpcnotsupported|not supported|unsupported|invalidspaceuri|not a space uri/.test(
     text,
   );
 }
@@ -109,8 +117,10 @@ function isMethodUnsupported(err: unknown): boolean {
 function isScopeError(err: unknown): boolean {
   const { status, text } = errText(err);
   if (status === 403) return true;
-  // "Bad token scope" (InvalidToken) is what the spaces PDS answers a legacy
-  // session whose scope isn't access-full, e.g. an app-password session.
+  // "Bad token scope" (400 InvalidToken) is what the spaces PDS answers a
+  // legacy session whose scope isn't access-full: every space/memberspace
+  // route requires ACCESS_FULL in the beta, so an app-password session always
+  // gets this (a full createSession session or an OAuth token is needed).
   return /scopemissing|missing required scope|insufficient_?scope|invalid_scope|not permitted for this scope|bad token scope/.test(
     text,
   );
@@ -396,7 +406,8 @@ export async function addSpaceMember(
 ): Promise<{ did: string }> {
   const did = await resolveMemberDid(agent, identifier);
   await agent.com.atproto.memberspace.putMembers({
-    space: spaceUri,
+    // The URI comes from the client: re-emit it in the beta form.
+    space: normalizeSpaceUri(spaceUri),
     members: [{ did, read: true, write: memberWriteFor(spaceUri) }],
   });
   return { did };
@@ -408,7 +419,7 @@ export async function removeSpaceMember(
   did: string,
 ): Promise<void> {
   await agent.com.atproto.memberspace.removeMembers({
-    space: spaceUri,
+    space: normalizeSpaceUri(spaceUri),
     dids: [did],
   });
 }
@@ -423,10 +434,12 @@ export function isOwnedBy(spaceUri: string, ownerDid: string): boolean {
 }
 
 /**
- * Best-effort sign-in hook: caches spaces capability on the session and, for a
- * capable account, ensures the diary space exists. Never throws — capability
- * probing must not be able to break sign-in (least of all bsky.social sign-in,
- * where the space methods simply aren't implemented).
+ * Best-effort sign-in hook: for an account on an allowlisted spaces host,
+ * caches spaces capability on the session and ensures the diary space exists.
+ * Any other account (bsky.social included) is cached not-capable without a
+ * probe: since the spaces public beta its PDS may well implement spaces, but
+ * tvlog keeps its diary in the public repo (see ./spaces-hosts). Never throws —
+ * capability probing must not be able to break sign-in.
  */
 export async function initSpacesForSession(
   agent: Agent,
@@ -435,6 +448,11 @@ export async function initSpacesForSession(
   const did = agent.did;
   // Both sign-in paths come through here: tell the appview (never throws).
   noteSignIn(did);
+  if (!spacesExpectedFor(session)) {
+    session.spacesCapable = false;
+    session.spacesUnauthorized = false;
+    return;
+  }
   // The probe targets the account's own diary space URI, so it needs the DID.
   if (!did) return;
   try {

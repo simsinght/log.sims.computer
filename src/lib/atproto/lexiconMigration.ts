@@ -12,14 +12,12 @@
  *     one create and both deletes, in the same batch. An rkey already in
  *     at.stim.tv.log just gets its old copies deleted. Re-running is safe:
  *     nothing old left means nothing to do.
- *   - Diary space (at.stim.tv.diary): records from the old-typed space
- *     (computer.sims.log.diary) are copied in as at.stim.tv.log — nothing is
- *     deleted there; the old space, its records and members stay as they
- *     were. Records already in the new space under at.stim.tv.watch are moved
- *     to at.stim.tv.log within it: creates first, and the old copies deleted
- *     only after their creates succeeded (in a later call). The shared
- *     watchlist space is NOT migrated (multi-writer: members' entries live in
- *     their own repos); see docs/lexicons.md.
+ *   - Diary space: nothing to do, completes at once without a PDS call. The
+ *     only space data under the old names lived on the spaces ALPHA, and the
+ *     move to the spaces public beta (Dec 2026) drops every alpha space,
+ *     member list and space record — there is nothing left to carry across.
+ *     Accounts that start on the beta only ever write at.stim.tv.log. See
+ *     docs/lexicons.md ("Spaces beta").
  *
  * Standalone-loadable (relative .ts imports, no @/ alias) so
  * scripts/lexicon-migration-check.ts can drive it with a fake agent.
@@ -28,12 +26,10 @@ import type { Agent } from "@atproto/api";
 import {
   PUBLIC_REPO,
   applyWrites,
-  applyWritesCreate,
   listRecords,
   type BatchWrite,
   type WriteDestination,
 } from "./write.ts";
-import { formatSpaceUri } from "./space-uri.ts";
 import { rkeyFromUri } from "./writeObserver.ts";
 import { withRateLimit } from "../import/records.ts";
 
@@ -46,13 +42,10 @@ export const OLD_WATCH = "computer.sims.log.watch";
 // The diary record's name in the first cut of the rename (acefd3b).
 export const INTERIM_WATCH = "at.stim.tv.watch";
 export const OLD_WATCHLIST_ITEM = "computer.sims.log.watchlistItem";
-export const OLD_DIARY_SPACE_TYPE = "computer.sims.log.diary";
-// Duplicated from records.ts / spaces.ts (they can't load standalone);
+// Duplicated from records.ts (it can't load standalone);
 // scripts/lexicon-migration-check.ts asserts they stay equal.
 export const NEW_WATCH = "at.stim.tv.log";
 export const NEW_WATCHLIST_ITEM = "at.stim.tv.watchlistItem";
-export const NEW_DIARY_SPACE_TYPE = "at.stim.tv.diary";
-const DIARY_SKEY = "diary";
 
 // Old collection -> new collection, for purging the appview's old rows.
 export const RENAMED_COLLECTIONS: Record<string, string> = {
@@ -126,16 +119,6 @@ export function planPublicMove(
   return batches;
 }
 
-/** Pure: the space records still to create (the new collection lacks their rkey). */
-export function planSpaceCopy(
-  sources: Source[],
-  existingNew: ReadonlySet<string>,
-): { collection: string; rkey: string; value: Record<string, unknown> }[] {
-  return [...byRkey(sources)]
-    .filter(([rkey]) => !existingNew.has(rkey))
-    .map(([rkey, { value }]) => ({ collection: NEW_WATCH, rkey, value: renamedValue(value, NEW_WATCH) }));
-}
-
 async function listAll(
   agent: Agent,
   dest: WriteDestination,
@@ -153,18 +136,11 @@ async function listAll(
   throw new Error(`more than ${MAX_PAGES} pages of ${collection}`);
 }
 
-export type MigrationResult =
-  // Finished (possibly with nothing to do): record it, don't run again.
-  | { status: "done"; where: "repo" | "space"; moved: number; alreadyMoved: number }
-  // Couldn't finish for a reason that may clear (e.g. this token can't read
-  // the old space): don't record completion; try again later.
-  | { status: "deferred"; where: "space"; reason: string };
+// Finished (possibly with nothing to do): record it, don't run again.
+export type MigrationResult = { status: "done"; where: "repo" | "space"; moved: number; alreadyMoved: number };
 
 export interface MigrationOpts {
   onWait?: (ms: number) => void;
-  // Spaces accounts: make sure the new-typed diary space exists (spaces.ts's
-  // ensureDiarySpace; injected so this module stays standalone).
-  ensureDiarySpace?: (agent: Agent, did: string) => Promise<string>;
 }
 
 /** Public repo: move every old diary record to the new collection. */
@@ -194,72 +170,13 @@ export async function movePublicDiary(
   return { status: "done", where: "repo", moved, alreadyMoved };
 }
 
-// The space is gone/never existed (nothing to copy), or this token may not
-// read it (an OAuth token now carries only the at.stim.tv grants; an
-// app-password session can still read the old one).
-function classifySpaceError(err: unknown): "missing" | "forbidden" | null {
-  const e = err as { status?: number; error?: string; message?: string };
-  const text = `${e?.error ?? ""} ${e?.message ?? ""}`.toLowerCase();
-  if (e?.status === 403 || /scope|forbidden|not permitted|unauthorized/.test(text)) return "forbidden";
-  if (/spacenotfound|reponotfound|not found|does not exist|could not locate/.test(text)) return "missing";
-  return null;
-}
-
 /**
- * Diary space: copy the old-typed space's records into the new-typed one and
- * move the new space's at.stim.tv.watch records to at.stim.tv.log.
+ * Diary space: a no-op that completes (see the header). Alpha space data,
+ * the only place old-named space records existed, is gone after the beta
+ * upgrade.
  */
-export async function migrateDiarySpace(
-  agent: Agent,
-  did: string,
-  newSpaceUri: string,
-  opts: MigrationOpts = {},
-): Promise<MigrationResult> {
-  const oldSpaceUri = formatSpaceUri({ authority: did, type: OLD_DIARY_SPACE_TYPE, skey: DIARY_SKEY });
-  let oldRecords: OldRecord[] = [];
-  let deferred: string | null = null;
-  try {
-    oldRecords = await listAll(agent, { kind: "space", spaceUri: oldSpaceUri }, did, OLD_WATCH);
-  } catch (err) {
-    const kind = classifySpaceError(err);
-    if (kind === "forbidden") deferred = "old space not readable";
-    else if (kind !== "missing") throw err;
-  }
-
-  const dest: WriteDestination = { kind: "space", spaceUri: newSpaceUri };
-  await opts.ensureDiarySpace?.(agent, did);
-  // The new space missing (no ensure given) reads as empty.
-  const listNew = async (collection: string) => {
-    try {
-      return await listAll(agent, dest, did, collection);
-    } catch (err) {
-      if (classifySpaceError(err) === "missing") return [];
-      throw err;
-    }
-  };
-  const interim = await listNew(INTERIM_WATCH);
-  const existingNew = new Set((await listNew(NEW_WATCH)).map((r) => r.rkey));
-  const sources: Source[] = [
-    { collection: INTERIM_WATCH, records: interim },
-    { collection: OLD_WATCH, records: oldRecords },
-  ];
-  const creates = planSpaceCopy(sources, existingNew);
-  for (let i = 0; i < creates.length; i += MAX_OPS) {
-    const batch = creates.slice(i, i + MAX_OPS);
-    await withRateLimit(() => applyWritesCreate(agent, dest, { repo: did, creates: batch, validate: false }), {
-      onWait: opts.onWait,
-    });
-  }
-  // Every interim rkey now exists as at.stim.tv.log (the creates above
-  // succeeded, or it already did): drop the interim copies.
-  const deletes: BatchWrite[] = interim.map((r) => ({ op: "delete", collection: INTERIM_WATCH, rkey: r.rkey }));
-  for (let i = 0; i < deletes.length; i += MAX_OPS) {
-    const batch = deletes.slice(i, i + MAX_OPS);
-    await withRateLimit(() => applyWrites(agent, dest, { repo: did, writes: batch }), { onWait: opts.onWait });
-  }
-  if (deferred) return { status: "deferred", where: "space", reason: deferred };
-  const total = new Set([...interim, ...oldRecords].map((r) => r.rkey)).size;
-  return { status: "done", where: "space", moved: creates.length, alreadyMoved: total - creates.length };
+export async function migrateDiarySpace(): Promise<MigrationResult> {
+  return { status: "done", where: "space", moved: 0, alreadyMoved: 0 };
 }
 
 /** Runs the account's migration for where its diary lives now. */
@@ -269,7 +186,5 @@ export function migrateAccount(
   diary: WriteDestination,
   opts: MigrationOpts = {},
 ): Promise<MigrationResult> {
-  return diary.kind === "space"
-    ? migrateDiarySpace(agent, did, diary.spaceUri, opts)
-    : movePublicDiary(agent, did, opts);
+  return diary.kind === "space" ? migrateDiarySpace() : movePublicDiary(agent, did, opts);
 }

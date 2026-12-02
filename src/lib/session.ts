@@ -20,13 +20,15 @@ export interface AppSession {
   // matching client_id. Undefined for legacy sessions and app-password logins;
   // treated as "default".
   oauthClient?: OAuthClientTag;
-  // Whether this account's PDS implements com.atproto.space.* — probed once at
-  // sign-in and cached so bsky.social accounts never re-probe. Undefined until a
-  // definitive answer is known.
+  // Whether tvlog can use spaces for this account: probed once at sign-in for
+  // an allowlisted spaces host; set false without a probe for everyone else
+  // (bsky.social included, though its PDS implements spaces since the beta).
+  // Undefined until a definitive answer is known.
   spacesCapable?: boolean;
   // Set when the PDS supports spaces but this session's token lacks the space
-  // scope (an old transition:generic token on a spaces PDS). The UI prompts the
-  // user to sign out and back in to pick up the spaces client's grants.
+  // scope (an old transition:generic token, or an app-password session, which
+  // the spaces beta refuses outright). The UI prompts the user to sign out and
+  // back in with OAuth to pick up the spaces client's grants.
   spacesUnauthorized?: boolean;
   // Whether this account's PDS host is on the spaces allowlist
   // (./atproto/spaces-hosts), set at sign-in. Such an account's diary is

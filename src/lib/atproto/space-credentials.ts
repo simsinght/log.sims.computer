@@ -1,10 +1,10 @@
 /**
  * SpaceCredentialManager — cross-member reads of another writer's space-repo.
- * The alpha `@atproto/api` gives typed `com.atproto.space.*` methods but does
- * not obtain, cache, or present space credentials; this module does, using
+ * `@atproto/api` gives typed `com.atproto.space.*` methods but does not
+ * obtain, cache, or present space credentials; this module does, using
  * `@atproto/space` for the request signature and `@atproto/crypto` for keys.
  *
- * Flow (12/13 Nov 2026 spaces API):
+ * Flow (spaces public beta, unchanged from the 12/13 Nov 2026 alpha API):
  *   1. getDelegationToken — on the user's own PDS, with the user's session.
  *   2. authorizeSpaceSync — on the space AUTHORITY's PDS, unauthenticated: the
  *      delegation token and a fresh P-256 did:key (`credentialKey`) go in the

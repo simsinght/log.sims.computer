@@ -10,12 +10,14 @@ import {
   isOwnedBy,
   removeSpaceMember,
 } from "@/lib/atproto/spaces";
+import { spacesExpectedFor } from "@/lib/atproto/spaces-hosts";
 
 export const runtime = "nodejs";
 
 // Resolve (and cache) whether this session's account supports spaces, and
-// whether this token is authorized for them. A bsky.social account is cached
-// `{capable:false}` at sign-in, so it never reaches a space call from here; a
+// whether this token is authorized for them. Only accounts on an allowlisted
+// spaces host count (./spaces-hosts): a bsky.social account is not-capable
+// without a probe, even though its PDS implements spaces since the beta; a
 // spaces PDS with a stale transition:generic token resolves capable-but-
 // unauthorized so the UI can prompt a re-login. `probeError` is set only when a
 // fresh probe read the account as not-capable off an error (definitive or not) —
@@ -25,6 +27,7 @@ async function resolveCapability(
   ownerDid: string,
 ): Promise<{ capable: boolean; unauthorized: boolean; probeError?: unknown }> {
   const session = await getSession();
+  if (!spacesExpectedFor(session)) return { capable: false, unauthorized: false };
   if (session.spacesCapable !== undefined) {
     return {
       capable: session.spacesCapable,

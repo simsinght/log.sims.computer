@@ -1,4 +1,5 @@
 import { getSession } from "@/lib/session";
+import { spacesExpectedFor } from "@/lib/atproto/spaces-hosts";
 import { requireAgent } from "@/lib/requireAuth";
 import SettingsClient from "@/components/SettingsClient";
 
@@ -29,7 +30,11 @@ export default async function SettingsPage() {
           handle={handle}
           did={did}
           sampleImportEnabled={sampleImportEnabled}
-          spacesCapable={session.spacesCapable ?? null}
+          spacesCapable={
+            // Spaces are only for allowlisted hosts; anything else is a plain
+            // public account however capable its PDS is.
+            spacesExpectedFor(session) ? (session.spacesCapable ?? null) : false
+          }
         />
       </div>
     </div>

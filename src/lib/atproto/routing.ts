@@ -4,8 +4,11 @@
  * public-repo vs space decision is made; records.ts helpers take the resolved
  * routing and never re-derive it.
  *
- * bsky.social (and any non-spaces account) resolves to all-public with ZERO
- * extra network calls, so its behaviour is byte-identical to before spaces.
+ * bsky.social (and any account not on the spaces-host allowlist) resolves to
+ * all-public with ZERO extra network calls, so its behaviour is byte-identical
+ * to before spaces. Since the spaces public beta, Bluesky's own PDSes implement
+ * com.atproto.space.* too, so a probe-confirmed capability is NOT enough to
+ * route an account into spaces: only the allowlist is.
  *
  * An account on an allowlisted spaces host (./spaces-hosts) never falls back to
  * public: if its spaces capability isn't confirmed, resolveRouting throws
@@ -14,7 +17,7 @@
 import type { Agent } from "@atproto/api";
 import type { AppSession } from "@/lib/session";
 import { PUBLIC_REPO, type WriteDestination } from "@/lib/atproto/write";
-import { isSpacesPdsUrl } from "@/lib/atproto/spaces-hosts";
+import { spacesExpectedFor } from "@/lib/atproto/spaces-hosts";
 import {
   detectSpacesCapability,
   diarySpaceUri,
@@ -51,14 +54,6 @@ export class SpacesUnavailableError extends Error {
     super(message);
     this.name = "SpacesUnavailableError";
   }
-}
-
-// Sessions from before `spacesExpected` existed: fall back to the OAuth client
-// the login route picked (it picks "spaces" only for allowlisted hosts) or the
-// stored PDS URL (app-password sessions). Neither needs a network call.
-function spacesExpectedFor(session: AppSession): boolean {
-  if (session.spacesExpected !== undefined) return session.spacesExpected;
-  return session.oauthClient === "spaces" || isSpacesPdsUrl(session.pdsUrl);
 }
 
 type RoutingSession = AppSession & { save?: () => Promise<void> };
@@ -99,10 +94,13 @@ async function assertSpacesUsable(
     }
   }
   if (session.spacesUnauthorized) {
+    // An OAuth token without the spaces grants, or an app-password session
+    // (the beta PDS answers every space method 400 InvalidToken "Bad token
+    // scope" for those).
     throw new SpacesUnavailableError(
       "tvlog isn't authorized for your private diary space, so nothing was saved " +
         "or loaded. Sign out and back in with your handle (OAuth) to grant access; " +
-        "app-password sign-in can't use spaces.",
+        "app passwords can't use spaces.",
     );
   }
 }
@@ -115,14 +113,12 @@ export async function resolveRouting(
   if (!ownerDid) throw new Error("resolveRouting called without an agent DID");
 
   if (!spacesExpectedFor(session)) {
-    // Ordinary (non-allowlisted) account, e.g. bsky.social: capability is
-    // cached on the session at sign-in (initSpacesForSession). Only a definitive
-    // `true` routes into spaces; undefined/false stays public — unchanged.
-    if (session.spacesCapable !== true) return indexed(PUBLIC_ROUTING(ownerDid));
-  } else {
-    // Allowlisted spaces host: the diary is private by design, so fail closed.
-    await assertSpacesUsable(agent, ownerDid, session);
+    // Ordinary (non-allowlisted) account, e.g. bsky.social: always the public
+    // repo, whatever its PDS can do. No network call.
+    return indexed(PUBLIC_ROUTING(ownerDid));
   }
+  // Allowlisted spaces host: the diary is private by design, so fail closed.
+  await assertSpacesUsable(agent, ownerDid, session);
 
   const diary: WriteDestination = {
     kind: "space",

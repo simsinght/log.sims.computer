@@ -1,5 +1,9 @@
 # spaces-alpha SDK evaluation
 
+> **Now on the spaces public beta (2026-12-02).** Mainline `@atproto/*` releases
+> replace the alpha builds and space URIs are `at:space/<did>/<type>/<skey>`;
+> see [Lexicons: Spaces beta](../lexicons.md#spaces-beta-december-2026).
+
 > **Superseded wire details (2026-11-17).** The app now targets the 12/13 Nov
 > spaces-alpha API (`0.0.0-spaces-alpha-20261113224550`). `com.atproto.simplespace.*`
 > is gone (lifecycle is `com.atproto.space.*`, membership `com.atproto.memberspace.*`

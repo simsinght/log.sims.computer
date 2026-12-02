@@ -240,14 +240,14 @@ const repoNs = {
   applyWrites: async () => ({ data: { results: batchResults } }),
 };
 const failing = { com: { atproto: { repo: { ...repoNs, putRecord: async () => { throw new Error("boom"); } } } } };
-const fake = { com: { atproto: { repo: repoNs, space: { ...repoNs, createRecord: async (p: { repo: string; collection: string }) => ({ data: { uri: `at://${p.repo}/space/at.stim.tv.diary/diary/${p.repo}/${p.collection}/3sp`, cid: "cS" } }) } } } } as never;
+const fake = { com: { atproto: { repo: repoNs, space: { ...repoNs, createRecord: async (p: { repo: string; collection: string }) => ({ data: { uri: `at:space/${p.repo}/at.stim.tv.diary/diary/${p.repo}/${p.collection}/3sp`, cid: "cS" } }) } } } } as never;
 await createRecord(fake, PUBLIC_REPO, { repo: DID, collection: WATCH, record: { a: 1 } });
 check("create: rkey from returned uri", events[0]?.op === "upsert" && events[0].rkey === "3gen" && events[0].cid === "cC");
 await putRecord(fake, PUBLIC_REPO, { repo: DID, collection: LIST_ITEM, rkey: "3li", record: {} });
 check("put", events[1]?.op === "upsert" && events[1].rkey === "3li" && events[1].cid === "cP");
 await deleteRecord(fake, PUBLIC_REPO, { repo: DID, collection: LIST_ITEM, rkey: "3li" });
 check("delete", events[2]?.op === "delete" && events[2].rkey === "3li");
-const spaceDest = { kind: "space" as const, spaceUri: "at://did:plc:test/space/at.stim.tv.diary/diary" };
+const spaceDest = { kind: "space" as const, spaceUri: "at:space/did:plc:test/at.stim.tv.diary/diary" };
 await createRecord(fake, spaceDest, { repo: DID, collection: WATCH, record: {} });
 check("space create: rkey from space record uri, dest kept", events[3]?.op === "upsert" && events[3].rkey === "3sp" && events[3].dest.kind === "space");
 batchResults = [{ uri: `at://${DID}/${WATCH}/3b1`, cid: "b1" }, { uri: `at://${DID}/${WATCH}/3b2`, cid: "b2" }];

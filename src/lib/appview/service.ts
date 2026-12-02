@@ -45,7 +45,7 @@ const SPACE_RESYNC_MS = 15 * MINUTE;
 // Don't retry a failed backfill more often than this.
 const RETRY_FAILED_MS = 5 * MINUTE;
 const RECONCILE_TICK_MS = 30 * MINUTE;
-// Don't retry a failed or deferred lexicon migration more often than this.
+// Don't retry a failed lexicon migration more often than this.
 const RETRY_MIGRATION_MS = 15 * MINUTE;
 // Readers stop trusting a public account's index once the stream has been
 // down this long (writes from other clients would be missing).
@@ -423,15 +423,9 @@ function migrateLexicon(agent: Agent, routing: RecordRouting, store: Store | nul
   }
   void detached(async () => {
     try {
-      const { ensureDiarySpace } = await import("@/lib/atproto/spaces");
       const r = await migrateAccount(agent, did, routing.diary, {
-        ensureDiarySpace,
         onWait: (ms) => log("lexicon migration rate-limited", { waitSeconds: Math.ceil(ms / 1000) }),
       });
-      if (r.status === "deferred") {
-        log("lexicon migration deferred", { where: r.where, reason: r.reason });
-        return;
-      }
       const detail = JSON.stringify({ where: r.where, moved: r.moved, alreadyMoved: r.alreadyMoved });
       let purged = 0;
       if (store) {

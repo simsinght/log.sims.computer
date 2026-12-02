@@ -8,7 +8,6 @@
  */
 import fs from "node:fs";
 import {
-  NEW_DIARY_SPACE_TYPE,
   NEW_WATCH,
   NEW_WATCHLIST_ITEM,
   INTERIM_WATCH,
@@ -41,7 +40,6 @@ check(
   "NEW_WATCHLIST_ITEM = records.ts WATCHLIST_ITEM_COLLECTION",
   recordsSrc.includes(`WATCHLIST_ITEM_COLLECTION = "${NEW_WATCHLIST_ITEM}"`),
 );
-check("NEW_DIARY_SPACE_TYPE = spaces.ts DIARY_SPACE", src("../src/lib/atproto/spaces.ts").includes(`type: "${NEW_DIARY_SPACE_TYPE}"`));
 check("appview WATCH / WATCHLIST_ITEM are the new names", WATCH === NEW_WATCH && WATCHLIST_ITEM === NEW_WATCHLIST_ITEM);
 
 console.log("planPublicMove (pure)");
@@ -232,72 +230,32 @@ console.log("public repo migration: both old names, overlap + partial resume");
   check("re-run: nothing to do", again.status === "done" && again.moved === 0 && pds.calls.apply === before, again);
 }
 
-console.log("diary space (fake agent)");
+console.log("diary space: no-op after the spaces beta (alpha space data is gone)");
 {
-  const oldSpace = formatSpaceUri({ authority: DID, type: "computer.sims.log.diary", skey: "diary" });
-  const newSpace = formatSpaceUri({ authority: DID, type: NEW_DIARY_SPACE_TYPE, skey: "diary" });
+  const newSpace = formatSpaceUri({ authority: DID, type: "at.stim.tv.diary", skey: "diary" });
   const dest = { kind: "space" as const, spaceUri: newSpace };
+  // Any touch of the agent is a failure: the space branch must not call the PDS.
+  let touched = 0;
+  const untouchable = new Proxy(
+    {},
+    {
+      get() {
+        touched++;
+        throw new Error("space migration must not call the PDS");
+      },
+    },
+  ) as never;
+  const r = await migrateAccount(untouchable, DID, dest);
+  check("completes as done, nothing moved", r.status === "done" && r.where === "space" && r.moved === 0 && r.alreadyMoved === 0, r);
+  check("no PDS calls", touched === 0, touched);
 
-  const none = fakePds();
-  const r0 = await migrateAccount(none.agent, DID, dest, { ensureDiarySpace: async () => { none.spaces.add(newSpace); return newSpace; } });
-  check("no old space -> done, nothing copied", r0.status === "done" && r0.moved === 0, r0);
-
-  const forbidden = fakePds({ forbidSpace: oldSpace });
-  const rf = await migrateAccount(forbidden.agent, DID, dest);
-  check("old space not readable by this token -> deferred", rf.status === "deferred", rf);
-
-  const forbiddenInterim = fakePds({ forbidSpace: oldSpace });
-  forbiddenInterim.spaces.add(newSpace);
-  forbiddenInterim.coll(newSpace, INTERIM_WATCH).set("3q0", interimValue(0));
-  const rfi = await migrateAccount(forbiddenInterim.agent, DID, dest);
-  check(
-    "old space unreadable: interim records still moved, result deferred",
-    rfi.status === "deferred" && forbiddenInterim.coll(newSpace, NEW_WATCH).has("3q0") && forbiddenInterim.coll(newSpace, INTERIM_WATCH).size === 0,
-    rfi,
-  );
-
+  // Even with old-named records lying around (e.g. a PDS still on the alpha),
+  // the space branch leaves them alone.
   const pds = fakePds();
-  pds.spaces.add(oldSpace);
-  for (let i = 0; i < 5; i++) pds.coll(oldSpace, OLD_WATCH).set(`3s${i}`, oldValue(i));
-  // The first cut copied some into the new space as at.stim.tv.watch (3s0, 3s1)
-  // and logged a new one there (3t9); 3s2 was already moved to at.stim.tv.log.
   pds.spaces.add(newSpace);
   pds.coll(newSpace, INTERIM_WATCH).set("3s0", interimValue(0));
-  pds.coll(newSpace, INTERIM_WATCH).set("3s1", { ...interimValue(1), note: "edited" });
-  pds.coll(newSpace, INTERIM_WATCH).set("3t9", interimValue(9));
-  pds.coll(newSpace, NEW_WATCH).set("3s2", { ...oldValue(2), $type: NEW_WATCH });
-  let ensured = 0;
-  const ensure = async () => {
-    ensured++;
-    pds.spaces.add(newSpace);
-    return newSpace;
-  };
-  const r = await migrateAccount(pds.agent, DID, dest, { ensureDiarySpace: ensure });
-  check("creates the missing ones", r.status === "done" && r.where === "space" && r.moved === 5 && r.alreadyMoved === 1, r);
-  check("new space ensured", ensured === 1);
-  check("old-typed space untouched", pds.coll(oldSpace, OLD_WATCH).size === 5);
-  check("interim copies deleted from the new space", pds.coll(newSpace, INTERIM_WATCH).size === 0);
-  check(
-    "new space has all, renamed",
-    pds.coll(newSpace, NEW_WATCH).size === 6 && [...pds.coll(newSpace, NEW_WATCH).values()].every((v) => v.$type === NEW_WATCH),
-  );
-  check("interim value wins over the old space's", pds.coll(newSpace, NEW_WATCH).get("3s1")?.note === "edited");
-  const again = await migrateAccount(pds.agent, DID, dest, { ensureDiarySpace: ensure });
-  check("re-run copies nothing", again.status === "done" && again.moved === 0 && again.alreadyMoved === 5, again);
-
-  // A create batch that fails leaves the interim copies in place.
-  const failing = fakePds({ failApplyOnce: true });
-  failing.spaces.add(newSpace);
-  failing.coll(newSpace, INTERIM_WATCH).set("3f0", interimValue(0));
-  let threw = false;
-  try {
-    await migrateAccount(failing.agent, DID, dest);
-  } catch {
-    threw = true;
-  }
-  check("failed create: throws, interim record not deleted", threw && failing.coll(newSpace, INTERIM_WATCH).has("3f0") && failing.coll(newSpace, NEW_WATCH).size === 0);
-  const rr = await migrateAccount(failing.agent, DID, dest);
-  check("then a re-run moves it", rr.status === "done" && failing.coll(newSpace, NEW_WATCH).has("3f0") && failing.coll(newSpace, INTERIM_WATCH).size === 0, rr);
+  const r2 = await migrateAccount(pds.agent, DID, dest);
+  check("old-named space records untouched", r2.status === "done" && pds.coll(newSpace, INTERIM_WATCH).size === 1 && pds.calls.apply === 0, r2);
 }
 
 console.log("store: purgeRenamed + migration marks");

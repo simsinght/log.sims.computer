@@ -18,9 +18,6 @@ export async function establishPasswordSession(
     throw new Error("Login did not establish a session");
   }
 
-  // A fresh sign-in supersedes any tokens kept from an earlier one.
-  savePasswordSession(agent.session);
-
   const session = await getSession();
   session.did = agent.session.did;
   session.handle = agent.session.handle;
@@ -36,6 +33,23 @@ export async function establishPasswordSession(
     fetchPublicProfile(agent.session.did),
     initSpacesForSession(agent, session),
   ]);
+  // An allowlisted spaces host keeps the diary in a private space, and the
+  // spaces beta refuses app-password sessions on every space route ("Bad token
+  // scope"). Such a session could never read or write the diary (routing fails
+  // closed rather than fall back to the public repo), so refuse the sign-in
+  // here with a clear pointer to OAuth instead of signing in to an app that
+  // errors on every log. Nothing has been saved yet: the cookie and the stored
+  // tokens stay as they were.
+  if (session.spacesExpected && session.spacesUnauthorized) {
+    throw new Error(
+      "Your diary is kept in a private space on your PDS, and app passwords " +
+        "can't access spaces. Sign in with your handle above instead.",
+    );
+  }
+
+  // A fresh sign-in supersedes any tokens kept from an earlier one.
+  savePasswordSession(agent.session);
+
   session.displayName = profile.displayName;
   session.avatar = profile.avatar;
   await session.save();

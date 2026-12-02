@@ -1,5 +1,6 @@
 // Live two-account permissioned-spaces check against a spaces PDS (default
-// https://pds.sims.computer), on the 12/13 Nov 2026 spaces API:
+// https://pds.sims.computer), on the spaces public beta (PDS 0.6.x, Dec 2026;
+// space URIs are `at:space/<did>/<type>/<skey>`):
 //   createSpace / getSpace, memberspace putMembers / listMembers /
 //   removeMembers, a space write + self-read, and a cross-member credentialed
 //   listRecords (getDelegationToken -> authorizeSpaceSync -> signed read):
@@ -10,8 +11,9 @@
 //   SPACE_PROBE_B_IDENTIFIER / SPACE_PROBE_B_PASSWORD   (member, then removed)
 //   SPACE_PROBE_PDS   optional, default https://pds.sims.computer
 //   SPACE_PROBE_OUT   optional path for the full (redacted) trace as JSON
-// Passwords must be the accounts' full passwords: since the 17 Nov build
-// (atproto#5923) the PDS refuses app-password sessions on every space method.
+// Passwords must be the accounts' full passwords: the beta PDS refuses
+// app-password sessions on every space/memberspace method (400 InvalidToken
+// "Bad token scope"; those routes require the full-access scope).
 //
 // It creates a fresh, test-named space (computer.sims.test.spaceProbe, skey
 // probe-<time>), and deletes its record and the space at the end. It also lists
@@ -104,7 +106,7 @@ const check = (name, cond, detail) => assertions.push({ name, pass: !!cond, deta
 
 const A = await login('A', need('SPACE_PROBE_A_IDENTIFIER'), need('SPACE_PROBE_A_PASSWORD'))
 const B = await login('B', need('SPACE_PROBE_B_IDENTIFIER'), need('SPACE_PROBE_B_PASSWORD'))
-const space = `at://${A.did}/space/${SPACE_TYPE}/${SKEY}`
+const space = `at:space/${A.did}/${SPACE_TYPE}/${SKEY}`
 let created = false
 let rkey = null
 
@@ -113,7 +115,7 @@ try {
   const ls = await xrpc('GET', 'com.atproto.space.listSpaces', { params: { spaceDid: A.did }, headers: A.auth, note: '[A] listSpaces' })
   const survey = []
   for (const s of ls.body?.spaces ?? []) {
-    if (!s.space?.startsWith(`at://${A.did}/`)) continue
+    if (!s.space?.startsWith(`at:space/${A.did}/`)) continue
     const m = await xrpc('GET', 'com.atproto.memberspace.listMembers', { params: { space: s.space }, headers: A.auth, note: `[A] listMembers (survey)` })
     survey.push({ space: s.space, status: m.status, error: m.body?.error, members: m.body?.members })
   }
