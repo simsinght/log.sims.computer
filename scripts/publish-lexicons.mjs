@@ -174,7 +174,11 @@ async function main() {
     const password = await promptSecret("App password (input hidden): ");
     if (!password) throw new Error("An app password is required.");
 
-    const { pdsUrl } = await resolveIdentity(handle);
+    // The default handle is a PDS subdomain with no public DNS or well-known
+    // record, so it only resolves on its own PDS: look it up by DID instead.
+    const { pdsUrl } = await resolveIdentity(
+      handle === DEFAULT_HANDLE ? EXPECTED_DID : handle,
+    );
     const login = await xrpc(`${pdsUrl}/xrpc/com.atproto.server.createSession`, {
       method: "POST",
       headers: { "content-type": "application/json" },
