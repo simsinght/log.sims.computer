@@ -33,9 +33,9 @@ generalizes the shared-watchlist shape already proven multi-writer on
 3. **Recommendation: hybrid.** Reuse `community.lexicon.calendar.event` and
    `community.lexicon.calendar.rsvp` **verbatim** as the party's event + RSVP
    records inside the space, and add **two tvlog sidecar record types** for what
-   the community shapes can't express: `computer.sims.log.watchParty` (the
+   the community shapes can't express: `at.stim.tv.watchParty` (the
    show/episode reference via `tmdbId`, spoiler policy) and
-   `computer.sims.log.partyComment` (spoiler-scoped, threaded comments). Reasoning
+   `at.stim.tv.partyComment` (spoiler-scoped, threaded comments). Reasoning
    in §2.
 
 4. **The comment model is Frontpage's.** `content` + `createdAt` + `post` (root
@@ -44,7 +44,7 @@ generalizes the shared-watchlist shape already proven multi-writer on
    adds one field: `spoilerFor` (episode boundary), see §3.
 
 5. **One new space type, one permission-set delta.** Add space type
-   `computer.sims.log.party` (skey = per-party tid, `authority: "*"`) carrying the
+   `at.stim.tv.party` (skey = per-party tid, `authority: "*"`) carrying the
    four collections above, plus an `include:` entry. Detailed delta in §5.
 
 ---
@@ -130,7 +130,7 @@ Frontpage's is the shape to copy.
 ## 2. Interop tradeoff → recommendation: **hybrid**
 
 The choice is between (a) reuse `community.lexicon.calendar.*` verbatim in-space,
-(b) mint bespoke `computer.sims.log.party/.rsvp/.comment`, or (c) hybrid.
+(b) mint bespoke `at.stim.tv.party/.rsvp/.comment`, or (c) hybrid.
 
 What reuse actually buys, and when:
 
@@ -143,7 +143,7 @@ What reuse actually buys, and when:
 - But the cost of reuse is essentially **zero**: spaces don't validate lexicons,
   the community event shape is an outstanding fit for a watch party already, and
   the `include:` authority guard checks only the space *type* NSID, not the
-  collection NSIDs — so a `computer.sims.log.party` space can legally carry
+  collection NSIDs — so a `at.stim.tv.party` space can legally carry
   `community.lexicon.calendar.*` collections (confirmed in
   `docs/plans/spaces-oauth-scopes.md` §Q4, "only the space `type` is
   authority-checked").
@@ -159,8 +159,8 @@ tvlog-specific data, which a sidecar covers.
 |---|---|---|
 | When/where the party is | `community.lexicon.calendar.event` | community (verbatim) |
 | Who's coming | `community.lexicon.calendar.rsvp` | community (verbatim) |
-| What we're watching (tmdbId, episode, spoiler policy) | `computer.sims.log.watchParty` | tvlog sidecar |
-| Talking among members | `computer.sims.log.partyComment` | tvlog sidecar |
+| What we're watching (tmdbId, episode, spoiler policy) | `at.stim.tv.watchParty` | tvlog sidecar |
+| Talking among members | `at.stim.tv.partyComment` | tvlog sidecar |
 
 The `watchParty` sidecar strong-refs the community event, so the event stays a
 clean, portable, cross-postable record while tvlog's show-awareness (the `tmdbId`
@@ -208,11 +208,11 @@ Who writes what:
 }
 ```
 
-### `computer.sims.log.watchParty` — tvlog sidecar (host writes, rkey = event's tid)
+### `at.stim.tv.watchParty` — tvlog sidecar (host writes, rkey = event's tid)
 
 ```json
 {
-  "$type": "computer.sims.log.watchParty",
+  "$type": "at.stim.tv.watchParty",
   "event": { "uri": "ats://…/community.lexicon.calendar.event/3l…", "cid": "bafy…" },
   "media": {
     "mediaType": "tv",
@@ -234,14 +234,14 @@ Who writes what:
 - `spoilerPolicy`: `none` | `upToEpisode` | `strict` — drives comment gating
   (below). Keep the enum tiny for v1.
 
-### `computer.sims.log.partyComment` — tvlog sidecar (each member writes)
+### `at.stim.tv.partyComment` — tvlog sidecar (each member writes)
 
 ```json
 {
-  "$type": "computer.sims.log.partyComment",
-  "party": { "uri": "ats://…/computer.sims.log.watchParty/3l…", "cid": "bafy…" },
+  "$type": "at.stim.tv.partyComment",
+  "party": { "uri": "ats://…/at.stim.tv.watchParty/3l…", "cid": "bafy…" },
   "content": "Ekin-Su robbed",
-  "parent": { "uri": "ats://…/computer.sims.log.partyComment/3l…", "cid": "bafy…" },
+  "parent": { "uri": "ats://…/at.stim.tv.partyComment/3l…", "cid": "bafy…" },
   "spoilerFor": { "season": 11, "episode": 58 },
   "createdAt": "2026-08-29T21:15:00Z"
 }
@@ -254,8 +254,8 @@ Who writes what:
   render blur later — it's cheap to write now, expensive to retrofit.
 - `content` cap: mirror Frontpage (maxGraphemes 10000).
 
-These `computer.sims.log.*` records ship **without lexicon files** for validation
-(spaces don't validate — same as `computer.sims.log.watchlistItem` today, per
+These `at.stim.tv.*` records ship **without lexicon files** for validation
+(spaces don't validate — same as `at.stim.tv.watchlistItem` today, per
 `records.ts`), but the space *type* lexicon must still be published for the
 consent screen (§5).
 
@@ -283,7 +283,7 @@ gives no other way for an invitee to learn it; see the discourse thread on the
 Sequence:
 
 1. **Host** creates the party space (`simplespace.createSpace`, type
-   `computer.sims.log.party`, skey = a fresh tid), writes the `event` +
+   `at.stim.tv.party`, skey = a fresh tid), writes the `event` +
    `watchParty` records.
 2. **Host** adds each invitee as a member (`simplespace.addMember` by handle/DID —
    the existing `addSpaceMember` path). *This is what grants access.* Do it before
@@ -311,28 +311,28 @@ can't be added at all (not spaces-capable) — parties are between
 
 ---
 
-## 5. Permission-set delta (added to `computer.sims.log.permissions`)
+## 5. Permission-set delta (added to `at.stim.tv.permissions`)
 
 Parties differ from diary/watchlist in two ways that shape the scope: **skey
 varies per party** (many parties per host) and the space carries **community
 collections** alongside tvlog ones.
 
 **New space permission entry** (append to the `permissions` array in
-`computer.sims.log.permissions`, alongside the existing diary + watchlist
+`at.stim.tv.permissions`, alongside the existing diary + watchlist
 entries):
 
 ```json
 {
   "type": "permission",
   "resource": "space",
-  "spaceType": "computer.sims.log.party",
+  "spaceType": "at.stim.tv.party",
   "authority": "*",
   "skey": "*",
   "collection": [
     "community.lexicon.calendar.event",
     "community.lexicon.calendar.rsvp",
-    "computer.sims.log.watchParty",
-    "computer.sims.log.partyComment"
+    "at.stim.tv.watchParty",
+    "at.stim.tv.partyComment"
   ],
   "action": ["read", "create", "update", "delete"],
   "manage": ["create", "update", "delete"]
@@ -344,21 +344,21 @@ entries):
   in `spaces-oauth-scopes.md` §Q4. `self` would break joining others' parties.
 - `skey: "*"` — a host owns many party spaces (one per party), each a distinct
   tid; unlike diary/watchlist's fixed literal skey.
-- `collection` mixes `community.lexicon.*` and `computer.sims.log.*` — legal
+- `collection` mixes `community.lexicon.*` and `at.stim.tv.*` — legal
   because the `include:` authority guard checks only the space *type*
-  (`computer.sims.log.party`, under the `computer.sims.log` group prefix), not the
+  (`at.stim.tv.party`, under the `at.stim.tv` group prefix), not the
   collection NSIDs (`spaces-oauth-scopes.md` §Q4).
 - `manage` all three — safe: `assertSpaceOwner` still gates member add/remove per
   space, so holding the grant doesn't let a member manage someone else's party.
 
-**New space *type* lexicon** `computer.sims.log.party` (must be published to the
+**New space *type* lexicon** `at.stim.tv.party` (must be published to the
 authority DID — the consent screen resolves every space type via
 `getSpacesFromScope`, per `spaces-oauth-scopes.md` §Q2):
 
 ```json
 {
   "lexicon": 1,
-  "id": "computer.sims.log.party",
+  "id": "at.stim.tv.party",
   "defs": {
     "main": {
       "type": "space",
@@ -368,8 +368,8 @@ authority DID — the consent screen resolves every space type via
       "collections": [
         "community.lexicon.calendar.event",
         "community.lexicon.calendar.rsvp",
-        "computer.sims.log.watchParty",
-        "computer.sims.log.partyComment"
+        "at.stim.tv.watchParty",
+        "at.stim.tv.partyComment"
       ]
     }
   }
@@ -380,18 +380,18 @@ authority DID — the consent screen resolves every space type via
   **Confirm** the alpha `space` lexicon accepts `key: "tid"`; diary/watchlist both
   use `literal:` and that's the only spelling exercised so far (open question).
 
-The `include:computer.sims.log.permissions` scope token **does not change** — it
+The `include:at.stim.tv.permissions` scope token **does not change** — it
 already pulls whatever the set contains; only the set's contents grow. No client-
 metadata scope-string change is needed if the party permission is folded into the
 existing permission set (the two-client routing from `spaces-oauth-scopes.md` §Q5
 stands). Re-publish the permission-set record and the new party type lexicon
 **before** any party login (an unresolvable set hard-fails authorization).
 
-Publish delta (records to `did:plc:gqorgf2irpe5vy6osekgc3be`, collection
+Publish delta (records to `did:plc:ah4kfdx2x66p6acwoxm7s4ok`, `lexicons.pds.sims.computer`, collection
 `com.atproto.lexicon.schema`):
 
-- Update `computer.sims.log.permissions` (add the party entry).
-- Add `computer.sims.log.party` (space type).
+- Update `at.stim.tv.permissions` (add the party entry).
+- Add `at.stim.tv.party` (space type).
 - The four collection lexicons do **not** need publishing for validation
   (spaces don't validate), and `community.lexicon.calendar.*` are resolvable
   already if ever needed — no action.
@@ -407,7 +407,7 @@ verified" = proven with a Node probe like `scripts/space-probe.mjs` where the UI
 isn't there yet or verify previews can't hold two logged-in members.
 
 1. **Lexicon + permission-set publish (gating, script-verified).** Author
-   `computer.sims.log.party` space-type lexicon + party entry in the permission
+   `at.stim.tv.party` space-type lexicon + party entry in the permission
    set; publish both records; confirm resolution via `sync.getRecord` and a
    consent-screen render. Blocks everything (unresolvable set hard-fails login).
    Verify: script (resolve the records) + one manual OAuth consent screenshot.
@@ -452,7 +452,7 @@ written-to semantics that shape the whole design:
   diary/watchlist, a host has *many* party spaces at varying tids, so there's no
   fixed URI to `getSpace`. The host **has** written to them (created the space +
   event), so `listSpaces` **does** return them, filtered to type
-  `computer.sims.log.party`. So: `listSpaces` is the source for hosted parties.
+  `at.stim.tv.party`. So: `listSpaces` is the source for hosted parties.
 - **Parties you joined** — `listSpaces` returns them **only after your first write
   (the RSVP)**. Pre-RSVP, they're invisible to the protocol.
 - **Pending invites (added as member, not yet RSVP'd)** — invisible to

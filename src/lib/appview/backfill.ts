@@ -3,7 +3,7 @@
  * in atomically at the end (so records deleted on the PDS disappear here too).
  *
  * Where each collection is read from follows the account's routing, exactly as
- * the app reads it: the diary (computer.sims.log.watch) from the public repo or
+ * the app reads it: the diary (at.stim.tv.watch) from the public repo or
  * the user's diary space; Popfeed lists/listItems always from the public repo;
  * the user's OWN shared-watchlist entries from the watchlist space when it
  * exists. Public-repo reads are unauthenticated (listRecords is public), so a

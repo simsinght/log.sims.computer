@@ -14,10 +14,10 @@
 // The collections the appview indexes. Strings duplicated from
 // src/lib/atproto/records.ts on purpose (that module pulls in TMDB and the
 // SDK); scripts/appview-check.ts asserts they stay equal.
-export const WATCH = "computer.sims.log.watch";
+export const WATCH = "at.stim.tv.watch";
 export const LIST_ITEM = "social.popfeed.feed.listItem";
 export const LIST = "social.popfeed.feed.list";
-export const WATCHLIST_ITEM = "computer.sims.log.watchlistItem";
+export const WATCHLIST_ITEM = "at.stim.tv.watchlistItem";
 
 export const INDEXED_COLLECTIONS = [WATCH, LIST_ITEM, LIST, WATCHLIST_ITEM] as const;
 export type IndexedCollection = (typeof INDEXED_COLLECTIONS)[number];
@@ -55,7 +55,7 @@ export interface ListItemEpisode {
 export interface ListItemRow {
   rkey: string;
   // "popfeed" for social.popfeed.feed.listItem, "shared" for the shared
-  // watchlist's computer.sims.log.watchlistItem.
+  // watchlist's at.stim.tv.watchlistItem.
   kind: "popfeed" | "shared";
   listType: string;
   listUri: string | null;
@@ -98,7 +98,7 @@ function ms(v: unknown): number {
   return Number.isNaN(t) ? 0 : t;
 }
 
-/** A computer.sims.log.watch record (one play: movie, or a TV episode). */
+/** A at.stim.tv.watch record (one play: movie, or a TV episode). */
 export function deriveWatch(rkey: string, value: unknown): WatchRow | null {
   if (!rkey || !isObj(value)) return null;
   const note = str(value.note);
@@ -162,7 +162,7 @@ export function deriveListItem(rkey: string, value: unknown): ListItemRow | null
   };
 }
 
-/** A computer.sims.log.watchlistItem (shared-watchlist entry, space only). */
+/** A at.stim.tv.watchlistItem (shared-watchlist entry, space only). */
 export function deriveWatchlistItem(rkey: string, value: unknown): ListItemRow | null {
   if (!rkey || !isObj(value)) return null;
   const tmdbId = value.tmdbId == null ? "" : String(value.tmdbId);

@@ -36,11 +36,11 @@ function readListItemsCached(agent: Agent, did: string) {
 
 export const LIST_COLLECTION = "social.popfeed.feed.list";
 export const LIST_ITEM_COLLECTION = "social.popfeed.feed.listItem";
-export const WATCH_COLLECTION = "computer.sims.log.watch";
+export const WATCH_COLLECTION = "at.stim.tv.watch";
 // The shared-watchlist space's record type. A lightweight per-show entry —
 // written into each member's own space-repo, no Popfeed list/blob machinery.
 // Spaces don't validate lexicons, so this ships without a lexicon file.
-export const WATCHLIST_ITEM_COLLECTION = "computer.sims.log.watchlistItem";
+export const WATCHLIST_ITEM_COLLECTION = "at.stim.tv.watchlistItem";
 
 // applyWrites accepts up to 200 operations per request.
 const WRITE_BATCH = 200;

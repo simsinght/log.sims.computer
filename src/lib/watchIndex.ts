@@ -1,6 +1,6 @@
 /**
  * A per-account, in-memory index of the account's TV episode watches (the
- * diary's computer.sims.log.watch records): which episode, when, and the note.
+ * diary's at.stim.tv.watch records): which episode, when, and the note.
  * It backs the "Notes" sections on the show/season pages and the episode
  * page's own note.
  *

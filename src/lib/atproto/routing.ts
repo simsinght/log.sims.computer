@@ -1,6 +1,6 @@
 /**
  * Destination choice for tvlog's two space-routable record families — diary
- * (computer.sims.log.watch) and the shared watchlist. This is the ONE place the
+ * (at.stim.tv.watch) and the shared watchlist. This is the ONE place the
  * public-repo vs space decision is made; records.ts helpers take the resolved
  * routing and never re-derive it.
  *

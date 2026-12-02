@@ -41,22 +41,22 @@ Primary (Popfeed interop):
 - **`social.popfeed.feed.list`** — named lists: `{name, listType, authorDid, description, createdAt}` (`indexedAt` is server-set; newer records drop `ordered`). We find-or-create three media-specific lists instead of a single "Watched": movies → `watched_movies` ("Watched Movies"); TV logged per-episode → `currently_watching_tv_shows` ("Currently Watching"); TV logged whole → `watched_tv_shows` ("Watched Shows").
 - **`social.popfeed.feed.review`** exists on live PDSs with a `rating` (integer **1–10**), `text`, `isRevisit`, `containsSpoilers`, plus the same display fields as listItem. Not written yet — adopt later per the design rule below, dropping any homegrown rating/note equivalent.
 
-Companion namespace `computer.sims.log.*` (NSID authority = sims.computer, which we own) — only for what Popfeed's public schema can't express:
+Companion namespace `at.stim.tv.*` (NSID authority = tv.stim.at; renamed from `computer.sims.log.*` on 2026-12-01, see docs/lexicons.md) — only for what Popfeed's public schema can't express:
 
-- **`computer.sims.log.watch`** — a diary entry, the logging-first heart of the app:
+- **`at.stim.tv.watch`** — a diary entry, the logging-first heart of the app:
   - `subject`: strongRef to the `social.popfeed.feed.listItem` (plus denormalized tmdb id for resilience).
   - `watchedAt`: datetime; `rewatch`: boolean; optional `season` / `episode`.
   - `tags`: `string[]` — the indiscriminate Letterboxd-style tags.
   - `note`: optional short text.
 
-Design rule: anything Popfeed's lexicon *can* express goes in Popfeed records (status changes, episode progress, completion dates); `computer.sims.log.watch` only adds the per-watch diary/tag layer on top. If Popfeed's rating/review record surfaces later (not in the vendored copy), adopt it and drop any homegrown equivalent.
+Design rule: anything Popfeed's lexicon *can* express goes in Popfeed records (status changes, episode progress, completion dates); `at.stim.tv.watch` only adds the per-watch diary/tag layer on top. If Popfeed's rating/review record surfaces later (not in the vendored copy), adopt it and drop any homegrown equivalent.
 
 ## Imports
 
 Two sources, both one-shot CLI scripts writing records via the PDS API (app-password auth):
 
 1. **Trakt** (years of TV + movie history): the **official Trakt export zip** — the shape any onboarding user would bring. All JSON; the files that matter:
-   - `watched-history-*.json` (multi-part, glob the suffix): one event per play — `watched_at`, `action`, `type: movie|episode`, full external ids (`tmdb`, `imdb`, `tvdb`, `trakt`) plus episode `season`/`number` and parent `show`. This is the diary source → `computer.sims.log.watch` records and Popfeed `watchedEpisodes`.
+   - `watched-history-*.json` (multi-part, glob the suffix): one event per play — `watched_at`, `action`, `type: movie|episode`, full external ids (`tmdb`, `imdb`, `tvdb`, `trakt`) plus episode `season`/`number` and parent `show`. This is the diary source → `at.stim.tv.watch` records and Popfeed `watchedEpisodes`.
    - `ratings-{movies,shows,seasons,episodes}*.json` → rel/rating data.
    - `lists-watchlist.json`, `lists-favorites.json`, `lists-list-<id>-<slug>.json` (custom lists) → `social.popfeed.feed.list` + listItems.
    - `watched-{movies,shows}*.json`: per-title aggregates (`plays`, `last_watched_at`) — useful for cross-checking import completeness, not a primary source.

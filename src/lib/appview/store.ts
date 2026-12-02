@@ -188,6 +188,16 @@ const MIGRATIONS: string[] = [
     value TEXT NOT NULL
   );
   `,
+  // 2: one-time per-account data migrations (the 2026-12-01 lexicon rename).
+  `
+  CREATE TABLE account_migrations (
+    did TEXT NOT NULL,
+    name TEXT NOT NULL,
+    completed_at INTEGER NOT NULL,
+    detail TEXT,
+    PRIMARY KEY (did, name)
+  ) WITHOUT ROWID;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
@@ -577,6 +587,59 @@ function makeStore(db: DatabaseSync, file: string) {
            WHERE did = ?`,
         ).run(stats.at, stats.at, stats.pages, stats.ms, did);
         return out;
+      });
+    },
+
+    // --- one-time account migrations ---------------------------------------
+
+    migrationCompletedAt(did: string, name: string): number | null {
+      const r = q("SELECT completed_at FROM account_migrations WHERE did = ? AND name = ?").get(
+        did,
+        name,
+      ) as { completed_at: number } | undefined;
+      return r?.completed_at ?? null;
+    },
+
+    markMigrationDone(did: string, name: string, at: number, detail: string | null): void {
+      q(
+        `INSERT INTO account_migrations (did, name, completed_at, detail) VALUES (?, ?, ?, ?)
+         ON CONFLICT (did, name) DO UPDATE SET
+           completed_at = excluded.completed_at, detail = excluded.detail`,
+      ).run(did, name, at, detail);
+    },
+
+    /**
+     * Drops the account's indexed rows for collections that were renamed
+     * (old name -> new name). Derived rows are shared by rkey with the new
+     * name's, so they are only removed when the new collection doesn't hold
+     * that rkey. Returns the number of raw records removed.
+     */
+    purgeRenamed(did: string, renames: Record<string, string>): number {
+      return tx(() => {
+        let n = 0;
+        for (const [oldName, newName] of Object.entries(renames)) {
+          const rows = q("SELECT rkey FROM records WHERE did = ? AND collection = ?").all(
+            did,
+            oldName,
+          ) as { rkey: string }[];
+          for (const { rkey } of rows) {
+            q("DELETE FROM records WHERE did = ? AND collection = ? AND rkey = ?").run(
+              did,
+              oldName,
+              rkey,
+            );
+            n++;
+            const kept = q("SELECT 1 FROM records WHERE did = ? AND collection = ? AND rkey = ?").get(
+              did,
+              newName,
+              rkey,
+            );
+            if (!kept) deleteDerived(did, newName, rkey);
+          }
+          // list_items rows carry the collection name itself.
+          q("DELETE FROM list_items WHERE did = ? AND collection = ?").run(did, oldName);
+        }
+        return n;
       });
     },
 

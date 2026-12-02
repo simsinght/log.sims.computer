@@ -1,7 +1,7 @@
 /**
  * The single write interface for tvlog records. Every create/put/delete/batch
  * write to a repo goes through here with a WriteDestination, so a record type
- * (e.g. computer.sims.log.watch) can be written to the user's public repo
+ * (e.g. at.stim.tv.watch) can be written to the user's public repo
  * (com.atproto.repo.*) or into a permissioned space (com.atproto.space.*)
  * without the call site knowing which.
  *
@@ -158,6 +158,55 @@ export async function applyWritesCreate(
     })) as never,
   });
   observedBatch(dest, params, res.data.results);
+}
+
+// A mixed batch (creates + deletes) committed in ONE applyWrites call. On the
+// public repo that is a single atomic commit, so a create and the delete it
+// pairs with land together or not at all.
+export type BatchWrite =
+  | { op: "create"; collection: string; rkey: string; value: Record<string, unknown> }
+  | { op: "delete"; collection: string; rkey: string };
+
+export async function applyWrites(
+  agent: Agent,
+  dest: WriteDestination,
+  params: { repo: string; writes: BatchWrite[]; validate?: boolean },
+): Promise<void> {
+  const ns = dest.kind === "space" ? "com.atproto.space" : "com.atproto.repo";
+  const writes = params.writes.map((w) =>
+    w.op === "create"
+      ? { $type: `${ns}.applyWrites#create`, collection: w.collection, rkey: w.rkey, value: w.value }
+      : { $type: `${ns}.applyWrites#delete`, collection: w.collection, rkey: w.rkey },
+  ) as never;
+  const res =
+    dest.kind === "space"
+      ? await agent.com.atproto.space.applyWrites({
+          space: normalizeSpaceUri(dest.spaceUri),
+          repo: params.repo,
+          validate: params.validate,
+          writes,
+        })
+      : await agent.com.atproto.repo.applyWrites({
+          repo: params.repo,
+          validate: params.validate,
+          writes,
+        });
+  for (const w of params.writes) {
+    if (w.op === "delete") {
+      notifyWrite({ op: "delete", did: params.repo, dest, collection: w.collection, rkey: w.rkey });
+    }
+  }
+  const creates = params.writes.filter((w) => w.op === "create");
+  if (creates.length === 0) return;
+  // Results come back one per write, in request order; keep the creates'.
+  const results = res.data.results as readonly object[] | undefined;
+  observedBatch(
+    dest,
+    { repo: params.repo, creates: creates.map((c) => ({ collection: c.collection, rkey: c.rkey, value: c.value })) },
+    results && results.length === params.writes.length
+      ? params.writes.flatMap((w, i) => (w.op === "create" ? [results[i]] : []))
+      : undefined,
+  );
 }
 
 export interface SeamRecord {

@@ -25,6 +25,11 @@ import { DRIVER, openStore, type AccountRow, type Store } from "./store";
 import { PUBLIC_COLLECTIONS, WATCH, isIndexedCollection } from "./derive";
 import { runBackfill } from "./backfill";
 import { createJetstream, type JetEvent, type Jetstream } from "./jetstream";
+import {
+  LEXICON_MIGRATION,
+  RENAMED_COLLECTIONS,
+  migrateAccount,
+} from "@/lib/atproto/lexiconMigration";
 
 const DB_FILE = "appview.sqlite";
 const CURSOR_KEY = "jetstream.cursor_us";
@@ -40,6 +45,8 @@ const SPACE_RESYNC_MS = 15 * MINUTE;
 // Don't retry a failed backfill more often than this.
 const RETRY_FAILED_MS = 5 * MINUTE;
 const RECONCILE_TICK_MS = 30 * MINUTE;
+// Don't retry a failed or deferred lexicon migration more often than this.
+const RETRY_MIGRATION_MS = 15 * MINUTE;
 // Readers stop trusting a public account's index once the stream has been
 // down this long (writes from other clients would be missing).
 const INGEST_GRACE_MS = 5 * MINUTE;
@@ -72,6 +79,11 @@ interface AppviewGlobal {
   dids: Set<string>;
   routingByDid: Map<string, AccountRow["routing"]>;
   gapRepairing: boolean;
+  // Lexicon-rename migration (see migrateLexicon): in flight, last attempt,
+  // and — only when there is no store to record it in — done this process.
+  migrating: Set<string>;
+  migrationAttempt: Map<string, number>;
+  migratedNoStore: Set<string>;
 }
 
 const g = globalThis as unknown as { __tvlogAppview?: AppviewGlobal };
@@ -92,9 +104,15 @@ const S: AppviewGlobal = (g.__tvlogAppview ??= {
   dids: new Set(),
   routingByDid: new Map(),
   gapRepairing: false,
+  migrating: new Set(),
+  migrationAttempt: new Map(),
+  migratedNoStore: new Set(),
 });
 
 S.stale ??= new Map();
+S.migrating ??= new Set();
+S.migrationAttempt ??= new Map();
+S.migratedNoStore ??= new Set();
 
 // Runs `fn` in the server's root async context (captured by
 // src/instrumentation.ts), outside whichever request happened to trigger it.
@@ -376,6 +394,66 @@ async function reconcileDue(): Promise<void> {
   }
 }
 
+// --- lexicon-rename migration ---------------------------------------------
+
+/**
+ * Moves the account's records from computer.sims.log.* to at.stim.tv.*
+ * (src/lib/atproto/lexiconMigration) once, in the background, then drops the
+ * old-collection rows from the index and re-reads the account so the index
+ * holds the new-collection records. Completion is recorded per account in the
+ * store (in memory when the appview is off), so later sign-ins skip it. A
+ * failure is logged and retried on a later request — until then the account
+ * just shows the diary entries already moved. Never throws.
+ */
+function migrateLexicon(agent: Agent, routing: RecordRouting, store: Store | null): void {
+  const did = routing.ownerDid;
+  try {
+    if (S.migrating.has(did)) return;
+    if (store ? store.migrationCompletedAt(did, LEXICON_MIGRATION) !== null : S.migratedNoStore.has(did)) {
+      return;
+    }
+    const now = Date.now();
+    if (now - (S.migrationAttempt.get(did) ?? 0) < RETRY_MIGRATION_MS) return;
+    S.migrationAttempt.set(did, now);
+    S.migrating.add(did);
+  } catch (err) {
+    logError("lexicon migration check failed", err);
+    return;
+  }
+  void detached(async () => {
+    try {
+      const { ensureDiarySpace } = await import("@/lib/atproto/spaces");
+      const r = await migrateAccount(agent, did, routing.diary, {
+        ensureDiarySpace,
+        onWait: (ms) => log("lexicon migration rate-limited", { waitSeconds: Math.ceil(ms / 1000) }),
+      });
+      if (r.status === "deferred") {
+        log("lexicon migration deferred", { where: r.where, reason: r.reason });
+        return;
+      }
+      const detail = JSON.stringify({ where: r.where, moved: r.moved, alreadyMoved: r.alreadyMoved });
+      let purged = 0;
+      if (store) {
+        purged = store.purgeRenamed(did, RENAMED_COLLECTIONS);
+        store.markMigrationDone(did, LEXICON_MIGRATION, Date.now(), detail);
+      } else {
+        S.migratedNoStore.add(did);
+      }
+      log("lexicon migration complete", { where: r.where, moved: r.moved, alreadyMoved: r.alreadyMoved, purged });
+      // Re-read so the index has the moved records (joins a running backfill,
+      // which then goes again because of the stale mark).
+      if (store && S.dids.has(did) && (r.moved > 0 || purged > 0)) {
+        markStale(did);
+        void backfill(did, agent, "lexicon-migration");
+      }
+    } catch (err) {
+      logError("lexicon migration failed; will retry", err);
+    } finally {
+      S.migrating.delete(did);
+    }
+  });
+}
+
 // --- request hooks ----------------------------------------------------------
 
 /** Sign-in hook: the next routing call reconciles if the index is a bit old. */
@@ -402,6 +480,8 @@ export function noteRouting(
 ): void {
   try {
     const store = getStore();
+    // Once per account, before (and independent of) indexing it.
+    migrateLexicon(agent, routing, store);
     if (!store) return;
     // Write-through and the stream need a running appview; dev without
     // instrumentation, or a module reload, starts it here.
@@ -473,6 +553,7 @@ export type Readiness =
         | "no-account"
         | "backfill-not-complete"
         | "stale"
+        | "migrating"
         | "routing-mismatch"
         | "spaces-not-served"
         | "space-not-fresh"
@@ -487,6 +568,7 @@ export type Readiness =
  *  - the appview is enabled and the account is registered;
  *  - a full backfill has completed at least once (a later re-read swaps in
  *    atomically, so the index stays readable while one runs);
+ *  - the account's lexicon-rename migration has completed (migrateLexicon);
  *  - nothing has marked it stale since (a #sync, a batch write without
  *    results, a failed write-through or live apply, a stream gap, a routing
  *    change) — cleared by a re-read that started after the mark;
@@ -527,6 +609,11 @@ export function indexReadiness(did: string, routing?: RecordRouting): Readiness 
       return { ready: false, reason: "backfill-not-complete" };
     }
     if (S.stale.has(did) || S.dirty.has(did)) return { ready: false, reason: "stale" };
+    // Until the lexicon-rename migration has finished, the index can still
+    // hold old-collection rows; the PDS path reads only the new collection.
+    if (store.migrationCompletedAt(did, LEXICON_MIGRATION) === null) {
+      return { ready: false, reason: "migrating" };
+    }
     if (routing) {
       const kind = routing.diary.kind === "space" ? "space" : "public";
       const diarySpace = routing.diary.kind === "space" ? routing.diary.spaceUri : null;

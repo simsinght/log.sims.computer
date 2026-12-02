@@ -1,6 +1,6 @@
 {
   "lexicon": 1,
-  "id": "computer.sims.log.permissions",
+  "id": "at.stim.tv.permissions",
   "defs": {
     "main": {
       "type": "permission-set",
@@ -10,20 +10,20 @@
         {
           "type": "permission",
           "resource": "space",
-          "spaceType": "computer.sims.log.diary",
+          "spaceType": "at.stim.tv.diary",
           "authority": "*",
           "skey": "diary",
-          "collection": ["computer.sims.log.watch"],
+          "collection": ["at.stim.tv.watch"],
           "action": ["read", "create", "update", "delete"],
           "manage": ["create", "update", "delete"]
         },
         {
           "type": "permission",
           "resource": "space",
-          "spaceType": "computer.sims.log.watchlist",
+          "spaceType": "at.stim.tv.watchlist",
           "authority": "*",
           "skey": "watchlist",
-          "collection": ["computer.sims.log.watchlistItem"],
+          "collection": ["at.stim.tv.watchlistItem"],
           "action": ["read", "create", "update", "delete"],
           "manage": ["create", "update", "delete"]
         }

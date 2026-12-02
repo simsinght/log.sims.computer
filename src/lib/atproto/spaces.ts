@@ -26,11 +26,11 @@ interface SpaceDef {
 }
 
 export const DIARY_SPACE: SpaceDef = {
-  type: "computer.sims.log.diary",
+  type: "at.stim.tv.diary",
   skey: "diary",
 };
 export const WATCHLIST_SPACE: SpaceDef = {
-  type: "computer.sims.log.watchlist",
+  type: "at.stim.tv.watchlist",
   skey: "watchlist",
 };
 

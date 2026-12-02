@@ -24,14 +24,14 @@ export const OAUTH_SCOPE = "atproto transition:generic";
 // The spaces client's scope. It drops transition:generic (which grants no space
 // access at all — see docs/plans/spaces-oauth-scopes.md) in favour of the
 // granular grants a spaces-capable account needs:
-//   - include:computer.sims.log.permissions — the diary + shared-watchlist
+//   - include:at.stim.tv.permissions — the diary + shared-watchlist
 //     space grants, resolved from the published permission set.
 //   - repo:social.popfeed.feed.list / .listItem — the public "shelf" cards a
 //     spaces account still writes to its public repo.
 //   - blob accept=image/... — the poster blobs uploaded alongside those cards.
 // Reads of public repo data aren't scope-gated, so no repo read grant is needed.
 export const SPACES_OAUTH_SCOPE =
-  "atproto include:computer.sims.log.permissions repo:social.popfeed.feed.list repo:social.popfeed.feed.listItem blob?accept=image/jpeg&accept=image/png&accept=image/webp";
+  "atproto include:at.stim.tv.permissions repo:social.popfeed.feed.list repo:social.popfeed.feed.listItem blob?accept=image/jpeg&accept=image/png&accept=image/webp";
 
 const HANDLE_RESOLVER = "https://bsky.social";
 

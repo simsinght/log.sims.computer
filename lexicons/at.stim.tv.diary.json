@@ -1,13 +1,13 @@
 {
   "lexicon": 1,
-  "id": "computer.sims.log.diary",
+  "id": "at.stim.tv.diary",
   "defs": {
     "main": {
       "type": "space",
       "key": "literal:diary",
       "title": "tvlog diary",
       "description": "Your private watch diary — tags, notes, and mood.",
-      "collections": ["computer.sims.log.watch"]
+      "collections": ["at.stim.tv.watch"]
     }
   }
 }

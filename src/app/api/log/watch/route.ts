@@ -48,7 +48,7 @@ function intField(raw: unknown, min: number): number | null {
 }
 
 /**
- * Edit one of the caller's own diary records (computer.sims.log.watch): a
+ * Edit one of the caller's own diary records (at.stim.tv.watch): a
  * read-modify-write of the same record, same rkey, wherever the diary lives
  * (resolveRouting — the diary space for spaces accounts, failing closed), like
  * PUT /api/log/note. Only the fields sent change; every other field is kept.

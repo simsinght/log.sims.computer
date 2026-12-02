@@ -2,10 +2,10 @@
  * Trakt history importer (CLI).
  *
  * Reads an official Trakt export (zip or already-extracted directory) and writes
- * the watch history into the owner's PDS as Popfeed + computer.sims.log records:
+ * the watch history into the owner's PDS as Popfeed + at.stim.tv records:
  *   - one social.popfeed.feed.listItem per tracked work (movie or show), carrying
  *     all watched episodes and the TMDB-derived display fields,
- *   - one computer.sims.log.watch diary entry per play event, and
+ *   - one at.stim.tv.watch diary entry per play event, and
  *   - one social.popfeed.feed.listItem per watchlist entry.
  *
  * Run: node scripts/import-trakt.ts <zip-or-dir> --handle <h> --password <p> [flags]

@@ -27,9 +27,9 @@ repo path.
    nothing extra for spaces. That is exactly why the capability probe fails on
    an OAuth token and a plain full-access session works.
 
-2. **Permission-set resolution.** A PDS resolves `include:computer.sims.log.permissions`
-   by (a) DNS TXT lookup `_lexicon.log.sims.computer` → `did=<authority-did>`,
-   (b) fetching `at://<did>/com.atproto.lexicon.schema/computer.sims.log.permissions`
+2. **Permission-set resolution.** A PDS resolves `include:at.stim.tv.permissions`
+   by (a) DNS TXT lookup `_lexicon.tv.stim.at` → `did=<authority-did>`,
+   (b) fetching `at://<did>/com.atproto.lexicon.schema/at.stim.tv.permissions`
    via `com.atproto.sync.getRecord` **with commit-signature verification**, (c)
    requiring `defs.main.type === "permission-set"`. Sim needs: one TXT record,
    plus `com.atproto.lexicon.schema` records (rkey = the NSID) published to the
@@ -110,7 +110,7 @@ Semantics from `SpacePermission.matches()` / `withResolvedAuthority()` /
 ### Is `include:` the *only* route to space access? No — but it is the route.
 
 `space:` parses and matches as a first-class scope, so you *can* put
-`space:computer.sims.log.diary?authority=*&collection=computer.sims.log.watch&action=read,create,update,delete&manage=create,update,delete`
+`space:at.stim.tv.diary?authority=*&collection=at.stim.tv.watch&action=read,create,update,delete&manage=create,update,delete`
 directly in the scope string. Two reasons `include:` is preferred anyway:
 
 - It bundles multiple space types + collections + actions + manage into one
@@ -214,8 +214,8 @@ dance, and the OAuth grant that unlocks that dance is a whole-space
    the single line starting `did=`, and asserts it is a DID.
    `nsid.authority` is the **DNS-ordered** domain: `@atproto/syntax` `NSID.authority`
    = `segments.slice(0, -1).reverse().join('.')`. For
-   `computer.sims.log.permissions` that is **`log.sims.computer`**, so the record
-   is **`_lexicon.log.sims.computer`**.
+   `at.stim.tv.permissions` that is **`tv.stim.at`**, so the record
+   is **`_lexicon.tv.stim.at`**.
 2. **AT URI.** `at://<did>/com.atproto.lexicon.schema/<nsid>` (rkey = the full
    NSID string).
 3. **Fetch + verify.** Resolves the DID doc → PDS endpoint + signing key,
@@ -229,8 +229,10 @@ dance, and the OAuth grant that unlocks that dance is a whole-space
 
 Because the fetch is `sync.getRecord` + commit-signature verification, the
 authority repo must be a genuine, signed repo — **which any bsky.social account
-is**. So Sim can host the lexicons on his existing bsky.social account
-(`did:plc:gqorgf2irpe5vy6osekgc3be`, handle `sims.computer`); the schema records
+is**. (Since the 2026-12-01 rename the lexicons live on a dedicated account,
+`lexicons.pds.sims.computer` = `did:plc:ah4kfdx2x66p6acwoxm7s4ok`; originally
+Sim's bsky.social account `did:plc:gqorgf2irpe5vy6osekgc3be` hosted the old
+`computer.sims.log.*` ones — see docs/lexicons.md §6.) The schema records
 are ordinary records written with a normal repo write (Bulletin's publisher
 uses `com.atproto.repo.putRecord`, `lib/lexicon-publisher.ts`).
 
@@ -238,12 +240,12 @@ uses `com.atproto.repo.putRecord`, `lib/lexicon-publisher.ts`).
 
 `IncludeScope.isAllowedPermission` enforces that every permission pulled from
 the set sits under the set's own NSID **group prefix** (everything up to the
-last dot). For `computer.sims.log.permissions` the prefix is
-`computer.sims.log`. For a `space` permission, **only the space `type` is
+last dot). For `at.stim.tv.permissions` the prefix is
+`at.stim.tv`. For a `space` permission, **only the space `type` is
 authority-checked** (collections may live under a different authority). tvlog's
-types (`computer.sims.log.diary`, `computer.sims.log.watchlist`) and its
-collections (`computer.sims.log.watch`, `computer.sims.log.watchlistItem`) all
-sit under `computer.sims.log`, so they pass.
+types (`at.stim.tv.diary`, `at.stim.tv.watchlist`) and its
+collections (`at.stim.tv.watch`, `at.stim.tv.watchlistItem`) all
+sit under `at.stim.tv`, so they pass.
 
 ### The consent screen also resolves the `space` *type* lexicons
 
@@ -258,14 +260,14 @@ issuance itself wouldn't need them — but the consent page does, so publish the
 
 ### What Sim needs, concretely
 
-- **DNS**: `_lexicon.log.sims.computer` TXT →
-  `did=did:plc:gqorgf2irpe5vy6osekgc3be` (single `did=` line only — the resolver
+- **DNS**: `_lexicon.tv.stim.at` TXT →
+  `did=did:plc:ah4kfdx2x66p6acwoxm7s4ok` (single `did=` line only — the resolver
   rejects multiple).
-- **Records** in `did:plc:gqorgf2irpe5vy6osekgc3be`'s repo, collection
+- **Records** in `did:plc:ah4kfdx2x66p6acwoxm7s4ok`'s repo, collection
   `com.atproto.lexicon.schema`, rkey = the NSID, value = the lexicon doc:
-  - `computer.sims.log.permissions` (the permission set)
-  - `computer.sims.log.diary` (space type)
-  - `computer.sims.log.watchlist` (space type)
+  - `at.stim.tv.permissions` (the permission set)
+  - `at.stim.tv.diary` (space type)
+  - `at.stim.tv.watchlist` (space type)
 
 ---
 
@@ -309,7 +311,7 @@ scope grammar support (no live probe in a read-only brief). Two failure modes:
 
 - **(a) Declared-scope rejection**: if mainline validates each declared scope
   token and rejects unknown ones, a shared metadata doc carrying
-  `include:computer.sims.log.permissions` would fail client resolution and break
+  `include:at.stim.tv.permissions` would fail client resolution and break
   **every** bsky.social login — the live app. This is the dangerous one and it
   is unconfirmed.
 - **(b) Requested-scope failure**: avoided by design if tvlog requests only
@@ -328,11 +330,11 @@ metadata that bsky.social sees at all (two clients, Q5).
 
 `src/lib/atproto/records.ts`: `LIST_COLLECTION = social.popfeed.feed.list`,
 `LIST_ITEM_COLLECTION = social.popfeed.feed.listItem`,
-`WATCH_COLLECTION = computer.sims.log.watch`,
-`WATCHLIST_ITEM_COLLECTION = computer.sims.log.watchlistItem`; `uploadBlob`
+`WATCH_COLLECTION = at.stim.tv.watch`,
+`WATCHLIST_ITEM_COLLECTION = at.stim.tv.watchlistItem`; `uploadBlob`
 with `image/jpeg`. Routing (`src/lib/atproto/routing.ts`): diary → the diary
-space (own-repo, collection `computer.sims.log.watch`); shared watchlist → the
-watchlist space (collection `computer.sims.log.watchlistItem`); shelf
+space (own-repo, collection `at.stim.tv.watch`); shared watchlist → the
+watchlist space (collection `at.stim.tv.watchlistItem`); shelf
 (popfeed lists) stays public repo.
 
 ### `authority`: what it means and why `"*"`
@@ -363,12 +365,12 @@ Granting all three to every tvlog user is safe: `addMember`/`removeMember`/
 `updateSpace`/`deleteSpace` additionally call `assertSpaceOwner`, so a non-owner
 member holding the manage grant still cannot manage someone else's space.
 
-### Draft — `computer.sims.log.permissions`
+### Draft — `at.stim.tv.permissions`
 
 ```json
 {
   "lexicon": 1,
-  "id": "computer.sims.log.permissions",
+  "id": "at.stim.tv.permissions",
   "defs": {
     "main": {
       "type": "permission-set",
@@ -378,20 +380,20 @@ member holding the manage grant still cannot manage someone else's space.
         {
           "type": "permission",
           "resource": "space",
-          "spaceType": "computer.sims.log.diary",
+          "spaceType": "at.stim.tv.diary",
           "authority": "*",
           "skey": "diary",
-          "collection": ["computer.sims.log.watch"],
+          "collection": ["at.stim.tv.watch"],
           "action": ["read", "create", "update", "delete"],
           "manage": ["create", "update", "delete"]
         },
         {
           "type": "permission",
           "resource": "space",
-          "spaceType": "computer.sims.log.watchlist",
+          "spaceType": "at.stim.tv.watchlist",
           "authority": "*",
           "skey": "watchlist",
-          "collection": ["computer.sims.log.watchlistItem"],
+          "collection": ["at.stim.tv.watchlistItem"],
           "action": ["read", "create", "update", "delete"],
           "manage": ["create", "update", "delete"]
         }
@@ -413,14 +415,14 @@ collection actually written into that space).
 ```json
 {
   "lexicon": 1,
-  "id": "computer.sims.log.diary",
+  "id": "at.stim.tv.diary",
   "defs": {
     "main": {
       "type": "space",
       "key": "literal:diary",
       "name": "tvlog diary",
       "description": "Your private watch diary — tags, notes, and mood.",
-      "collections": ["computer.sims.log.watch"]
+      "collections": ["at.stim.tv.watch"]
     }
   }
 }
@@ -429,14 +431,14 @@ collection actually written into that space).
 ```json
 {
   "lexicon": 1,
-  "id": "computer.sims.log.watchlist",
+  "id": "at.stim.tv.watchlist",
   "defs": {
     "main": {
       "type": "space",
       "key": "literal:watchlist",
       "name": "tvlog shared watchlist",
       "description": "A watchlist any member can add to and everyone can see.",
-      "collections": ["computer.sims.log.watchlistItem"]
+      "collections": ["at.stim.tv.watchlistItem"]
     }
   }
 }
@@ -458,7 +460,7 @@ blob?accept=image/jpeg&accept=image/png&accept=image/webp
 ```
 
 `repo:<collection>` defaults to `action=create,update,delete`
-(`scopes/repo-permission.js`). `computer.sims.log.watch` is **not** needed as a
+(`scopes/repo-permission.js`). `at.stim.tv.watch` is **not** needed as a
 `repo:` scope for spike accounts — it goes to the diary *space*, not the public
 repo. Drop these entirely if spike accounts never write the public shelf.
 
@@ -482,13 +484,13 @@ exotic declared scopes is unconfirmed, the safe design is two clients:
   scope (minimal):
 
   ```
-  atproto include:computer.sims.log.permissions
+  atproto include:at.stim.tv.permissions
   ```
 
   or, if spike accounts also write the public shelf:
 
   ```
-  atproto blob?accept=image/jpeg&accept=image/png&accept=image/webp repo:social.popfeed.feed.list repo:social.popfeed.feed.listItem include:computer.sims.log.permissions
+  atproto blob?accept=image/jpeg&accept=image/png&accept=image/webp repo:social.popfeed.feed.list repo:social.popfeed.feed.listItem include:at.stim.tv.permissions
   ```
 
 At login, resolve the account's PDS first (there is already
@@ -500,7 +502,7 @@ keyed as today.
 
 *Alternative (single client, per-authorization scope):* one metadata doc whose
 declared scope is the **superset** (`atproto transition:generic
-include:computer.sims.log.permissions ...`), then `authorize(handle, { scope })`
+include:at.stim.tv.permissions ...`), then `authorize(handle, { scope })`
 narrows to `atproto transition:generic` for bsky.social and to the spaces subset
 for the sandbox. This is simpler code but only safe **if** bsky.social is
 confirmed to accept a client-metadata scope containing `include:` (Q3 risk (a)).
@@ -518,13 +520,13 @@ Do not ship this without that confirmation.
 ### Ordered checklist
 
 1. **Author lexicons** (docs-only here; real files later): the three JSON docs
-   above (`computer.sims.log.permissions`, `.diary`, `.watchlist`).
-2. **Publish records** to `did:plc:gqorgf2irpe5vy6osekgc3be` (Sim's bsky.social
-   repo), collection `com.atproto.lexicon.schema`, rkey = each NSID (Bulletin's
+   above (`at.stim.tv.permissions`, `.diary`, `.watchlist`).
+2. **Publish records** to `did:plc:ah4kfdx2x66p6acwoxm7s4ok` (the
+   `lexicons.pds.sims.computer` repo), collection `com.atproto.lexicon.schema`, rkey = each NSID (Bulletin's
    `lib/lexicon-publisher.ts` is a working template — `putRecord` per doc).
-3. **DNS TXT** `_lexicon.log.sims.computer` → `did=did:plc:gqorgf2irpe5vy6osekgc3be`
-   (single `did=` line). Verify with `dig +short TXT _lexicon.log.sims.computer`
-   and by resolving `at://did:plc:gqorgf2irpe5vy6osekgc3be/com.atproto.lexicon.schema/computer.sims.log.permissions`
+3. **DNS TXT** `_lexicon.tv.stim.at` → `did=did:plc:ah4kfdx2x66p6acwoxm7s4ok`
+   (single `did=` line). Verify with `dig +short TXT _lexicon.tv.stim.at`
+   and by resolving `at://did:plc:ah4kfdx2x66p6acwoxm7s4ok/com.atproto.lexicon.schema/at.stim.tv.permissions`
    via `com.atproto.sync.getRecord`.
 4. **Scope change** — add the spaces client (new metadata route + second
    `NodeOAuthClient`) and PDS-based routing at login. Leave the legacy client
@@ -541,7 +543,7 @@ Do not ship this without that confirmation.
      (self), shared-watchlist create/read (self + cross-member via
      delegation→credential), membership add/remove.
    - *bsky.social regression*: login on bsky.social via the legacy client →
-     identical to today; public shelf + blob + `computer.sims.log.watch` public
+     identical to today; public shelf + blob + `at.stim.tv.watch` public
      writes all work; spaces stay disabled.
    - *negative*: a `pds.sims.computer` account still holding an old
      `transition:generic` token is refused on `com.atproto.space.*` (proves the
@@ -571,7 +573,7 @@ Do not ship this without that confirmation.
   (`src/lib/atproto/spaces.ts`), so attestation is not required today, but if
   spaces later restrict by app, tvlog would need a client attestation flow —
   out of scope for this brief.
-- **`_lexicon` on a deep subdomain.** The record name is `_lexicon.log.sims.computer`
+- **`_lexicon` on a deep subdomain.** The record name is `_lexicon.tv.stim.at`
   (a TXT record, so the deep-subdomain TLS trap noted in `spaces-v1.md` does not
   apply), but confirm Cloudflare serves it cleanly alongside the existing
   `_atproto.*` handle records.

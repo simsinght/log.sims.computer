@@ -1,6 +1,6 @@
 // Publishes tvlog's lexicon documents as com.atproto.lexicon.schema records to
 // the authority account's repo, so a spaces-capable PDS can resolve
-// `include:computer.sims.log.permissions` (and the space type lexicons the
+// `include:at.stim.tv.permissions` (and the space type lexicons the
 // consent screen renders). Modeled on bluesky-social/bulletin's
 // lib/lexicon-publisher.ts, but signs in from an interactive prompt rather than
 // a dev-network introspection endpoint.
@@ -13,8 +13,13 @@
 //   node scripts/publish-lexicons.mjs --dry-run  # no network, prints the plan
 //   node scripts/publish-lexicons.mjs --dry-run --did=did:plc:abc  # real URIs
 //
+// The authority is a dedicated lexicon account, lexicons.pds.sims.computer
+// (did:plc:ah4kfdx2x66p6acwoxm7s4ok on https://pds.sims.computer), which also
+// publishes at.stim.reading.*; `_lexicon.tv.stim.at` TXT points at its DID.
+// Press Enter at the handle prompt to use it.
+//
 // Only lexicons whose NSID sits under the tvlog authority group
-// (computer.sims.log.*) are published — the popfeed reference lexicons vendored
+// (at.stim.tv.*) are published — the popfeed reference lexicons vendored
 // alongside them belong to a different authority (social.popfeed.*) and must be
 // published by that authority, not this account.
 import { readFile, readdir } from "node:fs/promises";
@@ -24,10 +29,12 @@ import readline from "node:readline";
 import { resolveIdentity } from "../src/lib/atproto/identity.ts";
 
 const LEXICON_COLLECTION = "com.atproto.lexicon.schema";
-const AUTHORITY_PREFIX = "computer.sims.log.";
+const AUTHORITY_PREFIX = "at.stim.tv.";
+const DEFAULT_HANDLE = "lexicons.pds.sims.computer";
+const EXPECTED_DID = "did:plc:ah4kfdx2x66p6acwoxm7s4ok";
 
 // The NSID authority is the DNS-ordered domain (segments minus the name,
-// reversed): computer.sims.log.permissions -> log.sims.computer. This is the
+// reversed): at.stim.tv.permissions -> tv.stim.at. This is the
 // name the resolver does a TXT lookup on (_lexicon.<domain>).
 function nsidAuthorityDomain(nsid) {
   return nsid.split(".").slice(0, -1).reverse().join(".");
@@ -156,14 +163,14 @@ async function main() {
 
   let did;
   if (dryRun) {
-    did = didArg ?? "did:plc:DRYRUNxxxxxxxxxxxxxxxxxxxx";
+    did = didArg ?? EXPECTED_DID;
     console.log(`\n[dry-run] no network calls; authority DID = ${did}`);
     for (const doc of docs) {
       console.log(`[dry-run] would putRecord ${LEXICON_COLLECTION}/${doc.id}`);
     }
   } else {
-    const handle = await prompt("Authority handle (e.g. sims.computer): ");
-    if (!handle) throw new Error("A handle is required.");
+    const handle =
+      (await prompt(`Authority handle [${DEFAULT_HANDLE}]: `)) || DEFAULT_HANDLE;
     const password = await promptSecret("App password (input hidden): ");
     if (!password) throw new Error("An app password is required.");
 
@@ -176,6 +183,12 @@ async function main() {
     const accessJwt = String(login.accessJwt);
     did = String(login.did);
     console.log(`\nSigned in as ${did} on ${pdsUrl}`);
+    if (did !== EXPECTED_DID) {
+      console.warn(
+        `warning: ${did} is not the lexicon authority account (${EXPECTED_DID}); ` +
+          `_lexicon.${domain} must point at whichever DID publishes these.`,
+      );
+    }
 
     for (const doc of docs) {
       await publishDoc(pdsUrl, did, accessJwt, doc);

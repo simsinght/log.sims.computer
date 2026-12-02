@@ -16,7 +16,7 @@ import {
 
 export const LIST_COLLECTION = "social.popfeed.feed.list";
 export const LIST_ITEM_COLLECTION = "social.popfeed.feed.listItem";
-export const WATCH_COLLECTION = "computer.sims.log.watch";
+export const WATCH_COLLECTION = "at.stim.tv.watch";
 export const IMPORT_TAG = "trakt-import";
 export const WRITE_BATCH = 200;
 

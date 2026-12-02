@@ -24,7 +24,7 @@ tvlog becomes the application layer for permissioned watch data, per the
 audience taxonomy (see the table in the 2026-08-18 design discussion):
 
 - **Shelf** (Popfeed lists/listItems): public repo — unchanged.
-- **Diary** (`computer.sims.log.watch`: tags, notes, mood): the user's personal
+- **Diary** (`at.stim.tv.watch`: tags, notes, mood): the user's personal
   space — single writer, friends as members/readers.
 - **Shared watchlist**: a multi-writer space (the protocol's club shape,
   already proven multi-writer on the live PDS).
