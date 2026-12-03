@@ -5,7 +5,19 @@ import { useHistoryView, type HistoryViewName } from "@/components/HistoryView";
 
 // Air between a line's end and the text it points at.
 const GAP = 7;
+// The curve's glide and the labels' slot change share this duration.
 const ANIM_MS = 200;
+const VIEWS: { v: HistoryViewName; label: string }[] = [
+  { v: "episodes", label: "Episodes" },
+  { v: "seasons", label: "Seasons" },
+  { v: "shows", label: "Shows" },
+];
+// Slot heights (px), kept in step with the classes in `option` below. Phones:
+// the selected label gets a taller slot than the other two (the control's
+// total height never changes, only which label has the room); desktop: all
+// three alike.
+const SLOTS = { phone: { on: 30, off: 20 }, wide: { on: 32, off: 32 } };
+const WIDE = "(min-width: 640px)";
 
 interface Pt {
   x: number;
@@ -26,16 +38,37 @@ function sCurve(a: Pt, b: Pt): string {
 
 const ease = (t: number) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
 
+function slots() {
+  return window.matchMedia(WIDE).matches ? SLOTS.wide : SLOTS.phone;
+}
+
+// Label i's centre, from the control's top, in the layout where it is the
+// selected one: the other labels' slots above it, then half its own.
+function centreWhenOn(i: number, s: { on: number; off: number }): number {
+  return i * s.off + s.on / 2;
+}
+
 /**
  * /history's title and its Episodes/Seasons/Shows switch. On phones the row
  * sits in the app header's row (.title-in-header): "History" truly centred,
  * the three labels stacked at the right edge of the content column, running
  * past the row's bottom edge (the list leaves room for them), and two thin
  * decorative lines — straight from the "tvlog" wordmark to the title, and an
- * S-curve from the title to the selected label, which glides to the other
- * label on a switch. Line ends come from measured text boxes (re-measured on
- * resize and font load) and nothing is drawn until they are known. Desktop:
- * the labels stack beside a left-aligned title, with the curve only.
+ * S-curve from the title to the selected label. Desktop: the labels stack
+ * beside a left-aligned title, with the curve only.
+ *
+ * The switch is a radiogroup that answers to a drag as well as a tap:
+ * pressing anywhere in its band and moving up or down picks the label nearest
+ * the finger (the candidate), and the curve and the roomier selected slot
+ * glide to it as it changes; nothing switches until the finger lifts, and
+ * then only once, to the last candidate. A tap is a drag that never moved,
+ * so a tap in a gap still lands on the nearest label. pointercancel
+ * (e.g. the system taking the touch) puts everything back. Keyboard: Tab to
+ * the selected label, arrow keys move the selection.
+ *
+ * Line ends: x from measured text boxes (re-measured on resize and font
+ * load); y from the slot heights, so the curve heads for where a label is
+ * going rather than where it is mid-glide. Nothing is drawn until measured.
  *
  * Rendered by loading.tsx too (outside the provider: view null), where the
  * labels hold their place invisibly so nothing moves when the page lands.
@@ -44,7 +77,13 @@ export default function HistoryTitle() {
   const { view, setView } = useHistoryView();
   const rowRef = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLSpanElement>(null);
+  const groupRef = useRef<HTMLDivElement>(null);
   const labelRefs = useRef<Record<HistoryViewName, HTMLSpanElement | null>>({
+    episodes: null,
+    seasons: null,
+    shows: null,
+  });
+  const buttonRefs = useRef<Record<HistoryViewName, HTMLButtonElement | null>>({
     episodes: null,
     seasons: null,
     shows: null,
@@ -52,22 +91,36 @@ export default function HistoryTitle() {
   const curveRef = useRef<SVGPathElement>(null);
   const endRef = useRef<Pt | null>(null);
   const [geo, setGeo] = useState<Geo | null>(null);
+  // While a pointer is down on the switch: the label it would pick.
+  const [candidate, setCandidate] = useState<HistoryViewName | null>(null);
+  // The drag's pointer, and the control's top and slot heights at its start
+  // (fixed for the drag, so slots gliding under the finger can't feed back
+  // into which label is nearest).
+  const dragRef = useRef<{ id: number; top: number; s: { on: number; off: number } } | null>(
+    null,
+  );
+  // When the last press ended: the click that follows it is already handled.
+  const pressEndRef = useRef(-Infinity);
+
+  const shown = candidate ?? view;
 
   const measure = useCallback(() => {
     const row = rowRef.current?.getBoundingClientRect();
     const title = titleRef.current?.getBoundingClientRect();
-    const ep = labelRefs.current.episodes?.getBoundingClientRect();
-    const se = labelRefs.current.seasons?.getBoundingClientRect();
-    const sh = labelRefs.current.shows?.getBoundingClientRect();
-    if (!row || !title || !ep || !se || !sh || title.width === 0) return;
+    const group = groupRef.current?.getBoundingClientRect();
+    if (!row || !title || !group || title.width === 0) return;
+    const boxes = VIEWS.map(({ v }) => labelRefs.current[v]?.getBoundingClientRect());
+    if (boxes.some((b) => !b)) return;
     const mid = (r: DOMRect) => r.top + r.height / 2 - row.top;
     const titleY = mid(title);
     const from = { x: title.right - row.left + GAP, y: titleY };
-    const to = {
-      episodes: { x: ep.left - row.left - GAP, y: mid(ep) },
-      seasons: { x: se.left - row.left - GAP, y: mid(se) },
-      shows: { x: sh.left - row.left - GAP, y: mid(sh) },
-    };
+    const s = slots();
+    const to = Object.fromEntries(
+      VIEWS.map(({ v }, i) => [
+        v,
+        { x: boxes[i]!.left - row.left - GAP, y: group.top - row.top + centreWhenOn(i, s) },
+      ]),
+    ) as Record<HistoryViewName, Pt>;
     let lead: Geo["lead"] = null;
     const mark = document.querySelector(".app-wordmark")?.getBoundingClientRect();
     if (mark && mark.width > 0 && Math.abs(mid(mark) - titleY) < 8) {
@@ -84,6 +137,7 @@ export default function HistoryTitle() {
     for (const el of [
       rowRef.current,
       titleRef.current,
+      groupRef.current,
       labelRefs.current.episodes,
       labelRefs.current.seasons,
       labelRefs.current.shows,
@@ -100,21 +154,21 @@ export default function HistoryTitle() {
   }, [measure]);
 
   const curveFits =
-    geo !== null &&
-    Object.values(geo.to).every((p) => p.x - geo.from.x >= 16);
+    geo !== null && Object.values(geo.to).every((p) => p.x - geo.from.x >= 16);
 
-  // Glide the curve's end to the selected label (instant on first draw, on a
-  // re-measure, and under reduced motion). The path's `d` is only ever set
-  // here, never by React, so a re-render can't snap it mid-glide.
+  // Glide the curve's end to the shown label (instant on first draw and under
+  // reduced motion); a new target mid-glide starts from wherever the end is.
+  // The path's `d` is only ever set here, never by React, so a re-render
+  // can't snap it mid-glide.
   useLayoutEffect(() => {
     const path = curveRef.current;
-    if (!geo || !view || !path) return;
-    const target = geo.to[view];
+    if (!geo || !shown || !path) return;
+    const target = geo.to[shown];
     const start = endRef.current;
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    endRef.current = target;
     if (!start || reduce || !path.getAttribute("d")) {
       path.setAttribute("d", sCurve(geo.from, target));
+      endRef.current = target;
       return;
     }
     let raf = 0;
@@ -131,22 +185,98 @@ export default function HistoryTitle() {
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
-  }, [geo, view, curveFits]);
+  }, [geo, shown, curveFits]);
+
+  // The label nearest `clientY`, judged against where each label sits when
+  // it is the selected one; so the finger is always inside its candidate's
+  // slot, however the slots have moved.
+  function nearest(clientY: number): HistoryViewName {
+    const d = dragRef.current;
+    if (!d) return VIEWS[0].v;
+    const y = clientY - d.top;
+    let best = 0;
+    for (let i = 1; i < VIEWS.length; i++) {
+      if (Math.abs(y - centreWhenOn(i, d.s)) < Math.abs(y - centreWhenOn(best, d.s))) best = i;
+    }
+    return VIEWS[best].v;
+  }
+
+  function onPointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    const group = groupRef.current;
+    if (!view || !group || dragRef.current || (e.pointerType === "mouse" && e.button !== 0)) {
+      return;
+    }
+    try {
+      group.setPointerCapture(e.pointerId);
+    } catch {}
+    dragRef.current = { id: e.pointerId, top: group.getBoundingClientRect().top, s: slots() };
+    setCandidate(nearest(e.clientY));
+  }
+
+  function onPointerMove(e: React.PointerEvent<HTMLDivElement>) {
+    if (dragRef.current?.id !== e.pointerId) return;
+    const c = nearest(e.clientY);
+    setCandidate((was) => (was === c ? was : c));
+  }
+
+  function onPointerUp(e: React.PointerEvent<HTMLDivElement>) {
+    if (dragRef.current?.id !== e.pointerId) return;
+    const c = nearest(e.clientY);
+    dragRef.current = null;
+    pressEndRef.current = e.timeStamp;
+    setCandidate(null);
+    if (c !== view) setView(c);
+  }
+
+  function onPointerCancel(e: React.PointerEvent<HTMLDivElement>) {
+    if (dragRef.current?.id !== e.pointerId) return;
+    dragRef.current = null;
+    setCandidate(null);
+  }
+
+  function onKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
+    if (!view) return;
+    const step =
+      e.key === "ArrowDown" || e.key === "ArrowRight"
+        ? 1
+        : e.key === "ArrowUp" || e.key === "ArrowLeft"
+          ? -1
+          : 0;
+    if (!step) return;
+    e.preventDefault();
+    const i = VIEWS.findIndex((o) => o.v === view);
+    const next = VIEWS[(i + step + VIEWS.length) % VIEWS.length].v;
+    setView(next);
+    buttonRefs.current[next]?.focus();
+  }
 
   const option = (v: HistoryViewName, label: string) => {
+    const on = shown === v;
     return (
       <button
+        key={v}
+        ref={(el) => {
+          buttonRefs.current[v] = el;
+        }}
         type="button"
-        aria-pressed={view === v}
+        role="radio"
+        aria-checked={view === v}
+        tabIndex={view === v ? 0 : -1}
         disabled={view === null}
-        onClick={() => setView(v)}
-        // Phones: three 30px targets stacked from just under the row's top:
-        // "Episodes" level with the title, "Seasons" across the 56px row's
-        // bottom edge and "Shows" just under it, beside the first heading.
-        // They run out into the page's 16px gutter on the right; the text
-        // stays on the column edge.
-        className={`flex h-[30px] min-w-[80px] items-center justify-end pl-3 pr-4 text-[15px] leading-5 transition-colors sm:h-auto sm:min-h-8 sm:min-w-0 sm:justify-start sm:p-0 sm:pl-1 sm:text-[13px] sm:leading-4 ${
-          view === v ? "text-[#ededed]" : "text-gray-500 hover:text-gray-300"
+        // Presses are handled by the group (press, drag, lift), so the click
+        // a press ends with is ignored; this is for Enter/Space and assistive
+        // tech that clicks without a press.
+        onClick={(e) => {
+          if (e.timeStamp - pressEndRef.current > 1000) setView(v);
+        }}
+        // Phones: the selected label's slot is 30px, the others 20px (SLOTS),
+        // stacked from just under the row's top, so the control is 70px
+        // whichever is selected; the slot heights glide with the curve. Each
+        // runs the control's full width (out into the page's 16px gutter on
+        // the right, and well left of the text, for an easy press); the text
+        // stays on the column edge. Desktop: 32px each, text left.
+        className={`flex w-full items-center justify-end pr-4 text-[15px] leading-5 transition-[height,color] duration-200 ease-in-out motion-reduce:transition-none sm:h-8 sm:justify-start sm:p-0 sm:pl-1 sm:text-[13px] sm:leading-4 ${
+          on ? "h-[30px] text-[#ededed]" : "h-5 text-gray-500 hover:text-gray-300"
         }`}
       >
         <span
@@ -169,15 +299,20 @@ export default function HistoryTitle() {
         <span ref={titleRef}>History</span>
       </h1>
       <div
-        role="group"
+        ref={groupRef}
+        role="radiogroup"
         aria-label="Group history by"
-        className={`pointer-events-auto absolute right-0 top-[13px] -mr-4 flex flex-col items-end sm:static sm:m-0 sm:items-start ${
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerCancel}
+        onKeyDown={onKeyDown}
+        // touch-action none: a drag here moves the selection, never the page.
+        className={`pointer-events-auto absolute right-0 top-[13px] -mr-4 flex w-[112px] touch-none select-none flex-col sm:static sm:m-0 sm:w-28 ${
           view === null ? "invisible" : ""
         }`}
       >
-        {option("episodes", "Episodes")}
-        {option("seasons", "Seasons")}
-        {option("shows", "Shows")}
+        {VIEWS.map(({ v, label }) => option(v, label))}
       </div>
       {geo && view && (
         <svg

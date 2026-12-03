@@ -22,7 +22,7 @@ const rowClass = "relative flex items-center gap-3 py-2";
 const textInset = "left-[52px]";
 // Same headings and top air as the Episodes view (HistoryList).
 const bucketHeading = "text-xs font-semibold uppercase tracking-wide text-gray-500";
-const listTop = "pt-6 sm:pt-0";
+const listTop = "pt-3 sm:pt-0";
 
 // One row of the Shows or Seasons view.
 interface RollupRow {

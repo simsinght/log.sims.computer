@@ -58,9 +58,10 @@ function RowBody({ entry, time }: { entry: HistoryEntry; time: string }) {
 
 const rowClass = "flex min-h-14 items-center gap-3 py-2";
 // Phones: the "History" title sits in the app header's row (HistoryTitle) and
-// its Episodes/Shows pair hangs just below that row at the right, so the list
-// starts under the pair (the first heading sits beside its lower half).
-const listTop = "pt-6 sm:pt-0";
+// its three-label switch hangs 27px below that row at the right, so the list
+// starts a little lower (the first heading sits beside the lowest label, and
+// the first row starts just under the switch).
+const listTop = "pt-3 sm:pt-0";
 
 export function HistorySkeleton({ rows = 8 }: { rows?: number }) {
   return (
