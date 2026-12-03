@@ -133,11 +133,12 @@ const adultsInfo = {
   seasons: [{ seasonNumber: 1, episodeCount: 9 }, { seasonNumber: 2, episodeCount: 8 }],
   lastAired: { season: 2, episode: 8 },
 };
-// Judged per season (see below), the 22-minute runtime halves the rate: S1
-// (9 in ~5.0 days, 0.9/day weighted) is no binge, S2 (8 in ~2.1 days,
-// 1.9/day) is level 1 but holds 8 of 17 episodes, under half: no badge.
+// Pooled: 17 episodes over the seasons' spans summed (~5.0 + ~2.1 days) is
+// ~2.4/day, and the 22-minute runtime halves that to ~1.2/day: still > 1,
+// level 1. (Per season, S1 alone would be ~0.9/day weighted: no binge; the
+// Seasons view shows that.)
 check("night logged together (22 min)", adults, { ...adultsInfo, runtime: 22 }, {
-  count: "All 17 episodes", pace: "in 7 days", level: 0,
+  count: "All 17 episodes", pace: "in 7 days", level: 1,
 });
 check("night logged together (no runtime)", adults, adultsInfo, {
   count: "All 17 episodes", pace: "in 7 days", level: 1,
@@ -155,21 +156,31 @@ check("22 min, 9 in one day", eps(1, [0, 1, 2, 3, 4, 5, 6, 7, 8]), sitcom, { pac
 // 30 minutes is not short: 4 a day stays fiery; at 22 minutes it is level 1.
 check("30 min, 4/day", eps(1, [0, 1, 2, 3]), { ...sitcom, runtime: 30 }, { level: 3 });
 check("22 min, 4/day", eps(1, [0, 1, 2, 3]), sitcom, { level: 1 });
-// Multi-season: each qualifying season gets its own level; the show takes
-// the highest level whose seasons (at or above it) hold >= half the episodes.
+// Multi-season: the show's rate pools the qualifying seasons (their spans
+// summed, gaps between seasons ignored), so a fast season and a slow one
+// average out. The per-season truth is in the Seasons view.
 const spread = (season, n, startH, days) =>
   eps(season, Array.from({ length: n }, (_, i) => startH + (i * days * 24) / (n - 1)));
 const fiveSeasons = {
   seasons: [1, 2, 3, 4, 5].map((n) => ({ seasonNumber: n, episodeCount: 10 })),
   lastAired: { season: 5, episode: 10 },
 };
-// Four seasons binged to catch up (10 in 3 days each, 3.3/day: level 2),
-// then the fifth weekly over 70 days (level 0): 40 of 50 at level 2.
+// Same shape, synthetic: 22-minute episodes, S1 9 over 5 days and S2 8 over
+// 2 days: 17 / 7 = 2.4/day raw, 1.2 weighted: level 1.
+check("22 min, 9 in 5 days + 8 in 2 days", [...spread(1, 9, 0, 5), ...spread(2, 8, 500, 2)], { ...twoSeasons, runtime: 22 }, {
+  pace: "in 7 days", level: 1,
+});
+// Four seasons binged to catch up (10 in 3 days each, 3.3/day), then the
+// fifth weekly over 70 days: pooled, 50 in 82 days (0.6/day): no badge. The
+// slow season drags the binged ones down; that is the price of pooling.
 check("catch-up binge, then weekly", [
   ...spread(1, 10, 0, 3), ...spread(2, 10, 100, 3), ...spread(3, 10, 200, 3), ...spread(4, 10, 300, 3),
   ...spread(5, 10, 400, 70),
-], fiveSeasons, { pace: "in 82 days", level: 2 });
-// One binged season (10 in a day) and three weekly ones: 10 of 40, no badge.
+], fiveSeasons, { pace: "in 82 days", level: 0 });
+// And the reverse: a fast season carries a slow one. S1 10 in a day, S2 10
+// over 9 days (1.1/day alone, barely a binge): 20 in 10 days, 2/day: level 1.
+check("fast season carries a slow one", [...spread(1, 10, 0, 0.5), ...spread(2, 10, 500, 9)], twoSeasons, { level: 1 });
+// One binged season (10 in a day) and three weekly ones: 40 in 190 days.
 check("one binged season of four", [
   ...spread(1, 10, 0, 0.5), ...spread(2, 10, 1000, 63), ...spread(3, 10, 3000, 63), ...spread(4, 10, 5000, 63),
 ], fiveSeasons, { level: 0 });
@@ -179,11 +190,9 @@ check("a season a year, each in a weekend", [...spread(1, 8, 0, 2), ...spread(2,
 });
 // Bulk-imported S1 is ignored on both sides: S2 alone (6 in 2 days: 3/day).
 check("bulk S1, red S2", [...eps(1, [0, 0, 0, 0, 0, 0, 0, 0]), ...spread(2, 6, 100, 2)], twoSeasons, { level: 2 });
-// Exactly half: S1 fiery (8 in a day), S2 level 1 (8 over 5 days): 8 of 16
-// episodes are at level 3, which meets ">= half", so the show is fiery.
-check("half fiery, half binged", [...spread(1, 8, 0, 0.3), ...spread(2, 8, 200, 5)], twoSeasons, { level: 3 });
-// Just under half: S1 fiery with 7, S2 level 1 with 8: level 1.
-check("under half fiery", [...spread(1, 7, 0, 0.3), ...spread(2, 8, 200, 5)], twoSeasons, { level: 1 });
+// S1 fiery on its own (8 in a day), S2 level 1 (8 over 5 days): pooled,
+// 16 in 6 days (2.7/day): level 1, not fiery.
+check("fiery season + binged season", [...spread(1, 8, 0, 0.3), ...spread(2, 8, 200, 5)], twoSeasons, { level: 1 });
 // A 10-episode season marked in one minute is still a bulk mark (22 min too:
 // it also fails the back-to-back rule).
 const tenInAMinute = eps(1, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => i / 3600));
@@ -238,9 +247,10 @@ check("no runtime, 7 in one minute", eps(1, [...[0, 1, 2, 3, 4, 5, 6].map((i) =>
   // Only 3 watched: can't be judged.
   aa("aired: 3 episodes, not judged", watchedAfter(1, weekly, () => 30).slice(0, 3), { ...one, airDatesBySeason: { 1: weekly } }, { asAired: false, level: 0 });
   // Show share: S1 as it aired (8), S2 caught up later (8): exactly half: yes.
+  // (Binge pools both: 16 in ~51 days, no badge.)
   const w2 = airs(8, 7, 365);
   const two = { ...twoSeasons, airDatesBySeason: { 1: weekly, 2: w2 } };
-  aa("aired: half the judged episodes", [...watchedAfter(1, weekly, () => 30), ...watchedAfter(2, w2, (i) => 3000 - i * 168 + i * 6)], two, { asAired: true, level: 3 });
+  aa("aired: half the judged episodes", [...watchedAfter(1, weekly, () => 30), ...watchedAfter(2, w2, (i) => 3000 - i * 168 + i * 6)], two, { asAired: true, level: 0 });
   // S1 as it aired (8) of S1-S3 judged (24): no.
   const w3 = airs(8, 7, 730);
   const three = {
@@ -252,7 +262,7 @@ check("no runtime, 7 in one minute", eps(1, [...[0, 1, 2, 3, 4, 5, 6].map((i) =>
     ...watchedAfter(1, weekly, () => 30),
     ...watchedAfter(2, w2, (i) => 3000 - i * 168 + i * 6),
     ...watchedAfter(3, w3, (i) => 3000 - i * 168 + i * 6),
-  ], three, { asAired: false, level: 3 });
+  ], three, { asAired: false, level: 0 });
 }
 
 // Watch range: earliest and latest first-watch of the counted episodes.

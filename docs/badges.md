@@ -45,9 +45,13 @@ runtime over the same days (only when the runtime is known).
 With the short-episode weight, a sitcom season needs more than 2 a day for
 level 1, 6 for level 2, 8 for level 3 (or 3 hours a day).
 
-**A show's level.** The highest level L such that the qualifying seasons at
-level L or above hold at least `BINGE_SHARE` (0.5) of all qualifying seasons'
-episodes; otherwise none. Exactly half is enough.
+**A show's level.** The same table, applied once to the qualifying seasons
+pooled: their episodes over their spans summed (each season's own span, a
+span under a day counting as one day; the time between seasons never
+counts). The short-episode weight applies when the pooled episodes' average
+runtime is known and under 30 minutes; hours per day only when every pooled
+season's runtime is known. The Seasons view shows each season's own level
+from the same rules, so a show's badge and its seasons' badges can differ.
 
 **"as it aired".** A separate, cool-blue badge (`AS_AIRED_LABEL`, wording
 provisional) for watching along with the release rather than bingeing. A
@@ -75,11 +79,17 @@ shows too; next to the fire it is left off.
 - **Per season, gaps ignored.** A show watched one season a year as it aired,
   each season in a weekend, was binged every time; the year between seasons
   says nothing about how it was watched.
-- **Share of episodes, not one pooled rate.** Pooling let one slow season
-  erase several binged ones (four seasons binged to catch up, then a fifth
-  watched weekly as it aired, used to get nothing). Taking the level at least
-  half the judged episodes were watched at fixes that, and one binged season
-  doesn't brand a mostly-weekly show either.
+- **One pooled rate for the show, per-season badges beside it.** For a
+  while the show took the level at least half its episodes were watched at
+  (by season). That left a show with one quick season and one slower one
+  unbadged when, taken whole, it was plainly watched quickly (Adults: 17
+  short episodes in about a week). The owner wants the show badge to answer
+  "how fast did I get through this show", so it pools. The honest cost:
+  pooling lets one fast season carry a slow one, and lets one slow season
+  drag several binged ones down (four seasons binged to catch up, then a
+  fifth watched weekly as it aired, gets nothing). The Seasons view is where
+  the per-season truth shows: each season there gets its own badge from the
+  same rules.
 - **"As it aired" is its own thing.** Watching weekly as episodes come out
   isn't bingeing and isn't slow either; it gets its own badge instead of
   counting against a binge.
@@ -104,8 +114,16 @@ shows too; next to the fire it is left off.
 - **Fire:** 8 one-hour episodes over 2 days (4 a day, 4 hours a day).
 - **Sitcom:** 10 twenty-two-minute episodes over 2 days is 5 a day, weighted
   to 2.5: amber, not red.
-- **Mixed show:** four 10-episode seasons, each in 3 days (red), then a fifth
-  over 70 days (none): 40 of 50 episodes are red, so the show is red.
+- **Two short seasons (Adults):** 22-minute episodes, season 1 nine over
+  about 5 days, season 2 eight over about 2 days. Pooled: 17 over 7 days is
+  2.4 a day, weighted to 1.2: amber. In the Seasons view season 1 alone is
+  0.9 a day weighted (no badge) and season 2 is 1.9 (amber).
+- **Fast carries slow:** season 1 ten episodes in a day, season 2 ten over 9
+  days: 20 over 10 days is 2 a day, amber, though season 2 on its own is
+  barely over the line.
+- **Slow drags fast:** four 10-episode seasons, each in 3 days (red on their
+  own), then a fifth over 70 days: 50 over 82 days is 0.6 a day, no show
+  badge. The Seasons view still shows the four red seasons.
 
 ## Ideas for later
 
