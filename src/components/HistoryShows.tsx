@@ -5,7 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import type { HistoryShow, HistoryShowsPage } from "@/lib/historyShows";
 import { countLabel, paceLabel } from "@/lib/showStats";
-import BingeBadge, { EMBER_LINE, hotRow } from "@/components/BingeBadge";
+import BingeBadge, { EMBER_LINE, drawsOutside, hotRow } from "@/components/BingeBadge";
 import { showHref } from "@/lib/routes";
 import { groupByTimeBucket } from "@/lib/timeBuckets";
 import { watchRangeLines } from "@/lib/watchRange";
@@ -50,9 +50,19 @@ function ShowRow({
           <p className="truncate text-sm font-medium" title={show.title}>
             {show.title}
           </p>
-          <p className="truncate text-xs text-gray-400">{countLabel(s)}</p>
+          {/* Drawn flames from the line below may rise into this one: the
+              count stays on top of them. */}
+          <p
+            className={`truncate text-xs text-gray-400 ${drawsOutside(level) ? "relative z-10" : ""}`}
+          >
+            {countLabel(s)}
+          </p>
           {s.paceMs !== null && (
-            <p className="truncate text-xs text-gray-500">
+            // Drawn flames rise above the line, so it can't clip (it is short
+            // enough never to need truncating).
+            <p
+              className={`${drawsOutside(level) ? "whitespace-nowrap" : "truncate"} text-xs text-gray-500`}
+            >
               {paceLabel(s.paceMs)}
               {level > 0 && (
                 <>

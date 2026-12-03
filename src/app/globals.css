@@ -261,3 +261,28 @@ body:has(.hero-under-header) .top-edge-strip {
   68% { filter: drop-shadow(0 0 4.5px rgba(249, 115, 22, 0.55)); }
   82% { filter: drop-shadow(0 0 3px rgba(234, 88, 12, 0.42)); }
 }
+
+/* /history Shows: drawn flames that sway (BingeBadge variant I). Each tongue
+   leans and stretches from its own base on one of three slow, uneven beats. */
+@media (prefers-reduced-motion: no-preference) {
+  .binge-sway {
+    transform-box: fill-box;
+    transform-origin: 50% 100%;
+    animation: binge-sway 2.6s ease-in-out infinite;
+  }
+  .binge-sway-1 {
+    animation-duration: 3.1s;
+    animation-delay: -1.2s;
+  }
+  .binge-sway-2 {
+    animation-duration: 2.2s;
+    animation-delay: -0.5s;
+    animation-direction: alternate-reverse;
+  }
+}
+@keyframes binge-sway {
+  0%, 100% { transform: skewX(0deg) scaleY(1); }
+  30% { transform: skewX(-5deg) scaleY(1.06); }
+  55% { transform: skewX(2deg) scaleY(0.94); }
+  80% { transform: skewX(4deg) scaleY(1.03); }
+}

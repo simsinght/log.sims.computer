@@ -1,5 +1,6 @@
 import { useId, type CSSProperties } from "react";
 import type { BingeLevel } from "@/lib/showStats";
+import { FlameLicks, FlameLines, FlameSticker, FlameSway, FlameWall } from "@/components/BingeFlames";
 
 /**
  * The binge word after a Shows row's pace ("in 2 days · binged"), by level
@@ -10,8 +11,10 @@ import type { BingeLevel } from "@/lib/showStats";
  *  B  flame + red word: a small inline SVG flame before a red word
  *  C  glowing ember word: A plus a soft warm glow that slowly flickers
  *  D  hot row: flame + ember word, and the row's progress line turns ember
+ *  E–I drawn flames around the word (BingeFlames.tsx): E flame wall,
+ *      F line art, G licks at the ends, H sticker halo, I swaying licks
  */
-export type FieryVariant = "A" | "B" | "C" | "D";
+export type FieryVariant = "A" | "B" | "C" | "D" | "E" | "F" | "G" | "H" | "I";
 export const BINGE_FIERY_VARIANT: FieryVariant = "A";
 
 const LABEL: Record<Exclude<BingeLevel, 0>, string> = {
@@ -35,6 +38,14 @@ const EMBER_TEXT: CSSProperties = {
 // burning brighter toward the watched end.
 export const EMBER_LINE =
   "linear-gradient(90deg, rgba(185,28,28,0.55) 0%, #dc2626 45%, #f97316 78%, #fbbf24 94%, #fde68a 100%)";
+
+/**
+ * Whether the badge at `level` draws outside its line (variants E–I): the
+ * pace line must then not clip (no `truncate`), since flames rise above it.
+ */
+export function drawsOutside(level: BingeLevel | undefined): boolean {
+  return level === 3 && "EFGHI".includes(BINGE_FIERY_VARIANT);
+}
 
 /** Whether a row at `level` gets the ember progress line (variant D). */
 export function hotRow(level: BingeLevel | undefined): boolean {
@@ -115,5 +126,15 @@ function Look({ level }: { level: 2 | 3 }) {
           </span>
         </span>
       );
+    case "E":
+      return <FlameWall />;
+    case "F":
+      return <FlameLines />;
+    case "G":
+      return <FlameLicks wordStyle={EMBER_TEXT} />;
+    case "H":
+      return <FlameSticker />;
+    case "I":
+      return <FlameSway wordStyle={EMBER_TEXT} />;
   }
 }
