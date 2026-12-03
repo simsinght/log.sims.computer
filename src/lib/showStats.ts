@@ -2,7 +2,8 @@
  * Lifetime stats for one show, from the account's episode watches (the watch
  * index) plus what the show's TMDB detail already says. Pure: no I/O, no
  * clock, no timezone — the /history Shows view's numbers, unit-tested by
- * scripts/show-stats-check.ts.
+ * scripts/show-stats-check.mjs. The binge rules and why they are what they
+ * are: docs/badges.md (keep it in step with the constants below).
  *
  * Definitions (all over each episode's FIRST watch; rewatches never count):
  *  - Count: distinct regular episodes watched (season >= 1). Specials

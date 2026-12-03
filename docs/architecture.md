@@ -167,6 +167,8 @@ Every reader takes the signed-in caller's agent — its DID is the only key any 
 |---|---|---|---|
 | `/history` Episodes (`historyPage`) | keyset pages on `(watched_ms, rkey)`, 50 per page, cursor `ix:…` | `getHistoryPage` (rkey-order pages) | **True watched order**: "Load more" only appends; the old "rows can reorder after Load more when watches were backdated/imported" caveat is gone on this path. The cursor pins the path for the whole walk (a PDS-started walk stays on the PDS). |
 | `/history` Shows (`historyShowsPage`) | one grouped keyset query + per-episode first watches for the page's shows | in-memory watch index | Same order definition and cursor format; no cold "counting…" wait. |
+
+The Shows view's pace and binge badges are computed by `showStats` (`src/lib/showStats.ts`); the rules and the reasoning behind them are in [badges.md](badges.md).
 | Profile Recently watched (`recentSeasons`) | newest episode watches over the **whole** diary, read lazily until 12 seasons | newest-100-records window | Deliberate change: no longer limited to that window. |
 | Show/season/episode state (`showListItem`) | the show's stored listItems → `pickShowItem` | `getShowListItem` (full listItem scan) | |
 | Notes, first-watched dates (`showDiaryWatches`) | the show's stored diary records → `toEpisodeWatch` | in-memory watch index | |
