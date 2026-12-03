@@ -1,35 +1,17 @@
-import { useId, type CSSProperties } from "react";
+import { useId } from "react";
 import type { BingeLevel } from "@/lib/showStats";
-import {
-  FlameCrown,
-  FlameField,
-  FlameLicks,
-  FlameLines,
-  FlameRoof,
-  FlameRoofRoot,
-  FlameSticker,
-  FlameSway,
-  FlameWall,
-} from "@/components/BingeFlames";
 
 /**
- * The binge word after a Shows row's pace ("in 2 days · binged"), by level
- * (src/lib/showStats.ts): 1 amber, 2 red, 3 fiery. Flat type, no pills, no
- * emoji; the fiery look is one of four variants, picked here.
+ * The binge word on a Shows row's pace line, by level (src/lib/showStats.ts):
+ * 1 amber "binged", 2 red, 3 on fire — the word on a drawn fire: a calm
+ * yellow field behind the letters, flame tongues rising above and licking
+ * up the sides, a couple of loose droplets, one red outline around the lot.
+ * No emoji, no icon library: the shapes are drawn here.
  *
- *  A  ember word: the word filled with a radial ember gradient
- *  B  flame + red word: a small inline SVG flame before a red word
- *  C  glowing ember word: A plus a soft warm glow that slowly flickers
- *  D  hot row: flame + ember word, and the row's progress line turns ember
- *  E–I drawn flames around the word (BingeFlames.tsx): E flame wall,
- *      F line art, G licks at the ends, H sticker halo, I swaying licks
- *  J–M drawn flames only above / beside the word, never across it: J roof
- *      of tongues over a cream word, K the same over a flat amber word,
- *      L a crown growing out of the letters' tops over the ember word,
- *      M a full halo on a calm yellow field behind a dark red word
+ * Levels 1 and 2 sit inline after "in 2 days · "; the fire (level 3) sits at
+ * the end of the pace line, where the count line above is empty, so its
+ * tongues rise into free space (see HistoryShows).
  */
-export type FieryVariant = "A" | "B" | "C" | "D" | "E" | "F" | "G" | "H" | "I" | "J" | "K" | "L" | "M";
-export const BINGE_FIERY_VARIANT: FieryVariant = "A";
 
 const LABEL: Record<Exclude<BingeLevel, 0>, string> = {
   1: "binged",
@@ -37,68 +19,168 @@ const LABEL: Record<Exclude<BingeLevel, 0>, string> = {
   3: "binged on fire",
 };
 
-// Hot core low in the letters, cooling to deep red at the tips; the stops are
-// bunched toward the core so the colour changes fast, then lingers in red.
-const EMBER_TEXT: CSSProperties = {
-  backgroundImage:
-    "radial-gradient(120% 140% at 50% 115%, #fff4c2 0%, #fcd34d 22%, #fb923c 40%, #f2552c 58%, #dc2626 78%, #b91c1c 100%)",
-  WebkitBackgroundClip: "text",
-  backgroundClip: "text",
-  color: "transparent",
-  WebkitTextFillColor: "transparent",
-};
-
-// The progress line of a level-3 row in variant D: dim embers at the start,
-// burning brighter toward the watched end.
-export const EMBER_LINE =
-  "linear-gradient(90deg, rgba(185,28,28,0.55) 0%, #dc2626 45%, #f97316 78%, #fbbf24 94%, #fde68a 100%)";
-
-/**
- * Where a drawn fiery badge (E–M) sits on the pace line: after "in 2 days ·"
- * (inline), or at the far end of the text column (end), where the line
- * above is empty, so the flames rise into free space.
- */
-export const BINGE_FIERY_AT_END: boolean = true;
-
-/**
- * Whether the badge at `level` draws outside its line (variants E–I): the
- * pace line must then not clip (no `truncate`), since flames rise above it.
- */
+/** Whether the badge at `level` draws outside its line (the fire does). */
 export function drawsOutside(level: BingeLevel | undefined): boolean {
-  return level === 3 && "EFGHIJKLM".includes(BINGE_FIERY_VARIANT);
+  return level === 3;
 }
 
-/** Whether a row at `level` gets the ember progress line (variant D). */
-export function hotRow(level: BingeLevel | undefined): boolean {
-  return level === 3 && BINGE_FIERY_VARIANT === "D";
+/*
+ * Drawing space: 1 unit = 1px at a 12px font, so the word's line box is about
+ * 36 x 16 (baseline ~12.2, cap top ~3.6). The SVG maps that box onto the word
+ * and lets the flames overflow it upward and sideways (never changing the
+ * line height).
+ */
+
+type Tongue = [bx: number, by: number, w: number, h: number, lean: number, curl: number];
+type Drop = [x: number, y: number, size: number, lean: number];
+interface Pt {
+  x: number;
+  y: number;
 }
 
-function Flame() {
-  const id = useId();
-  // A main tongue leaning left, a small lick on the right shoulder, a hollow
-  // heart (even-odd): drawn like a glyph so it sits with the type, hot gold
-  // at the base cooling to red at the tips.
+const r = (n: number) => Math.round(n * 100) / 100;
+
+/** A Catmull-Rom curve through `pts` (closed) as cubic Béziers. */
+function smooth(pts: Pt[]): string {
+  const n = pts.length;
+  const at = (i: number) => pts[(i + n) % n];
+  let d = `M${r(pts[0].x)} ${r(pts[0].y)}`;
+  for (let i = 0; i < n; i++) {
+    const [p0, p1, p2, p3] = [at(i - 1), at(i), at(i + 1), at(i + 2)];
+    d +=
+      `C${r(p1.x + (p2.x - p0.x) / 6)} ${r(p1.y + (p2.y - p0.y) / 6)} ` +
+      `${r(p2.x - (p3.x - p1.x) / 6)} ${r(p2.y - (p3.y - p1.y) / 6)} ${r(p2.x)} ${r(p2.y)}`;
+  }
+  return d + "Z";
+}
+
+/**
+ * One tongue, drawn along an S-shaped spine from its base (bx, by) to a tip
+ * `h` above: the spine drifts by `lean`, bows against the hook, then hooks by
+ * `curl` at the very end (the sign is the hook's direction). Widest just
+ * above the base (half-width ~w), tapering to a point.
+ */
+function tongue([bx, by, w, h, lean, curl]: Tongue): string {
+  const N = 7;
+  const spine = (t: number) => ({
+    x: bx + lean * t - curl * 0.45 * Math.sin(Math.PI * t) + curl * t ** 4,
+    y: by - h * t,
+  });
+  const half = (t: number) => w * (1 - t) ** 1.1 * (1 + 0.6 * Math.sin(Math.PI * t));
+  const left: Pt[] = [];
+  const right: Pt[] = [];
+  for (let i = 0; i < N; i++) {
+    const t = i / N;
+    const a = spine(t);
+    const b = spine(t + 0.01);
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    const nx = -(b.y - a.y) / len;
+    const ny = (b.x - a.x) / len;
+    const hw = half(t);
+    left.push({ x: a.x - nx * hw, y: a.y - ny * hw });
+    right.push({ x: a.x + nx * hw, y: a.y + ny * hw });
+  }
+  return smooth([...left, spine(1), ...right.reverse(), { x: bx, y: by + w * 0.35 }]);
+}
+
+/** A loose droplet: a small teardrop, point up, leaning by `lean`. */
+function droplet([x, y, s, lean]: Drop): string {
   return (
-    <svg
-      aria-hidden
-      viewBox="0 0 11 16"
-      className="mr-[3px] inline-block h-[1.1em] w-auto align-[-0.2em]"
-    >
-      <defs>
-        <linearGradient id={id} x1="0" y1="1" x2="0" y2="0">
-          <stop offset="0" stopColor="#fde68a" />
-          <stop offset="0.18" stopColor="#fbbf24" />
-          <stop offset="0.42" stopColor="#f97316" />
-          <stop offset="0.7" stopColor="#ef4444" />
-          <stop offset="1" stopColor="#b91c1c" />
-        </linearGradient>
-      </defs>
-      <path
-        fill={`url(#${id})`}
-        fillRule="evenodd"
-        d="M5 15.6C2.4 15.6.8 13.8.8 11.6.8 8.9 3.1 7.4 3.9 5.2 4.4 3.8 4.2 2 3.6.4 6.5 1.6 7.9 4 7.7 6.4 8.3 6 8.7 5.3 8.8 4.5 9.8 5.9 10.2 7.6 10.2 9.8 10.2 13.4 8 15.6 5 15.6ZM5 14.1C3.9 14.1 3.2 13.3 3.2 12.3 3.2 11 4.3 10.2 4.8 8.8 5.9 9.8 6.8 10.9 6.8 12.3 6.8 13.3 6 14.1 5 14.1Z"
-      />
-    </svg>
+    `M${r(x)} ${r(y + s)}` +
+    `C${r(x - s * 0.75)} ${r(y + s)} ${r(x - s * 0.7)} ${r(y + s * 0.1)} ${r(x + lean)} ${r(y - s * 0.9)}` +
+    `C${r(x + s * 0.7)} ${r(y + s * 0.1)} ${r(x + s * 0.75)} ${r(y + s)} ${r(x)} ${r(y + s)}Z`
+  );
+}
+
+// Uneven heights, hooks mostly alternating; the outer two lick up the sides
+// from the baseline.
+const TONGUES: Tongue[] = [
+  [-2.8, 12.8, 2.4, 8, -1, -1.4],
+  [-0.4, 6.5, 2.6, 9, -0.9, 1.4],
+  [4.6, 4.4, 2.8, 11, -0.4, -1.5],
+  [10, 4.4, 2.7, 8.6, 0.3, 1.3],
+  [15.4, 4.4, 3, 12.5, -0.2, 1.7],
+  [21, 4.4, 2.7, 9, 0.6, -1.4],
+  [26.4, 4.4, 3, 12, 0.3, -1.6],
+  [31.6, 4.4, 2.7, 8.8, 0.9, 1.4],
+  [36.2, 6.5, 2.6, 10, 1.1, 1.5],
+  [38.8, 12.8, 2.3, 7.5, 1.2, 1.3],
+];
+const DROPS: Drop[] = [
+  [12.6, -9.6, 0.85, 0.4],
+  [29, -9, 0.8, -0.4],
+];
+// The field behind the letters: its top is lost in the tongues' bases (same
+// fill), its bottom wobbles, lower at the two ends, so it isn't a pill.
+const FIELD =
+  "M-1.6 7.4C-1.6 5 0.4 3.6 3 3.6L33 3.6C35.6 3.6 37.6 5 37.6 7.4L37.8 12.6" +
+  "C38 14.4 37 15.4 35.2 15.4C32.6 15.4 31 14.6 28.2 14.6C25.2 14.6 22.6 15.2 18.8 15.1" +
+  "C15 15 12.8 14.5 9.6 14.6C6.6 14.7 4 15.5 1 15.4C-0.8 15.3 -1.8 14.4 -1.8 12.6Z";
+
+const SHAPES = [...TONGUES.map(tongue), ...DROPS.map(droplet), FIELD];
+
+// One fill for the whole fire, top to bottom in drawing units: pale yellow on
+// the letters, still yellow through the x-height, then easing through amber
+// and orange into red only toward the tips. Stops are bunched where the
+// colour turns so no band shows.
+const FIRE_STOPS: [number, string][] = [
+  [15, "#fef9c3"],
+  [9.5, "#fef08a"],
+  [6, "#fde047"],
+  [4.2, "#fcd34d"],
+  [2.8, "#fbbf24"],
+  [1.4, "#fba23a"],
+  [0, "#fb923c"],
+  [-2, "#f97316"],
+  [-4.5, "#f05a1a"],
+  [-7, "#e2401b"],
+  [-9.5, "#dc2626"],
+];
+const FIRE_TOP = -9.5;
+const FIRE_BOTTOM = 15;
+
+function Fire() {
+  const id = useId();
+  return (
+    <span className="relative isolate ml-[0.5em] mr-[0.45em] inline-block">
+      <svg
+        aria-hidden
+        viewBox="0 0 36 16"
+        overflow="visible"
+        className="pointer-events-none absolute left-0 top-0 -z-10 h-[1.3333em] w-[3em]"
+      >
+        <defs>
+          <linearGradient
+            id={id}
+            gradientUnits="userSpaceOnUse"
+            x1="0"
+            y1={FIRE_BOTTOM}
+            x2="0"
+            y2={FIRE_TOP}
+          >
+            {FIRE_STOPS.map(([y, c]) => (
+              <stop
+                key={y}
+                offset={r((FIRE_BOTTOM - y) / (FIRE_BOTTOM - FIRE_TOP))}
+                stopColor={c}
+              />
+            ))}
+          </linearGradient>
+        </defs>
+        {/* One red edge around the union: a fat stroke under the fills. */}
+        <g fill="#dc2626" stroke="#dc2626" strokeWidth="1.1" strokeLinejoin="round">
+          {SHAPES.map((d, i) => (
+            <path key={i} d={d} />
+          ))}
+        </g>
+        <g fill={`url(#${id})`}>
+          {SHAPES.map((d, i) => (
+            <path key={i} d={d} />
+          ))}
+        </g>
+      </svg>
+      <span className="text-[#7c1d0f]">binged</span>
+    </span>
   );
 }
 
@@ -109,61 +191,9 @@ export default function BingeBadge({ level }: { level: BingeLevel }) {
   return (
     <>
       <span aria-hidden>
-        <Look level={level} />
+        {level === 2 ? <span className="text-red-400/90">binged</span> : <Fire />}
       </span>
       <span className="sr-only">{LABEL[level]}</span>
     </>
   );
-}
-
-function Look({ level }: { level: 2 | 3 }) {
-  if (level === 2) return <span className="text-red-400/90">binged</span>;
-  switch (BINGE_FIERY_VARIANT as FieryVariant) {
-    case "A":
-      return (
-        <span className="font-medium" style={EMBER_TEXT}>
-          binged
-        </span>
-      );
-    case "B":
-      return (
-        <span className="whitespace-nowrap text-red-400">
-          <Flame />
-          binged
-        </span>
-      );
-    case "C":
-      return (
-        <span className="binge-glow font-medium" style={EMBER_TEXT}>
-          binged
-        </span>
-      );
-    case "D":
-      return (
-        <span className="whitespace-nowrap">
-          <Flame />
-          <span className="font-medium" style={EMBER_TEXT}>
-            binged
-          </span>
-        </span>
-      );
-    case "E":
-      return <FlameWall />;
-    case "F":
-      return <FlameLines />;
-    case "G":
-      return <FlameLicks wordStyle={EMBER_TEXT} />;
-    case "H":
-      return <FlameSticker />;
-    case "I":
-      return <FlameSway wordStyle={EMBER_TEXT} />;
-    case "J":
-      return <FlameRoof />;
-    case "K":
-      return <FlameRoofRoot />;
-    case "L":
-      return <FlameCrown wordStyle={EMBER_TEXT} />;
-    case "M":
-      return <FlameField />;
-  }
 }

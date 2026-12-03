@@ -5,12 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import type { HistoryShow, HistoryShowsPage } from "@/lib/historyShows";
 import { countLabel, paceLabel } from "@/lib/showStats";
-import BingeBadge, {
-  BINGE_FIERY_AT_END,
-  EMBER_LINE,
-  drawsOutside,
-  hotRow,
-} from "@/components/BingeBadge";
+import BingeBadge, { drawsOutside } from "@/components/BingeBadge";
 import { showHref } from "@/lib/routes";
 import { groupByTimeBucket } from "@/lib/timeBuckets";
 import { watchRangeLines } from "@/lib/watchRange";
@@ -42,7 +37,7 @@ function ShowRow({
   const progress = s.aired ? Math.min(1, s.airedWatched / s.aired) : null;
   // Older cached pages may carry only the boolean.
   const level = s.bingeLevel ?? (s.binged ? 1 : 0);
-  const hot = hotRow(level);
+  const fire = drawsOutside(level);
   return (
     <li>
       <Link href={showHref(show.tmdbId)} prefetch={false} className={rowClass}>
@@ -55,27 +50,25 @@ function ShowRow({
           <p className="truncate text-sm font-medium" title={show.title}>
             {show.title}
           </p>
-          {/* Drawn flames from the line below may rise into this one: the
-              count stays on top of them. */}
-          <p
-            className={`truncate text-xs text-gray-400 ${drawsOutside(level) ? "relative z-10" : ""}`}
-          >
+          {/* The fire on the line below may rise into this one: the count
+              stays on top of it. */}
+          <p className={`truncate text-xs text-gray-400 ${fire ? "relative z-10" : ""}`}>
             {countLabel(s)}
           </p>
-          {s.paceMs !== null && (
-            // Drawn flames rise above the line, so it can't clip (it is short
-            // enough never to need truncating).
-            drawsOutside(level) && BINGE_FIERY_AT_END ? (
-              <p className="flex whitespace-nowrap text-xs text-gray-500">
-                {paceLabel(s.paceMs)}
-                <span className="ml-auto">
+          {s.paceMs !== null &&
+            (fire ? (
+              // The fire sits at the end of the line, under the count line's
+              // empty right side, so its tongues rise into free space. When
+              // the line is tight the pace gives way (truncates), never the
+              // badge, and the line never wraps.
+              <p className="flex text-xs text-gray-500">
+                <span className="min-w-0 truncate">{paceLabel(s.paceMs)}</span>
+                <span className="ml-auto shrink-0">
                   <BingeBadge level={level} />
                 </span>
               </p>
             ) : (
-              <p
-                className={`${drawsOutside(level) ? "whitespace-nowrap" : "truncate"} text-xs text-gray-500`}
-              >
+              <p className="truncate text-xs text-gray-500">
                 {paceLabel(s.paceMs)}
                 {level > 0 && (
                   <>
@@ -84,8 +77,7 @@ function ShowRow({
                   </>
                 )}
               </p>
-            )
-          )}
+            ))}
         </div>
         {/* When: the watch date range, start over end (one line for a
             single day, which shows like the Episodes view: its time under a
@@ -102,11 +94,8 @@ function ShowRow({
         <span aria-hidden className={`absolute bottom-0 right-0 h-px bg-gray-900 ${textInset}`}>
           {progress !== null && progress > 0 && (
             <span
-              className={`absolute bottom-0 left-0 h-[1.5px] ${hot ? "" : "bg-gray-500"}`}
-              style={{
-                width: `${progress * 100}%`,
-                ...(hot ? { backgroundImage: EMBER_LINE } : {}),
-              }}
+              className="absolute bottom-0 left-0 h-[1.5px] bg-gray-500"
+              style={{ width: `${progress * 100}%` }}
             />
           )}
         </span>
