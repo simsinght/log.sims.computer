@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import type { HistoryShow, HistoryShowsPage } from "@/lib/historyShows";
 import { countLabel, paceLabel } from "@/lib/showStats";
+import BingeBadge, { EMBER_LINE, hotRow } from "@/components/BingeBadge";
 import { showHref } from "@/lib/routes";
 import { groupByTimeBucket } from "@/lib/timeBuckets";
 
@@ -24,6 +25,9 @@ const listTop = "pt-6 sm:pt-0";
 function ShowRow({ show, stamp }: { show: HistoryShow; stamp: string }) {
   const s = show.stats;
   const progress = s.aired ? Math.min(1, s.airedWatched / s.aired) : null;
+  // Older cached pages may carry only the boolean.
+  const level = s.bingeLevel ?? (s.binged ? 1 : 0);
+  const hot = hotRow(level);
   return (
     <li>
       <Link href={showHref(show.tmdbId)} prefetch={false} className={rowClass}>
@@ -40,10 +44,10 @@ function ShowRow({ show, stamp }: { show: HistoryShow; stamp: string }) {
           {s.paceMs !== null && (
             <p className="truncate text-xs text-gray-500">
               {paceLabel(s.paceMs)}
-              {s.binged && (
+              {level > 0 && (
                 <>
                   {" · "}
-                  <span className="text-amber-400/80">binged</span>
+                  <BingeBadge level={level} />
                 </>
               )}
             </p>
@@ -57,8 +61,11 @@ function ShowRow({ show, stamp }: { show: HistoryShow; stamp: string }) {
         <span aria-hidden className={`absolute bottom-0 right-0 h-px bg-gray-900 ${textInset}`}>
           {progress !== null && progress > 0 && (
             <span
-              className="absolute bottom-0 left-0 h-[1.5px] bg-gray-500"
-              style={{ width: `${progress * 100}%` }}
+              className={`absolute bottom-0 left-0 h-[1.5px] ${hot ? "" : "bg-gray-500"}`}
+              style={{
+                width: `${progress * 100}%`,
+                ...(hot ? { backgroundImage: EMBER_LINE } : {}),
+              }}
             />
           )}
         </span>

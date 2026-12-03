@@ -243,3 +243,21 @@ body {
 body:has(.hero-under-header) .top-edge-strip {
   display: none;
 }
+
+/* /history Shows: the fiery binge word's warm glow (BingeBadge variant C),
+   breathing slowly and unevenly like an ember; still with reduced motion. */
+.binge-glow {
+  filter: drop-shadow(0 0 3px rgba(249, 115, 22, 0.45));
+}
+@media (prefers-reduced-motion: no-preference) {
+  .binge-glow {
+    animation: binge-ember 4.8s ease-in-out infinite;
+  }
+}
+@keyframes binge-ember {
+  0%, 100% { filter: drop-shadow(0 0 3px rgba(249, 115, 22, 0.45)); }
+  23% { filter: drop-shadow(0 0 4px rgba(251, 146, 60, 0.6)); }
+  41% { filter: drop-shadow(0 0 2.5px rgba(239, 68, 68, 0.38)); }
+  68% { filter: drop-shadow(0 0 4.5px rgba(249, 115, 22, 0.55)); }
+  82% { filter: drop-shadow(0 0 3px rgba(234, 88, 12, 0.42)); }
+}

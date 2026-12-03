@@ -13,14 +13,23 @@
  *    that season's watched episodes; the show's pace is the sum over seasons,
  *    so gaps between seasons don't count. Only seasons with >= 2 plausible
  *    watches contribute; no such season, no pace.
- *  - Binged: over seasons with >= BINGE_MIN_EPISODES plausible watches, at
- *    least BINGE_PER_DAY episodes per day of span (a span under a day counts
- *    as a whole day).
+ *  - Binge level: pooled over seasons with >= BINGE_MIN_EPISODES plausible
+ *    watches, the rate is episodes per day of span (a span under a day counts
+ *    as a whole day), and hours per day is those episodes' runtime over the
+ *    same days (only when every pooled season's runtime is known).
+ *      0  rate <= BINGE_L1_PER_DAY (1)                 no badge
+ *      1  rate >  BINGE_L1_PER_DAY                      "binged"
+ *      2  rate >= BINGE_L2_PER_DAY (3)                  red
+ *      3  rate >= BINGE_L3_PER_DAY (4), or a binge at
+ *         >= BINGE_L3_HOURS_PER_DAY (3) hours a day     fiery
  *  - Plausible: a season whose watches look bulk-marked (an import or a
- *    "mark season watched") is left out of pace and binge: when
- *    BULK_SAME_MINUTE or more first-watches share one minute, or when its span
- *    is shorter than (n - 1) episodes back to back at RUNTIME_SHARE of their
- *    runtime (or FALLBACK_MINUTES each when no runtime is known for free).
+ *    "mark season watched") is left out of pace and binge: when the
+ *    first-watches sharing one minute are more than one sitting-day of
+ *    viewing (count x runtime > BULK_MAX_HOURS; with no runtime known,
+ *    BULK_FALLBACK_EPISODES or more), or when its span is shorter than
+ *    (n - 1) episodes back to back at RUNTIME_SHARE of their runtime (or
+ *    FALLBACK_MINUTES each when no runtime is known for free). A night's
+ *    episodes logged together (a few in one minute) stay plausible.
  */
 
 export interface StatWatch {
@@ -50,12 +59,24 @@ export interface ShowStats {
   complete: boolean;
   // Summed per-season span in ms; null when there's no pace to show.
   paceMs: number | null;
+  // 0 none, 1 binged, 2 hard (red), 3 fiery; see BINGE_* below.
+  bingeLevel: BingeLevel;
+  // bingeLevel >= 1.
   binged: boolean;
 }
 
+export type BingeLevel = 0 | 1 | 2 | 3;
+
 export const BINGE_MIN_EPISODES = 4;
-export const BINGE_PER_DAY = 3;
-export const BULK_SAME_MINUTE = 3;
+// Episodes per day of span: above L1 is a binge, from L2 red, from L3 fiery.
+export const BINGE_L1_PER_DAY = 1;
+export const BINGE_L2_PER_DAY = 3;
+export const BINGE_L3_PER_DAY = 4;
+// Or fiery at this many hours of runtime a day (when the runtime is known).
+export const BINGE_L3_HOURS_PER_DAY = 3;
+// Same-minute first-watches beyond one sitting-day of viewing are bulk marks.
+export const BULK_MAX_HOURS = 6;
+export const BULK_FALLBACK_EPISODES = 8;
 export const RUNTIME_SHARE = 0.75;
 export const FALLBACK_MINUTES = 10;
 
@@ -98,19 +119,36 @@ function firstWatches(watches: StatWatch[]): Map<number, Map<number, number>> {
   return bySeason;
 }
 
-function plausibleSpan(times: number[], minutesPerEpisode: number): number | null {
+function plausibleSpan(times: number[], runtime: number | null): number | null {
   const ts = times.filter((t) => !Number.isNaN(t)).sort((a, b) => a - b);
   if (ts.length < 2) return null;
+  // A same-minute cluster is a bulk mark only when it couldn't be one
+  // sitting-day of viewing logged together.
+  const maxCluster = runtime
+    ? Math.floor((BULK_MAX_HOURS * 60) / runtime)
+    : BULK_FALLBACK_EPISODES - 1;
   const perMinute = new Map<number, number>();
   for (const t of ts) {
     const m = Math.floor(t / MINUTE);
     const c = (perMinute.get(m) ?? 0) + 1;
-    if (c >= BULK_SAME_MINUTE) return null;
+    if (c > maxCluster) return null;
     perMinute.set(m, c);
   }
+  const minutesPerEpisode = runtime ? runtime * RUNTIME_SHARE : FALLBACK_MINUTES;
   const span = ts[ts.length - 1] - ts[0];
   if (span < (ts.length - 1) * minutesPerEpisode * MINUTE) return null;
   return span;
+}
+
+/** The binge level for `episodes` watched over `days` (>= 1 per season). */
+export function bingeLevel(episodes: number, days: number, hours: number | null): BingeLevel {
+  if (days <= 0) return 0;
+  const rate = episodes / days;
+  if (rate <= BINGE_L1_PER_DAY) return 0;
+  if (rate >= BINGE_L3_PER_DAY) return 3;
+  if (hours !== null && hours / days >= BINGE_L3_HOURS_PER_DAY) return 3;
+  if (rate >= BINGE_L2_PER_DAY) return 2;
+  return 1;
 }
 
 export function showStats(watches: StatWatch[], info: StatShowInfo): ShowStats {
@@ -139,12 +177,12 @@ export function showStats(watches: StatWatch[], info: StatShowInfo): ShowStats {
   let paced = false;
   let bingeEps = 0;
   let bingeDays = 0;
+  let bingeHours: number | null = 0;
   for (const s of counted) {
     const eps = bySeason.get(s);
     if (!eps) continue;
     const runtime = info.runtimeBySeason?.[s] ?? info.runtime ?? null;
-    const minutes = runtime ? runtime * RUNTIME_SHARE : FALLBACK_MINUTES;
-    const span = plausibleSpan([...eps.values()], minutes);
+    const span = plausibleSpan([...eps.values()], runtime);
     if (span === null) continue;
     paced = true;
     paceMs += span;
@@ -152,9 +190,11 @@ export function showStats(watches: StatWatch[], info: StatShowInfo): ShowStats {
     if (n >= BINGE_MIN_EPISODES) {
       bingeEps += n;
       bingeDays += Math.max(span / DAY, 1);
+      bingeHours = runtime && bingeHours !== null ? bingeHours + (n * runtime) / 60 : null;
     }
   }
 
+  const level = bingeLevel(bingeEps, bingeDays, bingeHours);
   return {
     watched,
     specialsOnly,
@@ -162,7 +202,8 @@ export function showStats(watches: StatWatch[], info: StatShowInfo): ShowStats {
     airedWatched,
     complete,
     paceMs: paced ? paceMs : null,
-    binged: bingeDays > 0 && bingeEps / bingeDays >= BINGE_PER_DAY,
+    bingeLevel: level,
+    binged: level > 0,
   };
 }
 
