@@ -9,6 +9,8 @@
  *    (season 0) count only when nothing else of the show was watched.
  *  - Aired: aired regular episodes, from the seasons' episode counts up to
  *    TMDB's last aired episode. Complete = every aired episode watched.
+ *  - Watched from/to: the earliest and latest first-watch among the counted
+ *    episodes (bulk-marked ones included), for the row's date range.
  *  - Pace: per season, the time from the first to the last first-watch among
  *    that season's watched episodes; the show's pace is the sum over seasons,
  *    so gaps between seasons don't count. Only seasons with >= 2 plausible
@@ -22,6 +24,11 @@
  *      2  rate >= BINGE_L2_PER_DAY (3)                  red
  *      3  rate >= BINGE_L3_PER_DAY (4), or a binge at
  *         >= BINGE_L3_HOURS_PER_DAY (3) hours a day     fiery
+ *    Short episodes count for less: when the pooled episodes' average
+ *    runtime is known and under SHORT_EPISODE_MINUTES (30), each counts as
+ *    SHORT_EPISODE_WEIGHT (half) an episode toward the rate, so a sitcom
+ *    needs > 2 a day to be binged, 6 for red, 8 for fiery (the hours rule
+ *    is unchanged).
  *  - Plausible: a season whose watches look bulk-marked (an import or a
  *    "mark season watched") is left out of pace and binge: when the
  *    first-watches sharing one minute are more than one sitting-day of
@@ -59,6 +66,10 @@ export interface ShowStats {
   complete: boolean;
   // Summed per-season span in ms; null when there's no pace to show.
   paceMs: number | null;
+  // Earliest and latest first-watch among the counted episodes (ISO
+  // instants); null when none has a time. Formatted in the viewer's zone.
+  firstWatchedAt: string | null;
+  lastWatchedAt: string | null;
   // 0 none, 1 binged, 2 hard (red), 3 fiery; see BINGE_* below.
   bingeLevel: BingeLevel;
   // bingeLevel >= 1.
@@ -74,6 +85,10 @@ export const BINGE_L2_PER_DAY = 3;
 export const BINGE_L3_PER_DAY = 4;
 // Or fiery at this many hours of runtime a day (when the runtime is known).
 export const BINGE_L3_HOURS_PER_DAY = 3;
+// Episodes shorter than this on average (runtime known) weigh less: two of
+// them count as one toward the per-day rate.
+export const SHORT_EPISODE_MINUTES = 30;
+export const SHORT_EPISODE_WEIGHT = 0.5;
 // Same-minute first-watches beyond one sitting-day of viewing are bulk marks.
 export const BULK_MAX_HOURS = 6;
 export const BULK_FALLBACK_EPISODES = 8;
@@ -142,8 +157,10 @@ function plausibleSpan(times: number[], runtime: number | null): number | null {
 
 /** The binge level for `episodes` watched over `days` (>= 1 per season). */
 export function bingeLevel(episodes: number, days: number, hours: number | null): BingeLevel {
-  if (days <= 0) return 0;
-  const rate = episodes / days;
+  if (days <= 0 || episodes <= 0) return 0;
+  // `hours` is known only when every pooled season's runtime is.
+  const short = hours !== null && (hours * 60) / episodes < SHORT_EPISODE_MINUTES;
+  const rate = ((short ? SHORT_EPISODE_WEIGHT : 1) * episodes) / days;
   if (rate <= BINGE_L1_PER_DAY) return 0;
   if (rate >= BINGE_L3_PER_DAY) return 3;
   if (hours !== null && hours / days >= BINGE_L3_HOURS_PER_DAY) return 3;
@@ -158,6 +175,17 @@ export function showStats(watches: StatWatch[], info: StatShowInfo): ShowStats {
   const counted = specialsOnly ? [0] : regular;
 
   const watched = counted.reduce((n, s) => n + (bySeason.get(s)?.size ?? 0), 0);
+
+  let first = Infinity;
+  let last = -Infinity;
+  for (const s of counted) {
+    for (const t of bySeason.get(s)?.values() ?? []) {
+      if (Number.isNaN(t)) continue;
+      if (t < first) first = t;
+      if (t > last) last = t;
+    }
+  }
+  const dated = Number.isFinite(first);
 
   const airedMap = airedBySeason(info);
   let aired: number | null = null;
@@ -202,6 +230,8 @@ export function showStats(watches: StatWatch[], info: StatShowInfo): ShowStats {
     airedWatched,
     complete,
     paceMs: paced ? paceMs : null,
+    firstWatchedAt: dated ? new Date(first).toISOString() : null,
+    lastWatchedAt: dated ? new Date(last).toISOString() : null,
     bingeLevel: level,
     binged: level > 0,
   };

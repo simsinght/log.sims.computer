@@ -3,6 +3,10 @@
 // loaded via Node's native type-stripping) and runs them against hand-built
 // watches. Run: node scripts/show-stats-check.mjs
 import { countLabel, paceLabel, showStats } from "../src/lib/showStats.ts";
+import { watchRangeLines } from "../src/lib/watchRange.ts";
+
+// Date ranges are formatted in the viewer's zone: pin one for the check.
+process.env.TZ = "America/Los_Angeles";
 
 const H = 3_600_000;
 const T0 = Date.parse("2026-01-05T20:00:00Z");
@@ -135,6 +139,19 @@ check("night logged together (22 min)", adults, { ...adultsInfo, runtime: 22 }, 
 check("night logged together (no runtime)", adults, adultsInfo, {
   count: "All 17 episodes", pace: "in 7 days", level: 1,
 });
+// Short episodes (known average runtime under 30 min) weigh half toward the
+// rate: > 2/day binged, 6 red, 8 fiery; the 3 h/day rule still applies.
+const sitcomDays = (perDay, days) =>
+  eps(1, Array.from({ length: Math.round(perDay * days) }, (_, i) => (i * days * 24) / (perDay * days - 1)));
+const sitcom = { seasons: [{ seasonNumber: 1, episodeCount: 30 }], lastAired: { season: 1, episode: 30 }, runtime: 22 };
+check("22 min, 1.5/day", sitcomDays(1.5, 4), sitcom, { pace: "in 4 days", level: 0 });
+check("22 min, 5/day", sitcomDays(5, 2), sitcom, { pace: "in 2 days", level: 1 });
+check("22 min, 6/day", sitcomDays(6, 2), sitcom, { pace: "in 2 days", level: 2 });
+check("22 min, 9 in one day", eps(1, [0, 1, 2, 3, 4, 5, 6, 7, 8]), sitcom, { pace: "in a day", level: 3 });
+// (9 in a day: fiery by both rules, 9 x 0.5 = 4.5/day and 3.3 h.)
+// 30 minutes is not short: 4 a day stays fiery; at 22 minutes it is level 1.
+check("30 min, 4/day", eps(1, [0, 1, 2, 3]), { ...sitcom, runtime: 30 }, { level: 3 });
+check("22 min, 4/day", eps(1, [0, 1, 2, 3]), sitcom, { level: 1 });
 // A 10-episode season marked in one minute is still a bulk mark (22 min too:
 // it also fails the back-to-back rule).
 const tenInAMinute = eps(1, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => i / 3600));
@@ -151,6 +168,39 @@ check("hour-long, 5 in one minute", eps(1, [...[0, 1, 2, 3, 4].map((i) => i / 36
 // No runtime: 8 in one minute is a bulk mark, 7 is not.
 check("no runtime, 8 in one minute", eps(1, [...[0, 1, 2, 3, 4, 5, 6, 7].map((i) => i / 3600), 120, 144]), tenEps, { pace: null });
 check("no runtime, 7 in one minute", eps(1, [...[0, 1, 2, 3, 4, 5, 6].map((i) => i / 3600), 120, 144]), tenEps, { pace: "in 6 days", level: 1 });
+
+// Watch range: earliest and latest first-watch of the counted episodes.
+function eq(name, got, want) {
+  const ok = JSON.stringify(got) === JSON.stringify(want);
+  if (!ok) failed++;
+  console.log(`${ok ? "ok  " : "FAIL"} ${name}: ${JSON.stringify(got)}${ok ? "" : `  want ${JSON.stringify(want)}`}`);
+}
+{
+  const s = showStats([...eps(1, [5, 1, 30]), { season: 1, episode: 1, watchedAt: at(2000) }], tenEps);
+  eq("range: first watches, rewatch ignored", [s.firstWatchedAt, s.lastWatchedAt], [at(1), at(30)]);
+  const sp = showStats([...eps(0, [-500]), ...eps(1, [3, 9])], twoSeasons);
+  eq("range: specials not counted", [sp.firstWatchedAt, sp.lastWatchedAt], [at(3), at(9)]);
+  const bad = showStats([{ season: 1, episode: 1, watchedAt: "" }, ...eps(1, [4], 2)], tenEps);
+  eq("range: unparseable time ignored", [bad.firstWatchedAt, bad.lastWatchedAt], [at(4), at(4)]);
+  const none = showStats([{ season: 1, episode: 1, watchedAt: "" }], tenEps);
+  eq("range: no times", [none.firstWatchedAt, none.lastWatchedAt], [null, null]);
+}
+// Formatting, in America/Los_Angeles, "now" = Dec 3 2026.
+const NOW = new Date("2026-12-03T20:00:00Z");
+const wr = (a, b) => watchRangeLines(a, b, NOW);
+eq("fmt: one day", wr("2026-11-27T18:00:00Z", "2026-11-28T05:00:00Z"), ["Nov 27"]);
+eq("fmt: one day, past year", wr("2024-11-27T18:00:00Z", "2024-11-27T19:00:00Z"), ["Nov 27 2024"]);
+eq("fmt: same month", wr("2026-11-16T18:00:00Z", "2026-11-27T18:00:00Z"), ["Nov 16 –", "Nov 27"]);
+eq("fmt: same year", wr("2026-06-22T18:00:00Z", "2026-11-01T18:00:00Z"), ["Jun 22 –", "Nov 1"]);
+eq("fmt: same year, past", wr("2024-06-22T18:00:00Z", "2024-11-01T18:00:00Z"), ["Jun 22 –", "Nov 1 2024"]);
+eq("fmt: across years", wr("2024-06-22T18:00:00Z", "2025-11-01T18:00:00Z"), ["Jun 22 2024 –", "Nov 1 2025"]);
+eq("fmt: across into this year", wr("2025-12-30T18:00:00Z", "2026-01-02T18:00:00Z"), ["Dec 30 2025 –", "Jan 2 2026"]);
+// The viewer's zone decides the day: 07:30Z on Nov 27 is still Nov 26 in LA.
+eq("fmt: local day", wr("2026-11-27T07:30:00Z", "2026-11-27T07:30:00Z"), ["Nov 26"]);
+eq("fmt: local new year", wr("2026-01-01T05:00:00Z", "2026-01-01T06:00:00Z"), ["Dec 31 2025"]);
+eq("fmt: missing", wr(null, "2026-11-27T18:00:00Z"), null);
+eq("fmt: invalid", wr("nope", "2026-11-27T18:00:00Z"), null);
+eq("fmt: reversed", wr("2026-11-27T18:00:00Z", "2026-11-16T18:00:00Z"), ["Nov 16 –", "Nov 27"]);
 
 console.log(failed ? `\n${failed} FAILED` : "\nall passed");
 process.exit(failed ? 1 : 0);

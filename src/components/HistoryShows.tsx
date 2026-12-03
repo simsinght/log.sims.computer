@@ -8,6 +8,8 @@ import { countLabel, paceLabel } from "@/lib/showStats";
 import BingeBadge, { EMBER_LINE, hotRow } from "@/components/BingeBadge";
 import { showHref } from "@/lib/routes";
 import { groupByTimeBucket } from "@/lib/timeBuckets";
+import { watchRangeLines } from "@/lib/watchRange";
+
 
 // After this long without a first page, say why (a cold watch index reads the
 // whole diary once).
@@ -22,7 +24,15 @@ const textInset = "left-[52px]";
 const bucketHeading = "text-xs font-semibold uppercase tracking-wide text-gray-500";
 const listTop = "pt-6 sm:pt-0";
 
-function ShowRow({ show, stamp }: { show: HistoryShow; stamp: string }) {
+function ShowRow({
+  show,
+  stamp,
+  range,
+}: {
+  show: HistoryShow;
+  stamp: string;
+  range: string[] | null;
+}) {
   const s = show.stats;
   const progress = s.aired ? Math.min(1, s.airedWatched / s.aired) : null;
   // Older cached pages may carry only the boolean.
@@ -53,8 +63,15 @@ function ShowRow({ show, stamp }: { show: HistoryShow; stamp: string }) {
             </p>
           )}
         </div>
-        <span className="shrink-0 self-start pt-0.5 text-xs tabular-nums text-gray-500">
-          {stamp}
+        {/* When: the watch date range, start over end (one line for a
+            single day, which shows like the Episodes view: its time under a
+            day heading, else its date). */}
+        <span className="flex shrink-0 flex-col items-end self-start pt-0.5 text-xs tabular-nums text-gray-500">
+          {(range && range.length > 1 ? range : [stamp]).map((l) => (
+            <span key={l} className="whitespace-nowrap">
+              {l}
+            </span>
+          ))}
         </span>
         {/* The row's divider doubles as its progress line: the share of
             aired episodes watched, brighter and a hair thicker than the rule. */}
@@ -168,7 +185,8 @@ export default function HistoryShows() {
 
   // Viewer-timezone buckets by each show's latest watch (this view only
   // renders in the browser: its data is fetched after mount).
-  const groups = groupByTimeBucket(shows, (s) => s.lastWatchedAt, new Date());
+  const now = new Date();
+  const groups = groupByTimeBucket(shows, (s) => s.lastWatchedAt, now);
   return (
     <div className={listTop}>
       {groups.map(({ bucket, rows }) => (
@@ -176,7 +194,12 @@ export default function HistoryShows() {
           <h2 className={bucketHeading}>{bucket.label}</h2>
           <ul className="mt-1">
             {rows.map(({ item: show, stamp }) => (
-              <ShowRow key={show.tmdbId} show={show} stamp={stamp} />
+              <ShowRow
+                key={show.tmdbId}
+                show={show}
+                stamp={stamp}
+                range={watchRangeLines(show.stats.firstWatchedAt, show.stats.lastWatchedAt, now)}
+              />
             ))}
           </ul>
         </section>
