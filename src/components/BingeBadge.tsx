@@ -12,7 +12,7 @@ import type { BingeLevel } from "@/lib/showStats";
  *  D  hot row: flame + ember word, and the row's progress line turns ember
  */
 export type FieryVariant = "A" | "B" | "C" | "D";
-export const BINGE_FIERY_VARIANT: FieryVariant = "D";
+export const BINGE_FIERY_VARIANT: FieryVariant = "A";
 
 const LABEL: Record<Exclude<BingeLevel, 0>, string> = {
   1: "binged",
