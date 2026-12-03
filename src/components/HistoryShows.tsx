@@ -55,29 +55,19 @@ function ShowRow({
           <p className={`truncate text-xs text-gray-400 ${fire ? "relative z-10" : ""}`}>
             {countLabel(s)}
           </p>
-          {s.paceMs !== null &&
-            (fire ? (
-              // The fire sits at the end of the line, under the count line's
-              // empty right side, so its tongues rise into free space. When
-              // the line is tight the pace gives way (truncates), never the
-              // badge, and the line never wraps.
-              <p className="flex text-xs text-gray-500">
-                <span className="min-w-0 truncate">{paceLabel(s.paceMs)}</span>
-                <span className="ml-auto shrink-0">
+          {s.paceMs !== null && (
+            // The fire rises above its line, so that line can't clip; it is
+            // short enough never to need truncating, and it never wraps.
+            <p className={`${fire ? "whitespace-nowrap" : "truncate"} text-xs text-gray-500`}>
+              {paceLabel(s.paceMs)}
+              {level > 0 && (
+                <>
+                  {" · "}
                   <BingeBadge level={level} />
-                </span>
-              </p>
-            ) : (
-              <p className="truncate text-xs text-gray-500">
-                {paceLabel(s.paceMs)}
-                {level > 0 && (
-                  <>
-                    {" · "}
-                    <BingeBadge level={level} />
-                  </>
-                )}
-              </p>
-            ))}
+                </>
+              )}
+            </p>
+          )}
         </div>
         {/* When: the watch date range, start over end (one line for a
             single day, which shows like the Episodes view: its time under a

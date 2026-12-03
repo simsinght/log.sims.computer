@@ -8,9 +8,8 @@ import type { BingeLevel } from "@/lib/showStats";
  * up the sides, a couple of loose droplets, one red outline around the lot.
  * No emoji, no icon library: the shapes are drawn here.
  *
- * Levels 1 and 2 sit inline after "in 2 days · "; the fire (level 3) sits at
- * the end of the pace line, where the count line above is empty, so its
- * tongues rise into free space (see HistoryShows).
+ * All levels sit inline after "in 2 days · "; the fire's tongues rise into
+ * the count line above, behind its text (see HistoryShows).
  */
 
 const LABEL: Record<Exclude<BingeLevel, 0>, string> = {
@@ -93,22 +92,24 @@ function droplet([x, y, s, lean]: Drop): string {
 }
 
 // Uneven heights, hooks mostly alternating; the outer two lick up the sides
-// from the baseline.
+// from the baseline. Lower on the left, tallest on the right: the badge sits
+// after "in 2 days · ", so the count line above usually ends over its left
+// half and is empty over its right.
 const TONGUES: Tongue[] = [
-  [-2.8, 12.8, 2.4, 8, -1, -1.4],
-  [-0.4, 6.5, 2.6, 9, -0.9, 1.4],
-  [4.6, 4.4, 2.8, 11, -0.4, -1.5],
-  [10, 4.4, 2.7, 8.6, 0.3, 1.3],
-  [15.4, 4.4, 3, 12.5, -0.2, 1.7],
+  [-2.8, 12.8, 2.4, 7, -1, -1.4],
+  [-0.4, 6.5, 2.6, 6.5, -0.9, 1.3],
+  [4.6, 4.4, 2.8, 7.5, -0.4, -1.4],
+  [10, 4.4, 2.7, 7, 0.3, 1.2],
+  [15.4, 4.4, 3, 9.5, -0.2, 1.6],
   [21, 4.4, 2.7, 9, 0.6, -1.4],
-  [26.4, 4.4, 3, 12, 0.3, -1.6],
-  [31.6, 4.4, 2.7, 8.8, 0.9, 1.4],
-  [36.2, 6.5, 2.6, 10, 1.1, 1.5],
-  [38.8, 12.8, 2.3, 7.5, 1.2, 1.3],
+  [26.4, 4.4, 3, 12.5, 0.3, -1.7],
+  [31.6, 4.4, 2.7, 10, 0.9, 1.5],
+  [36.2, 6.5, 2.6, 12, 1.1, 1.6],
+  [38.8, 12.8, 2.3, 8, 1.2, 1.3],
 ];
 const DROPS: Drop[] = [
-  [12.6, -9.6, 0.85, 0.4],
-  [29, -9, 0.8, -0.4],
+  [22.6, -7.6, 0.8, 0.4],
+  [33.4, -8.6, 0.85, -0.4],
 ];
 // The field behind the letters: its top is lost in the tongues' bases (same
 // fill), its bottom wobbles, lower at the two ends, so it isn't a pill.

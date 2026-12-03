@@ -15,20 +15,25 @@
  *    that season's watched episodes; the show's pace is the sum over seasons,
  *    so gaps between seasons don't count. Only seasons with >= 2 plausible
  *    watches contribute; no such season, no pace.
- *  - Binge level: pooled over seasons with >= BINGE_MIN_EPISODES plausible
- *    watches, the rate is episodes per day of span (a span under a day counts
- *    as a whole day), and hours per day is those episodes' runtime over the
- *    same days (only when every pooled season's runtime is known).
+ *  - Binge level: judged per season, then for the show by share of episodes.
+ *    A season qualifies with >= BINGE_MIN_EPISODES plausible watches; its
+ *    rate is episodes per day of its span (a span under a day counts as a
+ *    whole day), and its hours per day is those episodes' runtime over the
+ *    same days (when its runtime is known). Its level:
  *      0  rate <= BINGE_L1_PER_DAY (1)                 no badge
  *      1  rate >  BINGE_L1_PER_DAY                      "binged"
  *      2  rate >= BINGE_L2_PER_DAY (3)                  red
  *      3  rate >= BINGE_L3_PER_DAY (4), or a binge at
  *         >= BINGE_L3_HOURS_PER_DAY (3) hours a day     fiery
- *    Short episodes count for less: when the pooled episodes' average
- *    runtime is known and under SHORT_EPISODE_MINUTES (30), each counts as
- *    SHORT_EPISODE_WEIGHT (half) an episode toward the rate, so a sitcom
- *    needs > 2 a day to be binged, 6 for red, 8 for fiery (the hours rule
- *    is unchanged).
+ *    Short episodes count for less: when the season's runtime is known and
+ *    under SHORT_EPISODE_MINUTES (30), each counts as SHORT_EPISODE_WEIGHT
+ *    (half) an episode toward the rate, so a sitcom needs > 2 a day to be
+ *    binged, 6 for red, 8 for fiery (the hours rule is unchanged).
+ *    The show's level is the highest L whose seasons (level >= L) hold at
+ *    least BINGE_SHARE (half) of the qualifying seasons' episodes; so four
+ *    seasons binged to catch up and a fifth watched weekly as it aired still
+ *    count as binged, and one slow season can't erase several binged ones.
+ *    Gaps between seasons never count.
  *  - Plausible: a season whose watches look bulk-marked (an import or a
  *    "mark season watched") is left out of pace and binge: when the
  *    first-watches sharing one minute are more than one sitting-day of
@@ -89,6 +94,9 @@ export const BINGE_L3_HOURS_PER_DAY = 3;
 // them count as one toward the per-day rate.
 export const SHORT_EPISODE_MINUTES = 30;
 export const SHORT_EPISODE_WEIGHT = 0.5;
+// The show is binged at a level when seasons at that level or above hold at
+// least this share of its qualifying seasons' episodes.
+export const BINGE_SHARE = 0.5;
 // Same-minute first-watches beyond one sitting-day of viewing are bulk marks.
 export const BULK_MAX_HOURS = 6;
 export const BULK_FALLBACK_EPISODES = 8;
@@ -158,7 +166,7 @@ function plausibleSpan(times: number[], runtime: number | null): number | null {
 /** The binge level for `episodes` watched over `days` (>= 1 per season). */
 export function bingeLevel(episodes: number, days: number, hours: number | null): BingeLevel {
   if (days <= 0 || episodes <= 0) return 0;
-  // `hours` is known only when every pooled season's runtime is.
+  // `hours` is known only when the season's runtime is.
   const short = hours !== null && (hours * 60) / episodes < SHORT_EPISODE_MINUTES;
   const rate = ((short ? SHORT_EPISODE_WEIGHT : 1) * episodes) / days;
   if (rate <= BINGE_L1_PER_DAY) return 0;
@@ -203,9 +211,8 @@ export function showStats(watches: StatWatch[], info: StatShowInfo): ShowStats {
 
   let paceMs = 0;
   let paced = false;
-  let bingeEps = 0;
-  let bingeDays = 0;
-  let bingeHours: number | null = 0;
+  // Qualifying seasons' episode counts by their own level.
+  const epsAtLevel = [0, 0, 0, 0];
   for (const s of counted) {
     const eps = bySeason.get(s);
     if (!eps) continue;
@@ -216,13 +223,20 @@ export function showStats(watches: StatWatch[], info: StatShowInfo): ShowStats {
     paceMs += span;
     const n = [...eps.values()].filter((t) => !Number.isNaN(t)).length;
     if (n >= BINGE_MIN_EPISODES) {
-      bingeEps += n;
-      bingeDays += Math.max(span / DAY, 1);
-      bingeHours = runtime && bingeHours !== null ? bingeHours + (n * runtime) / 60 : null;
+      const days = Math.max(span / DAY, 1);
+      epsAtLevel[bingeLevel(n, days, runtime ? (n * runtime) / 60 : null)] += n;
     }
   }
 
-  const level = bingeLevel(bingeEps, bingeDays, bingeHours);
+  const total = epsAtLevel.reduce((a, b) => a + b, 0);
+  let level: BingeLevel = 0;
+  for (let l = 3, atOrAbove = 0; l >= 1; l--) {
+    atOrAbove += epsAtLevel[l];
+    if (total > 0 && atOrAbove >= BINGE_SHARE * total) {
+      level = l as BingeLevel;
+      break;
+    }
+  }
   return {
     watched,
     specialsOnly,
