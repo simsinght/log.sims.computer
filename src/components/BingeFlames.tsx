@@ -350,3 +350,183 @@ export function FlameSticker() {
     </span>
   );
 }
+
+/*
+ * J–M: the fire lives ABOVE the word (and off its sides); nothing with a
+ * contrast edge crosses the letters, which is what keeps the word legible.
+ * Tongues rise from just above the cap line (~y 3) into the line above.
+ */
+
+// J and K: a wall of tongues standing on the word's top edge, plus one tall
+// lick up each side from the baseline.
+const ROOF: Tongue[] = [
+  [0.8, 2.2, 2.6, 8.5, -0.9, -1.3],
+  [6.2, 2.6, 3, 12, -0.4, 1.5],
+  [11.8, 2.8, 2.6, 9, 0.3, -1.2],
+  [17.4, 2.8, 3.1, 13, -0.2, 1.7],
+  [23, 2.8, 2.7, 9.8, 0.5, -1.4],
+  [28.6, 2.6, 3, 12.4, 0.4, 1.6],
+  [34.4, 2.2, 2.6, 9, 1, 1.3],
+];
+const ROOF_SIDES: Tongue[] = [
+  [-3.2, 12.4, 2.1, 10, -0.6, -1.3],
+  [39.2, 12.4, 2.2, 12, 0.8, 1.5],
+];
+const ROOF_CORE: Tongue[] = [
+  [6.3, 2.8, 1.3, 5.5, -0.2, 0.9],
+  [17.5, 3, 1.4, 6, -0.1, 1],
+  [28.7, 2.8, 1.4, 5.8, 0.1, 0.9],
+  [-3.2, 12.6, 1, 5, -0.3, -0.7],
+  [39.2, 12.6, 1.1, 5.5, 0.4, 0.8],
+];
+
+// L: a crown, one tongue growing out of the top of each letter (behind it),
+// none at the sides.
+const CROWN: Tongue[] = [
+  [1.5, 4.6, 1.2, 9, -0.6, -1.2], // b's stem
+  [8, 4.6, 1, 7.5, 0.2, 1], // i's dot
+  [12.8, 6.4, 2, 10.5, -0.3, 1.4], // n
+  [19.4, 6.4, 1.9, 8.5, 0.4, -1.2], // g
+  [26, 6.4, 2.1, 11.5, 0.2, 1.5], // e
+  [34.3, 4.6, 1.2, 8.5, 0.7, 1.2], // d's stem
+];
+const CROWN_CORE: Tongue[] = [
+  [12.8, 6.6, 1.1, 5, -0.1, 0.7],
+  [26, 6.6, 1.2, 5.6, 0.1, 0.8],
+];
+
+// M: a full halo above and around the sides, standing on a calm yellow
+// field behind the letters (the fire's base), like the sticker reference.
+const CROWN_HALO: Tongue[] = [
+  [-2.8, 12.8, 2.4, 8, -1, -1.4],
+  [-0.4, 6.5, 2.6, 9, -0.9, 1.4],
+  [4.6, 4.4, 2.8, 11, -0.4, -1.5],
+  [10, 4.4, 2.7, 8.6, 0.3, 1.3],
+  [15.4, 4.4, 3, 12.5, -0.2, 1.7],
+  [21, 4.4, 2.7, 9, 0.6, -1.4],
+  [26.4, 4.4, 3, 12, 0.3, -1.6],
+  [31.6, 4.4, 2.7, 8.8, 0.9, 1.4],
+  [36.2, 6.5, 2.6, 10, 1.1, 1.5],
+  [38.8, 12.8, 2.3, 7.5, 1.2, 1.3],
+];
+const CROWN_HALO_DROPS: Drop[] = [
+  [12.6, -9.6, 0.85, 0.4],
+  [29, -9, 0.8, -0.4],
+];
+// The field: a calm, flat yellow behind the letters, its top lost in the
+// tongues' bases and its ends in the side licks.
+const FIELD =
+  "M-1.6 7.4C-1.6 5 0.4 3.6 3 3.6L33 3.6C35.6 3.6 37.6 5 37.6 7.4L37.6 12.4C37.6 14 36.4 14.9 34.6 14.9L1.4 14.9C-0.4 14.9 -1.6 14 -1.6 12.4Z";
+
+const ROOF_WORD: CSSProperties = { color: "#fff4e0" };
+const ROOT_WORD: CSSProperties = { color: "#fbbf24" };
+const FIELD_WORD: CSSProperties = { color: "#7c1d0f" };
+
+function Roof({ wordStyle }: { wordStyle: CSSProperties }) {
+  const id = useId();
+  return (
+    <Wrap className="ml-[0.45em] mr-[0.5em]" wordStyle={wordStyle}>
+      <defs>
+        <FireGradient id={`${id}f`} top={-9} base={2.6} />
+        <FireGradient id={`${id}s`} top={1} base={12.4} />
+        <filter id={`${id}b`} x="-30%" y="-60%" width="160%" height="220%">
+          <feGaussianBlur stdDeviation="2" />
+        </filter>
+      </defs>
+      {/* A soft ember glow behind the letters: no edges to fight them. */}
+      <ellipse cx="18" cy="7" rx="19" ry="5" fill="#9a3412" opacity="0.5" filter={`url(#${id}b)`} />
+      {/* Outline the union, not each tongue: a fat red stroke under the
+          fills, so only the fire's outer edge shows red. */}
+      <g fill={OUTLINE} stroke={OUTLINE} strokeWidth="1.1" strokeLinejoin="round">
+        {[...ROOF, ...ROOF_SIDES].map((t, i) => (
+          <path key={i} d={tongue(t)} />
+        ))}
+      </g>
+      {ROOF.map((t, i) => (
+        <path key={i} fill={`url(#${id}f)`} d={tongue(t)} />
+      ))}
+      {ROOF_SIDES.map((t, i) => (
+        <path key={`s${i}`} fill={`url(#${id}s)`} d={tongue(t)} />
+      ))}
+      <g fill="#fde047">
+        {ROOF_CORE.map((t, i) => (
+          <path key={i} d={tongue(t)} />
+        ))}
+      </g>
+    </Wrap>
+  );
+}
+
+export function FlameRoof() {
+  return <Roof wordStyle={ROOF_WORD} />;
+}
+
+export function FlameRoofRoot() {
+  return <Roof wordStyle={ROOT_WORD} />;
+}
+
+export function FlameCrown({ wordStyle }: { wordStyle: CSSProperties }) {
+  const id = useId();
+  return (
+    <Wrap wordStyle={wordStyle}>
+      <defs>
+        <linearGradient id={`${id}f`} gradientUnits="userSpaceOnUse" x1="0" y1="6" x2="0" y2="-6">
+          <stop offset="0" stopColor="#fb923c" />
+          <stop offset="0.45" stopColor="#f97316" />
+          <stop offset="1" stopColor="#dc2626" />
+        </linearGradient>
+      </defs>
+      <g fill={`url(#${id}f)`}>
+        {CROWN.map((t, i) => (
+          <path key={i} d={tongue(t)} />
+        ))}
+      </g>
+      <g fill="#fcd34d">
+        {CROWN_CORE.map((t, i) => (
+          <path key={i} d={tongue(t)} />
+        ))}
+      </g>
+    </Wrap>
+  );
+}
+
+export function FlameField() {
+  const id = useId();
+  return (
+    <Wrap className="ml-[0.5em] mr-[0.45em]" wordStyle={FIELD_WORD}>
+      <defs>
+        <linearGradient id={`${id}f`} gradientUnits="userSpaceOnUse" x1="0" y1="5" x2="0" y2="-8">
+          <stop offset="0" stopColor="#fde047" />
+          <stop offset="0.25" stopColor="#fb923c" />
+          <stop offset="0.65" stopColor="#f97316" />
+          <stop offset="1" stopColor="#ea580c" />
+        </linearGradient>
+        <linearGradient id={`${id}g`} gradientUnits="userSpaceOnUse" x1="0" y1="3.6" x2="0" y2="14.9">
+          <stop offset="0" stopColor="#fde047" />
+          <stop offset="0.7" stopColor="#fde047" />
+          <stop offset="1" stopColor="#fbbf24" />
+        </linearGradient>
+      </defs>
+      {/* One red edge around the whole fire (tongues, droplets and field),
+          drawn as a fat stroke under the fills. */}
+      <g fill={FILL_RED} stroke={FILL_RED} strokeWidth="1.1" strokeLinejoin="round">
+        {CROWN_HALO.map((t, i) => (
+          <path key={i} d={tongue(t)} />
+        ))}
+        {CROWN_HALO_DROPS.map(([x, y, sz, l], i) => (
+          <path key={`d${i}`} d={droplet(x, y, sz, l)} />
+        ))}
+        <path d={FIELD} />
+      </g>
+      <g fill={`url(#${id}f)`}>
+        {CROWN_HALO.map((t, i) => (
+          <path key={i} d={tongue(t)} />
+        ))}
+        {CROWN_HALO_DROPS.map(([x, y, sz, l], i) => (
+          <path key={`d${i}`} d={droplet(x, y, sz, l)} />
+        ))}
+      </g>
+      <path d={FIELD} fill={`url(#${id}g)`} />
+    </Wrap>
+  );
+}

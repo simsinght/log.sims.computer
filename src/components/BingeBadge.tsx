@@ -1,6 +1,16 @@
 import { useId, type CSSProperties } from "react";
 import type { BingeLevel } from "@/lib/showStats";
-import { FlameLicks, FlameLines, FlameSticker, FlameSway, FlameWall } from "@/components/BingeFlames";
+import {
+  FlameCrown,
+  FlameField,
+  FlameLicks,
+  FlameLines,
+  FlameRoof,
+  FlameRoofRoot,
+  FlameSticker,
+  FlameSway,
+  FlameWall,
+} from "@/components/BingeFlames";
 
 /**
  * The binge word after a Shows row's pace ("in 2 days · binged"), by level
@@ -13,8 +23,12 @@ import { FlameLicks, FlameLines, FlameSticker, FlameSway, FlameWall } from "@/co
  *  D  hot row: flame + ember word, and the row's progress line turns ember
  *  E–I drawn flames around the word (BingeFlames.tsx): E flame wall,
  *      F line art, G licks at the ends, H sticker halo, I swaying licks
+ *  J–M drawn flames only above / beside the word, never across it: J roof
+ *      of tongues over a cream word, K the same over a flat amber word,
+ *      L a crown growing out of the letters' tops over the ember word,
+ *      M a full halo on a calm yellow field behind a dark red word
  */
-export type FieryVariant = "A" | "B" | "C" | "D" | "E" | "F" | "G" | "H" | "I";
+export type FieryVariant = "A" | "B" | "C" | "D" | "E" | "F" | "G" | "H" | "I" | "J" | "K" | "L" | "M";
 export const BINGE_FIERY_VARIANT: FieryVariant = "A";
 
 const LABEL: Record<Exclude<BingeLevel, 0>, string> = {
@@ -40,11 +54,18 @@ export const EMBER_LINE =
   "linear-gradient(90deg, rgba(185,28,28,0.55) 0%, #dc2626 45%, #f97316 78%, #fbbf24 94%, #fde68a 100%)";
 
 /**
+ * Where a drawn fiery badge (E–M) sits on the pace line: after "in 2 days ·"
+ * (inline), or at the far end of the text column (end), where the line
+ * above is empty, so the flames rise into free space.
+ */
+export const BINGE_FIERY_AT_END: boolean = true;
+
+/**
  * Whether the badge at `level` draws outside its line (variants E–I): the
  * pace line must then not clip (no `truncate`), since flames rise above it.
  */
 export function drawsOutside(level: BingeLevel | undefined): boolean {
-  return level === 3 && "EFGHI".includes(BINGE_FIERY_VARIANT);
+  return level === 3 && "EFGHIJKLM".includes(BINGE_FIERY_VARIANT);
 }
 
 /** Whether a row at `level` gets the ember progress line (variant D). */
@@ -136,5 +157,13 @@ function Look({ level }: { level: 2 | 3 }) {
       return <FlameSticker />;
     case "I":
       return <FlameSway wordStyle={EMBER_TEXT} />;
+    case "J":
+      return <FlameRoof />;
+    case "K":
+      return <FlameRoofRoot />;
+    case "L":
+      return <FlameCrown wordStyle={EMBER_TEXT} />;
+    case "M":
+      return <FlameField />;
   }
 }

@@ -5,7 +5,12 @@ import Image from "next/image";
 import Link from "next/link";
 import type { HistoryShow, HistoryShowsPage } from "@/lib/historyShows";
 import { countLabel, paceLabel } from "@/lib/showStats";
-import BingeBadge, { EMBER_LINE, drawsOutside, hotRow } from "@/components/BingeBadge";
+import BingeBadge, {
+  BINGE_FIERY_AT_END,
+  EMBER_LINE,
+  drawsOutside,
+  hotRow,
+} from "@/components/BingeBadge";
 import { showHref } from "@/lib/routes";
 import { groupByTimeBucket } from "@/lib/timeBuckets";
 import { watchRangeLines } from "@/lib/watchRange";
@@ -60,17 +65,26 @@ function ShowRow({
           {s.paceMs !== null && (
             // Drawn flames rise above the line, so it can't clip (it is short
             // enough never to need truncating).
-            <p
-              className={`${drawsOutside(level) ? "whitespace-nowrap" : "truncate"} text-xs text-gray-500`}
-            >
-              {paceLabel(s.paceMs)}
-              {level > 0 && (
-                <>
-                  {" · "}
+            drawsOutside(level) && BINGE_FIERY_AT_END ? (
+              <p className="flex whitespace-nowrap text-xs text-gray-500">
+                {paceLabel(s.paceMs)}
+                <span className="ml-auto">
                   <BingeBadge level={level} />
-                </>
-              )}
-            </p>
+                </span>
+              </p>
+            ) : (
+              <p
+                className={`${drawsOutside(level) ? "whitespace-nowrap" : "truncate"} text-xs text-gray-500`}
+              >
+                {paceLabel(s.paceMs)}
+                {level > 0 && (
+                  <>
+                    {" · "}
+                    <BingeBadge level={level} />
+                  </>
+                )}
+              </p>
+            )
           )}
         </div>
         {/* When: the watch date range, start over end (one line for a
