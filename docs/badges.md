@@ -49,6 +49,19 @@ level 1, 6 for level 2, 8 for level 3 (or 3 hours a day).
 level L or above hold at least `BINGE_SHARE` (0.5) of all qualifying seasons'
 episodes; otherwise none. Exactly half is enough.
 
+**"as it aired".** A separate, cool-blue badge (`AS_AIRED_LABEL`, wording
+provisional) for watching along with the release rather than bingeing. A
+season qualifies when its episodes' TMDB air dates span at least
+`AS_AIRED_MIN_RELEASE_DAYS` (21) days (an all-at-once drop never does), at
+least `AS_AIRED_MIN_EPISODES` (4) watched episodes have both an air date and a
+timed first watch, and at least `AS_AIRED_IN_WINDOW_SHARE` (0.75) of those were
+first watched within `AS_AIRED_WINDOW_DAYS` (7) days after their air date (or
+up to `AS_AIRED_EARLY_DAYS`, 1, before it, for time zones; air dates are
+calendar days compared in UTC). A bulk-marked season never qualifies. The
+show gets it when qualifying seasons hold at least `AS_AIRED_SHARE` (0.5) of
+the episodes of the seasons that could be judged. Next to a plain "binged" it
+shows too; next to the fire it is left off.
+
 ## Why it works this way
 
 - **Levels settle an argument.** A friend's position: bingeing is watching a
@@ -67,6 +80,9 @@ episodes; otherwise none. Exactly half is enough.
   watched weekly as it aired, used to get nothing). Taking the level at least
   half the judged episodes were watched at fixes that, and one binged season
   doesn't brand a mostly-weekly show either.
+- **"As it aired" is its own thing.** Watching weekly as episodes come out
+  isn't bingeing and isn't slow either; it gets its own badge instead of
+  counting against a binge.
 - **Logging habits.** Logging a night's episodes together, in the same minute,
   is normal use, so a same-minute cluster only counts as a bulk mark when it
   couldn't be one day's viewing. Imports and "mark season watched" are left

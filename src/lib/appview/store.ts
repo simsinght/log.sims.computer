@@ -1019,6 +1019,52 @@ function makeStore(db: DatabaseSync, file: string) {
     },
 
     /**
+     * /history Seasons: one row per (show, season) with TV episode watches,
+     * newest watch first (undated last), ties by show id then season; keyset
+     * paged on (last_ms, tmdb_id, season).
+     */
+    seasonsByLastEpisodeWatch(
+      did: string,
+      opts: {
+        limit: number;
+        after?: { lastMs: number | null; tmdbId: number; season: number } | null;
+      },
+    ): { tmdbId: number; season: number; lastMs: number | null; lastAt: string }[] {
+      const base = `SELECT tmdb_id, season, MAX(NULLIF(watched_ms, 0)) AS last_ms, watched_at AS last_at
+        FROM watches
+        WHERE did = ? AND media_type = 'tv' AND season IS NOT NULL AND episode IS NOT NULL
+          AND season >= 0
+          AND tmdb_id GLOB '[1-9]*' AND tmdb_id NOT GLOB '*[^0-9]*'
+        GROUP BY tmdb_id, season`;
+      const order =
+        "ORDER BY last_ms IS NULL, last_ms DESC, CAST(tmdb_id AS INTEGER), season LIMIT ?";
+      const later = "(CAST(tmdb_id AS INTEGER) > ? OR (CAST(tmdb_id AS INTEGER) = ? AND season > ?))";
+      const a = opts.after;
+      const rows = (
+        !a
+          ? q(`${base} ${order}`).all(did, opts.limit)
+          : a.lastMs === null
+            ? q(`${base} HAVING last_ms IS NULL AND ${later} ${order}`).all(
+                did,
+                a.tmdbId,
+                a.tmdbId,
+                a.season,
+                opts.limit,
+              )
+            : q(
+                `${base} HAVING last_ms IS NULL OR last_ms < ?
+                   OR (last_ms = ? AND ${later}) ${order}`,
+              ).all(did, a.lastMs, a.lastMs, a.tmdbId, a.tmdbId, a.season, opts.limit)
+      ) as { tmdb_id: string; season: number; last_ms: number | null; last_at: string }[];
+      return rows.map((r) => ({
+        tmdbId: Number(r.tmdb_id),
+        season: r.season,
+        lastMs: r.last_ms ?? null,
+        lastAt: r.last_ms === null || r.last_ms === undefined ? "" : r.last_at,
+      }));
+    },
+
+    /**
      * Each watched episode's first dated watch for a set of shows (TV episode
      * watches only), one row per (show, season, episode); firstMs null when
      * none of its watches has a time.

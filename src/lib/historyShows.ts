@@ -1,12 +1,21 @@
 import type { EpisodeWatch } from "@/lib/watchIndex";
 import { mapLimit, TMDB_CONCURRENCY } from "@/lib/recentWatches";
 import { showStats, type ShowStats, type StatWatch } from "@/lib/showStats";
-import { cachedSeasonRuntime, getShowDetail, tmdbImageUrl } from "@/lib/tmdb";
+import {
+  cachedSeasonRuntime,
+  getSeasonEpisodes,
+  getShowDetail,
+  tmdbImageUrl,
+  type ShowDetail,
+} from "@/lib/tmdb";
 
 // Shows per /history Shows page: one cached TMDB show detail each.
 export const SHOWS_PAGE_SIZE = 30;
 // Rows show a ~44px-wide 2:3 poster; w185 covers 3x.
-const POSTER_SIZE = "w185";
+export const POSTER_SIZE = "w185";
+// Season listings fetched at once while building a page (each is one cached
+// TMDB request, on disk after the first time).
+const SEASON_CONCURRENCY = 6;
 
 export interface HistoryShow {
   tmdbId: number;
@@ -92,31 +101,75 @@ export async function getHistoryShowsPage(
 }
 
 /**
+ * What a page's rows need from TMDB beyond the show details: for each
+ * (show, season) watched, that season's listing (air dates and runtimes),
+ * through the TMDB cache, SEASON_CONCURRENCY at a time. A failed listing is
+ * just unknown: no runtime from it, and no "as it aired" judgement.
+ */
+export async function seasonListings(
+  pairs: { tmdbId: number; season: number }[],
+): Promise<Map<string, Record<number, string | null>>> {
+  const out = new Map<string, Record<number, string | null>>();
+  await mapLimit(pairs, SEASON_CONCURRENCY, async ({ tmdbId, season }) => {
+    const eps = await getSeasonEpisodes(tmdbId, season).catch(() => null);
+    if (eps) out.set(`${tmdbId}:${season}`, Object.fromEntries(eps.map((e) => [e.episodeNumber, e.airDate])));
+  });
+  return out;
+}
+
+/** showStats' TMDB inputs for one show, limited to `seasons` when given. */
+export function statInfo(
+  tmdbId: number,
+  detail: ShowDetail | null,
+  watchedSeasons: Iterable<number>,
+  airs: Map<string, Record<number, string | null>>,
+  only?: number,
+) {
+  const runtimeBySeason: Record<number, number | null | undefined> = {};
+  const airDatesBySeason: Record<number, Record<number, string | null> | undefined> = {};
+  for (const s of watchedSeasons) {
+    runtimeBySeason[s] = cachedSeasonRuntime(tmdbId, s);
+    airDatesBySeason[s] = airs.get(`${tmdbId}:${s}`);
+  }
+  const seasons = detail?.seasons ?? [];
+  return {
+    seasons: only === undefined ? seasons : seasons.filter((x) => x.seasonNumber === only),
+    lastAired: detail?.lastAired ?? null,
+    runtimeBySeason,
+    airDatesBySeason,
+    runtime: detail?.episodeRunTime ?? null,
+  };
+}
+
+/**
  * The rows for one page of shows, in the given order: ONE cached TMDB show
- * detail per show, and its stats over the show's episode watches (any subset
- * that keeps each episode's first watch gives the same stats). Shared by the
- * watch-index path above and the appview's (readers.historyShowsPage).
+ * detail per show plus one cached season listing per watched season (for
+ * runtimes and air dates), and its stats over the show's episode watches
+ * (any subset that keeps each episode's first watch gives the same stats).
+ * Shared by the watch-index path above and the appview's
+ * (readers.historyShowsPage).
  */
 export async function enrichShowGroups(
   slice: { tmdbId: number; lastIso: string; watches: StatWatch[] }[],
 ): Promise<HistoryShow[]> {
-  return mapLimit(slice, TMDB_CONCURRENCY, async (g) => {
-    const detail = await getShowDetail(g.tmdbId).catch(() => null);
-    const runtimeBySeason: Record<number, number | null | undefined> = {};
-    for (const s of new Set(g.watches.map((w) => w.season))) {
-      runtimeBySeason[s] = cachedSeasonRuntime(g.tmdbId, s);
-    }
+  const pairs = slice.flatMap((g) =>
+    [...new Set(g.watches.map((w) => w.season))].map((season) => ({ tmdbId: g.tmdbId, season })),
+  );
+  const [airs, details] = await Promise.all([
+    seasonListings(pairs),
+    mapLimit(slice, TMDB_CONCURRENCY, (g) => getShowDetail(g.tmdbId).catch(() => null)),
+  ]);
+  return slice.map((g, i) => {
+    const detail = details[i];
     return {
       tmdbId: g.tmdbId,
       title: detail?.title || `TV #${g.tmdbId}`,
       posterUrl: tmdbImageUrl(detail?.posterPath, POSTER_SIZE),
       lastWatchedAt: g.lastIso,
-      stats: showStats(g.watches, {
-        seasons: detail?.seasons ?? [],
-        lastAired: detail?.lastAired ?? null,
-        runtimeBySeason,
-        runtime: detail?.episodeRunTime ?? null,
-      }),
+      stats: showStats(
+        g.watches,
+        statInfo(g.tmdbId, detail, new Set(g.watches.map((w) => w.season)), airs),
+      ),
     };
   });
 }

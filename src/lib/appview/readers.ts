@@ -46,6 +46,14 @@ import {
   SHOWS_PAGE_SIZE,
   type HistoryShowsPage,
 } from "@/lib/historyShows";
+import {
+  decodeSeasonsCursor,
+  encodeSeasonsCursor,
+  enrichSeasonGroups,
+  getHistorySeasonsPage,
+  SEASONS_PAGE_SIZE,
+  type HistorySeasonsPage,
+} from "@/lib/historySeasons";
 import type { StatWatch } from "@/lib/showStats";
 import {
   enrichRecentSeasons,
@@ -221,6 +229,78 @@ export async function showsPageFromIndex(
     shows,
     ...(rows.length > SHOWS_PAGE_SIZE && last
       ? { cursor: encodeShowsCursor({ last: last.lastMs ?? -Infinity, tmdbId: last.tmdbId }) }
+      : {}),
+  };
+}
+
+/**
+ * A /history Seasons page: one row per (show, season), newest watch first.
+ * Index: one grouped keyset query + per-episode first watches for the page's
+ * shows. PDS: the in-memory watch index, grouped the same way.
+ */
+export async function historySeasonsPage(
+  agent: Caller,
+  routing: RecordRouting,
+  cursor?: string,
+): Promise<HistorySeasonsPage> {
+  const did = agent.did;
+  const store = readyStore(did, routing);
+  return indexOrPds(
+    "seasons",
+    store,
+    (store) => seasonsPageFromIndex(store, did, cursor),
+    async () => getHistorySeasonsPage(await getAllWatches(agent, did, routing.diary), cursor),
+  );
+}
+
+export async function seasonsPageFromIndex(
+  store: Store,
+  did: string,
+  cursor?: string,
+): Promise<HistorySeasonsPage> {
+  const after = cursor ? decodeSeasonsCursor(cursor) : null;
+  const rows = store.seasonsByLastEpisodeWatch(did, {
+    limit: SEASONS_PAGE_SIZE + 1,
+    after: after
+      ? {
+          lastMs: Number.isFinite(after.last) ? after.last : null,
+          tmdbId: after.tmdbId,
+          season: after.season,
+        }
+      : null,
+  });
+  const page = rows.slice(0, SEASONS_PAGE_SIZE);
+  const watchesBySeason = new Map<string, StatWatch[]>();
+  for (const e of store.firstEpisodeWatches(did, [...new Set(page.map((r) => r.tmdbId))])) {
+    const key = `${e.tmdbId}:${e.season}`;
+    let list = watchesBySeason.get(key);
+    if (!list) watchesBySeason.set(key, (list = []));
+    list.push({
+      season: e.season,
+      episode: e.episode,
+      // The first dated watch, or "" — showStats counts it but times nothing.
+      watchedAt: e.firstMs === null ? "" : new Date(e.firstMs).toISOString(),
+    });
+  }
+  const seasons = await enrichSeasonGroups(
+    page.map((r) => ({
+      tmdbId: r.tmdbId,
+      season: r.season,
+      lastIso: r.lastAt,
+      watches: watchesBySeason.get(`${r.tmdbId}:${r.season}`) ?? [],
+    })),
+  );
+  const last = page[page.length - 1];
+  return {
+    seasons,
+    ...(rows.length > SEASONS_PAGE_SIZE && last
+      ? {
+          cursor: encodeSeasonsCursor({
+            last: last.lastMs ?? -Infinity,
+            tmdbId: last.tmdbId,
+            season: last.season,
+          }),
+        }
       : {}),
   };
 }

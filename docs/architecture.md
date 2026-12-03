@@ -167,14 +167,15 @@ Every reader takes the signed-in caller's agent — its DID is the only key any 
 |---|---|---|---|
 | `/history` Episodes (`historyPage`) | keyset pages on `(watched_ms, rkey)`, 50 per page, cursor `ix:…` | `getHistoryPage` (rkey-order pages) | **True watched order**: "Load more" only appends; the old "rows can reorder after Load more when watches were backdated/imported" caveat is gone on this path. The cursor pins the path for the whole walk (a PDS-started walk stays on the PDS). |
 | `/history` Shows (`historyShowsPage`) | one grouped keyset query + per-episode first watches for the page's shows | in-memory watch index | Same order definition and cursor format; no cold "counting…" wait. |
-
-The Shows view's pace and binge badges are computed by `showStats` (`src/lib/showStats.ts`); the rules and the reasoning behind them are in [badges.md](badges.md).
+| `/history` Seasons (`historySeasonsPage`) | one keyset query grouped by (show, season) + per-episode first watches for the page's shows | in-memory watch index, grouped the same way | Order: newest watch, ties by show id then season; cursor `<lastMs\|->_<tmdbId>_<season>`. |
 | Profile Recently watched (`recentSeasons`) | newest episode watches over the **whole** diary, read lazily until 12 seasons | newest-100-records window | Deliberate change: no longer limited to that window. |
 | Show/season/episode state (`showListItem`) | the show's stored listItems → `pickShowItem` | `getShowListItem` (full listItem scan) | |
 | Notes, first-watched dates (`showDiaryWatches`) | the show's stored diary records → `toEpisodeWatch` | in-memory watch index | |
 | Home Watching (`watching`) | stored currently-watching items + the same newest-100-by-rkey ranking window | `getWatching` | Ranking deliberately unchanged. |
 | `/watchlist`, profile row (`watchlist`) | stored `tv_show_watchlist` items | `listWatchlist` | A **shared (space) watchlist always reads the PDS**: other members' entries aren't indexed. |
 | Write lookups (`findWorkItem`, `ensureList`) | the index **locates** the record; the PDS copy is re-read by rkey (`getRecord`) and is what gets modified | full listItem / list scan | A located record that's gone or no longer matches falls back to the scan. A miss in a ready index stands: if another client's listItem hadn't reached the index yet, a log would create a second item for the show rather than update it. |
+
+The Shows and Seasons views' pace and badges ("binged" levels, "as it aired") are computed by `showStats` (`src/lib/showStats.ts`); the rules and the reasoning behind them are in [badges.md](badges.md).
 
 `src/lib/watchIndex.ts` and `src/lib/atproto/listItemCache.ts` remain as the fallback path; with the index ready they are never built or scanned.
 

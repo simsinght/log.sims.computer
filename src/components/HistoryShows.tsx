@@ -3,13 +3,13 @@
 import { useCallback, useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import type { HistoryShow, HistoryShowsPage } from "@/lib/historyShows";
-import { countLabel, paceLabel } from "@/lib/showStats";
-import BingeBadge, { drawsOutside } from "@/components/BingeBadge";
-import { showHref } from "@/lib/routes";
+import type { HistoryShowsPage } from "@/lib/historyShows";
+import type { HistorySeasonsPage } from "@/lib/historySeasons";
+import { countLabel, paceLabel, type ShowStats } from "@/lib/showStats";
+import BingeBadge, { AsAiredBadge, drawsOutside } from "@/components/BingeBadge";
+import { seasonHref, showHref } from "@/lib/routes";
 import { groupByTimeBucket } from "@/lib/timeBuckets";
 import { watchRangeLines } from "@/lib/watchRange";
-
 
 // After this long without a first page, say why (a cold watch index reads the
 // whole diary once).
@@ -24,35 +24,51 @@ const textInset = "left-[52px]";
 const bucketHeading = "text-xs font-semibold uppercase tracking-wide text-gray-500";
 const listTop = "pt-6 sm:pt-0";
 
-function ShowRow({
-  show,
+// One row of the Shows or Seasons view.
+interface RollupRow {
+  key: string;
+  href: string;
+  title: string;
+  // Seasons view: "Season 2" / "Specials", before the count.
+  season?: string;
+  posterUrl: string | null;
+  lastWatchedAt: string;
+  stats: ShowStats;
+}
+
+function RollupItem({
+  row,
   stamp,
   range,
 }: {
-  show: HistoryShow;
+  row: RollupRow;
   stamp: string;
   range: string[] | null;
 }) {
-  const s = show.stats;
+  const s = row.stats;
   const progress = s.aired ? Math.min(1, s.airedWatched / s.aired) : null;
   // Older cached pages may carry only the boolean.
   const level = s.bingeLevel ?? (s.binged ? 1 : 0);
   const fire = drawsOutside(level);
+  // "As it aired" shares the pace line with a plain binge badge; the fire
+  // takes the room for itself.
+  const aired = Boolean(s.asAired) && !fire;
   return (
     <li>
-      <Link href={showHref(show.tmdbId)} prefetch={false} className={rowClass}>
+      <Link href={row.href} prefetch={false} className={rowClass}>
         <div className="relative aspect-[2/3] w-10 shrink-0 overflow-hidden rounded bg-[#1c1c1c]">
-          {show.posterUrl && (
-            <Image src={show.posterUrl} alt="" fill sizes="40px" className="object-cover" />
+          {row.posterUrl && (
+            <Image src={row.posterUrl} alt="" fill sizes="40px" className="object-cover" />
           )}
         </div>
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium" title={show.title}>
-            {show.title}
+          <p className="truncate text-sm font-medium" title={row.title}>
+            {row.title}
           </p>
           {/* The fire on the line below may rise into this one: the count
               stays on top of it. */}
           <p className={`truncate text-xs text-gray-400 ${fire ? "relative z-10" : ""}`}>
+            {row.season && <span className="text-gray-300">{row.season} · </span>}
             {countLabel(s)}
           </p>
           {s.paceMs !== null && (
@@ -64,6 +80,12 @@ function ShowRow({
                 <>
                   {" · "}
                   <BingeBadge level={level} />
+                </>
+              )}
+              {aired && (
+                <>
+                  {" · "}
+                  <AsAiredBadge />
                 </>
               )}
             </p>
@@ -94,6 +116,48 @@ function ShowRow({
   );
 }
 
+// Where each view's rows come from.
+const KINDS = {
+  shows: {
+    endpoint: "/api/history/shows",
+    noun: "shows",
+    rows: (page: unknown): { rows: RollupRow[]; cursor?: string } => {
+      const p = page as HistoryShowsPage;
+      return {
+        rows: p.shows.map((x) => ({
+          key: String(x.tmdbId),
+          href: showHref(x.tmdbId),
+          title: x.title,
+          posterUrl: x.posterUrl,
+          lastWatchedAt: x.lastWatchedAt,
+          stats: x.stats,
+        })),
+        cursor: p.cursor,
+      };
+    },
+  },
+  seasons: {
+    endpoint: "/api/history/seasons",
+    noun: "seasons",
+    rows: (page: unknown): { rows: RollupRow[]; cursor?: string } => {
+      const p = page as HistorySeasonsPage;
+      return {
+        rows: p.seasons.map((x) => ({
+          key: `${x.tmdbId}:${x.season}`,
+          href: seasonHref(x.tmdbId, x.season),
+          title: x.title,
+          // A specials row's count already says "3 specials".
+          season: x.season === 0 ? undefined : x.seasonName,
+          posterUrl: x.posterUrl,
+          lastWatchedAt: x.lastWatchedAt,
+          stats: x.stats,
+        })),
+        cursor: p.cursor,
+      };
+    },
+  },
+} as const;
+
 export function HistoryShowsSkeleton({ rows = 8 }: { rows?: number }) {
   return (
     <div aria-hidden className="animate-pulse">
@@ -123,7 +187,21 @@ export function HistoryShowsSkeleton({ rows = 8 }: { rows?: number }) {
  * Episodes view never waits on it; "Load more" pages through the rest.
  */
 export default function HistoryShows() {
-  const [shows, setShows] = useState<HistoryShow[] | null>(null);
+  return <HistoryRollup kind="shows" />;
+}
+
+/**
+ * /history's Seasons view: one row per (show, season) watched, newest watch
+ * first, each with that season's own count, pace, badges and dates, from GET
+ * /api/history/seasons. Same loading and paging as Shows.
+ */
+export function HistorySeasons() {
+  return <HistoryRollup kind="seasons" />;
+}
+
+function HistoryRollup({ kind }: { kind: keyof typeof KINDS }) {
+  const conf = KINDS[kind];
+  const [shows, setShows] = useState<RollupRow[] | null>(null);
   const [cursor, setCursor] = useState<string | undefined>();
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -134,12 +212,12 @@ export default function HistoryShows() {
     setFailed(false);
     try {
       const qs = from ? `?cursor=${encodeURIComponent(from)}` : "";
-      const res = await fetch(`/api/history/shows${qs}`);
+      const res = await fetch(`${conf.endpoint}${qs}`);
       if (!res.ok) throw new Error(String(res.status));
-      const page = (await res.json()) as HistoryShowsPage;
+      const page = conf.rows(await res.json());
       setShows((have) => {
-        const seen = new Set((have ?? []).map((s) => s.tmdbId));
-        return [...(have ?? []), ...page.shows.filter((s) => !seen.has(s.tmdbId))];
+        const seen = new Set((have ?? []).map((s) => s.key));
+        return [...(have ?? []), ...page.rows.filter((s) => !seen.has(s.key))];
       });
       setCursor(page.cursor);
     } catch {
@@ -147,7 +225,7 @@ export default function HistoryShows() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [conf]);
 
   useEffect(() => {
     void load();
@@ -159,7 +237,7 @@ export default function HistoryShows() {
     if (failed) {
       return (
         <div className={`${listTop} text-sm text-gray-500`}>
-          Couldn’t load your shows.{" "}
+          Couldn’t load your {conf.noun}.{" "}
           <button
             type="button"
             onClick={() => load()}
@@ -196,12 +274,12 @@ export default function HistoryShows() {
         <section key={bucket.key} className="mt-6 first:mt-0">
           <h2 className={bucketHeading}>{bucket.label}</h2>
           <ul className="mt-1">
-            {rows.map(({ item: show, stamp }) => (
-              <ShowRow
-                key={show.tmdbId}
-                show={show}
+            {rows.map(({ item: row, stamp }) => (
+              <RollupItem
+                key={row.key}
+                row={row}
                 stamp={stamp}
-                range={watchRangeLines(show.stats.firstWatchedAt, show.stats.lastWatchedAt, now)}
+                range={watchRangeLines(row.stats.firstWatchedAt, row.stats.lastWatchedAt, now)}
               />
             ))}
           </ul>

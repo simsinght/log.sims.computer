@@ -35,6 +35,8 @@
  *    seasons binged to catch up and a fifth watched weekly as it aired still
  *    count as binged, and one slow season can't erase several binged ones.
  *    Gaps between seasons never count.
+ *  - As it aired: see the AS_AIRED_* constants. A bulk-marked season never
+ *    qualifies (but still counts as judged).
  *  - Plausible: a season whose watches look bulk-marked (an import or a
  *    "mark season watched") is left out of pace and binge: when the
  *    first-watches sharing one minute are more than one sitting-day of
@@ -59,6 +61,10 @@ export interface StatShowInfo {
   // else a show-wide figure.
   runtimeBySeason?: Record<number, number | null | undefined>;
   runtime?: number | null;
+  // Per season, each listed episode's air date ("YYYY-MM-DD" or null), from
+  // the season listing; a season without a listing can't be judged "as it
+  // aired".
+  airDatesBySeason?: Record<number, Record<number, string | null> | undefined>;
 }
 
 export interface ShowStats {
@@ -80,6 +86,8 @@ export interface ShowStats {
   bingeLevel: BingeLevel;
   // bingeLevel >= 1.
   binged: boolean;
+  // Watched as it aired (see AS_AIRED_* below).
+  asAired: boolean;
 }
 
 export type BingeLevel = 0 | 1 | 2 | 3;
@@ -99,6 +107,19 @@ export const SHORT_EPISODE_WEIGHT = 0.5;
 // least this share of its qualifying seasons' episodes.
 export const BINGE_SHARE = 0.5;
 // Same-minute first-watches beyond one sitting-day of viewing are bulk marks.
+// "As it aired": a season released over at least AS_AIRED_MIN_RELEASE_DAYS
+// (an all-at-once drop never qualifies), with at least AS_AIRED_MIN_EPISODES
+// episodes that have both an air date and a timed first watch, of which at
+// least AS_AIRED_IN_WINDOW_SHARE were first watched within
+// AS_AIRED_WINDOW_DAYS after the air date (up to AS_AIRED_EARLY_DAYS before,
+// for time zones). The show gets it when such seasons hold at least
+// AS_AIRED_SHARE of the judged seasons' (enough dated episodes) episodes.
+export const AS_AIRED_MIN_RELEASE_DAYS = 21;
+export const AS_AIRED_MIN_EPISODES = 4;
+export const AS_AIRED_IN_WINDOW_SHARE = 0.75;
+export const AS_AIRED_WINDOW_DAYS = 7;
+export const AS_AIRED_EARLY_DAYS = 1;
+export const AS_AIRED_SHARE = BINGE_SHARE;
 export const BULK_MAX_HOURS = 6;
 export const BULK_FALLBACK_EPISODES = 8;
 export const RUNTIME_SHARE = 0.75;
@@ -164,6 +185,45 @@ function plausibleSpan(times: number[], runtime: number | null): number | null {
   return span;
 }
 
+/** A TMDB air date ("2026-11-27") as the UTC midnight it names, or null. */
+function airMs(d: string | null | undefined): number | null {
+  const m = d ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(d) : null;
+  return m ? Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null;
+}
+
+/**
+ * One season, as it aired? null when it can't be judged (no listing, or
+ * fewer than AS_AIRED_MIN_EPISODES episodes with an air date and a timed
+ * first watch); else whether it qualifies, and over how many episodes.
+ */
+function seasonAsAired(
+  firsts: Map<number, number>,
+  airs: Record<number, string | null> | undefined,
+  plausible: boolean,
+): { n: number; ok: boolean } | null {
+  if (!airs) return null;
+  const released = Object.values(airs)
+    .map(airMs)
+    .filter((t): t is number => t !== null);
+  let n = 0;
+  let inWindow = 0;
+  for (const [ep, t] of firsts) {
+    const a = airMs(airs[ep]);
+    if (a === null || Number.isNaN(t)) continue;
+    n++;
+    // The air date is a calendar day: the window runs from a day before it
+    // to the end of the WINDOW_DAYS-th day after it.
+    if (t >= a - AS_AIRED_EARLY_DAYS * DAY && t < a + (AS_AIRED_WINDOW_DAYS + 1) * DAY) inWindow++;
+  }
+  if (n < AS_AIRED_MIN_EPISODES) return null;
+  const spread = released.length ? Math.max(...released) - Math.min(...released) : 0;
+  const ok =
+    plausible &&
+    spread >= AS_AIRED_MIN_RELEASE_DAYS * DAY &&
+    inWindow >= AS_AIRED_IN_WINDOW_SHARE * n;
+  return { n, ok };
+}
+
 /** The binge level for `episodes` watched over `days` (>= 1 per season). */
 export function bingeLevel(episodes: number, days: number, hours: number | null): BingeLevel {
   if (days <= 0 || episodes <= 0) return 0;
@@ -214,11 +274,19 @@ export function showStats(watches: StatWatch[], info: StatShowInfo): ShowStats {
   let paced = false;
   // Qualifying seasons' episode counts by their own level.
   const epsAtLevel = [0, 0, 0, 0];
+  // Episodes in seasons judged "as it aired", and in those that were.
+  let judgedEps = 0;
+  let asAiredEps = 0;
   for (const s of counted) {
     const eps = bySeason.get(s);
     if (!eps) continue;
     const runtime = info.runtimeBySeason?.[s] ?? info.runtime ?? null;
     const span = plausibleSpan([...eps.values()], runtime);
+    const aired = seasonAsAired(eps, info.airDatesBySeason?.[s], span !== null);
+    if (aired) {
+      judgedEps += aired.n;
+      if (aired.ok) asAiredEps += aired.n;
+    }
     if (span === null) continue;
     paced = true;
     paceMs += span;
@@ -249,6 +317,7 @@ export function showStats(watches: StatWatch[], info: StatShowInfo): ShowStats {
     lastWatchedAt: dated ? new Date(last).toISOString() : null,
     bingeLevel: level,
     binged: level > 0,
+    asAired: judgedEps > 0 && asAiredEps >= AS_AIRED_SHARE * judgedEps,
   };
 }
 

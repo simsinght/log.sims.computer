@@ -201,6 +201,60 @@ check("hour-long, 5 in one minute", eps(1, [...[0, 1, 2, 3, 4].map((i) => i / 36
 check("no runtime, 8 in one minute", eps(1, [...[0, 1, 2, 3, 4, 5, 6, 7].map((i) => i / 3600), 120, 144]), tenEps, { pace: null });
 check("no runtime, 7 in one minute", eps(1, [...[0, 1, 2, 3, 4, 5, 6].map((i) => i / 3600), 120, 144]), tenEps, { pace: "in 6 days", level: 1 });
 
+// "As it aired": weekly releases watched within a week of each air date.
+{
+  const DAYMS = 86_400_000;
+  const A0 = Date.UTC(2026, 0, 5);
+  const ymd = (ms) => new Date(ms).toISOString().slice(0, 10);
+  // Air dates for `n` episodes, `gap` days apart from `startDay` days after A0.
+  const airs = (n, gap, startDay = 0) =>
+    Object.fromEntries(Array.from({ length: n }, (_, i) => [i + 1, ymd(A0 + (startDay + i * gap) * DAYMS)]));
+  // Watches: episode i at its air date + offsetHours(i).
+  const watchedAfter = (season, air, offsetHours) =>
+    Object.entries(air).map(([ep, d], i) => ({
+      season, episode: Number(ep), watchedAt: new Date(Date.parse(`${d}T00:00:00Z`) + offsetHours(i) * 3_600_000).toISOString(),
+    }));
+  const one = { seasons: [{ seasonNumber: 1, episodeCount: 8 }], lastAired: { season: 1, episode: 8 } };
+  const aa = (name, watches, info, want) => {
+    const st = showStats(watches, info);
+    eq(name, { asAired: st.asAired, level: st.bingeLevel }, want);
+  };
+  const weekly = airs(8, 7);
+  aa("aired: weekly, each the next evening", watchedAfter(1, weekly, () => 44), { ...one, airDatesBySeason: { 1: weekly } }, { asAired: true, level: 0 });
+  aa("aired: no listing, not judged", watchedAfter(1, weekly, () => 44), one, { asAired: false, level: 0 });
+  // A few hours before the UTC air date (a time zone ahead): still in window.
+  aa("aired: hours before the air date", watchedAfter(1, weekly, () => -5), { ...one, airDatesBySeason: { 1: weekly } }, { asAired: true, level: 0 });
+  // The 7th day after counts; the 8th doesn't.
+  aa("aired: on the 7th day after", watchedAfter(1, weekly, () => 7 * 24 + 20), { ...one, airDatesBySeason: { 1: weekly } }, { asAired: true, level: 0 });
+  aa("aired: on the 8th day after", watchedAfter(1, weekly, () => 8 * 24 + 1), { ...one, airDatesBySeason: { 1: weekly } }, { asAired: false, level: 0 });
+  // All at once (one release day): never, even watched right away.
+  const drop = airs(8, 0);
+  aa("aired: all-at-once drop", watchedAfter(1, drop, (i) => 20 + i * 24), { ...one, airDatesBySeason: { 1: drop } }, { asAired: false, level: 1 });
+  // Caught up months later in two days: binged, not as it aired.
+  aa("aired: caught up later", watchedAfter(1, weekly, (i) => 4000 - i * 168 + i * 6), { ...one, airDatesBySeason: { 1: weekly } }, { asAired: false, level: 3 });
+  // 6 of 8 in window (75%) qualifies; 5 of 8 doesn't.
+  aa("aired: 6 of 8 on time", watchedAfter(1, weekly, (i) => (i < 6 ? 30 : 400)), { ...one, airDatesBySeason: { 1: weekly } }, { asAired: true, level: 0 });
+  aa("aired: 5 of 8 on time", watchedAfter(1, weekly, (i) => (i < 5 ? 30 : 400)), { ...one, airDatesBySeason: { 1: weekly } }, { asAired: false, level: 0 });
+  // Only 3 watched: can't be judged.
+  aa("aired: 3 episodes, not judged", watchedAfter(1, weekly, () => 30).slice(0, 3), { ...one, airDatesBySeason: { 1: weekly } }, { asAired: false, level: 0 });
+  // Show share: S1 as it aired (8), S2 caught up later (8): exactly half: yes.
+  const w2 = airs(8, 7, 365);
+  const two = { ...twoSeasons, airDatesBySeason: { 1: weekly, 2: w2 } };
+  aa("aired: half the judged episodes", [...watchedAfter(1, weekly, () => 30), ...watchedAfter(2, w2, (i) => 3000 - i * 168 + i * 6)], two, { asAired: true, level: 3 });
+  // S1 as it aired (8) of S1-S3 judged (24): no.
+  const w3 = airs(8, 7, 730);
+  const three = {
+    seasons: [1, 2, 3].map((n) => ({ seasonNumber: n, episodeCount: 8 })),
+    lastAired: { season: 3, episode: 8 },
+    airDatesBySeason: { 1: weekly, 2: w2, 3: w3 },
+  };
+  aa("aired: a third of the judged episodes", [
+    ...watchedAfter(1, weekly, () => 30),
+    ...watchedAfter(2, w2, (i) => 3000 - i * 168 + i * 6),
+    ...watchedAfter(3, w3, (i) => 3000 - i * 168 + i * 6),
+  ], three, { asAired: false, level: 3 });
+}
+
 // Watch range: earliest and latest first-watch of the counted episodes.
 function eq(name, got, want) {
   const ok = JSON.stringify(got) === JSON.stringify(want);

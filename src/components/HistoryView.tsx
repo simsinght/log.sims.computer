@@ -1,9 +1,9 @@
 "use client";
 
 import { createContext, useContext, useEffect, useState } from "react";
-import HistoryShows from "@/components/HistoryShows";
+import HistoryShows, { HistorySeasons } from "@/components/HistoryShows";
 
-export type HistoryViewName = "episodes" | "shows";
+export type HistoryViewName = "episodes" | "seasons" | "shows";
 const VIEW_KEY = "tvlog.historyView";
 
 interface Ctx {
@@ -19,14 +19,15 @@ export function useHistoryView(): Ctx {
   return useContext(HistoryViewContext);
 }
 
-/** Holds /history's Episodes/Shows choice for the title row's switch and the list. */
+/** Holds /history's Episodes/Seasons/Shows choice for the title row's switch and the list. */
 export function HistoryViewProvider({ children }: { children: React.ReactNode }) {
   const [view, setViewState] = useState<HistoryViewName | null>(null);
 
   useEffect(() => {
     let v: HistoryViewName = "episodes";
     try {
-      if (localStorage.getItem(VIEW_KEY) === "shows") v = "shows";
+      const saved = localStorage.getItem(VIEW_KEY);
+      if (saved === "shows" || saved === "seasons") v = saved;
     } catch {}
     setViewState(v);
   }, []);
@@ -46,22 +47,32 @@ export function HistoryViewProvider({ children }: { children: React.ReactNode })
 }
 
 /**
- * The two views. Episodes is the server-streamed first page (`episodes`), kept
- * mounted (hidden) while Shows is up so switching back is instant and keeps
- * what "Load more" added; Shows mounts the first time it's chosen and then
- * stays mounted for the same reason.
+ * The three views. Episodes is the server-streamed first page (`episodes`),
+ * kept mounted (hidden) while another view is up so switching back is
+ * instant and keeps what "Load more" added; Seasons and Shows each mount the
+ * first time they're chosen and then stay mounted for the same reason.
  */
 export function HistoryPanels({ episodes }: { episodes: React.ReactNode }) {
   const { view } = useHistoryView();
-  const [showsOpened, setShowsOpened] = useState(false);
+  const [opened, setOpened] = useState<{ seasons: boolean; shows: boolean }>({
+    seasons: false,
+    shows: false,
+  });
   useEffect(() => {
-    if (view === "shows") setShowsOpened(true);
+    if (view === "seasons" || view === "shows") {
+      setOpened((o) => (o[view] ? o : { ...o, [view]: true }));
+    }
   }, [view]);
 
   return (
     <>
-      <div hidden={view === "shows"}>{episodes}</div>
-      {(view === "shows" || showsOpened) && (
+      <div hidden={view === "seasons" || view === "shows"}>{episodes}</div>
+      {(view === "seasons" || opened.seasons) && (
+        <div hidden={view !== "seasons"}>
+          <HistorySeasons />
+        </div>
+      )}
+      {(view === "shows" || opened.shows) && (
         <div hidden={view !== "shows"}>
           <HistoryShows />
         </div>

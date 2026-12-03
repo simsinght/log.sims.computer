@@ -16,10 +16,12 @@ import { listWatchPage, toWatchRecord, WATCH_COLLECTION, type WatchRecord } from
 import type { Store } from "./store";
 import { getAllWatches } from "@/lib/watchIndex";
 import { getHistoryShowsPage, type HistoryShow, type HistoryShowsPage } from "@/lib/historyShows";
+import { getHistorySeasonsPage, type HistorySeason } from "@/lib/historySeasons";
 import {
   recentSeasonKeysFromIndex,
   showDiaryWatchesFromIndex,
   showListItemFromIndex,
+  seasonsPageFromIndex,
   showsPageFromIndex,
   watchingInputsFromIndex,
   watchlistFromIndex,
@@ -168,6 +170,29 @@ export async function abShows(agent: Caller, routing: RecordRouting, store: Stor
   const pds = await walkShows((c) => getHistoryShowsPage(pdsWatches, c));
   const index = await walkShows((c) => showsPageFromIndex(store, agent.did, c));
   return compareLines(index.map(showKey), pds.map(showKey), detail);
+}
+
+/** /history Seasons: the same both-ways walk as Shows, per (show, season). */
+export async function abSeasons(agent: Caller, routing: RecordRouting, store: Store, detail: boolean) {
+  const walk = async (page: (c?: string) => Promise<{ seasons: HistorySeason[]; cursor?: string }>) => {
+    const out: HistorySeason[] = [];
+    let cursor: string | undefined;
+    for (let i = 0; i < 1000; i++) {
+      const p = await page(cursor);
+      out.push(...p.seasons);
+      cursor = p.cursor;
+      if (!cursor) break;
+    }
+    return out;
+  };
+  const key = (s: HistorySeason) => {
+    const t = Date.parse(s.lastWatchedAt);
+    return [s.tmdbId, s.season, Number.isNaN(t) ? "-" : t, JSON.stringify(s.stats)].join(" ");
+  };
+  const pdsWatches = await getAllWatches(agent, agent.did, routing.diary);
+  const pds = await walk((c) => getHistorySeasonsPage(pdsWatches, c));
+  const index = await walk((c) => seasonsPageFromIndex(store, agent.did, c));
+  return compareLines(index.map(key), pds.map(key), detail);
 }
 
 async function wholeDiary(agent: Caller, routing: RecordRouting): Promise<WatchRecord[]> {
@@ -330,6 +355,7 @@ type Check = (agent: Caller, routing: RecordRouting, store: Store, detail: boole
 const CHECKS: Record<string, Check> = {
   history: abHistory,
   shows: abShows,
+  seasons: abSeasons,
   recent: abRecent,
   showState: abShowState,
   lists: abLists,

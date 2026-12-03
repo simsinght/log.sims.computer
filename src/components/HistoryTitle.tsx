@@ -27,10 +27,10 @@ function sCurve(a: Pt, b: Pt): string {
 const ease = (t: number) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
 
 /**
- * /history's title and its Episodes/Shows switch. On phones the row sits in
- * the app header's row (.title-in-header): "History" truly centred, the two
- * labels stacked at the right edge of the content column, straddling the
- * row's bottom edge (the list leaves room for the lower one), and two thin
+ * /history's title and its Episodes/Seasons/Shows switch. On phones the row
+ * sits in the app header's row (.title-in-header): "History" truly centred,
+ * the three labels stacked at the right edge of the content column, running
+ * past the row's bottom edge (the list leaves room for them), and two thin
  * decorative lines — straight from the "tvlog" wordmark to the title, and an
  * S-curve from the title to the selected label, which glides to the other
  * label on a switch. Line ends come from measured text boxes (re-measured on
@@ -46,6 +46,7 @@ export default function HistoryTitle() {
   const titleRef = useRef<HTMLSpanElement>(null);
   const labelRefs = useRef<Record<HistoryViewName, HTMLSpanElement | null>>({
     episodes: null,
+    seasons: null,
     shows: null,
   });
   const curveRef = useRef<SVGPathElement>(null);
@@ -56,13 +57,15 @@ export default function HistoryTitle() {
     const row = rowRef.current?.getBoundingClientRect();
     const title = titleRef.current?.getBoundingClientRect();
     const ep = labelRefs.current.episodes?.getBoundingClientRect();
+    const se = labelRefs.current.seasons?.getBoundingClientRect();
     const sh = labelRefs.current.shows?.getBoundingClientRect();
-    if (!row || !title || !ep || !sh || title.width === 0) return;
+    if (!row || !title || !ep || !se || !sh || title.width === 0) return;
     const mid = (r: DOMRect) => r.top + r.height / 2 - row.top;
     const titleY = mid(title);
     const from = { x: title.right - row.left + GAP, y: titleY };
     const to = {
       episodes: { x: ep.left - row.left - GAP, y: mid(ep) },
+      seasons: { x: se.left - row.left - GAP, y: mid(se) },
       shows: { x: sh.left - row.left - GAP, y: mid(sh) },
     };
     let lead: Geo["lead"] = null;
@@ -82,6 +85,7 @@ export default function HistoryTitle() {
       rowRef.current,
       titleRef.current,
       labelRefs.current.episodes,
+      labelRefs.current.seasons,
       labelRefs.current.shows,
       document.querySelector(".app-wordmark"),
     ]) {
@@ -97,8 +101,7 @@ export default function HistoryTitle() {
 
   const curveFits =
     geo !== null &&
-    geo.to.episodes.x - geo.from.x >= 16 &&
-    geo.to.shows.x - geo.from.x >= 16;
+    Object.values(geo.to).every((p) => p.x - geo.from.x >= 16);
 
   // Glide the curve's end to the selected label (instant on first draw, on a
   // re-measure, and under reduced motion). The path's `d` is only ever set
@@ -131,21 +134,20 @@ export default function HistoryTitle() {
   }, [geo, view, curveFits]);
 
   const option = (v: HistoryViewName, label: string) => {
-    const top = v === "episodes";
     return (
       <button
         type="button"
         aria-pressed={view === v}
         disabled={view === null}
         onClick={() => setView(v)}
-        // Phones: two 36px targets, the text pushed toward where they meet,
-        // which is the 56px row's bottom edge — clear of the status-bar blur
-        // over the row's top — so "Episodes" sits level with the title's lower
-        // half and "Shows" just under the row. They run out into the page's
-        // 16px gutter on the right; the text stays on the column edge.
-        className={`flex h-9 min-w-[80px] justify-end pl-3 pr-4 text-[15px] leading-5 transition-colors sm:h-auto sm:min-h-8 sm:min-w-0 sm:items-center sm:justify-start sm:p-0 sm:pl-1 sm:text-[13px] sm:leading-4 ${
-          top ? "items-end pb-px" : "items-start pt-px"
-        } ${view === v ? "text-[#ededed]" : "text-gray-500 hover:text-gray-300"}`}
+        // Phones: three 30px targets stacked from just under the row's top:
+        // "Episodes" level with the title, "Seasons" across the 56px row's
+        // bottom edge and "Shows" just under it, beside the first heading.
+        // They run out into the page's 16px gutter on the right; the text
+        // stays on the column edge.
+        className={`flex h-[30px] min-w-[80px] items-center justify-end pl-3 pr-4 text-[15px] leading-5 transition-colors sm:h-auto sm:min-h-8 sm:min-w-0 sm:justify-start sm:p-0 sm:pl-1 sm:text-[13px] sm:leading-4 ${
+          view === v ? "text-[#ededed]" : "text-gray-500 hover:text-gray-300"
+        }`}
       >
         <span
           ref={(el) => {
@@ -169,11 +171,12 @@ export default function HistoryTitle() {
       <div
         role="group"
         aria-label="Group history by"
-        className={`pointer-events-auto absolute right-0 top-[18px] -mr-4 flex flex-col items-end sm:static sm:m-0 sm:items-start ${
+        className={`pointer-events-auto absolute right-0 top-[13px] -mr-4 flex flex-col items-end sm:static sm:m-0 sm:items-start ${
           view === null ? "invisible" : ""
         }`}
       >
         {option("episodes", "Episodes")}
+        {option("seasons", "Seasons")}
         {option("shows", "Shows")}
       </div>
       {geo && view && (

@@ -327,6 +327,19 @@ console.log("store: reader queries (src/lib/appview/readers.ts) + account isolat
   const page3 = rs.showsByLastEpisodeWatch(A, { limit: 5, after: page2[0] });
   const page4 = rs.showsByLastEpisodeWatch(A, { limit: 5, after: page3[page3.length - 1] });
   check("shows keyset", [page1, page2, page3].flat().map((x) => x.tmdbId).join() === "10,20,30" && page4.length === 0);
+  const seasonsA = rs.seasonsByLastEpisodeWatch(A, { limit: 10 });
+  check(
+    "seasons order: newest watch, undated last",
+    seasonsA.map((x) => `${x.tmdbId}:${x.season}:${x.lastMs === null ? "-" : x.lastAt}`).join() ===
+      "10:1:2026-01-05T00:00:00Z,20:2:2026-01-03T00:00:00Z,30:1:-",
+    seasonsA,
+  );
+  const sp1 = rs.seasonsByLastEpisodeWatch(A, { limit: 1 });
+  const sp2 = rs.seasonsByLastEpisodeWatch(A, { limit: 1, after: sp1[0] });
+  const sp3 = rs.seasonsByLastEpisodeWatch(A, { limit: 5, after: sp2[0] });
+  const sp4 = rs.seasonsByLastEpisodeWatch(A, { limit: 5, after: sp3[sp3.length - 1] });
+  check("seasons keyset", [sp1, sp2, sp3].flat().map((x) => `${x.tmdbId}:${x.season}`).join() === "10:1,20:2,30:1" && sp4.length === 0);
+  check("isolation: alice's seasons exclude bob's", seasonsA.every((x) => x.tmdbId !== 99));
   const firsts = rs.firstEpisodeWatches(A, [10, 30]);
   check(
     "first watch per episode (undated -> null)",

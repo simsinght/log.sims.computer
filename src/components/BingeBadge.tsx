@@ -185,6 +185,14 @@ function Fire() {
   );
 }
 
+/** The "watched as it aired" badge's words (provisional: not named yet). */
+export const AS_AIRED_LABEL = "as it aired";
+
+/** "as it aired": flat text, cool, off the amber-to-red binge ladder. */
+export function AsAiredBadge() {
+  return <span className="text-sky-300/85">{AS_AIRED_LABEL}</span>;
+}
+
 export default function BingeBadge({ level }: { level: BingeLevel }) {
   if (level === 0) return null;
   if (level === 1) return <span className="text-amber-400/80">binged</span>;
