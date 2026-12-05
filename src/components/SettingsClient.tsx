@@ -72,7 +72,15 @@ function progressFraction(p: Progress): number {
   return 1;
 }
 
-function AccountSection({ handle, did }: { handle: string; did: string }) {
+function AccountSection({
+  handle,
+  did,
+  publicDiary,
+}: {
+  handle: string;
+  did: string;
+  publicDiary: boolean;
+}) {
   const [signingOut, setSigningOut] = useState(false);
   async function onSignOut() {
     setSigningOut(true);
@@ -96,6 +104,12 @@ function AccountSection({ handle, did }: { handle: string; did: string }) {
           </dd>
         </div>
       </dl>
+      {publicDiary && (
+        <p className="mt-4 text-xs text-gray-500">
+          Your diary is in your public repo: anyone can see what you logged,
+          when, and your notes.
+        </p>
+      )}
       <button
         onClick={onSignOut}
         disabled={signingOut}
@@ -360,6 +374,7 @@ export default function SettingsClient({
   did,
   sampleImportEnabled,
   spacesCapable,
+  publicDiary,
 }: {
   handle: string;
   did: string;
@@ -368,10 +383,13 @@ export default function SettingsClient({
   // nothing and make no space calls; true/null = capable or not-yet-probed, let
   // the section resolve for itself.
   spacesCapable: boolean | null;
+  // The diary lives in the public repo (not an allowlisted spaces host), so
+  // anyone can read it.
+  publicDiary: boolean;
 }) {
   return (
     <div className="mt-8 space-y-6">
-      <AccountSection handle={handle} did={did} />
+      <AccountSection handle={handle} did={did} publicDiary={publicDiary} />
       {spacesCapable !== false && <SpacesSection />}
       <ImportSection sampleEnabled={sampleImportEnabled} />
     </div>

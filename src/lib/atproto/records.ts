@@ -858,6 +858,9 @@ async function listSharedWatchlist(
     }
 
     for (const { value } of records) {
+      // The shared watchlist is TV shows: an entry of any other mediaType
+      // (a movie, or a value from a newer writer) would open the wrong work.
+      if (value.mediaType !== "tv") continue;
       const tmdbId = Number(value.tmdbId);
       if (!Number.isInteger(tmdbId) || tmdbId <= 0) continue;
       const addedAt = typeof value.addedAt === "string" ? value.addedAt : "";
@@ -889,12 +892,33 @@ export interface WatchRecord {
   note?: string;
 }
 
-export function toWatchRecord(r: { uri: string; value: Record<string, unknown> }): WatchRecord {
+/**
+ * The record's mediaType if it is one this app understands, else null. The
+ * lexicon's mediaType is an open set (knownValues "movie", "tv"), so another
+ * writer or a later version may use a value we don't know; readers skip such
+ * a record rather than guess (a guessed "movie" would look the TMDB id up as
+ * the wrong work).
+ */
+export function knownMediaType(v: unknown): MediaType | null {
+  return v === "movie" || v === "tv" ? v : null;
+}
+
+/**
+ * One diary record as the app reads it, or null when its mediaType isn't one
+ * we know (see knownMediaType). `subject` is optional and never read: the work
+ * is identified by tmdbId + mediaType (+ season/episode).
+ */
+export function toWatchRecord(r: {
+  uri: string;
+  value: Record<string, unknown>;
+}): WatchRecord | null {
   const v = r.value;
+  const mediaType = knownMediaType(v.mediaType);
+  if (!mediaType) return null;
   return {
     uri: r.uri,
     tmdbId: String(v.tmdbId ?? ""),
-    mediaType: v.mediaType === "tv" ? "tv" : "movie",
+    mediaType,
     watchedAt: typeof v.watchedAt === "string" ? v.watchedAt : "",
     rewatch: v.rewatch === true,
     season: typeof v.season === "number" ? v.season : undefined,
@@ -935,7 +959,7 @@ export function newestWatches(
   limit: number,
 ): WatchRecord[] {
   return records
-    .map(toWatchRecord)
+    .flatMap((r) => toWatchRecord(r) ?? [])
     .sort((a, b) => (a.watchedAt < b.watchedAt ? 1 : -1))
     .slice(0, limit);
 }
@@ -965,7 +989,7 @@ export async function listWatchPage(
     cursor: opts.cursor,
   });
   return {
-    watches: res.records.map(toWatchRecord),
+    watches: res.records.flatMap((r) => toWatchRecord(r) ?? []),
     // An empty page ends the walk even if the PDS hands back a cursor.
     cursor: res.records.length > 0 ? res.cursor : undefined,
   };

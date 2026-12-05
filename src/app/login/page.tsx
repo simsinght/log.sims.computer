@@ -299,6 +299,10 @@ function LoginForm() {
           >
             Sign in
           </button>
+          <p className="text-xs text-gray-500">
+            On Bluesky-hosted accounts your diary is public: anyone can see
+            what you logged, when, and your notes.
+          </p>
         </form>
 
         <details

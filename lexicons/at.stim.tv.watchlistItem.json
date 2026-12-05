@@ -16,8 +16,8 @@
           },
           "mediaType": {
             "type": "string",
-            "enum": ["movie", "tv"],
-            "description": "Media type of the work. Watchlist entries are TV shows today."
+            "knownValues": ["movie", "tv"],
+            "description": "Media type of the work. Watchlist entries are TV shows today. An open set: readers should skip or treat generically a value they don't know."
           },
           "title": {
             "type": "string",
