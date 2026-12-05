@@ -18,6 +18,9 @@ export default async function SettingsPage() {
   // Preview-only affordance: same env gate as /api/auth/test-login. The verify
   // collector can't fill file inputs, so when test credentials are configured
   // the Import section offers a "Load sample export" button instead.
+  // True on an allowlisted spaces host (the diary lives in a space); false
+  // means the diary is written to the public repo, readable by anyone.
+  const spacesExpected = spacesExpectedFor(session);
   const sampleImportEnabled = Boolean(
     process.env.ATP_TEST_HANDLE && process.env.ATP_TEST_APP_PASSWORD,
   );
@@ -33,8 +36,9 @@ export default async function SettingsPage() {
           spacesCapable={
             // Spaces are only for allowlisted hosts; anything else is a plain
             // public account however capable its PDS is.
-            spacesExpectedFor(session) ? (session.spacesCapable ?? null) : false
+            spacesExpected ? (session.spacesCapable ?? null) : false
           }
+          publicDiary={!spacesExpected}
         />
       </div>
     </div>
