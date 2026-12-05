@@ -10,7 +10,7 @@ flowchart TB
     WATCH["at.stim.tv.log — one per play (the diary layer)<br/>watchedAt · tags · note · rewatch · season/episode"]
   end
   ITEM -->|listUri| LIST
-  WATCH -->|"subject (strongRef)<br/>+ denormalized tmdbId"| ITEM
+  WATCH -->|"subject (strongRef, optional)<br/>work = tmdbId + mediaType"| ITEM
 ```
 
 ## Rules
@@ -20,6 +20,8 @@ flowchart TB
 - The **watchlist** is just another list: a show you mean to watch is a listItem in `tv_show_watchlist` (movies use `movie_watchlist`). Since a listItem is upserted per work on `identifiers.tmdbId` regardless of which list it's in, logging a watchlisted show's first episode rewrites that same record's `listType`/`listUri` into `currently_watching_tv_shows` — it *migrates* out of the watchlist in place rather than leaving a duplicate.
 - Records store ids and Popfeed display fields, never other resolved metadata; titles are resolved via TMDB at read time.
 - One listItem per work (upserted on `identifiers.tmdbId`); one watch record per play — rewatches are additional watch records, and TV episode plays append to the listItem's `watchedEpisodes`.
+- A watch record names its work by `tmdbId` + `mediaType` (+ `season`/`episode` for TV), never by `subject`. The app still writes `subject` (a strongRef to the listItem at log time), but the lexicon makes it optional and readers never need it: the listItem can be re-written, moved between lists or deleted after the fact, so the ref may be stale or missing.
+- `mediaType` is an open set (`knownValues` `movie`, `tv`). Readers skip a watch or shared-watchlist record whose `mediaType` they don't know rather than guess.
 
 ## Lexicon sources
 

@@ -116,7 +116,8 @@ export async function abHistory(
   do {
     const page = store.watchRecordsPage(did, { limit: 50, cursor });
     for (const r of page.records) {
-      index.push(toWatchRecord({ uri: `at://${did}/${WATCH_COLLECTION}/${r.rkey}`, value: r.value }));
+      const w = toWatchRecord({ uri: `at://${did}/${WATCH_COLLECTION}/${r.rkey}`, value: r.value });
+      if (w) index.push(w);
     }
     cursor = page.cursor;
   } while (cursor);

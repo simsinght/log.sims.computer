@@ -98,15 +98,23 @@ function ms(v: unknown): number {
   return Number.isNaN(t) ? 0 : t;
 }
 
-/** A at.stim.tv.log record (one play: movie, or a TV episode). */
+/**
+ * A at.stim.tv.log record (one play: movie, or a TV episode). Null for a
+ * mediaType other than "movie"/"tv" (the lexicon's mediaType is an open set;
+ * records.ts toWatchRecord skips the same records). `subject` is optional:
+ * without one the row is identified by tmdbId + mediaType + season/episode
+ * like any other.
+ */
 export function deriveWatch(rkey: string, value: unknown): WatchRow | null {
   if (!rkey || !isObj(value)) return null;
+  const mediaType = value.mediaType;
+  if (mediaType !== "movie" && mediaType !== "tv") return null;
   const note = str(value.note);
   const subject = isObj(value.subject) ? str(value.subject.uri) : null;
   return {
     rkey,
     tmdbId: value.tmdbId === undefined || value.tmdbId === null ? "" : String(value.tmdbId),
-    mediaType: value.mediaType === "tv" ? "tv" : "movie",
+    mediaType,
     season: int(value.season),
     episode: int(value.episode),
     watchedAt: str(value.watchedAt) ?? "",
@@ -162,9 +170,13 @@ export function deriveListItem(rkey: string, value: unknown): ListItemRow | null
   };
 }
 
-/** A at.stim.tv.watchlistItem (shared-watchlist entry, space only). */
+/**
+ * A at.stim.tv.watchlistItem (shared-watchlist entry, space only). Null for a
+ * mediaType other than "movie"/"tv" (an open set in the lexicon).
+ */
 export function deriveWatchlistItem(rkey: string, value: unknown): ListItemRow | null {
   if (!rkey || !isObj(value)) return null;
+  if (value.mediaType !== "movie" && value.mediaType !== "tv") return null;
   const tmdbId = value.tmdbId == null ? "" : String(value.tmdbId);
   return {
     rkey,

@@ -83,7 +83,7 @@ function watchUri(did: string, rkey: string): string {
 }
 
 function asWatchRecords(did: string, records: RawRecord[]) {
-  return records.map((r) => toWatchRecord({ uri: watchUri(did, r.rkey), value: r.value }));
+  return records.flatMap((r) => toWatchRecord({ uri: watchUri(did, r.rkey), value: r.value }) ?? []);
 }
 
 // For continuing a walk the index started: the rows are still valid while a

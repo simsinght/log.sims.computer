@@ -5,24 +5,24 @@
     "main": {
       "type": "record",
       "key": "tid",
-      "description": "A single diary entry: the user watched a movie or TV work at a point in time, with free-form tags. Adds the per-watch diary layer on top of the Popfeed listItem record referenced by 'subject'.",
+      "description": "A single diary entry: the user watched a movie or TV work at a point in time, with free-form tags. Adds the per-watch diary layer on top of the Popfeed listItem record optionally referenced by 'subject'.",
       "record": {
         "type": "object",
-        "required": ["subject", "tmdbId", "mediaType", "watchedAt", "createdAt"],
+        "required": ["tmdbId", "mediaType", "watchedAt", "createdAt"],
         "properties": {
           "subject": {
             "type": "ref",
             "ref": "com.atproto.repo.strongRef",
-            "description": "Strong reference to the social.popfeed.feed.listItem record for this work."
+            "description": "Optional. Strong reference to the social.popfeed.feed.listItem record for this work, as it was when the watch was logged. It may be absent or stale (the listItem can since have been updated, moved to another list, or deleted); readers identify the work by tmdbId + mediaType (+ season/episode), not by this."
           },
           "tmdbId": {
             "type": "string",
-            "description": "Denormalized TMDB id of the work, for resilience if the subject cannot be resolved."
+            "description": "TMDB id of the work. With mediaType (and season/episode for TV) this identifies what was watched; it does not depend on subject."
           },
           "mediaType": {
             "type": "string",
-            "enum": ["movie", "tv"],
-            "description": "Denormalized media type of the work."
+            "knownValues": ["movie", "tv"],
+            "description": "Media type of the work. An open set: readers should skip or treat generically a value they don't know."
           },
           "watchedAt": {
             "type": "string",

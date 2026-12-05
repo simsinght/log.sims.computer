@@ -81,6 +81,29 @@ console.log("planPublicMove (pure)");
   const cb = b0.find((w) => w.op === "create");
   check("both -> the interim value is carried", cb?.op === "create" && cb.value.note === "interim");
   check("a 3-op group isn't split (max 3 ops)", both.length === 2 && both.every((b) => b.length <= 3), both.map((b) => b.length));
+
+  // subject is optional and mediaType open (lexicon 2026-12-05): a record
+  // without subject, or with a mediaType we don't know, moves as-is.
+  const odd = planPublicMove(
+    [
+      {
+        collection: OLD_WATCH,
+        records: [
+          { rkey: "3c0", value: { $type: OLD_WATCH, tmdbId: "1396", mediaType: "tv", season: 1, episode: 2, watchedAt: "2026-01-01T00:00:00Z" } },
+          { rkey: "3c1", value: { $type: OLD_WATCH, tmdbId: "7", mediaType: "anime", watchedAt: "2026-01-02T00:00:00Z" } },
+        ],
+      },
+    ],
+    new Set(),
+  ).flat();
+  const c3 = odd.find((w) => w.op === "create" && w.rkey === "3c0");
+  check(
+    "log record without subject moves unchanged (no subject added)",
+    c3?.op === "create" && !("subject" in c3.value) && c3.value.tmdbId === "1396" && c3.value.season === 1 && c3.value.episode === 2,
+    c3,
+  );
+  const c4 = odd.find((w) => w.op === "create" && w.rkey === "3c1");
+  check("unknown mediaType moves unchanged", c4?.op === "create" && c4.value.mediaType === "anime");
 }
 
 // --- fake PDS ---------------------------------------------------------------

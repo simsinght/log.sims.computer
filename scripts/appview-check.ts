@@ -104,6 +104,42 @@ check("shared watchlist item", shared?.kind === "shared" && shared.listType === 
 const list = deriveList("3l", { name: "Currently Watching", listType: "currently_watching_tv_shows", createdAt: "2026-01-01T00:00:00Z" });
 check("list", list?.listType === "currently_watching_tv_shows" && list.name === "Currently Watching");
 
+console.log("optional subject, open mediaType (lexicon 2026-12-05)");
+{
+  const { subject: _omit, ...noSubject } = tvWatch;
+  const ns = deriveWatch("3ns", noSubject);
+  check(
+    "log record without subject still derives (tmdbId + mediaType + season/episode)",
+    !!ns && ns.subjectUri === null && ns.tmdbId === "1396" && ns.mediaType === "tv" && ns.season === 2 && ns.episode === 3,
+    ns,
+  );
+  check("non-object subject is ignored, not fatal", deriveWatch("3ns2", { ...noSubject, subject: "junk" })?.subjectUri === null);
+  check("unknown mediaType -> no watch row", deriveWatch("3un", { ...tvWatch, mediaType: "anime" }) === null);
+  check("missing mediaType -> no watch row", deriveWatch("3un2", { tmdbId: "1", watchedAt: "2026-01-01T00:00:00Z" }) === null);
+  check("movie still derives", deriveWatch("3mv", { tmdbId: "603", mediaType: "movie" })?.mediaType === "movie");
+  check(
+    "unknown mediaType watchlistItem -> no row",
+    deriveWatchlistItem("tmdb-1", { tmdbId: "1", mediaType: "podcast", title: "X", addedAt: "2026-02-02T00:00:00Z" }) === null,
+  );
+  check(
+    "movie watchlistItem keeps creativeWorkType movie",
+    deriveWatchlistItem("tmdb-603", { tmdbId: "603", mediaType: "movie", title: "M", addedAt: "2026-02-02T00:00:00Z" })?.creativeWorkType === "movie",
+  );
+
+  const s0 = openStore(":memory:");
+  const D0 = "did:plc:nosubject";
+  s0.upsertAccount({ did: D0, handle: "n.test", pds: "https://pds.test", routing: "public", diarySpace: null, watchlistSpace: null });
+  s0.applyUpsert(D0, WATCH, "3ns", "c-ns", "repo", noSubject);
+  s0.applyUpsert(D0, WATCH, "3un", "c-un", "repo", { ...noSubject, mediaType: "anime" });
+  const page = s0.watchesPage(D0, { limit: 10 });
+  check("store: no-subject record indexed", page.watches.length === 1 && page.watches[0].rkey === "3ns", page.watches.map((x) => x.rkey));
+  check("store: no-subject note is readable", s0.notes(D0, 1396).length === 1);
+  check("store: unknown-mediaType record kept raw, not derived", s0.derivedCounts(D0).watches === 1);
+  const rp = s0.watchRecordsPage(D0, { limit: 10 });
+  check("store: record page skips the unknown one", rp.records.map((r) => r.rkey).join() === "3ns", rp.records.map((r) => r.rkey));
+  s0.close();
+}
+
 console.log("store: migrations, upsert/delete, idempotency");
 const s = openStore(":memory:");
 check("schema version", s.schemaVersion() === SCHEMA_VERSION && SCHEMA_VERSION >= 1);
