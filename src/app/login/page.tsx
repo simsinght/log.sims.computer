@@ -4,6 +4,7 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { safeNextPath } from "@/lib/authGate";
+import { CLOSED_MESSAGE } from "@/lib/tiers/messages";
 import {
   forgetAccount,
   readRememberedAccounts,
@@ -15,7 +16,11 @@ const ERROR_MESSAGES: Record<string, string> = {
   resolve:
     "We couldn't start sign-in for that account. If your PDS handle is new, its DNS record may not be live yet — try your DID (did:plc:…) or your PDS URL (https://pds.sims.computer) instead.",
   missing: "Enter a handle, DID, or PDS URL to sign in.",
+  closed: CLOSED_MESSAGE,
 };
+
+// Not an error: tvlog is just not taking new accounts. Shown plainly.
+const NOTICE_CODES = new Set(["closed"]);
 
 function AccountAvatar({ account }: { account: RememberedAccount }) {
   if (account.avatarData) {
@@ -217,11 +222,15 @@ function LoginForm() {
           </p>
         </div>
 
-        {oauthError && (
+        {oauthError && errorCode && NOTICE_CODES.has(errorCode) ? (
+          <div className="mb-6 rounded-lg border border-gray-800 bg-[#141414] px-4 py-3 text-sm text-gray-300">
+            {oauthError}
+          </div>
+        ) : oauthError ? (
           <div className="mb-6 rounded-lg border border-red-900/60 bg-red-950/30 px-4 py-3 text-sm text-red-300">
             {oauthError}
           </div>
-        )}
+        ) : null}
 
         {accounts.length > 0 && (
           <section aria-labelledby="remembered-heading" className="mb-8">

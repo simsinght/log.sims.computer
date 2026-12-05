@@ -12,6 +12,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useHistoryBack } from "@/lib/useHistoryBack";
+import { SLOW_DOWN_MESSAGE } from "@/lib/tiers/messages";
 
 interface SearchResult {
   tmdbId: number;
@@ -251,6 +252,8 @@ function SearchView() {
   const [results, setResults] = useState<SearchResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // A guest out of lookups for the minute (429): a calm line, not an error.
+  const [slowDown, setSlowDown] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
 
@@ -301,18 +304,24 @@ function SearchView() {
       setResults([]);
       setHasSearched(false);
       setError(null);
+      setSlowDown(false);
       return;
     }
 
     const controller = new AbortController();
     setLoading(true);
     setError(null);
+    setSlowDown(false);
 
     const params = new URLSearchParams({ q: query });
     fetch(`/api/tmdb/search?${params.toString()}`, {
       signal: controller.signal,
     })
       .then(async (res) => {
+        if (res.status === 429) {
+          setSlowDown(true);
+          return { results: [] };
+        }
         if (!res.ok) {
           const body = await res.json().catch(() => ({}));
           throw new Error(body.error ?? "Search failed");
@@ -392,10 +401,13 @@ function SearchView() {
     return <SignInPrompt />;
   }
 
-  const noResults = !loading && !error && hasSearched && results.length === 0;
+  const noResults =
+    !loading && !error && !slowDown && hasSearched && results.length === 0;
   const status = loading
     ? ""
-    : noResults
+    : slowDown
+      ? SLOW_DOWN_MESSAGE
+      : noResults
       ? `No results for “${query}”`
       : hasSearched && results.length > 0
         ? `${results.length} result${results.length === 1 ? "" : "s"}`
@@ -417,6 +429,12 @@ function SearchView() {
           {error && (
             <div className="rounded-lg border border-red-900/60 bg-red-950/30 px-4 py-3 text-sm text-red-300">
               {error}
+            </div>
+          )}
+
+          {slowDown && (
+            <div className="flex flex-1 flex-col items-center justify-center pb-16 text-center">
+              <p className="text-sm text-gray-500">{SLOW_DOWN_MESSAGE}</p>
             </div>
           )}
 

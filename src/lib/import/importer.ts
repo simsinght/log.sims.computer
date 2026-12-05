@@ -219,9 +219,27 @@ export interface ImportResult {
   elapsedMs: number;
 }
 
+/**
+ * How hard an import leans on TMDB and the PDS. Unset fields keep the
+ * defaults (4 TMDB fetches at once, 250 ms between diary batches, no other
+ * pauses); the web route slows guests' imports with GUEST_PACE
+ * (src/lib/import/job.ts).
+ */
+export interface ImportPace {
+  tmdbConcurrency?: number;
+  tmdbPauseMs?: number;
+  batchPauseMs?: number;
+  writePauseMs?: number;
+}
+
 export interface ExecuteOptions {
   log?: Logger;
   onProgress?: (progress: ImportProgress) => void;
+  pace?: ImportPace;
+}
+
+function pause(ms: number | undefined): Promise<void> {
+  return ms && ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve();
 }
 
 export async function executeImport(
@@ -231,6 +249,7 @@ export async function executeImport(
   opts: ExecuteOptions = {},
 ): Promise<ImportResult> {
   const log = opts.log ?? noop;
+  const pace = opts.pace ?? {};
   const { events, rewatchFlags, works } = plan.parsed;
   const { itemByTmdb, existingWatchKeys, existingLists, watchlistToCreate } =
     plan;
@@ -267,7 +286,12 @@ export async function executeImport(
   // TMDB details drive the target list + display fields; cache-guarded so the
   // CLI's earlier prefetch is a no-op and the web route (which skips prefetch in
   // computePlan) fetches here.
-  await prefetchDetails(works, { log, onError: (m) => log(`  ! ${m}`) });
+  await prefetchDetails(works, {
+    log,
+    onError: (m) => log(`  ! ${m}`),
+    concurrency: pace.tmdbConcurrency,
+    pauseMs: pace.tmdbPauseMs,
+  });
 
   // --- phase 1: listItems (individual writes -> strongRef per work) ---
   log("\nPhase 1: upserting listItems...");
@@ -350,6 +374,7 @@ export async function executeImport(
     }
     progress.listItemsDone = done;
     emit();
+    await pause(pace.writePauseMs);
     if (done % 50 === 0 || done === works.length)
       log(`  listItems: ${done}/${works.length}`);
   }
@@ -396,7 +421,7 @@ export async function executeImport(
       progress.watchesWritten = written;
       emit();
       log(`  watches: ${written}/${writes.length}`);
-      await new Promise((r) => setTimeout(r, 250));
+      await pause(pace.batchPauseMs ?? 250);
     } catch (err) {
       failures += batch.length;
       log(`  ! batch failed: ${(err as Error).message}`);
@@ -415,6 +440,8 @@ export async function executeImport(
     await prefetchDetails(watchlistToCreate.map(watchlistGroup), {
       log,
       onError: (m) => log(`  ! ${m}`),
+      concurrency: pace.tmdbConcurrency,
+      pauseMs: pace.tmdbPauseMs,
     });
     for (const entry of watchlistToCreate) {
       const g = watchlistGroup(entry);
@@ -455,6 +482,7 @@ export async function executeImport(
       }
       progress.watchlistWritten = wlWritten;
       emit();
+      await pause(pace.writePauseMs);
       if (wlWritten % 50 === 0 || wlWritten === watchlistToCreate.length)
         log(`  watchlist: ${wlWritten}/${watchlistToCreate.length}`);
     }

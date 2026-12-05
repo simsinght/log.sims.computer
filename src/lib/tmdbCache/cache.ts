@@ -134,6 +134,7 @@ export interface CacheStats {
   staleServed: { revalidating: number; onError: number };
   backgroundRefreshes: number;
   storeErrors: number;
+  notAdmitted: number;
 }
 
 export interface TmdbCacheOptions {
@@ -148,6 +149,14 @@ export interface TmdbCacheOptions {
   /** Sweep at start and every SWEEP_EVERY_MS (off in tests). */
   sweepTimer?: boolean;
   limits?: { maxRows?: number; maxBytes?: number };
+  /**
+   * Asked before a request's own TMDB fetch (a miss; never for a background
+   * refresh or for joining a fetch already in flight). Throwing refuses the
+   * fetch without counting as a TMDB failure: an older copy is served when
+   * there is one, otherwise the error reaches the caller. Used for the guest
+   * lookup limit (src/lib/tiers).
+   */
+  admit?: () => Promise<void> | void;
 }
 
 export type TmdbCache = ReturnType<typeof createTmdbCache>;
@@ -190,6 +199,7 @@ export function createTmdbCache(opts: TmdbCacheOptions) {
     staleOnError: 0,
     backgroundRefreshes: 0,
     storeErrors: 0,
+    notAdmitted: 0,
   };
   // In-flight TMDB requests by key: concurrent identical requests share one.
   const inflight = new Map<string, Promise<Loaded>>();
@@ -275,10 +285,24 @@ export function createTmdbCache(opts: TmdbCacheOptions) {
     return detached(() => fetchNet(path, key, TIMEOUT_MS));
   }
 
+  /** opts.admit for a fetch this request would start (joining one in flight is free). */
+  async function admit(key: string): Promise<void> {
+    if (!opts.admit || inflight.has(key)) return;
+    try {
+      await opts.admit();
+    } catch (err) {
+      stats.notAdmitted++;
+      throw err;
+    }
+  }
+
   /** Disk, then TMDB, with stale-on-error. Throws what TMDB threw when there is no copy. */
   async function load(path: string, key: string): Promise<Loaded> {
     const policy = store ? policyFor(key) : null;
-    if (!policy) return fetchNet(path, key, TIMEOUT_MS);
+    if (!policy) {
+      await admit(key);
+      return fetchNet(path, key, TIMEOUT_MS);
+    }
     const row = diskGet(key);
     const t = now();
     if (row) {
@@ -299,6 +323,16 @@ export function createTmdbCache(opts: TmdbCacheOptions) {
       stats.staleOnError++;
       logOnce("warn", "TMDB recently failed; serving cached copy", { path: keyShape(key) });
       return { ...fallback, stale: "error" };
+    }
+    try {
+      await admit(key);
+    } catch (err) {
+      // Not a TMDB failure: no circuit, no error count; an old copy will do.
+      if (fallback) {
+        stats.staleOnError++;
+        return { ...fallback, stale: "error" };
+      }
+      throw err;
     }
     stats.misses++;
     try {
@@ -410,6 +444,7 @@ export function createTmdbCache(opts: TmdbCacheOptions) {
       staleServed: { revalidating: stats.staleRevalidating, onError: stats.staleOnError },
       backgroundRefreshes: stats.backgroundRefreshes,
       storeErrors: stats.storeErrors,
+      notAdmitted: stats.notAdmitted,
     };
     if (!store) return { enabled: false, disabledReason: opts.disabledReason ?? "disabled", ...base };
     let totals: { rows: number; bytes: number } | null = null;

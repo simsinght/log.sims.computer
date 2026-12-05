@@ -5,6 +5,7 @@ import { isSpacesPdsUrl } from "@/lib/atproto/spaces-hosts";
 import { fetchPublicProfile } from "@/lib/atproto/publicProfile";
 import { getSession } from "@/lib/session";
 import { savePasswordSession } from "@/lib/atproto/passwordTokens";
+import { CLOSED_MESSAGE, tiers } from "@/lib/tiers/server";
 
 export async function establishPasswordSession(
   handle: string,
@@ -16,6 +17,19 @@ export async function establishPasswordSession(
 
   if (!agent.session) {
     throw new Error("Login did not establish a session");
+  }
+
+  // The guest ceiling (as in the OAuth callback): a new guest past it is
+  // refused before anything is saved, and the PDS session just made is ended.
+  const t = tiers();
+  const did = agent.session.did;
+  if (t.admission(did, agent.session.handle) === "refused") {
+    await t.refreshForSignIn(did, agent.session.handle);
+  }
+  if (t.admitSignIn(did, agent.session.handle) === "refused") {
+    console.info("[password-login] new guest refused: guest ceiling reached");
+    await agent.logout().catch(() => {});
+    throw new Error(CLOSED_MESSAGE);
   }
 
   const session = await getSession();

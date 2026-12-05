@@ -8,6 +8,7 @@ import { fetchPublicProfile } from "@/lib/atproto/publicProfile";
 import { getSession } from "@/lib/session";
 import { BASE_URL } from "@/config/baseUrl";
 import { NEXT_COOKIE, safeNextPath } from "@/lib/authGate";
+import { tiers } from "@/lib/tiers/server";
 
 export const runtime = "nodejs";
 
@@ -29,6 +30,22 @@ export async function GET(request: NextRequest) {
       ({ handle, pdsUrl } = await resolveIdentity(did));
     } catch {
       handle = null;
+    }
+
+    // The guest ceiling, authoritatively: a new guest past it is refused and
+    // the grant just made is revoked, so no session is left behind. Friends
+    // and returning guests are unaffected. (The handle here is only used to
+    // match friends.json `deny` entries, which can only take access away.)
+    const t = tiers();
+    if (t.admission(did, handle) === "refused") {
+      await t.refreshForSignIn(did, handle);
+    }
+    if (t.admitSignIn(did, handle) === "refused") {
+      console.info("[callback] new guest refused: guest ceiling reached");
+      await oauthSession.signOut().catch(() => {});
+      return NextResponse.redirect(new URL("/login?error=closed", BASE_URL), {
+        status: 302,
+      });
     }
 
     const session = await getSession();

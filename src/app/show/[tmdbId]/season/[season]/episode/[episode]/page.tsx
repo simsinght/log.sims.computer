@@ -6,10 +6,12 @@ import {
   getSeasonEpisodes,
   getShowDetail,
   isConfigured,
+  isSlowDown,
   tmdbImageUrl,
   type EpisodeDetail,
   type TmdbEpisode,
 } from "@/lib/tmdb";
+import SlowDown from "@/components/SlowDown";
 import { errFields } from "@/lib/atproto/spaces";
 import EpisodeArt from "@/components/EpisodeArt";
 import EpisodeTitleRow, {
@@ -115,7 +117,9 @@ export default async function EpisodePage({
   let show;
   try {
     show = await getShowDetail(tmdbId);
-  } catch {
+  } catch (err) {
+    // A guest out of TMDB lookups for the minute: a calm page, not a 404.
+    if (isSlowDown(err)) return <SlowDown />;
     notFound();
   }
   const season = show.seasons.find((s) => s.seasonNumber === seasonNumber);
@@ -125,9 +129,14 @@ export default async function EpisodePage({
   // season page) settles whether the episode exists and gives its neighbours;
   // only then is the episode itself fetched for its credits, so a bad URL costs
   // no extra TMDB call. Either fetch may fail without the other.
+  let slowedDown = false;
   const loadEpisode = async () => {
     const seasonEpisodes = await getSeasonEpisodes(tmdbId, seasonNumber).catch(
       (err): TmdbEpisode[] | null => {
+        if (isSlowDown(err)) {
+          slowedDown = true;
+          return null;
+        }
         console.error("[episode] season episodes failed", {
           tmdbId,
           season: seasonNumber,
@@ -147,6 +156,10 @@ export default async function EpisodePage({
       seasonNumber,
       episodeNumber,
     ).catch((err): EpisodeDetail | null => {
+      if (isSlowDown(err)) {
+        slowedDown = true;
+        return null;
+      }
       console.error("[episode] episode detail failed", {
         tmdbId,
         season: seasonNumber,
@@ -166,6 +179,7 @@ export default async function EpisodePage({
     seasonEpisodes?.find((e) => e.episodeNumber === episodeNumber) ?? null;
   if (seasonEpisodes && !listed) notFound();
   const episode: TmdbEpisode | null = detail ?? listed;
+  if (!episode && slowedDown) return <SlowDown />;
   if (!episode) notFound();
 
   const name = episode.name.trim() || `Episode ${episodeNumber}`;

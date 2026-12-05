@@ -1,6 +1,7 @@
 import Image from "next/image";
 import { notFound } from "next/navigation";
-import { getPersonDetail, isConfigured, type PersonDetail } from "@/lib/tmdb";
+import { getPersonDetail, isConfigured, isSlowDown, type PersonDetail } from "@/lib/tmdb";
+import SlowDown from "@/components/SlowDown";
 import { parseRouteInt } from "@/lib/routes";
 import { initials } from "@/lib/format";
 import { requireAgent } from "@/lib/requireAuth";
@@ -55,7 +56,9 @@ export default async function PersonPage({
   let person: PersonDetail;
   try {
     person = await getPersonDetail(tmdbId);
-  } catch {
+  } catch (err) {
+    // A guest out of TMDB lookups for the minute: a calm page, not a 404.
+    if (isSlowDown(err)) return <SlowDown />;
     notFound();
   }
 

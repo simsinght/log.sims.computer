@@ -78,6 +78,7 @@ Invariants worth knowing without reading code:
 - [Record model & Popfeed interop](./records.md)
 - [Appview — the local index](#appview), below
 - [TMDB cache](#tmdb-cache), below
+- [Friends and guests — who gets what](#friends-and-guests), below
 
 - [Offline — saved pages in the service worker](#offline), below
 - Deploy topology (nimbus, Cloudflare) — *not built yet; same*
@@ -212,6 +213,55 @@ Before this, every one of these was kept in memory with no expiry until the proc
 
 **Bounds.** ≤ 20,000 rows and ≤ 50 MB of gzipped bodies; a sweep at server start and every 6 h deletes rows older than 30 days, then least-recently-used rows over either limit. Measured: 70 responses (a full tour of the test account) = 483 KB, ~7 KB each; the largest were a prolific actor's person + credits (62 KB) and a long season (34 KB).
 
-**Failure behaviour.** No `TVLOG_DATA_DIR` (dev, previews) or `TVLOG_TMDB_CACHE=off` → memory only, as before. A file that won't open (corrupted, or from a newer build) is deleted and recreated — it is only a cache; if that fails too, memory only. A read or write error at runtime is logged by error code and treated as a miss. `/api/healthz` → `tmdbCache: { enabled, rows, approxBytes, hits: { memory, disk }, misses, fetches, fetchErrors, staleServed: { revalidating, onError }, backgroundRefreshes, storeErrors }` (counters since start; no ids). `TMDB_LOG_REQUESTS=1` still logs actual outbound TMDB requests only; `TMDB_API_BASE_URL` overrides the API origin (e.g. `http://127.0.0.1:9/3` to rehearse an outage). Checks: `node scripts/tmdb-cache-check.ts`.
+**Failure behaviour.** No `TVLOG_DATA_DIR` (dev, previews) or `TVLOG_TMDB_CACHE=off` → memory only, as before. A file that won't open (corrupted, or from a newer build) is deleted and recreated — it is only a cache; if that fails too, memory only. A read or write error at runtime is logged by error code and treated as a miss. `/api/healthz` → `tmdbCache: { enabled, rows, approxBytes, hits: { memory, disk }, misses, fetches, fetchErrors, staleServed: { revalidating, onError }, backgroundRefreshes, storeErrors, notAdmitted }` (counters since start; no ids; `notAdmitted` counts guest lookups refused by the limit in [Friends and guests](#friends-and-guests)). `TMDB_LOG_REQUESTS=1` still logs actual outbound TMDB requests only; `TMDB_API_BASE_URL` overrides the API origin (e.g. `http://127.0.0.1:9/3` to rehearse an outage). Checks: `node scripts/tmdb-cache-check.ts`.
 
 **Images.** The `/_next/image` optimizer's disk cache lives on the data volume too: in the container `.next/cache/images` is a symlink to `/data/image-cache`, created at start (`infra/Dockerfile`; if `/data` isn't writable it falls back to a directory in the container). Bounded by `images.maximumDiskCacheSize` (512 MB, Next's LRU). A redeploy no longer re-downloads and re-encodes every poster and still.
+
+## Friends and guests
+
+Anyone with an atproto account can sign in. **Friends** get everything; **guests** (everyone else) get the same app with the expensive parts throttled, so a link going around can't swamp the NAS or the shared TMDB key.
+
+```mermaid
+flowchart LR
+  DID["signed-in DID"] --> T{"tier<br/>(src/lib/tiers)"}
+  F[("friends-cache.json<br/>owner's Bluesky follows")] --> T
+  O[("friends.json<br/>allow / deny")] --> T
+  T -->|friend| FULL["as before"]
+  T -->|guest| G["TMDB lookups 30/min · imports queued + slow<br/>· new guests capped at 25"]
+```
+
+**Who is a friend.** The owner (`TVLOG_OWNER_DID`, default `did:plc:gqorgf2irpe5vy6osekgc3be`) always; then `friends.json` (`deny` beats `allow`); then the accounts the owner follows on Bluesky. The follow list is read from the public, unauthenticated `app.bsky.graph.getFollows` (paginated) and cached as DIDs only in `friends-cache.json`; it is refreshed hourly in the background, and early when an account that isn't a friend signs in (at most once per 5 minutes, waiting at most 4 s). It is used for nothing but the tier: never shown, never stored beyond the DIDs. It fails safe: a failed refresh keeps the cached list, a half-read list is discarded, and with no list at all everyone but the owner and `allow` is a guest. The tier is computed from the DID on each check (a Set lookup), never stored in the session, so someone the owner follows gets friend treatment on the next request after the refresh, without signing in again.
+
+**What guests get, and where it is enforced.** All numbers are in `src/lib/tiers/limits.ts`.
+
+| Limit | Default | Where |
+|---|---|---|
+| New guests | 25 guests that have signed in (`accounts-seen.json`, DIDs + first-seen time; seeded from the appview's accounts on first run); past it a new guest sees "tvlog isn't open to new accounts yet". Friends and returning guests are never refused. | Early in `/api/auth/login` (when the identifier resolves to a DID, before the consent screen); authoritatively in `/api/auth/callback` (the fresh grant is revoked) and in app-password sign-in |
+| TMDB lookups | 30 per minute per guest (token bucket, in memory, refilled on restart). Only requests that would reach TMDB count: cache hits, joining a fetch already in flight and background refreshes are free. Every surface counts (search, show/season/episode/movie/person pages, and the home/history pages' lookups). A refused lookup serves an old cached copy when there is one; otherwise the API answers 429 "Slow down a little, try again in a minute." and pages show that line instead of a 404. A refusal never opens the TMDB circuit for anyone else. | The TMDB cache's `admit` hook (`src/lib/tmdbCache/cache.ts`) and `search()` in `src/lib/tmdb.ts` |
+| Imports | One guest import at a time across the server; the rest wait as "queued" (Settings shows how many are ahead). A guest's import fetches TMDB one at a time with 250 ms pauses, pauses 2 s between diary batches and 100 ms after each show write; uploads over 25 MB are refused. Friends' imports start at once at full pace and never wait behind a guest's. | `src/lib/import/job.ts` + `src/lib/tiers/importQueue.ts` |
+| Logging | No limit. | — |
+
+**Restarts.** Imports, running or queued, are in memory as before (`src/lib/import/job.ts`): a restart drops them, Settings shows no import, and the person re-uploads; the importer re-reads the account and skips everything already written, so nothing is duplicated. The queue deliberately keeps the parsed export in memory rather than on disk. The lookup buckets reset on restart; the follow-list cache, `friends.json` and the signed-in set are files and survive.
+
+**Editing `friends.json`.** No UI on purpose. It lives in the data volume next to the other state (`/data/friends.json` inside the container; on the NAS that is the `tvlog-data` volume of the project in `/volume1/docker/tvlog`, or `~/tvlog`). Easiest is to write it through the container, so it is owned by the app's user:
+
+```sh
+sudo docker compose exec -T tvlog sh -c 'cat > /data/friends.json' <<'JSON'
+{ "allow": ["did:plc:…", "friend.bsky.social"], "deny": ["did:plc:…"] }
+JSON
+```
+
+Entries are DIDs or handles. Changes are picked up within 15 s, no restart. A handle is resolved to its DID through the same public API (re-resolved hourly); until it resolves, an `allow` handle grants nothing, and a `deny` handle also matches the signed-in handle. DIDs are the safer choice. A file that isn't valid JSON is left alone and the previous overrides stay in force (logged as `friends.json could not be read`); deleting the file drops all overrides. A file the app's user can't read counts as invalid.
+
+**Environment.** Defaults are the production values; nothing needs to be set. A variable only reaches the container if it is in the NAS project's `.env` (the compose `env_file`) or its `environment:` block, both of which the owner controls.
+
+| Variable | Default |
+|---|---|
+| `TVLOG_OWNER_DID` | `did:plc:gqorgf2irpe5vy6osekgc3be` |
+| `TVLOG_GUEST_CEILING` | `25` (0 closes sign-in to everyone but friends) |
+| `TVLOG_GUEST_TMDB_PER_MIN` | `30` |
+| `TVLOG_GUEST_IMPORT_MAX_MB` | `25` |
+| `TVLOG_FOLLOWS_REFRESH_MIN` | `60` |
+| `TVLOG_FOLLOWS_API` | `https://public.api.bsky.app` (tests/rehearsals only) |
+
+**Privacy.** The only outside calls are the owner's public follow list and the resolution of handles the owner typed into `friends.json`; nothing about tvlog's users is sent anywhere. Logs carry counts and error codes, never a DID or handle. `/api/healthz` → `tiers: { friendsCached, friendList: ok|stale|none, friendListAgeMin, guestsSignedIn, guestCeiling, guestImportsRunning, guestImportsQueued }`, counts only. Checks: `node scripts/tiers-check.mjs` (stubbed follow list, fake clock).

@@ -2,6 +2,7 @@ import path from "node:path";
 import { dataDir } from "@/lib/durableStore";
 import { createTmdbCache, type Hot, type TmdbCache } from "@/lib/tmdbCache/cache";
 import { openOrRecreateCacheStore } from "@/lib/tmdbCache/store";
+import { SLOW_DOWN_MESSAGE, takeGuestLookup } from "@/lib/tiers/server";
 
 const TMDB_BASE_URL = "https://api.themoviedb.org/3";
 const TMDB_IMAGE_BASE_URL = "https://image.tmdb.org/t/p";
@@ -82,6 +83,20 @@ function normalize(
   };
 }
 
+/**
+ * The guest lookup limit (src/lib/tiers): a guest's request that would reach
+ * TMDB spends a token; with none left it fails with a 429 TmdbError carrying
+ * SLOW_DOWN_MESSAGE. Cache hits, friends and background refreshes are free.
+ */
+async function admitLookup(): Promise<void> {
+  if (!(await takeGuestLookup())) throw new TmdbError(SLOW_DOWN_MESSAGE, 429);
+}
+
+/** A guest who ran out of TMDB lookups (pages show the calm "slow down" state). */
+export function isSlowDown(err: unknown): boolean {
+  return err instanceof TmdbError && err.status === 429;
+}
+
 function apiKey(): string | undefined {
   return process.env.TMDB_API_KEY;
 }
@@ -145,6 +160,7 @@ function tmdbCache(): TmdbCache {
   const root = (globalThis as { __tvlogRootContext?: <R>(f: () => R) => R }).__tvlogRootContext;
   const common = {
     fetchRaw: fetchTmdbJson,
+    admit: admitLookup,
     // Background refreshes run in the server's root async context (captured
     // in src/instrumentation.ts), never inside the render that triggered
     // them, where Next's fetch de-duplication could replay its responses.
@@ -201,6 +217,8 @@ async function tmdbFetch(
 ): Promise<TmdbRawResult[]> {
   const key = apiKey();
   if (!key) throw new TmdbError("TMDB_API_KEY not configured", 503);
+  // Searches are never cached, so each one counts toward a guest's limit.
+  await admitLookup();
 
   const url = new URL(`${apiBase()}${path}`);
   url.searchParams.set("api_key", key);

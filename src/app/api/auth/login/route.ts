@@ -4,6 +4,7 @@ import { resolveIdentity } from "@/lib/atproto/identity";
 import { isSpacesHost } from "@/lib/atproto/spaces-hosts";
 import { BASE_URL } from "@/config/baseUrl";
 import { NEXT_COOKIE, safeNextPath } from "@/lib/authGate";
+import { tiers } from "@/lib/tiers/server";
 
 export const runtime = "nodejs";
 
@@ -21,8 +22,14 @@ export const runtime = "nodejs";
 
 // Resolve the target account's PDS host, then choose the client: an allowlisted
 // spaces host gets the spaces client; everything else gets the legacy client.
-async function chooseClientTag(identifier: string): Promise<OAuthClientTag> {
+// Also returns the account's DID when the identifier resolved to one (not for
+// a PDS URL), for the guest-ceiling check.
+async function chooseClientTag(
+  identifier: string
+): Promise<{ tag: OAuthClientTag; did: string | null; handle: string | null }> {
   let pdsHost: string | null = null;
+  let did: string | null = null;
+  let handle: string | null = null;
   if (/^https?:\/\//i.test(identifier)) {
     try {
       pdsHost = new URL(identifier).host;
@@ -31,13 +38,36 @@ async function chooseClientTag(identifier: string): Promise<OAuthClientTag> {
     }
   } else {
     try {
-      pdsHost = new URL((await resolveIdentity(identifier)).pdsUrl).host;
+      const id = await resolveIdentity(identifier);
+      did = id.did;
+      // Only a handle the user typed (and that resolved) is trusted here.
+      handle = identifier.startsWith("did:") ? null : identifier;
+      pdsHost = new URL(id.pdsUrl).host;
     } catch {
       pdsHost = null;
     }
   }
-  if (!pdsHost) return "default";
-  return isSpacesHost(pdsHost) ? "spaces" : "default";
+  const tag = pdsHost && isSpacesHost(pdsHost) ? "spaces" : "default";
+  return { tag, did, handle };
+}
+
+// The early guest-ceiling check, before the consent screen: a new guest past
+// the ceiling is turned away here rather than after authorizing. The callback
+// decides again, authoritatively (a PDS URL sign-in only gets that check).
+async function refusedAsNewGuest(
+  did: string,
+  handle: string | null
+): Promise<boolean> {
+  try {
+    const t = tiers();
+    if (t.admission(did, handle) !== "refused") return false;
+    // The owner may just have followed them: one (rate-limited) refresh first.
+    await t.refreshForSignIn(did, handle);
+    return t.admission(did, handle) === "refused";
+  } catch {
+    // Never break sign-in over this; the callback checks again.
+    return false;
+  }
 }
 
 function loginError(code: string): NextResponse {
@@ -70,7 +100,11 @@ async function startLogin(identifier: string | null, next: string | null) {
 
   const value = identifier.trim();
   try {
-    const tag = await chooseClientTag(value);
+    const { tag, did, handle } = await chooseClientTag(value);
+    if (did && (await refusedAsNewGuest(did, handle))) {
+      console.info("[login] new guest refused: guest ceiling reached");
+      return loginError("closed");
+    }
     const client = await getOAuthClient(tag);
     // No wire-state tagging: the SDK sends its own nonce as `state`, so the
     // client tag is recorded by this client's wrapped state store (nonce -> tag)

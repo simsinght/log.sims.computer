@@ -7,15 +7,38 @@
  * globalThis so Next's dev HMR doesn't spawn a second registry. Consistent with
  * the OAuth/TMDB caches' single-process assumption.
  *
+ * Tiers (src/lib/tiers): a friend's import starts at once with the importer's
+ * normal pace. A guest's import is "queued" until the one guest slot is free
+ * (src/lib/tiers/importQueue.ts), then runs slowly (GUEST_PACE). Queued jobs are
+ * in memory too, holding the parsed export; a restart drops them like a
+ * running job, and the guest re-uploads.
+ *
  * Web-only (never strip-typed by the CLI), so ordinary TS is fine here.
  */
 import type { Agent } from "@atproto/api";
 import type { ImportCounts, ImportPlan, ImportProgress, ImportResult } from "./importer.ts";
-import { executeImport } from "./importer.ts";
+import { executeImport, type ImportPace } from "./importer.ts";
+import { createImportQueue } from "@/lib/tiers/importQueue";
+import {
+  GUEST_IMPORT_BATCH_PAUSE_MS,
+  GUEST_IMPORT_SLOTS,
+  GUEST_IMPORT_TMDB_CONCURRENCY,
+  GUEST_IMPORT_TMDB_PAUSE_MS,
+  GUEST_IMPORT_WRITE_PAUSE_MS,
+} from "@/lib/tiers/limits";
 import { invalidateWatchIndex } from "@/lib/watchIndex";
 import { invalidateListItems } from "@/lib/atproto/listItemCache";
 
-export type JobPhase = "parsing" | "importing" | "done" | "error";
+export type JobPhase = "parsing" | "queued" | "importing" | "done" | "error";
+export type JobTier = "friend" | "guest";
+
+/** How a guest's import runs: one TMDB fetch at a time, with pauses. */
+export const GUEST_PACE: ImportPace = {
+  tmdbConcurrency: GUEST_IMPORT_TMDB_CONCURRENCY,
+  tmdbPauseMs: GUEST_IMPORT_TMDB_PAUSE_MS,
+  batchPauseMs: GUEST_IMPORT_BATCH_PAUSE_MS,
+  writePauseMs: GUEST_IMPORT_WRITE_PAUSE_MS,
+};
 
 export interface ImportJobState {
   did: string;
@@ -30,8 +53,23 @@ export interface ImportJobState {
 
 const store = globalThis as unknown as {
   __importJobs?: Map<string, ImportJobState>;
+  __importQueue?: ReturnType<typeof createImportQueue>;
 };
 const jobs = store.__importJobs ?? (store.__importJobs = new Map());
+const queue =
+  store.__importQueue ??
+  (store.__importQueue = createImportQueue({ guestSlots: GUEST_IMPORT_SLOTS }));
+
+/** Guest imports ahead of this account's queued one (0 = next), or null. */
+export function queuePosition(did: string): number | null {
+  return queue.position(did);
+}
+
+/** Counts for /api/healthz. */
+export function importQueueHealth() {
+  const s = queue.stats();
+  return { guestImportsRunning: s.guestsRunning, guestImportsQueued: s.queued };
+}
 
 export function getJob(did: string): ImportJobState | undefined {
   return jobs.get(did);
@@ -39,7 +77,9 @@ export function getJob(did: string): ImportJobState | undefined {
 
 export function isActive(did: string): boolean {
   const j = jobs.get(did);
-  return !!j && (j.phase === "parsing" || j.phase === "importing");
+  return (
+    !!j && (j.phase === "parsing" || j.phase === "queued" || j.phase === "importing")
+  );
 }
 
 // Registers a fresh job in the "parsing" phase. The caller must guard with
@@ -73,17 +113,33 @@ export function failJob(job: ImportJobState, message: string): void {
   job.finishedAt = Date.now();
 }
 
-// Moves the job into the background write phase and runs executeImport without
-// awaiting it — the request returns immediately with the summary while the
-// import continues in-process. Progress is folded into the job for the status
-// endpoint to read.
+// Hands the job to the import queue and returns without awaiting it — the
+// request returns immediately with the summary while the import continues
+// in-process. A friend's starts now; a guest's may wait ("queued") for the
+// guest slot. Progress is folded into the job for the status endpoint to read.
 export function runJobInBackground(
   job: ImportJobState,
   agent: Agent,
   did: string,
   plan: ImportPlan,
+  tier: JobTier,
 ): void {
   job.summary = plan.counts;
+  job.phase = "queued";
+  queue.submit({
+    id: did,
+    tier,
+    run: () => runJob(job, agent, did, plan, tier === "guest" ? GUEST_PACE : undefined),
+  });
+}
+
+function runJob(
+  job: ImportJobState,
+  agent: Agent,
+  did: string,
+  plan: ImportPlan,
+  pace: ImportPace | undefined,
+): Promise<void> {
   job.phase = "importing";
   job.progress = {
     phase: "listItems",
@@ -96,7 +152,8 @@ export function runJobInBackground(
     rateLimitedUntil: null,
   };
 
-  void executeImport(agent, did, plan, {
+  return executeImport(agent, did, plan, {
+    pace,
     onProgress: (p: ImportProgress) => {
       job.progress = p;
     },

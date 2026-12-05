@@ -16,6 +16,8 @@ import {
   removeJob,
   runJobInBackground,
 } from "@/lib/import/job";
+import { tierFor } from "@/lib/tiers/server";
+import { GUEST_IMPORT_MAX_BYTES } from "@/lib/tiers/limits";
 
 export const runtime = "nodejs";
 // The read-side plan (listing existing records for idempotency) can run a while
@@ -40,6 +42,21 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
   }
   const did = agent.did;
+  // Friends import at full pace; guests queue for the one guest slot and run
+  // slowly (src/lib/import/job.ts). Decided now, from the DID.
+  const tier = tierFor(did, (await getSession()).handle);
+
+  // A guest's upload is capped before it is read: it is buffered in memory
+  // and unzipped synchronously, so an outsized one would stall every request.
+  if (tier === "guest") {
+    const length = Number(request.headers.get("content-length") ?? "0");
+    if (Number.isFinite(length) && length > GUEST_IMPORT_MAX_BYTES) {
+      return NextResponse.json(
+        { error: "That export is larger than tvlog can take right now." },
+        { status: 413 },
+      );
+    }
+  }
 
   // Single-flight: one import per session. No await between this check and
   // beginJob, so a concurrent upload can't slip through.
@@ -83,6 +100,13 @@ export async function POST(request: NextRequest) {
           { status: 400 },
         );
       }
+      if (tier === "guest" && file.size > GUEST_IMPORT_MAX_BYTES) {
+        removeJob(did);
+        return NextResponse.json(
+          { error: "That export is larger than tvlog can take right now." },
+          { status: 413 },
+        );
+      }
       // Persist the upload to a temp file so the shared reader can stream entries
       // out with `unzip -p`; deleted as soon as parsing finishes so the private
       // export never lingers on disk.
@@ -105,10 +129,12 @@ export async function POST(request: NextRequest) {
     });
 
     // Background write phase; the request returns immediately with the summary.
-    runJobInBackground(job, agent, did, plan);
+    // A guest's may wait its turn first (phase "queued").
+    runJobInBackground(job, agent, did, plan, tier);
 
     return NextResponse.json({
       started: true,
+      queued: job.phase === "queued",
       summary: {
         eventsFound: plan.counts.events,
         alreadyPresent: plan.counts.watchesSkipped,

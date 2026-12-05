@@ -32,7 +32,9 @@ interface Result {
 }
 
 interface Status {
-  phase: "idle" | "parsing" | "importing" | "done" | "error";
+  phase: "idle" | "parsing" | "queued" | "importing" | "done" | "error";
+  // While queued: guest imports ahead of this one (0 = next).
+  queuePosition?: number | null;
   summary: Summary | null;
   progress: Progress | null;
   result: Result | null;
@@ -148,7 +150,11 @@ function ImportSection({ sampleEnabled }: { sampleEnabled: boolean }) {
       const res = await fetch("/api/import/status");
       if (!res.ok) return;
       const data = (await res.json()) as Status;
-      if (data.phase === "parsing" || data.phase === "importing") {
+      if (
+        data.phase === "parsing" ||
+        data.phase === "queued" ||
+        data.phase === "importing"
+      ) {
         setStatus(data);
         startPolling();
       } else if (data.phase !== "idle") {
@@ -198,7 +204,9 @@ function ImportSection({ sampleEnabled }: { sampleEnabled: boolean }) {
     });
   }
 
-  const running = status?.phase === "importing" || status?.phase === "parsing";
+  const queued = status?.phase === "queued";
+  const running =
+    status?.phase === "importing" || status?.phase === "parsing" || queued;
   const done = status?.phase === "done";
 
   return (
@@ -245,9 +253,11 @@ function ImportSection({ sampleEnabled }: { sampleEnabled: boolean }) {
         >
           {uploading
             ? "Reading export…"
-            : running
-              ? "Importing…"
-              : "Import history"}
+            : queued
+              ? "Queued…"
+              : running
+                ? "Importing…"
+                : "Import history"}
         </button>
         {sampleEnabled && (
           <button
@@ -283,7 +293,19 @@ function ImportSection({ sampleEnabled }: { sampleEnabled: boolean }) {
             .
           </p>
 
-          {running && status.progress && (
+          {queued && (
+            <p className="mt-4 text-gray-400">
+              Queued. Another import is running; yours starts when it
+              finishes
+              {typeof status.queuePosition === "number" &&
+              status.queuePosition > 0
+                ? ` (${fmt(status.queuePosition)} ahead of yours)`
+                : ""}
+              . You can leave this page.
+            </p>
+          )}
+
+          {running && !queued && status.progress && (
             <div className="mt-4">
               <div className="h-2 w-full overflow-hidden rounded-full bg-gray-800">
                 <div

@@ -7,10 +7,12 @@ import {
   getShowCredits,
   getShowDetail,
   isConfigured,
+  isSlowDown,
   type PersonShowEpisodes,
   type TmdbEpisode,
   type ShowCredits,
 } from "@/lib/tmdb";
+import SlowDown from "@/components/SlowDown";
 import { errFields } from "@/lib/atproto/spaces";
 import WatchlistButton from "@/components/WatchlistButton";
 import SeasonList from "@/components/SeasonList";
@@ -59,7 +61,9 @@ export default async function ShowPage({
   let show;
   try {
     show = await getShowDetail(tmdbId);
-  } catch {
+  } catch (err) {
+    // A guest out of TMDB lookups for the minute: a calm page, not a 404.
+    if (isSlowDown(err)) return <SlowDown />;
     notFound();
   }
 

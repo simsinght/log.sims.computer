@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import { storageMode } from '@/lib/durableStore';
 import { appviewHealth } from '@/lib/appview/service';
 import { tmdbCacheHealth } from '@/lib/tmdb';
+import { tiersHealth } from '@/lib/tiers/server';
+import { importQueueHealth } from '@/lib/import/job';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -17,6 +19,10 @@ export interface HealthCheckResponse {
   // The TMDB response cache: whether the disk tier is on, its size, and
   // hit/miss counters since process start. No keys, ids or bodies.
   tmdbCache: ReturnType<typeof tmdbCacheHealth>;
+  // Friends and guests: counts only, never a DID or handle. friendList is
+  // "ok", "stale" (last refresh failed; the cached list is in use) or "none"
+  // (no list at all: everyone but the owner and friends.json is a guest).
+  tiers: ReturnType<typeof tiersHealth> & ReturnType<typeof importQueueHealth>;
 }
 
 export async function GET(): Promise<NextResponse<HealthCheckResponse>> {
@@ -26,6 +32,7 @@ export async function GET(): Promise<NextResponse<HealthCheckResponse>> {
       sessions: storageMode(),
       appview: appviewHealth(),
       tmdbCache: tmdbCacheHealth(),
+      tiers: { ...tiersHealth(), ...importQueueHealth() },
     },
     { status: 200 },
   );

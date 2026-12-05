@@ -6,8 +6,11 @@ import {
   getSeasonEpisodes,
   getShowDetail,
   isConfigured,
+  isSlowDown,
   tmdbImageUrl,
 } from "@/lib/tmdb";
+import SlowDown from "@/components/SlowDown";
+import { SLOW_DOWN_MESSAGE } from "@/lib/tiers/messages";
 import ClampedText from "@/components/ClampedText";
 import { errFields } from "@/lib/atproto/spaces";
 import EpisodeList from "@/components/EpisodeList";
@@ -43,7 +46,9 @@ export default async function SeasonPage({
   let show;
   try {
     show = await getShowDetail(tmdbId);
-  } catch {
+  } catch (err) {
+    // A guest out of TMDB lookups for the minute: a calm page, not a 404.
+    if (isSlowDown(err)) return <SlowDown />;
     notFound();
   }
   const season = show.seasons.find((s) => s.seasonNumber === seasonNumber);
@@ -58,9 +63,14 @@ export default async function SeasonPage({
     firstWatchedAt(ws.filter((w) => w.season === seasonNumber)),
   );
 
+  let slowedDown = false;
   const [state, episodes] = await Promise.all([
     getShowWatchState(tmdbId, "season"),
     getSeasonEpisodes(tmdbId, seasonNumber).catch((err) => {
+      if (isSlowDown(err)) {
+        slowedDown = true;
+        return null;
+      }
       console.error("[season] episodes failed; rendering error state", {
         tmdbId,
         season: seasonNumber,
@@ -156,7 +166,9 @@ export default async function SeasonPage({
         </div>
 
         <div className="mt-6">
-          {episodes === null ? (
+          {episodes === null && slowedDown ? (
+            <p className="text-sm text-gray-500">{SLOW_DOWN_MESSAGE}</p>
+          ) : episodes === null ? (
             <p className="text-sm text-red-300">Couldn&apos;t load episodes.</p>
           ) : (
             <EpisodeList

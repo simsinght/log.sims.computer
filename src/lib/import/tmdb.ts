@@ -134,6 +134,8 @@ export async function getWorkDetail(
 
 export interface PrefetchOptions {
   concurrency?: number;
+  // Pause after each fetch, per worker (guests' imports; see job.ts).
+  pauseMs?: number;
   log?: Logger;
   onError?: (message: string) => void;
 }
@@ -147,11 +149,13 @@ export async function prefetchDetails(
   async function worker(): Promise<void> {
     while (i < works.length) {
       const w = works[i++];
+      const fetched = getCachedDetail(w.mediaType, w.tmdbId) === null;
       try {
         await getWorkDetail(w.mediaType, w.tmdbId);
       } catch (err) {
         opts.onError?.((err as Error).message);
       }
+      if (fetched && opts.pauseMs) await sleep(opts.pauseMs);
       if (i % 50 === 0 && opts.log) opts.log(`  TMDB: ${i}/${works.length} works`);
     }
   }

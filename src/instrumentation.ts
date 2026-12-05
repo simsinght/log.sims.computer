@@ -3,7 +3,8 @@
  * Starts the appview (src/lib/appview/service.ts) — store, Jetstream
  * subscription, reconcile timer — and opens the TMDB response cache's disk
  * tier (src/lib/tmdbCache), on the Node runtime only. Both are no-ops
- * without TVLOG_DATA_DIR and never throw: the app serves either way.
+ * without TVLOG_DATA_DIR and never throw: the app serves either way. Also
+ * loads the friend list (src/lib/tiers; in memory only without the data dir).
  */
 export async function register(): Promise<void> {
   // The import must sit inside this exact check: Next compiles this file for
@@ -31,6 +32,16 @@ export async function register(): Promise<void> {
       startTmdbCache();
     } catch (err) {
       console.error("[tmdb-cache] failed to start", {
+        name: err instanceof Error ? err.name : typeof err,
+      });
+    }
+    try {
+      // Friends and guests: load the cached follow list and friends.json,
+      // then refresh the list in the background (fail-safe: guests).
+      const { startTiers } = await import("@/lib/tiers/server");
+      startTiers();
+    } catch (err) {
+      console.error("[tiers] failed to start", {
         name: err instanceof Error ? err.name : typeof err,
       });
     }

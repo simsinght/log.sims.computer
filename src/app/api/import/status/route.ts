@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getAuthedAgent } from "@/lib/atproto/agent";
-import { getJob } from "@/lib/import/job";
+import { getJob, queuePosition } from "@/lib/import/job";
 
 export const runtime = "nodejs";
 
@@ -17,6 +17,8 @@ export async function GET() {
 
   return NextResponse.json({
     phase: job.phase,
+    // Guest imports waiting for the guest slot: how many are ahead (0 = next).
+    queuePosition: job.phase === "queued" ? queuePosition(agent.did) : null,
     summary: job.summary
       ? {
           eventsFound: job.summary.events,

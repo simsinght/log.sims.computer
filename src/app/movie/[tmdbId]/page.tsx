@@ -1,6 +1,12 @@
 import Image from "next/image";
 import { notFound } from "next/navigation";
-import { getMovieDetail, isConfigured, type MovieDetail } from "@/lib/tmdb";
+import {
+  getMovieDetail,
+  isConfigured,
+  isSlowDown,
+  type MovieDetail,
+} from "@/lib/tmdb";
+import SlowDown from "@/components/SlowDown";
 import { parseRouteInt } from "@/lib/routes";
 import { formatRuntime } from "@/lib/format";
 import { requireAgent } from "@/lib/requireAuth";
@@ -28,7 +34,9 @@ export default async function MoviePage({
   let movie: MovieDetail;
   try {
     movie = await getMovieDetail(tmdbId);
-  } catch {
+  } catch (err) {
+    // A guest out of TMDB lookups for the minute: a calm page, not a 404.
+    if (isSlowDown(err)) return <SlowDown />;
     notFound();
   }
 
