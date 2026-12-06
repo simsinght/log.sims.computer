@@ -350,6 +350,11 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
 
   if (req.method !== "GET") {
+    // File uploads go straight to the network, untouched: re-sending a
+    // multipart body from a service worker (fetch(event.request)) loses or
+    // mangles it on iOS Safari, and the server then fails with "Failed to
+    // parse body as FormData". The Trakt import is the only upload.
+    if (url.pathname === "/api/import") return;
     if (url.pathname.startsWith("/api/")) event.respondWith(handleWrite(event));
     return;
   }
