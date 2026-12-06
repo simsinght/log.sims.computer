@@ -1,23 +1,29 @@
 /**
- * Destination choice for tvlog's two space-routable record families — diary
- * (at.stim.tv.log) and the shared watchlist. This is the ONE place the
- * public-repo vs space decision is made; records.ts helpers take the resolved
- * routing and never re-derive it.
+ * Destination choice for tvlog's space-routable record families — the diary
+ * (at.stim.tv.log), its notes, and the shared watchlist. This is the ONE place
+ * the public-repo vs space decision is made; records.ts helpers take the
+ * resolved routing and never re-derive it.
  *
- * bsky.social (and any account not on the spaces-host allowlist) resolves to
- * all-public with ZERO extra network calls, so its behaviour is byte-identical
- * to before spaces. Since the spaces public beta, Bluesky's own PDSes implement
- * com.atproto.space.* too, so a probe-confirmed capability is NOT enough to
- * route an account into spaces: only the allowlist is.
+ * The decision follows the account's diary mode (./diaryMode: its public
+ * at.stim.tv.settings record, or the host list when it has none), refreshed
+ * here at most every few minutes with one unauthenticated read. A capable PDS
+ * is NOT enough to route anything into a space: since the spaces public beta
+ * Bluesky's own PDSes implement com.atproto.space.* too.
  *
- * An account on an allowlisted spaces host (./spaces-hosts) never falls back to
- * public: if its spaces capability isn't confirmed, resolveRouting throws
- * SpacesUnavailableError instead, so no diary write can land in the public repo.
+ * Fail closed, both ways a diary can be private:
+ *  - whole diary in a space: if spaces capability isn't confirmed,
+ *    resolveRouting throws SpacesUnavailableError, so no diary write can land
+ *    in the public repo;
+ *  - private notes: `notes.write` is "private" and note writes go to the
+ *    space or nowhere; when the mode couldn't be read and nothing was known
+ *    before, it is "unavailable" and note writes are refused (logs without a
+ *    note still go to the public repo, where they would go anyway).
  */
 import type { Agent } from "@atproto/api";
 import type { AppSession } from "@/lib/session";
 import { PUBLIC_REPO, type WriteDestination } from "@/lib/atproto/write";
-import { spacesExpectedFor } from "@/lib/atproto/spaces-hosts";
+import { refreshSessionMode } from "@/lib/atproto/diaryMode";
+import { repoNotesRoute } from "@/lib/atproto/privateNotes";
 import {
   detectSpacesCapability,
   diarySpaceUri,
@@ -31,19 +37,34 @@ export type WatchlistRoute =
   | { mode: "public" }
   | { mode: "space"; spaceUri: string };
 
+/**
+ * Where note text goes and where private notes are read from.
+ *  - write "inline": inside the log record, wherever the diary lives (a
+ *    public-notes repo diary, or a whole diary in a space).
+ *  - write "private": an at.stim.tv.note in `spaceUri` (the diary space),
+ *    rkey = the log's rkey; the public log carries no note. Never the public
+ *    record, whatever fails.
+ *  - write "unavailable": the account's mode couldn't be read and nothing
+ *    was known before; note writes are refused with `message`.
+ * `spaceUri` is set whenever private notes can be read for a repo diary
+ * (always for "private"; for "inline"/"unavailable" when this session's
+ * token reaches the diary space, so notes kept private before the setting was
+ * turned off still show). Null for a whole diary in a space.
+ */
+export type NotesRoute =
+  | { write: "inline"; spaceUri: string | null }
+  | { write: "private"; spaceUri: string }
+  | { write: "unavailable"; spaceUri: string | null; message: string };
+
 export interface RecordRouting {
   ownerDid: string;
   // Diary destination for createWatch/createWatches/listWatches. Own-repo either
   // way, so reads stay plain-Bearer self-ops even in the space.
   diary: WriteDestination;
+  notes: NotesRoute;
   watchlist: WatchlistRoute;
 }
 
-const PUBLIC_ROUTING = (ownerDid: string): RecordRouting => ({
-  ownerDid,
-  diary: PUBLIC_REPO,
-  watchlist: { mode: "public" },
-});
 
 /**
  * Thrown for an account on an allowlisted spaces host when spaces can't be
@@ -112,12 +133,29 @@ export async function resolveRouting(
   const ownerDid = agent.did;
   if (!ownerDid) throw new Error("resolveRouting called without an agent DID");
 
-  if (!spacesExpectedFor(session)) {
-    // Ordinary (non-allowlisted) account, e.g. bsky.social: always the public
-    // repo, whatever its PDS can do. No network call.
-    return indexed(PUBLIC_ROUTING(ownerDid));
+  const mode = await refreshSessionMode(session);
+
+  if (mode.diaryLocation === "repo") {
+    // The diary is in the public repo (every account by default, bsky.social
+    // included). Only the notes may be elsewhere (repoNotesRoute).
+    const notes = repoNotesRoute(mode, session, diarySpaceUri(ownerDid));
+    if (!notes) {
+      // A spaces-client token on an account whose mode can't be read and
+      // was never read before: it chose a space for its diary or its notes
+      // at some point, and we can't tell which. Don't guess public.
+      throw new SpacesUnavailableError(
+        "Couldn't check where your diary is kept, so nothing was saved or " +
+          "loaded. Try again in a moment.",
+      );
+    }
+    return indexed({
+      ownerDid,
+      diary: PUBLIC_REPO,
+      notes,
+      watchlist: { mode: "public" },
+    });
   }
-  // Allowlisted spaces host: the diary is private by design, so fail closed.
+  // The whole diary is in a space: private by design, so fail closed.
   await assertSpacesUsable(agent, ownerDid, session);
 
   const diary: WriteDestination = {
@@ -141,7 +179,12 @@ export async function resolveRouting(
     watchlist = { mode: "public" };
   }
 
-  return indexed({ ownerDid, diary, watchlist });
+  return indexed({
+    ownerDid,
+    diary,
+    notes: { write: "inline", spaceUri: null },
+    watchlist,
+  });
 
   // Appview (shadow mode): register the account / kick a backfill. Returns
   // at once and never throws.

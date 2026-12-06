@@ -2,16 +2,27 @@ import { NextRequest, NextResponse } from "next/server";
 import { getOAuthClient, type OAuthClientTag } from "@/lib/atproto/oauth";
 import { resolveIdentity } from "@/lib/atproto/identity";
 import { isSpacesHost } from "@/lib/atproto/spaces-hosts";
+import {
+  modeFromRecord,
+  needsSpacesClient,
+  readSettingsRecord,
+} from "@/lib/atproto/diaryMode";
 import { BASE_URL } from "@/config/baseUrl";
-import { NEXT_COOKIE, safeNextPath } from "@/lib/authGate";
+import { NEXT_COOKIE, UPGRADE_COOKIE, safeNextPath } from "@/lib/authGate";
 import { tiers } from "@/lib/tiers/server";
 
 export const runtime = "nodejs";
 
-// PDS hosts known to speak com.atproto.space.* (the allowlist in
-// @/lib/atproto/spaces-hosts) are routed to the spaces client. Everything else
-// — bsky.social included — gets the legacy client, so its transition:generic
-// scope stays untouched.
+// The client follows the account's diary mode (@/lib/atproto/diaryMode): its
+// public at.stim.tv.settings/self record, read here without auth. A diary in
+// a space or private notes need space grants, so the spaces client; anything
+// else — bsky.social included — gets the legacy client, so its
+// transition:generic scope stays untouched. With no settings record (or one
+// that can't be read right now) the host list in @/lib/atproto/spaces-hosts
+// decides, as before: a listed host keeps its diary in a space. A failed read
+// on an unlisted host picks the legacy client; the callback reads the mode
+// again, and a private-notes account whose token then lacks the space grants
+// gets its note writes refused (routing fails closed), never made public.
 //
 // This is an allowlist on purpose. An unauthenticated capability probe used to
 // live here (401/403 = method exists, 404/501 = unknown method), but mainline
@@ -20,14 +31,14 @@ export const runtime = "nodejs";
 // spaces-capable. Capability is only knowable with a token, which the callback's
 // detectSpacesCapability handles.
 
-// Resolve the target account's PDS host, then choose the client: an allowlisted
-// spaces host gets the spaces client; everything else gets the legacy client.
-// Also returns the account's DID when the identifier resolved to one (not for
-// a PDS URL), for the guest-ceiling check.
+// Resolve the target account's PDS host and settings record, then choose the
+// client (see above). Also returns the account's DID when the identifier
+// resolved to one (not for a PDS URL), for the guest-ceiling check.
 async function chooseClientTag(
   identifier: string
 ): Promise<{ tag: OAuthClientTag; did: string | null; handle: string | null }> {
   let pdsHost: string | null = null;
+  let pdsUrl: string | null = null;
   let did: string | null = null;
   let handle: string | null = null;
   if (/^https?:\/\//i.test(identifier)) {
@@ -42,12 +53,25 @@ async function chooseClientTag(
       did = id.did;
       // Only a handle the user typed (and that resolved) is trusted here.
       handle = identifier.startsWith("did:") ? null : identifier;
+      pdsUrl = id.pdsUrl;
       pdsHost = new URL(id.pdsUrl).host;
     } catch {
       pdsHost = null;
     }
   }
-  const tag = pdsHost && isSpacesHost(pdsHost) ? "spaces" : "default";
+  const hostListed = !!pdsHost && isSpacesHost(pdsHost);
+  let spaces = hostListed;
+  if (did && pdsUrl) {
+    const read = await readSettingsRecord(pdsUrl, did);
+    if (read.kind === "record") {
+      spaces = needsSpacesClient(modeFromRecord(read.value, hostListed));
+    } else if (read.kind === "error") {
+      console.error("[login] settings read failed; choosing by host", {
+        detail: read.detail,
+      });
+    }
+  }
+  const tag: OAuthClientTag = spaces ? "spaces" : "default";
   return { tag, did, handle };
 }
 
@@ -126,6 +150,8 @@ async function startLogin(identifier: string | null, next: string | null) {
     } else {
       res.cookies.delete({ name: NEXT_COOKIE, path: "/api/auth/" });
     }
+    // A sign-in, not the end of a private-notes upgrade someone abandoned.
+    res.cookies.delete({ name: UPGRADE_COOKIE, path: "/api/auth/" });
     return res;
   } catch (err) {
     const e = err as { status?: number; error?: string; message?: string };

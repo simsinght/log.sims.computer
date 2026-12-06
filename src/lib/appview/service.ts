@@ -406,7 +406,12 @@ async function reconcileDue(): Promise<void> {
  * failure is logged and retried on a later request — until then the account
  * just shows the diary entries already moved. Never throws.
  */
-function migrateLexicon(agent: Agent, routing: RecordRouting, store: Store | null): void {
+function migrateLexicon(
+  agent: Agent,
+  routing: RecordRouting,
+  store: Store | null,
+  canWriteOld: boolean,
+): void {
   const did = routing.ownerDid;
   try {
     if (S.migrating.has(did)) return;
@@ -425,7 +430,16 @@ function migrateLexicon(agent: Agent, routing: RecordRouting, store: Store | nul
     try {
       const r = await migrateAccount(agent, did, routing.diary, {
         onWait: (ms) => log("lexicon migration rate-limited", { waitSeconds: Math.ceil(ms / 1000) }),
+        canWriteOld,
       });
+      if (r.status === "skipped") {
+        // Not done: retried (RETRY_MIGRATION_MS) and run by a later sign-in
+        // with the default client. Pages read the PDS meanwhile.
+        log("lexicon migration skipped; this token can't write the old collections", {
+          pending: r.pending,
+        });
+        return;
+      }
       const detail = JSON.stringify({ where: r.where, moved: r.moved, alreadyMoved: r.alreadyMoved });
       let purged = 0;
       if (store) {
@@ -470,13 +484,13 @@ export function noteSignIn(did: string | undefined): void {
  */
 export function noteRouting(
   agent: Agent,
-  session: { handle?: string; pdsUrl?: string },
+  session: { handle?: string; pdsUrl?: string; oauthClient?: string },
   routing: RecordRouting,
 ): void {
   try {
     const store = getStore();
     // Once per account, before (and independent of) indexing it.
-    migrateLexicon(agent, routing, store);
+    migrateLexicon(agent, routing, store, session.oauthClient !== "spaces");
     if (!store) return;
     // Write-through and the stream need a running appview; dev without
     // instrumentation, or a module reload, starts it here.

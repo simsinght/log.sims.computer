@@ -11,6 +11,7 @@ import {
   removeSpaceMember,
 } from "@/lib/atproto/spaces";
 import { spacesExpectedFor } from "@/lib/atproto/spaces-hosts";
+import { refreshSessionMode } from "@/lib/atproto/diaryMode";
 
 export const runtime = "nodejs";
 
@@ -27,6 +28,10 @@ async function resolveCapability(
   ownerDid: string,
 ): Promise<{ capable: boolean; unauthorized: boolean; probeError?: unknown }> {
   const session = await getSession();
+  // Only a whole diary in a space has a spaces section (members, shared
+  // watchlist): a public-repo diary with private notes doesn't, since a
+  // diary member could read the notes.
+  if (session.did) await refreshSessionMode(session);
   if (!spacesExpectedFor(session)) return { capable: false, unauthorized: false };
   if (session.spacesCapable !== undefined) {
     return {

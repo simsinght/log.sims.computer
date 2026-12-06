@@ -8,9 +8,11 @@ import type { AppSession } from "@/lib/session";
 // Everything else, bsky.social included, is an ordinary public account. Since
 // the spaces public beta (1 Dec 2026) Bluesky's own PDSes implement
 // com.atproto.space.* too, so "the PDS supports spaces" no longer implies "this
-// account keeps its diary in a space": this allowlist is the ONLY thing that
-// moves an account's diary into a space. Extend without a rebuild via
-// SPACES_PDS_HOSTS (comma-separated hostnames).
+// account keeps its diary in a space". Since the private-notes change the
+// account's own at.stim.tv.settings record decides (./diaryMode); this list is
+// only the fallback for an account with no such record, which keeps the
+// accounts already on pds.sims.computer in their space. Extend without a
+// rebuild via SPACES_PDS_HOSTS (comma-separated hostnames).
 //
 // spaces-alpha.host.bsky.network is Bluesky's hosted alpha sandbox. Bluesky
 // has said it will be shut down eventually and named no dedicated beta host
@@ -39,11 +41,14 @@ export function isSpacesPdsUrl(pdsUrl: string | null | undefined): boolean {
   }
 }
 
-// Whether this session's account keeps its diary in a space. Set at sign-in;
-// sessions from before `spacesExpected` existed fall back to the OAuth client
-// the login route picked (it picks "spaces" only for allowlisted hosts) or the
-// stored PDS URL (app-password sessions). Neither needs a network call.
+// Whether this session's account keeps its whole diary in a space: the
+// diary mode cached in the session (./diaryMode — the account's settings
+// record, or this host list when it has none). Sessions from before the mode
+// existed fall back to the flag sign-in set, then to the OAuth client the
+// login route picked or the stored PDS URL (app-password sessions). None of
+// it needs a network call; resolveRouting refreshes the mode first.
 export function spacesExpectedFor(session: AppSession): boolean {
+  if (session.diaryMode) return session.diaryMode.diaryLocation === "space";
   if (session.spacesExpected !== undefined) return session.spacesExpected;
   return session.oauthClient === "spaces" || isSpacesPdsUrl(session.pdsUrl);
 }
