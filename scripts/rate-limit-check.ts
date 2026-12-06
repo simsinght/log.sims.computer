@@ -273,6 +273,8 @@ function parsedShow(plays: number, showId = 1399): ParsedExport {
     watchlistEntries: [],
     skippedNoTmdb: 0,
     historyFileCount: 1,
+    includesMovies: false,
+    moviesSkipped: { plays: 0, titles: 0, watchlist: 0 },
   };
 }
 
@@ -310,7 +312,7 @@ console.log("importer: stops at the reserve, resumes after the hourly reset");
   };
   const { points, progress, result } = await runImport(pds, 2000);
   pausedSeen = progress.find((p) => p.rateLimitedUntil !== null) ?? null;
-  check("plan cost: 2,000 plays + 1 show + up to 5 lists = 6,018 points", points === 2000 * 3 + 3 + 5 * 3, points);
+  check("plan cost: 2,000 plays + 1 show + up to 2 show lists = 6,009 points", points === 2000 * 3 + 3 + 2 * 3, points);
   check("every play written", result.watchesWritten === 2000 && result.failures === 0, result);
   check("never refused by the server (no 429)", pds.refused === 0, pds.refused);
   check(

@@ -8,6 +8,9 @@
  *   - one at.stim.tv.log diary entry per play event, and
  *   - one social.popfeed.feed.listItem per watchlist entry.
  *
+ * TV only by default, like the web importer: movie plays and movie watchlist
+ * entries are left out (and counted) unless --movies is passed.
+ *
  * Run: node scripts/import-trakt.ts <zip-or-dir> --handle <h> --password <p> [flags]
  * (Node 25's native TS type-stripping runs this directly.)
  *
@@ -51,15 +54,17 @@ interface Args {
   since?: string;
   dryRun: boolean;
   yes: boolean;
+  movies: boolean;
 }
 
 function parseArgs(argv: string[]): Args {
-  const args: Args = { input: "", dryRun: false, yes: false };
+  const args: Args = { input: "", dryRun: false, yes: false, movies: false };
   const positional: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--dry-run") args.dryRun = true;
     else if (a === "--yes" || a === "-y") args.yes = true;
+    else if (a === "--movies") args.movies = true;
     else if (a === "--handle") args.handle = argv[++i];
     else if (a === "--password") args.password = argv[++i];
     else if (a === "--limit") args.limit = Number(argv[++i]);
@@ -116,8 +121,14 @@ function printPlan(counts: ImportCounts): void {
   console.log("\n=== Import plan ===");
   console.log(`  play events (after filters):   ${counts.events}`);
   console.log(
-    `  distinct works:                ${counts.works} (${counts.movies} movies, ${counts.shows} shows)`,
+    `  distinct titles:               ${counts.works} (${counts.shows} shows, ${counts.movies} movies)`,
   );
+  if (!counts.moviesIncluded) {
+    const s = counts.moviesSkipped;
+    console.log(
+      `  movies left out (TV only):     ${s.plays} plays of ${s.titles} movies, ${s.watchlist} watchlist items (--movies includes them)`,
+    );
+  }
   console.log(`  listItems to create:           ${counts.listItemsToCreate}`);
   console.log(`  listItems to update:           ${counts.listItemsToUpdate}`);
   console.log(`  watch records to write:        ${counts.watchesToWrite}`);
@@ -139,7 +150,7 @@ async function run(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   if (!args.input) {
     throw new Error(
-      "Usage: node scripts/import-trakt.ts <zip-or-dir> --handle <h> --password <p> [--limit N] [--since ISO] [--dry-run] [--yes]",
+      "Usage: node scripts/import-trakt.ts <zip-or-dir> --handle <h> --password <p> [--limit N] [--since ISO] [--movies] [--dry-run] [--yes]",
     );
   }
   const handle = args.handle ?? process.env.ATP_TEST_HANDLE;
@@ -151,6 +162,7 @@ async function run(): Promise<void> {
   const parsed = parseExport(source, entries, {
     since: args.since,
     limit: args.limit,
+    movies: args.movies,
     log: (m) => console.log(m),
   });
 

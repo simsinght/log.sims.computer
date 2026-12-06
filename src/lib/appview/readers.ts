@@ -71,6 +71,13 @@ import { getStore, indexReadiness, noteIndexReadFailure, readyStore } from "./se
 import { overlayNotes } from "@/lib/atproto/privateNotes";
 import { privateNotesFor } from "@/lib/privateNotesIndex";
 import type { RawRecord, Store } from "./store";
+import {
+  countSelection,
+  readMovieSnapshot,
+  selectMovieRecords,
+  type MovieCounts,
+  type MovieSnapshot,
+} from "@/lib/import/movieRemoval";
 
 type Caller = Agent & { did: string };
 
@@ -479,6 +486,38 @@ export async function watchlist(agent: Caller, routing: RecordRouting): Promise<
 
 export function watchlistFromIndex(store: Store, did: string): WatchlistShow[] {
   return toWatchlistShows(store.listItemRecords(did, { listType: "tv_show_watchlist" }));
+}
+
+/**
+ * GET /api/import/movies: the caller's movie records (src/lib/import/
+ * movieRemoval.ts says which). Index: the stored diary, lists and listItems
+ * through the same selection. PDS: a full read of the diary and both Popfeed
+ * collections. Private notes aren't counted (they go with their logs).
+ */
+export async function movieRecordCounts(agent: Caller, routing: RecordRouting): Promise<MovieCounts> {
+  const did = agent.did;
+  const store = readyStore(did, routing);
+  const counts = (snap: MovieSnapshot): MovieCounts => {
+    const { logs, shelfItems, watchlistItems, lists } = countSelection(selectMovieRecords(did, snap));
+    return { logs, shelfItems, watchlistItems, lists };
+  };
+  return indexOrPds(
+    "movie-records",
+    store,
+    (store) => counts(movieSnapshotFromIndex(store, did)),
+    async () => counts(await readMovieSnapshot(agent, did, { diary: routing.diary, notesSpace: null })),
+  );
+}
+
+// Every stored diary record, list and listItem of the account (a full read,
+// like the PDS path; a rare, user-triggered call).
+export function movieSnapshotFromIndex(store: Store, did: string): MovieSnapshot {
+  return {
+    logs: store.watchRecordsByRkey(did, 10_000_000),
+    lists: store.listRecordsRaw(did),
+    items: store.listItemRecords(did, {}),
+    notes: null,
+  };
 }
 
 /** For /api/appview/status: the caller's readiness, as the readers see it. */

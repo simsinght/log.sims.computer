@@ -239,6 +239,18 @@ export interface ParseOptions {
   since?: string;
   limit?: number;
   log?: Logger;
+  // Import movies too (movie plays, movie shelf items, movie watchlist
+  // entries). Off by default: tvlog is a TV diary, and a movie import fills
+  // the account's public repo with records the app never shows.
+  movies?: boolean;
+}
+
+/** What a TV-only parse left out of the export (all 0 with `movies` on). */
+export interface MoviesSkipped {
+  plays: number;
+  // Distinct movies among those plays.
+  titles: number;
+  watchlist: number;
 }
 
 export interface ParsedExport {
@@ -248,6 +260,8 @@ export interface ParsedExport {
   watchlistEntries: WatchlistEntry[];
   skippedNoTmdb: number;
   historyFileCount: number;
+  includesMovies: boolean;
+  moviesSkipped: MoviesSkipped;
 }
 
 export function findHistoryFiles(entries: string[]): string[] {
@@ -289,6 +303,24 @@ export function parseExport(
     events = events.filter((e) => e.watchedAt >= opts.since!);
     log(`--since ${opts.since}: ${before} -> ${events.length} events`);
   }
+  // TV-only unless asked: movie plays leave the plan here, before anything
+  // counts, looks up or writes them. Dropping them changes no TV play's
+  // idempotency key (watchKeys number undated plays per thing) or rewatch
+  // flag (keyed per episode).
+  const includesMovies = opts.movies === true;
+  const moviesSkipped: MoviesSkipped = { plays: 0, titles: 0, watchlist: 0 };
+  if (!includesMovies) {
+    const movieIds = new Set<number>();
+    events = events.filter((e) => {
+      if (e.mediaType !== "movie") return true;
+      moviesSkipped.plays++;
+      movieIds.add(e.workTmdbId);
+      return false;
+    });
+    moviesSkipped.titles = movieIds.size;
+    if (moviesSkipped.plays > 0)
+      log(`Leaving out ${moviesSkipped.plays} movie plays (${moviesSkipped.titles} movies); --movies includes them.`);
+  }
   if (opts.limit !== undefined && Number.isFinite(opts.limit)) {
     events = events.slice(0, opts.limit);
     log(`--limit ${opts.limit}: ${events.length} events`);
@@ -302,6 +334,13 @@ export function parseExport(
 
   let watchlistEntries = parseWatchlist(source, entries);
   log(`Parsed ${watchlistEntries.length} watchlist items.`);
+  if (!includesMovies) {
+    const before = watchlistEntries.length;
+    watchlistEntries = watchlistEntries.filter((e) => e.mediaType !== "movie");
+    moviesSkipped.watchlist = before - watchlistEntries.length;
+    if (moviesSkipped.watchlist > 0)
+      log(`Leaving out ${moviesSkipped.watchlist} movie watchlist items.`);
+  }
   // Apply --limit up front (deterministic first-N) so a re-run considers the
   // same items and skips them — slicing after the tracked-filter would instead
   // pull in the next unimported batch each run.
@@ -317,6 +356,8 @@ export function parseExport(
     watchlistEntries,
     skippedNoTmdb,
     historyFileCount: historyFiles.length,
+    includesMovies,
+    moviesSkipped,
   };
 }
 

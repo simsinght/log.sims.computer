@@ -45,6 +45,9 @@ import {
 } from "@/lib/tiers/limits";
 import { invalidateWatchIndex } from "@/lib/watchIndex";
 import { invalidateListItems } from "@/lib/atproto/listItemCache";
+import { isRemovingMovies } from "./movieRemoval.ts";
+
+export { isRemovingMovies };
 
 export type JobPhase = "parsing" | "queued" | "importing" | "done" | "error";
 export type JobTier = "friend" | "guest";
@@ -120,6 +123,28 @@ export function queuePosition(did: string): number | null {
 export function importQueueHealth() {
   const s = queue.stats();
   return { guestImportsRunning: s.guestsRunning, guestImportsQueued: s.queued };
+}
+
+/**
+ * The import summary as the API answers it (POST /api/import and its status
+ * endpoint). `titles` is shows + movies (the old `works`, kept under that
+ * name too); `moviesSkipped` is what a TV-only import left out of the export,
+ * for "520 movie plays skipped."
+ */
+export function summaryFields(c: ImportCounts, estimate: string | null) {
+  return {
+    eventsFound: c.events,
+    alreadyPresent: c.watchesSkipped,
+    toImport: c.watchesToWrite,
+    titles: c.works,
+    works: c.works,
+    shows: c.shows,
+    movies: c.movies,
+    watchlistToImport: c.watchlistToCreate,
+    moviesIncluded: c.moviesIncluded,
+    moviesSkipped: c.moviesSkipped,
+    estimate,
+  };
 }
 
 export function getJob(did: string): ImportJobState | undefined {

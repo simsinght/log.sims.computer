@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getAuthedAgent } from "@/lib/atproto/agent";
-import { getJob, interruptedImport, queuePosition } from "@/lib/import/job";
+import { getJob, interruptedImport, queuePosition, summaryFields } from "@/lib/import/job";
 
 export const runtime = "nodejs";
 
@@ -32,16 +32,7 @@ export async function GET() {
     phase: job.phase,
     // Guest imports waiting for the guest slot: how many are ahead (0 = next).
     queuePosition: job.phase === "queued" ? queuePosition(agent.did) : null,
-    summary: job.summary
-      ? {
-          eventsFound: job.summary.events,
-          alreadyPresent: job.summary.watchesSkipped,
-          toImport: job.summary.watchesToWrite,
-          works: job.summary.works,
-          watchlistToImport: job.summary.watchlistToCreate,
-          estimate: job.estimate,
-        }
-      : null,
+    summary: job.summary ? summaryFields(job.summary, job.estimate) : null,
     progress: job.progress
       ? {
           subPhase: job.progress.phase,
