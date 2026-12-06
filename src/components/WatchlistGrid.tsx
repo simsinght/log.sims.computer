@@ -55,6 +55,13 @@ function Card({
             {show.title}
           </p>
           {show.year && <p className="text-xs text-gray-500">{show.year}</p>}
+          {/* A watchlisted show partly seen already (an import found the
+              plays): how far, so it reads as more than a plain wish. */}
+          {show.watchedEpisodes > 0 && (
+            <p className="truncate text-xs text-gray-500">
+              {show.watchedEpisodes} {show.watchedEpisodes === 1 ? "episode" : "episodes"} seen
+            </p>
+          )}
         </div>
       </Link>
       <button

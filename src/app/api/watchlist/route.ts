@@ -37,13 +37,16 @@ export async function POST(request: NextRequest) {
 
   try {
     const routing = await resolveRouting(agent, await getSession());
-    const ref = await addToWatchlist(
+    // `state`: where the show is now ("watchlist", or "watched" for a fully
+    // watched show, which stays put). A show in progress moves onto the
+    // watchlist with its watched episodes (addToWatchlist).
+    const { ref, state } = await addToWatchlist(
       agent,
       agent.did,
       { tmdbId, title },
       routing.watchlist,
     );
-    return NextResponse.json({ listItemUri: ref.uri });
+    return NextResponse.json({ listItemUri: ref.uri, state });
   } catch (err) {
     return upstreamError(err);
   }
@@ -62,13 +65,15 @@ export async function DELETE(request: NextRequest) {
 
   try {
     const routing = await resolveRouting(agent, await getSession());
-    const removed = await removeFromWatchlist(
+    // `state`: "none", or "watching" when the show had watched episodes and
+    // moved to Currently Watching rather than being deleted.
+    const { removed, state } = await removeFromWatchlist(
       agent,
       agent.did,
       tmdbId,
       routing.watchlist,
     );
-    return NextResponse.json({ removed });
+    return NextResponse.json({ removed, state });
   } catch (err) {
     return upstreamError(err);
   }

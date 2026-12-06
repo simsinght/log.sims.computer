@@ -261,18 +261,11 @@ export function toShowListItem(existing: {
   cid: string;
   value: Record<string, unknown>;
 }): ShowListItem {
-  const raw = Array.isArray(existing.value.watchedEpisodes)
-    ? (existing.value.watchedEpisodes as WatchedEpisode[])
-    : [];
   return {
     uri: existing.uri,
     cid: existing.cid,
     state: stateFromListType(existing.value.listType),
-    watchedEpisodes: raw.filter(
-      (e) =>
-        typeof e?.seasonNumber === "number" &&
-        typeof e?.episodeNumber === "number",
-    ),
+    watchedEpisodes: watchedEpisodesOf(existing.value),
   };
 }
 
@@ -593,13 +586,36 @@ export async function listCurrentlyWatching(
   return toCurrentlyWatching(await readListItemsCached(agent, did));
 }
 
+/**
+ * Whether a listItem is a show in progress for the home's Watching grid: on
+ * Currently Watching, or on the watchlist with episodes already watched (a
+ * show the import found partly seen stays on the watchlist; see
+ * src/lib/import/importer.ts). The grid's own recency rule
+ * (src/lib/watchingRank.ts) still decides whether it shows.
+ */
+export function isInProgressItem(value: Record<string, unknown>): boolean {
+  if (!isTvShowItem(value)) return false;
+  if (value.listType === "currently_watching_tv_shows") return true;
+  return value.listType === "tv_show_watchlist" && watchedEpisodesOf(value).length > 0;
+}
+
+// A listItem's well-formed watchedEpisodes.
+function watchedEpisodesOf(value: Record<string, unknown>): WatchedEpisode[] {
+  const raw = Array.isArray(value.watchedEpisodes)
+    ? (value.watchedEpisodes as WatchedEpisode[])
+    : [];
+  return raw.filter(
+    (e) => typeof e?.seasonNumber === "number" && typeof e?.episodeNumber === "number",
+  );
+}
+
 /** listCurrentlyWatching's result from listItem values in listRecords order (pure). */
 export function toCurrentlyWatching(
   items: { value: Record<string, unknown> }[],
 ): CurrentlyWatchingItem[] {
   const out: CurrentlyWatchingItem[] = [];
   for (const { value } of items) {
-    if (value.listType !== "currently_watching_tv_shows" || !isTvShowItem(value)) continue;
+    if (!isInProgressItem(value)) continue;
 
     const identifiers = value.identifiers as
       | Record<string, unknown>
@@ -608,15 +624,7 @@ export function toCurrentlyWatching(
     const tmdbId = Number(idStr);
     if (!Number.isInteger(tmdbId) || tmdbId <= 0) continue;
 
-    const rawEps = Array.isArray(value.watchedEpisodes)
-      ? (value.watchedEpisodes as WatchedEpisode[])
-      : [];
-    const watchedEpisodes = rawEps
-      .filter(
-        (e) =>
-          typeof e?.seasonNumber === "number" &&
-          typeof e?.episodeNumber === "number",
-      )
+    const watchedEpisodes = watchedEpisodesOf(value)
       .map((e) => ({
         seasonNumber: e.seasonNumber,
         episodeNumber: e.episodeNumber,
@@ -637,8 +645,9 @@ export function toCurrentlyWatching(
 }
 
 // Where a show currently sits across the account's lists. Drives the show
-// page's watchlist button: "none" -> add, "watchlist" -> remove, and a show
-// already being watched/watched isn't a watchlist candidate.
+// page's watchlist button: "none" and "watching" -> add (a show in progress
+// moves onto the watchlist with its watched episodes), "watchlist" -> remove,
+// and a fully watched show isn't a watchlist candidate.
 export type ShowListState = "none" | "watchlist" | "watching" | "watched";
 
 function stateFromListType(listType: unknown): ShowListState {
@@ -655,9 +664,45 @@ function watchlistItemRkey(tmdbId: number): string {
   return `tmdb-${tmdbId}`;
 }
 
-// Adds a show to the TV watchlist. A no-op that returns the existing ref when the
-// show is already tracked on any list — a watched/watching show shouldn't be
-// pulled back onto the watchlist.
+/**
+ * Moves a show's listItem to another of the account's TV lists in place
+ * (same record, same rkey): only listUri / listType change, and `addedAt`
+ * when given. Everything else the record holds (watchedEpisodes, the poster
+ * blob, display fields, fields another client wrote) is kept as read from
+ * the PDS.
+ */
+async function moveListItem(
+  agent: Agent,
+  did: string,
+  existing: RepoRecord,
+  listType: ListType,
+  addedAt?: string,
+): Promise<StrongRef> {
+  const listUri = await ensureList(agent, did, listType);
+  const record: Record<string, unknown> = { ...existing.value, listUri, listType };
+  if (addedAt) record.addedAt = addedAt;
+  try {
+    const put = await writePut(agent, PUBLIC_REPO, {
+      repo: did,
+      collection: LIST_ITEM_COLLECTION,
+      rkey: existing.uri.split("/").pop() as string,
+      record,
+      validate: false,
+    });
+    return { uri: put.uri, cid: put.cid };
+  } finally {
+    invalidateListItems(did);
+  }
+}
+
+// Adds a show to the TV watchlist; answers where it is now.
+//  - not tracked: a new watchlist item;
+//  - already on the watchlist: nothing written;
+//  - in Currently Watching (episodes logged, say by an import, for a season
+//    already seen): the same item moves onto the watchlist with its
+//    watchedEpisodes, at the top (addedAt now) — the way back for a show the
+//    import used to pull off the watchlist;
+//  - fully watched (or on a list tvlog doesn't know): left where it is.
 //
 // When `wl` routes to the shared-watchlist space, the entry is written into the
 // caller's OWN space-repo (a self-op) as a lightweight watchlistItem — any
@@ -667,7 +712,7 @@ export async function addToWatchlist(
   did: string,
   input: { tmdbId: number; title: string },
   wl: WatchlistRoute = { mode: "public" },
-): Promise<StrongRef> {
+): Promise<{ ref: StrongRef; state: ShowListState }> {
   if (wl.mode === "space") {
     const dest: WriteDestination = { kind: "space", spaceUri: wl.spaceUri };
     const detail = await getWorkDetail(TV, input.tmdbId);
@@ -688,11 +733,20 @@ export async function addToWatchlist(
       record: value,
       validate: false,
     });
-    return { uri: put.uri, cid: put.cid };
+    return { ref: { uri: put.uri, cid: put.cid }, state: "watchlist" };
   }
 
   const existing = await findWorkItem(agent, did, input.tmdbId);
-  if (existing) return { uri: existing.uri, cid: existing.cid };
+  if (existing) {
+    if (existing.value.listType === "currently_watching_tv_shows") {
+      const ref = await moveListItem(agent, did, existing, "tv_show_watchlist", new Date().toISOString());
+      return { ref, state: "watchlist" };
+    }
+    return {
+      ref: { uri: existing.uri, cid: existing.cid },
+      state: stateFromListType(existing.value.listType),
+    };
+  }
 
   const listUri = await ensureList(agent, did, "tv_show_watchlist");
   const detail = await getWorkDetail(TV, input.tmdbId);
@@ -713,14 +767,17 @@ export async function addToWatchlist(
       record: value,
       validate: false,
     });
-    return { uri: created.uri, cid: created.cid };
+    return { ref: { uri: created.uri, cid: created.cid }, state: "watchlist" };
   } finally {
     invalidateListItems(did);
   }
 }
 
-// Deletes the watchlist listItem for a show. Returns false when the show isn't
-// on the watchlist (leaving items in other lists untouched).
+// Takes a show off the watchlist. Its listItem is deleted, unless it holds
+// watched episodes (a show the import marked partly seen): then it moves to
+// Currently Watching instead, so no episode is lost. Answers whether the
+// show was on the watchlist, and where it is now (items in other lists are
+// left untouched).
 //
 // In the shared-watchlist space, a member removes only THEIR OWN entry for the
 // show (each member writes into their own space-repo); another member's entry
@@ -730,7 +787,7 @@ export async function removeFromWatchlist(
   did: string,
   tmdbId: number,
   wl: WatchlistRoute = { mode: "public" },
-): Promise<boolean> {
+): Promise<{ removed: boolean; state: ShowListState }> {
   if (wl.mode === "space") {
     const dest: WriteDestination = { kind: "space", spaceUri: wl.spaceUri };
     try {
@@ -739,15 +796,19 @@ export async function removeFromWatchlist(
         collection: WATCHLIST_ITEM_COLLECTION,
         rkey: watchlistItemRkey(tmdbId),
       });
-      return true;
+      return { removed: true, state: "none" };
     } catch {
       // No own entry for this show — nothing removed.
-      return false;
+      return { removed: false, state: "none" };
     }
   }
 
   const existing = await findWorkItem(agent, did, tmdbId, "tv_show_watchlist");
-  if (!existing) return false;
+  if (!existing) return { removed: false, state: "none" };
+  if (toShowListItem(existing).watchedEpisodes.length > 0) {
+    await moveListItem(agent, did, existing, "currently_watching_tv_shows");
+    return { removed: true, state: "watching" };
+  }
   const rkey = existing.uri.split("/").pop() as string;
   try {
     await writeDelete(agent, PUBLIC_REPO, {
@@ -758,7 +819,7 @@ export async function removeFromWatchlist(
   } finally {
     invalidateListItems(did);
   }
-  return true;
+  return { removed: true, state: "none" };
 }
 
 export interface WatchlistShow {
@@ -767,6 +828,9 @@ export interface WatchlistShow {
   posterUrl: string | null;
   year: string | null;
   addedAt: string;
+  // Episodes already marked watched (a watchlisted show the import found
+  // partly seen); 0 for most, and always for the shared watchlist.
+  watchedEpisodes: number;
 }
 
 export async function listWatchlist(
@@ -802,6 +866,7 @@ export function toWatchlistShows(
       posterUrl: typeof value.posterUrl === "string" ? value.posterUrl : null,
       year: /^\d{4}/.test(releaseDate) ? releaseDate.slice(0, 4) : null,
       addedAt: typeof value.addedAt === "string" ? value.addedAt : "",
+      watchedEpisodes: watchedEpisodesOf(value).length,
     });
   }
   out.sort((a, b) => (a.addedAt < b.addedAt ? 1 : -1));
@@ -857,6 +922,7 @@ async function listSharedWatchlist(
           typeof value.posterUrl === "string" ? value.posterUrl : null,
         year: typeof value.year === "string" ? value.year : null,
         addedAt,
+        watchedEpisodes: 0,
       };
       const prev = byTmdb.get(tmdbId);
       if (!prev || (addedAt && addedAt < prev.addedAt)) byTmdb.set(tmdbId, show);

@@ -59,10 +59,10 @@ function slimListItem(value: Record<string, unknown>): SlimItem | null {
     posterUrl: value.posterUrl,
     releaseDate: value.releaseDate,
     addedAt: value.addedAt,
+    // Both lists: a watchlisted show can have watched episodes too (the
+    // watchlist shows the count, the home grid takes it in progress).
+    watchedEpisodes: value.watchedEpisodes,
   };
-  if (value.listType === "currently_watching_tv_shows") {
-    slim.watchedEpisodes = value.watchedEpisodes;
-  }
   return { value: slim };
 }
 

@@ -18,14 +18,9 @@ export default function WatchlistButton({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // A show already being watched or fully watched isn't a watchlist candidate;
-  // show its status rather than an add/remove control.
-  if (state === "watching" || state === "watched") {
-    return (
-      <span className="inline-flex items-center rounded-full border border-gray-800 bg-[#141414] px-3 py-1.5 text-xs font-medium text-gray-400">
-        {state === "watching" ? "Watching" : "Watched"}
-      </span>
-    );
+  // A fully watched show isn't a watchlist candidate: say so, plainly.
+  if (state === "watched") {
+    return <p className="text-sm text-gray-400">Watched</p>;
   }
 
   async function add() {
@@ -41,7 +36,9 @@ export default function WatchlistButton({
         const body = await res.json().catch(() => ({}));
         throw new Error(body.error ?? "Failed to add");
       }
-      setState("watchlist");
+      // A show in progress moves onto the watchlist with its episodes.
+      const body = (await res.json().catch(() => ({}))) as { state?: ShowListState };
+      setState(body.state ?? "watchlist");
       // Drop cached pages (this one, /watchlist, profile) that predate it.
       router.refresh();
     } catch (err) {
@@ -62,7 +59,9 @@ export default function WatchlistButton({
         const body = await res.json().catch(() => ({}));
         throw new Error(body.error ?? "Failed to remove");
       }
-      setState("none");
+      // With watched episodes it goes back to Currently Watching, not away.
+      const body = (await res.json().catch(() => ({}))) as { state?: ShowListState };
+      setState(body.state ?? "none");
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to remove");
@@ -74,7 +73,7 @@ export default function WatchlistButton({
   const onWatchlist = state === "watchlist";
 
   return (
-    <div className="flex items-center gap-3">
+    <div className="flex flex-wrap items-center gap-3">
       <button
         onClick={onWatchlist ? remove : add}
         disabled={busy}
@@ -99,6 +98,7 @@ export default function WatchlistButton({
         </svg>
         {onWatchlist ? "On Watchlist" : "Add to Watchlist"}
       </button>
+      {state === "watching" && <span className="text-sm text-gray-400">Watching</span>}
       {error && <span className="text-xs text-red-300">{error}</span>}
     </div>
   );

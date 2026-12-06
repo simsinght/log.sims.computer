@@ -5,7 +5,9 @@
  * idempotency keys never duplicate an undated play on a re-import; and that
  * the import is TV only, unconditionally (movies leave the plan, are counted
  * in moviesSkipped, TV plays keep their keys, and movie records already in
- * the account are never matched or rewritten). No network,
+ * the account are never matched or rewritten); and that a show already on the
+ * account's watchlist stays there when the export has plays of it (it gains
+ * watchedEpisodes, is never moved). No network,
  * no accounts: the export is an in-memory Source and the repo a fake agent
  * that only answers listRecords. Run: node scripts/import-check.ts
  * (Node >= 22.18, native type-stripping). Exits non-zero on any failure.
@@ -14,7 +16,8 @@ import type { Agent } from "@atproto/api";
 import { normalizeEvent, parseExport, traktWatchedAt, type PlayEvent } from "../src/lib/import/parse.ts";
 import type { Source } from "../src/lib/import/source.ts";
 import { buildWatchValue, watchKey, watchKeys, LIST_ITEM_COLLECTION, WATCH_COLLECTION } from "../src/lib/import/records.ts";
-import { computePlan, planListTypes, planPoints } from "../src/lib/import/importer.ts";
+import { computePlan, executeImport, planListTypes, planPoints } from "../src/lib/import/importer.ts";
+import { resetBudgets } from "../src/lib/atproto/writeBudget.ts";
 
 let failures = 0;
 function check(name: string, cond: boolean, detail?: unknown): void {
@@ -241,6 +244,146 @@ console.log("TV only: movies leave the plan, always");
     withMovieItem.counts.listItemsToCreate === 1 && withMovieItem.counts.listItemsToUpdate === 0 && withMovieItem.itemByTmdb.size === 0,
     withMovieItem.counts,
   );
+}
+
+console.log("a watchlisted show stays on the watchlist");
+{
+  // A small in-memory PDS for executeImport: listRecords, createRecord,
+  // putRecord and applyWrites over collection -> rkey -> value.
+  const DID = "did:plc:watchlist";
+  const LIST = "social.popfeed.feed.list";
+  const ITEM = LIST_ITEM_COLLECTION;
+  const headers = {
+    "ratelimit-limit": "5000",
+    "ratelimit-remaining": "4000",
+    "ratelimit-reset": String(Math.floor(Date.now() / 1000) + 3600),
+    "ratelimit-policy": "5000;w=3600",
+  };
+  class Pds {
+    data = new Map<string, Map<string, Record<string, unknown>>>();
+    puts: string[] = [];
+    seq = 0;
+    coll(c: string) {
+      let m = this.data.get(c);
+      if (!m) this.data.set(c, (m = new Map()));
+      return m;
+    }
+    uri(c: string, rkey: string) {
+      return `at://${DID}/${c}/${rkey}`;
+    }
+    get agent(): Agent {
+      const self = this;
+      return {
+        pdsUrl: new URL("https://pds.example"),
+        com: {
+          atproto: {
+            repo: {
+              listRecords: async (p: { collection: string }) => ({
+                data: {
+                  records: [...self.coll(p.collection).entries()]
+                    .sort(([a], [b]) => (a < b ? 1 : -1))
+                    .map(([rkey, value]) => ({ uri: self.uri(p.collection, rkey), cid: "c", value })),
+                },
+              }),
+              createRecord: async (p: { collection: string; record: Record<string, unknown> }) => {
+                const rkey = `3n${String(++self.seq).padStart(6, "0")}`;
+                self.coll(p.collection).set(rkey, p.record);
+                return { data: { uri: self.uri(p.collection, rkey), cid: `c${self.seq}` }, headers };
+              },
+              putRecord: async (p: { collection: string; rkey: string; record: Record<string, unknown> }) => {
+                self.puts.push(`${p.collection}/${p.rkey}`);
+                self.coll(p.collection).set(p.rkey, p.record);
+                return { data: { uri: self.uri(p.collection, p.rkey), cid: `c${++self.seq}` }, headers };
+              },
+              applyWrites: async (p: { writes: { collection: string; value?: Record<string, unknown> }[] }) => {
+                const results = p.writes.map((w) => {
+                  const rkey = `3w${String(++self.seq).padStart(6, "0")}`;
+                  self.coll(w.collection).set(rkey, w.value ?? {});
+                  return { uri: self.uri(w.collection, rkey), cid: "c" };
+                });
+                return { data: { results }, headers };
+              },
+            },
+          },
+        },
+      } as unknown as Agent;
+    }
+  }
+
+  // Season 1 of The Hunting Wives (tmdb 241609, say) seen; the show already
+  // on the TV watchlist for season 2. Plus another show, on no list.
+  const show = (n: number, id = 241609, title = "The Hunting Wives") => ({
+    watched_at: `2025-07-${String(10 + n).padStart(2, "0")}T20:00:00.000Z`,
+    type: "episode" as const,
+    episode: { ids: { tmdb: 9000 + n }, season: 1, number: n },
+    show: { ids: { tmdb: id }, title },
+  });
+  const hist = [show(1), show(2), show(3), show(1, 1396, "Breaking Bad")];
+  const src: Source = { listEntries: () => ["watched-history-1.json"], read: () => JSON.stringify(hist) };
+  const parsedWl = parseExport(src, src.listEntries());
+
+  const pds = new Pds();
+  pds.coll(LIST).set("Ltw", { $type: LIST, listType: "tv_show_watchlist", name: "TV Watchlist" });
+  const watchlisted = {
+    $type: ITEM,
+    creativeWorkType: "tv_show",
+    identifiers: { tmdbId: "241609" },
+    listType: "tv_show_watchlist",
+    listUri: `at://${DID}/${LIST}/Ltw`,
+    title: "The Hunting Wives",
+    addedAt: "2026-11-01T00:00:00.000Z",
+  };
+  pds.coll(ITEM).set("3hw", { ...watchlisted });
+
+  resetBudgets();
+  const plan = await computePlan(pds.agent, DID, parsedWl);
+  check("plan: one update (the watchlisted show), one create", plan.counts.listItemsToUpdate === 1 && plan.counts.listItemsToCreate === 1, plan.counts);
+  const res = await executeImport(pds.agent, DID, plan, { pace: { batchPauseMs: 0 } });
+  check("import ran clean", res.failures === 0 && res.watchesWritten === 4, res);
+  const hw = pds.coll(ITEM).get("3hw")!;
+  check(
+    "the watchlisted show is still on the watchlist (same item, same list)",
+    hw.listType === "tv_show_watchlist" && hw.listUri === watchlisted.listUri,
+    { listType: hw.listType, listUri: hw.listUri },
+  );
+  const eps = (v: Record<string, unknown>) =>
+    ((v.watchedEpisodes as { seasonNumber: number; episodeNumber: number }[] | undefined) ?? [])
+      .map((e) => `${e.seasonNumber}x${e.episodeNumber}`)
+      .sort()
+      .join();
+  check("it gained the watched episodes", eps(hw) === "1x1,1x2,1x3", eps(hw));
+  check("its addedAt kept", hw.addedAt === watchlisted.addedAt, hw.addedAt);
+  const items = [...pds.coll(ITEM).values()];
+  check("no second item for it", items.filter((v) => (v.identifiers as { tmdbId: string }).tmdbId === "241609").length === 1);
+  const bb = items.find((v) => (v.identifiers as { tmdbId: string }).tmdbId === "1396");
+  check(
+    "a show on no list behaves as before: a new Currently Watching item",
+    bb?.listType === "currently_watching_tv_shows" && eps(bb) === "1x1",
+    bb && { listType: bb.listType },
+  );
+  const lists = [...pds.coll(LIST).values()].map((l) => l.listType).sort();
+  check("no list created for the watchlisted show", JSON.stringify(lists) === JSON.stringify(["currently_watching_tv_shows", "tv_show_watchlist"]), lists);
+
+  // Re-upload: nothing new, nothing rewritten, still on the watchlist.
+  const putsBefore = pds.puts.length;
+  const logsBefore = pds.coll(WATCH_COLLECTION).size;
+  const plan2 = await computePlan(pds.agent, DID, parsedWl);
+  check("re-upload plans nothing", plan2.counts.watchesToWrite === 0 && plan2.counts.listItemsToUpdate === 0 && plan2.counts.listItemsToCreate === 0, plan2.counts);
+  const res2 = await executeImport(pds.agent, DID, plan2, { pace: { batchPauseMs: 0 } });
+  check(
+    "re-upload is idempotent (no write, still on the watchlist)",
+    res2.watchesWritten === 0 && pds.puts.length === putsBefore && pds.coll(WATCH_COLLECTION).size === logsBefore &&
+      pds.coll(ITEM).get("3hw")!.listType === "tv_show_watchlist",
+    { puts: pds.puts.length - putsBefore, res2 },
+  );
+
+  // A later export with season 2 plays too: still the watchlist, more episodes.
+  const later = [...hist, { ...show(1), watched_at: "2026-12-01T20:00:00.000Z", episode: { ids: { tmdb: 9101 }, season: 2, number: 1 } }];
+  const srcLater: Source = { listEntries: () => ["watched-history-1.json"], read: () => JSON.stringify(later) };
+  resetBudgets();
+  await executeImport(pds.agent, DID, await computePlan(pds.agent, DID, parseExport(srcLater, srcLater.listEntries())), { pace: { batchPauseMs: 0 } });
+  const hw2 = pds.coll(ITEM).get("3hw")!;
+  check("a later import merges more episodes, still on the watchlist", hw2.listType === "tv_show_watchlist" && eps(hw2) === "1x1,1x2,1x3,2x1", eps(hw2));
 }
 
 console.log(failures ? `\n${failures} FAILED` : "\nall ok");

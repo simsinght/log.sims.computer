@@ -362,15 +362,18 @@ export async function executeImport(
   for (const g of works) {
     done++;
     const detail = getCachedDetail(g.tmdbId);
-    const listType = targetListType(g, detail);
-    const listUri = await ensureList(
-      agent,
-      did,
-      listType,
-      existingLists,
-      listUriCache,
-    );
     const existing = itemByTmdb.get(g.key);
+    // A show already on the account's watchlist stays there: its plays add
+    // watchedEpisodes to the same item, never move it (finishing an old
+    // season doesn't mean the new one was watched; moved, the show would sit
+    // caught up in Currently Watching, on no list the owner looks at). Any
+    // other show goes where its episodes say (targetListType), as before.
+    const keepWatchlist = existing?.value.listType === "tv_show_watchlist";
+    const listType: ListType = keepWatchlist ? "tv_show_watchlist" : targetListType(g, detail);
+    const listUri =
+      keepWatchlist && typeof existing.value.listUri === "string"
+        ? existing.value.listUri
+        : await ensureList(agent, did, listType, existingLists, listUriCache);
     const newEps = [...g.episodes.values()];
 
     try {

@@ -434,8 +434,8 @@ export function showDiaryWatchesFromIndex(store: Store, did: string, tmdbId: num
 }
 
 /**
- * The home's Watching grid. Index: the stored currently-watching listItems
- * (in listRecords order) and each TV show's newest dated watch within the
+ * The home's Watching grid. Index: the stored currently-watching listItems,
+ * and watchlist items with watched episodes (in listRecords order) and each TV show's newest dated watch within the
  * staleness window (store.lastDatedTvWatchesSince, over the whole history —
  * no window a binge could fill). PDS: getWatching (the 60 s listItem cache /
  * a ~7-page scan, plus WATCHING_PDS_PAGES diary pages by rkey).
@@ -461,10 +461,14 @@ export function watchingInputsFromIndex(store: Store, did: string, nowMs: number
     const id = Number(r.tmdbId);
     if (Number.isInteger(id) && id > 0) lastWatched.set(id, r.lastMs);
   }
-  return {
-    items: toCurrentlyWatching(store.listItemRecords(did, { listType: "currently_watching_tv_shows" })),
-    lastWatched,
-  };
+  // Currently Watching plus the watchlist (a watchlisted show with watched
+  // episodes is in progress too: toCurrentlyWatching picks), merged back
+  // into listRecords order (newest rkey first) as the PDS scan meets them.
+  const items = [
+    ...store.listItemRecords(did, { listType: "currently_watching_tv_shows" }),
+    ...store.listItemRecords(did, { listType: "tv_show_watchlist" }),
+  ].sort((a, b) => (a.rkey < b.rkey ? 1 : a.rkey > b.rkey ? -1 : 0));
+  return { items: toCurrentlyWatching(items), lastWatched };
 }
 
 /**
