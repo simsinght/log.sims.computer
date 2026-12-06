@@ -284,8 +284,7 @@ export async function abShowState(agent: Caller, routing: RecordRouting, store: 
 }
 
 /**
- * Home Watching: the inputs (currently-watching items in order, the
- * recent-watch window) and the finished grid, index vs PDS; plus the public
+ * Home Watching: the currently-watching items (in order) and the finished grid, index vs PDS; plus the public
  * watchlist (/watchlist, profile row). Titles/posters are not compared by
  * value — ids, order, episode lists and counts are.
  */
@@ -293,18 +292,18 @@ export async function abLists(agent: Caller, routing: RecordRouting, store: Stor
   const did = agent.did;
   const idx = watchingInputsFromIndex(store, did);
   const pItems = await listCurrentlyWatching(agent, did);
-  const pRecent = await listWatches(agent, did, 50, routing.diary);
   const itemKey = (i: { tmdbId: number; addedAt: string; watchedEpisodes: { seasonNumber: number; episodeNumber: number }[] }) =>
     `${i.tmdbId} ${i.addedAt} ${i.watchedEpisodes.map((e) => `${e.seasonNumber}x${e.episodeNumber}`).join(",")}`;
-  const recentKey = (w: WatchRecord) => watchKey(w);
-  const [gi, gp] = [await watchingFrom(idx.items, idx.recent), await getWatching(agent, did, routing.diary)];
+  // The index ranks by each show's last dated watch over the whole history;
+  // the PDS path only sees WATCHING_PDS_PAGES diary pages, so the grids can
+  // legitimately differ when an older-written watch is the latest one.
+  const [gi, gp] = [await watchingFrom(idx.items, idx.lastWatched), await getWatching(agent, did, routing.diary)];
   const gridKey = (r: Awaited<ReturnType<typeof getWatching>>) => [
-    `count ${r.inProgressCount}`,
+    `count ${r.inProgressCount} recent ${r.recentCount}`,
     ...r.shows.map((s) => `${s.tmdbId} next ${s.next.seasonNumber}x${s.next.episodeNumber}`),
   ];
   const out: Record<string, unknown> = {
     watchingItems: compareLines(idx.items.map(itemKey), pItems.map(itemKey), detail),
-    watchingRecent: compareLines(idx.recent.map(recentKey), pRecent.map(recentKey), detail),
     watchingGrid: compareLines(gridKey(gi), gridKey(gp), detail),
   };
   if (routing.watchlist.mode === "public") {

@@ -96,24 +96,39 @@ function WatchingCard({
   );
 }
 
-function EmptyState({ caughtUp }: { caughtUp: boolean }) {
+// "none": nothing in progress at all; "stale": shows in progress, but none
+// watched lately (see lib/watchingRank); "caughtUp": recent shows, all caught up.
+type Empty = "none" | "stale" | "caughtUp";
+
+const EMPTY_COPY: Record<Empty, [string, string]> = {
+  none: [
+    "Nothing in progress yet.",
+    "Tap the search button to find a show and log your first episode.",
+  ],
+  stale: [
+    "Nothing in progress lately.",
+    // Six months: WATCHING_STALE_DAYS (180) in lib/watchingRank.
+    "Shows you've watched in the last six months show up here.",
+  ],
+  caughtUp: [
+    "You're all caught up.",
+    "No new episodes to log right now. Search for something new to watch.",
+  ],
+};
+
+function EmptyState({ kind }: { kind: Empty }) {
+  const [title, body] = EMPTY_COPY[kind];
   return (
     <div className="rounded-lg border-2 border-dashed border-gray-800 p-10 text-center">
-      <p className="text-gray-400">
-        {caughtUp ? "You're all caught up." : "Nothing in progress yet."}
-      </p>
-      <p className="mt-1 text-sm text-gray-500">
-        {caughtUp
-          ? "No new episodes to log right now. Search for something new to watch."
-          : "Tap the search button to find a show and log your first episode."}
-      </p>
+      <p className="text-gray-400">{title}</p>
+      <p className="mt-1 text-sm text-gray-500">{body}</p>
       <Link
         href="/search"
         className="mt-5 inline-block rounded-full bg-white px-5 py-2 text-sm font-semibold text-black transition-colors hover:bg-gray-200"
       >
         Search shows
       </Link>
-      {!caughtUp && (
+      {kind === "none" && (
         <p className="mt-4">
           <Link
             href="/settings"
@@ -130,9 +145,11 @@ function EmptyState({ caughtUp }: { caughtUp: boolean }) {
 export default function Watching({
   shows,
   inProgressCount,
+  recentCount,
 }: {
   shows: WatchingShow[];
   inProgressCount: number;
+  recentCount: number;
 }) {
   const router = useRouter();
   const [logTarget, setLogTarget] = useState<LogTarget | null>(null);
@@ -144,7 +161,15 @@ export default function Watching({
       <div className="container mx-auto max-w-3xl px-4 pb-36 pt-6 sm:pb-12">
         <section>
           {shows.length === 0 ? (
-            <EmptyState caughtUp={inProgressCount > 0} />
+            <EmptyState
+              kind={
+                inProgressCount === 0
+                  ? "none"
+                  : recentCount === 0
+                    ? "stale"
+                    : "caughtUp"
+              }
+            />
           ) : (
             <div className={WATCHING_GRID_CLASS}>
               {shows.map((show) => (

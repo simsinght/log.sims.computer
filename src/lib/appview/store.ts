@@ -817,6 +817,28 @@ function makeStore(db: DatabaseSync, file: string) {
     },
 
     /**
+     * The home Watching grid's ranking input: each TV show's newest DATED
+     * watch at or after `sinceMs`, newest first, ties by id. Undated watches
+     * (watched_ms 0) never qualify, nor do coarse ones (a record whose
+     * watchedAtPrecision is "month" or "year", read from the raw json so this
+     * needs no column). A range scan of watches_by_time over the window, so
+     * the cost follows recent activity, not the size of the history.
+     */
+    lastDatedTvWatchesSince(did: string, sinceMs: number): { tmdbId: string; lastMs: number }[] {
+      return (
+        q(
+          `SELECT w.tmdb_id, MAX(w.watched_ms) AS last_ms
+           FROM watches w
+           JOIN records r ON r.did = w.did AND r.collection = '${WATCH}' AND r.rkey = w.rkey
+           WHERE w.did = ? AND w.watched_ms >= ? AND w.media_type = 'tv' AND w.tmdb_id != ''
+             AND COALESCE(json_extract(r.json, '$.watchedAtPrecision'), '') NOT IN ('month', 'year')
+           GROUP BY w.tmdb_id
+           ORDER BY last_ms DESC, w.tmdb_id`,
+        ).all(did, Math.max(1, sinceMs)) as { tmdb_id: string; last_ms: number }[]
+      ).map((r) => ({ tmdbId: r.tmdb_id, lastMs: r.last_ms }));
+    },
+
+    /**
      * When each episode of a show was first watched, keyed "<season>-<episode>"
      * (watchIndex.firstWatchedAt's key and rule): an undated watch
      * (watched_ms 0) is earlier than any dated one, so such an episode maps

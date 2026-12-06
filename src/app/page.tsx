@@ -34,7 +34,7 @@ export default async function Home() {
   const agent = await getAuthedAgent().catch(() => null);
   if (!agent || !agent.did) redirect("/api/auth/expired");
 
-  let watching: WatchingResult = { shows: [], inProgressCount: 0 };
+  let watching: WatchingResult = { shows: [], inProgressCount: 0, recentCount: 0 };
   try {
     const routing = await resolveRouting(agent, session);
     watching = await readWatching(agent as typeof agent & { did: string }, routing);
@@ -43,13 +43,14 @@ export default async function Home() {
       did: agent.did,
       ...errFields(err),
     });
-    watching = { shows: [], inProgressCount: 0 };
+    watching = { shows: [], inProgressCount: 0, recentCount: 0 };
   }
 
   return (
     <Watching
       shows={watching.shows}
       inProgressCount={watching.inProgressCount}
+      recentCount={watching.recentCount}
     />
   );
 }
