@@ -11,6 +11,9 @@ interface Summary {
   alreadyPresent: number;
   toImport: number;
   works: number;
+  // Titles split (works = shows + movies); movies a TV-only import left out.
+  shows?: number;
+  moviesSkipped?: { plays: number; titles: number; watchlist: number };
   watchlistToImport: number;
   // How long the import takes against the account's write limits.
   estimate?: string | null;
@@ -261,8 +264,24 @@ function AccountSection({
   );
 }
 
+// GET /api/import/movies: movie records an earlier import left in the account.
+interface MovieCounts {
+  logs: number;
+  shelfItems: number;
+  watchlistItems: number;
+  lists: number;
+}
+
+function moviesLabel(n: number): string {
+  return `${fmt(n)} ${n === 1 ? "movie" : "movies"}`;
+}
+
 function ImportSection({ sampleEnabled }: { sampleEnabled: boolean }) {
   const router = useRouter();
+  const [movieCounts, setMovieCounts] = useState<MovieCounts | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const [removeMessage, setRemoveMessage] = useState<string | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -322,6 +341,59 @@ function ImportSection({ sampleEnabled }: { sampleEnabled: boolean }) {
     })();
     return stopPolling;
   }, [startPolling, stopPolling]);
+
+  const loadMovieCounts = useCallback(async () => {
+    try {
+      const res = await fetch("/api/import/movies");
+      if (res.ok) setMovieCounts((await res.json()) as MovieCounts);
+    } catch {
+      /* the action just stays hidden */
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadMovieCounts();
+  }, [loadMovieCounts]);
+
+  // Two taps, like Delete log in the log sheet: the first arms it for 4 s.
+  useEffect(() => {
+    if (!confirmRemove) return;
+    const timer = window.setTimeout(() => setConfirmRemove(false), 4000);
+    return () => window.clearTimeout(timer);
+  }, [confirmRemove]);
+
+  async function onRemoveMovies() {
+    if (!confirmRemove) {
+      setConfirmRemove(true);
+      return;
+    }
+    setConfirmRemove(false);
+    setRemoving(true);
+    setRemoveMessage(null);
+    try {
+      const res = await fetch("/api/import/movies/remove", { method: "POST" });
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        removed?: MovieCounts;
+        remaining?: MovieCounts;
+      };
+      const count = (c?: MovieCounts) => (c ? c.logs + c.shelfItems + c.watchlistItems : 0);
+      const removed = count(data.removed);
+      const left = count(data.remaining);
+      if (res.ok) setRemoveMessage(`Removed ${moviesLabel(removed)}.`);
+      else if (data.removed && (removed > 0 || left > 0))
+        setRemoveMessage(
+          `Removed ${moviesLabel(removed)}; ${fmt(left)} left. ${data.error ?? ""}`.trim(),
+        );
+      else setRemoveMessage(data.error ?? `Couldn't remove movies (HTTP ${res.status}).`);
+      if (removed > 0) router.refresh();
+    } catch {
+      setRemoveMessage("Couldn't remove movies. Check your connection and try again.");
+    } finally {
+      setRemoving(false);
+      void loadMovieCounts();
+    }
+  }
 
   async function submit(init: RequestInit) {
     setError(null);
@@ -448,6 +520,35 @@ function ImportSection({ sampleEnabled }: { sampleEnabled: boolean }) {
         )}
       </div>
 
+      {!!status?.summary?.moviesSkipped?.plays && (
+        <p className="mt-3 text-sm text-gray-500">
+          {fmt(status.summary.moviesSkipped.plays)} movie{" "}
+          {status.summary.moviesSkipped.plays === 1 ? "play" : "plays"} skipped.
+        </p>
+      )}
+
+      {!running &&
+        movieCounts &&
+        movieCounts.logs + movieCounts.shelfItems + movieCounts.watchlistItems > 0 && (
+          <button
+            type="button"
+            onClick={onRemoveMovies}
+            disabled={removing}
+            className={`mt-2 -ml-3 flex min-h-[44px] items-center px-3 text-sm text-gray-400 transition-colors hover:text-gray-200 disabled:opacity-50 ${
+              confirmRemove ? "!text-red-300" : ""
+            }`}
+          >
+            {removing
+              ? "Removing movies…"
+              : confirmRemove
+                ? "Tap again to remove"
+                : `Remove ${moviesLabel(
+                    movieCounts.logs + movieCounts.shelfItems + movieCounts.watchlistItems,
+                  )}`}
+          </button>
+        )}
+      {removeMessage && <p className="mt-1 text-sm text-gray-400">{removeMessage}</p>}
+
       {error && (
         <p className="mt-4 rounded-md border border-red-900/60 bg-red-950/40 px-3 py-2 text-sm text-red-300">
           {error}
@@ -466,7 +567,7 @@ function ImportSection({ sampleEnabled }: { sampleEnabled: boolean }) {
         <div className="mt-5 rounded-md border border-gray-800 bg-[#0f0f0f] p-4 text-sm">
           <p className="text-gray-300">
             Found <strong>{fmt(status.summary.eventsFound)}</strong> watch events
-            across <strong>{fmt(status.summary.works)}</strong> shows ·{" "}
+            across <strong>{fmt(status.summary.shows ?? status.summary.works)}</strong> shows ·{" "}
             <strong>{fmt(status.summary.alreadyPresent)}</strong> already imported
             · <strong>{fmt(status.summary.toImport)}</strong> to import
             {status.summary.watchlistToImport > 0 && (
