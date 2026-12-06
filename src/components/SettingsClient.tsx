@@ -441,7 +441,23 @@ function ImportSection({ sampleEnabled }: { sampleEnabled: boolean }) {
       const res = await fetch("/api/import/status");
       if (!res.ok) return ACTIVE_POLL_MS;
       const data = (await res.json()) as Status;
-      setStatus(data);
+      // "idle" right after a running import: tvlog restarted and left no
+      // marker. Say where it stopped instead of dropping the import silently.
+      setStatus((prev) => {
+        const p = prev?.progress;
+        const wasRunning =
+          prev?.phase === "importing" || prev?.phase === "parsing" || prev?.phase === "queued";
+        if (data.phase === "idle" && wasRunning && p && p.watchesTotal > 0)
+          return {
+            phase: "interrupted",
+            interrupted: { written: p.watchesWritten, total: p.watchesTotal },
+            summary: null,
+            progress: null,
+            result: null,
+            error: null,
+          };
+        return data;
+      });
       // Imported history (even a partial one that errored) changes every
       // page: drop the client router cache. Only reached while polling.
       if (data.phase === "done" || data.phase === "error") router.refresh();
@@ -468,12 +484,28 @@ function ImportSection({ sampleEnabled }: { sampleEnabled: boolean }) {
     stopPolling();
     const gen = pollGen.current;
     const tick = async () => {
+      timerRef.current = null;
       const delay = await poll();
       if (gen !== pollGen.current || delay === null) return;
       timerRef.current = setTimeout(() => void tick(), delay);
     };
     void tick();
   }, [poll, stopPolling]);
+
+  // A phone that comes back to the page (timers frozen in the background)
+  // reads the status now rather than showing a stale pause until the next
+  // slow poll.
+  useEffect(() => {
+    const wake = () => {
+      if (document.visibilityState === "visible" && timerRef.current) startPolling();
+    };
+    document.addEventListener("visibilitychange", wake);
+    window.addEventListener("pageshow", wake);
+    return () => {
+      document.removeEventListener("visibilitychange", wake);
+      window.removeEventListener("pageshow", wake);
+    };
+  }, [startPolling]);
 
   // Resume view if an import is already running when the page loads.
   useEffect(() => {
