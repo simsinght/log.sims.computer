@@ -260,12 +260,10 @@ function AccountSection({
   handle,
   did,
   publicDiary,
-  notesPrivate,
 }: {
   handle: string;
   did: string;
   publicDiary: boolean;
-  notesPrivate: boolean;
 }) {
   const [signingOut, setSigningOut] = useState(false);
   async function onSignOut() {
@@ -287,13 +285,9 @@ function AccountSection({
         </button>
       </div>
       <p className="truncate font-mono text-xs text-gray-600">{did}</p>
-      <p className="mt-3 text-sm text-gray-500">
-        {publicDiary
-          ? notesPrivate
-            ? "Your diary is public. Notes are private."
-            : "Your diary is public."
-          : "Your diary is private."}
-      </p>
+      {/* A public diary says nothing here: the Notes section below covers
+          what is public. A whole diary in a space has no Notes section. */}
+      {!publicDiary && <p className="mt-3 text-sm text-gray-500">Your diary is private.</p>}
     </section>
   );
 }
@@ -755,7 +749,6 @@ export default function SettingsClient({
         handle={handle}
         did={did}
         publicDiary={publicDiary}
-        notesPrivate={notes?.visibility === "private"}
       />
       {publicDiary && notes && (
         <NotesSection initial={notes} initialMessage={notesMessage} />
