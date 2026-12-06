@@ -1,11 +1,14 @@
 import type { Agent } from "@atproto/api";
 import {
+  WATCH_COLLECTION,
   listCurrentlyWatching,
-  listWatches,
   type CurrentlyWatchingItem,
-  type WatchRecord,
 } from "@/lib/atproto/records";
-import { PUBLIC_REPO, type WriteDestination } from "@/lib/atproto/write";
+import {
+  PUBLIC_REPO,
+  listRecords,
+  type WriteDestination,
+} from "@/lib/atproto/write";
 import {
   getSeasonEpisodes,
   getShowDetail,
@@ -19,6 +22,11 @@ import {
   type EpisodeRef,
   type NextEpisode,
 } from "@/lib/nextEpisode";
+import {
+  lastDatedTvWatches,
+  pickWatchingCards,
+  recentInProgress,
+} from "@/lib/watchingRank";
 
 export type { NextEpisode };
 
@@ -43,18 +51,29 @@ export interface WatchingShow {
 
 export interface WatchingResult {
   shows: WatchingShow[];
-  // Total shows in the currently-watching list, before caught-up shows are
-  // filtered out — lets the home tell "all caught up" apart from "no shows".
+  // Total shows in the currently-watching list, before the recency cut and
+  // caught-up shows — 0 means "nothing in progress yet".
   inProgressCount: number;
+  // Of those, the ones watched lately (a dated watch within the staleness
+  // window; see ./watchingRank) — lets the home tell "all caught up"
+  // (recentCount > 0, no cards) from "nothing in progress lately" (0).
+  recentCount: number;
 }
 
-const MAX_CARDS = 12;
+// Card count, lookup bounds and the staleness cutoff live in ./watchingRank.
 // Cards are at most ~360 CSS px wide (one per row on a phone); w780 covers
 // that at 2x and keeps the upstream fetch small (a still's original can be 4K).
 const CARD_IMAGE_SIZE = "w780";
-// Compute next episodes for more than we show so that caught-up shows, which
-// get filtered out, don't leave the grid short of MAX_CARDS.
-const CANDIDATE_POOL = 24;
+
+/**
+ * How many diary pages (100 records each, newest rkey first) the PDS path
+ * reads to find each show's last dated watch. The PDS can't order by
+ * watchedAt, so this is a window by creation time: a show whose latest
+ * dated watch was written before the newest 200 records (say, behind a big
+ * backdated import or a long binge logged since) is missed until the index
+ * is ready. The index path has no such window.
+ */
+export const WATCHING_PDS_PAGES = 2;
 
 // The show's next episode under the shared rule in ./nextEpisode (first
 // unwatched aired episode after the earliest watched one; gaps are filled
@@ -127,71 +146,64 @@ export async function getWatching(
   did: string,
   diaryDest: WriteDestination = PUBLIC_REPO,
 ): Promise<WatchingResult> {
-  const [items, recent] = await Promise.all([
+  const [items, values] = await Promise.all([
     // Currently-watching is the public Popfeed shelf — unchanged. Only the
     // diary watch records follow the space routing.
     listCurrentlyWatching(agent, did),
-    // listWatches over-fetches limit*2 (capped at the 100-record listRecords
-    // page), so 50 keeps that request within bounds while covering the shows
-    // with recent activity.
-    listWatches(agent, did, WATCHING_RECENT_LIMIT, diaryDest),
+    recentDiaryValues(agent, did, diaryDest),
   ]);
-  return watchingFrom(items, recent);
+  return watchingFrom(items, lastDatedTvWatches(values));
 }
 
-/** How many recent watches getWatching ranks by (listWatches' limit). */
-export const WATCHING_RECENT_LIMIT = 50;
+/** The newest WATCHING_PDS_PAGES diary pages' record values (by rkey). */
+async function recentDiaryValues(
+  agent: Agent,
+  did: string,
+  dest: WriteDestination,
+): Promise<Record<string, unknown>[]> {
+  const out: Record<string, unknown>[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < WATCHING_PDS_PAGES; page++) {
+    const res = await listRecords(agent, dest, {
+      repo: did,
+      collection: WATCH_COLLECTION,
+      limit: 100,
+      cursor,
+    });
+    for (const r of res.records) out.push(r.value);
+    cursor = res.records.length > 0 ? res.cursor : undefined;
+    if (!cursor) break;
+  }
+  return out;
+}
 
 /**
- * The Watching grid from the currently-watching items (listRecords order) and
- * the recent-watch window getWatching reads (listWatches' answer). The rest
- * is TMDB. Shared by the PDS path above and the appview's (readers.watching).
+ * The Watching grid from the currently-watching items and each show's newest
+ * dated watch (ms by tmdbId; see ./watchingRank for the rule). The rest is
+ * TMDB, for at most WATCHING_MAX_NEXT_LOOKUPS shows. Shared by the PDS path
+ * above and the appview's (readers.watching).
  */
 export async function watchingFrom(
   items: CurrentlyWatchingItem[],
-  recent: WatchRecord[],
+  lastWatched: Map<number, number>,
+  nowMs: number = Date.now(),
 ): Promise<WatchingResult> {
-  // Imported list items share a single addedAt, so rank by the most recent
-  // watchedAt seen in recent logs; shows without a recent log fall behind,
-  // ordered by addedAt.
-  const lastWatched = new Map<number, string>();
-  for (const w of recent) {
-    if (w.mediaType !== "tv") continue;
-    const id = Number(w.tmdbId);
-    if (!Number.isInteger(id)) continue;
-    const prev = lastWatched.get(id);
-    if (!prev || w.watchedAt > prev) lastWatched.set(id, w.watchedAt);
-  }
-
-  const ranked = [...items].sort((a, b) => {
-    const aw = lastWatched.get(a.tmdbId) ?? "";
-    const bw = lastWatched.get(b.tmdbId) ?? "";
-    if (aw !== bw) return aw < bw ? 1 : -1;
-    return a.addedAt < b.addedAt ? 1 : -1;
+  const recent = recentInProgress(items, lastWatched, nowMs);
+  const today = new Date(nowMs).toISOString().slice(0, 10);
+  const shows = await pickWatchingCards(recent, async (item) => {
+    const computed = await computeNext(item, today);
+    if (!computed) return null;
+    return {
+      tmdbId: item.tmdbId,
+      title: item.title,
+      year: item.year,
+      posterUrl: item.posterUrl,
+      stillUrl: computed.stillUrl,
+      backdropUrl: computed.backdropUrl,
+      next: computed.next,
+      watched: item.watchedEpisodes,
+      seasonEpisodeCounts: computed.seasonEpisodeCounts,
+    } satisfies WatchingShow;
   });
-
-  const today = new Date().toISOString().slice(0, 10);
-  const candidates = await Promise.all(
-    ranked.slice(0, CANDIDATE_POOL).map(async (item) => {
-      const computed = await computeNext(item, today);
-      if (!computed) return null;
-      return {
-        tmdbId: item.tmdbId,
-        title: item.title,
-        year: item.year,
-        posterUrl: item.posterUrl,
-        stillUrl: computed.stillUrl,
-        backdropUrl: computed.backdropUrl,
-        next: computed.next,
-        watched: item.watchedEpisodes,
-        seasonEpisodeCounts: computed.seasonEpisodeCounts,
-      } satisfies WatchingShow;
-    }),
-  );
-
-  const shows = candidates
-    .filter((s): s is WatchingShow => s !== null)
-    .slice(0, MAX_CARDS);
-
-  return { shows, inProgressCount: items.length };
+  return { shows, inProgressCount: items.length, recentCount: recent.length };
 }

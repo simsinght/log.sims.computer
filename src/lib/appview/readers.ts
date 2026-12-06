@@ -17,10 +17,8 @@ import type { Agent } from "@atproto/api";
 import type { RecordRouting } from "@/lib/atproto/routing";
 import {
   getShowListItem,
-  listWatchesWindow,
   listWatchlist,
   LIST_ITEM_COLLECTION,
-  newestWatches,
   toCurrentlyWatching,
   toWatchlistShows,
   type WatchlistShow,
@@ -66,9 +64,9 @@ import {
 import {
   getWatching,
   watchingFrom,
-  WATCHING_RECENT_LIMIT,
   type WatchingResult,
 } from "@/lib/watching";
+import { watchingCutoffMs } from "@/lib/watchingRank";
 import { getStore, indexReadiness, noteIndexReadFailure, readyStore } from "./service";
 import { overlayNotes } from "@/lib/atproto/privateNotes";
 import { privateNotesFor } from "@/lib/privateNotesIndex";
@@ -430,10 +428,10 @@ export function showDiaryWatchesFromIndex(store: Store, did: string, tmdbId: num
 
 /**
  * The home's Watching grid. Index: the stored currently-watching listItems
- * (in listRecords order) and the same recent-watch window the PDS path reads
- * (newest 100 diary records by rkey, ranked by watchedAt, top 50), through
- * the same transforms — so the ranking is unchanged. PDS: getWatching (the
- * 60 s listItem cache / a ~7-page scan, plus one diary page).
+ * (in listRecords order) and each TV show's newest dated watch within the
+ * staleness window (store.lastDatedTvWatchesSince, over the whole history —
+ * no window a binge could fill). PDS: getWatching (the 60 s listItem cache /
+ * a ~7-page scan, plus WATCHING_PDS_PAGES diary pages by rkey).
  */
 export async function watching(agent: Caller, routing: RecordRouting): Promise<WatchingResult> {
   const did = agent.did;
@@ -442,22 +440,23 @@ export async function watching(agent: Caller, routing: RecordRouting): Promise<W
     "watching",
     store,
     (store) => {
-      const { items, recent } = watchingInputsFromIndex(store, did);
-      return watchingFrom(items, recent);
+      const now = Date.now();
+      const { items, lastWatched } = watchingInputsFromIndex(store, did, now);
+      return watchingFrom(items, lastWatched, now);
     },
     () => getWatching(agent, did, routing.diary),
   );
 }
 
-export function watchingInputsFromIndex(store: Store, did: string) {
+export function watchingInputsFromIndex(store: Store, did: string, nowMs: number = Date.now()) {
+  const lastWatched = new Map<number, number>();
+  for (const r of store.lastDatedTvWatchesSince(did, watchingCutoffMs(nowMs))) {
+    const id = Number(r.tmdbId);
+    if (Number.isInteger(id) && id > 0) lastWatched.set(id, r.lastMs);
+  }
   return {
     items: toCurrentlyWatching(store.listItemRecords(did, { listType: "currently_watching_tv_shows" })),
-    recent: newestWatches(
-      store
-        .watchRecordsByRkey(did, listWatchesWindow(WATCHING_RECENT_LIMIT))
-        .map((r) => ({ uri: watchUri(did, r.rkey), value: r.value })),
-      WATCHING_RECENT_LIMIT,
-    ),
+    lastWatched,
   };
 }
 
