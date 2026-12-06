@@ -8,7 +8,7 @@ import { recordWatchWrite } from "@/lib/watchIndex";
 
 export const runtime = "nodejs";
 
-// The lexicon's limit on at.stim.tv.log#note.
+// The app's note editor limit (the lexicon allows 3000 since 2026-12-06).
 const MAX_NOTE_GRAPHEMES = 300;
 
 // A record key as atproto allows it (diary records use TIDs).

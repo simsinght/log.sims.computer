@@ -6,6 +6,9 @@
 // A record key as atproto allows it (diary records use TIDs).
 const RKEY_RE = /^[A-Za-z0-9._:~-]{1,512}$/;
 
+// The app's own note editor limit. The lexicon allows more (3000 graphemes /
+// 30000 bytes since 2026-12-06); readers never cut a longer note, the editor
+// just won't write one yet.
 export const MAX_NOTE_GRAPHEMES = 300;
 const MAX_NOTE_BYTES = 3000;
 const MAX_TAGS = 64;
@@ -45,6 +48,20 @@ export function checkWatchedAt(raw: unknown): Checked<string> {
   if (t > Date.now() + FUTURE_SLACK_MS) {
     return { ok: false, error: "watchedAt is in the future" };
   }
+  return { ok: true, value: new Date(t).toISOString() };
+}
+
+/**
+ * A new log's watchedAt as POST /api/log and /api/log/catch-up take it:
+ * absent, null or "" means "watched, date unknown" (value undefined: the
+ * record is written without the field); else any parseable instant,
+ * normalised to ISO.
+ */
+export function parseNewWatchedAt(raw: unknown): Checked<string | undefined> {
+  if (raw === undefined || raw === null || raw === "") return { ok: true, value: undefined };
+  if (typeof raw !== "string") return { ok: false, error: "Invalid watchedAt" };
+  const t = Date.parse(raw);
+  if (Number.isNaN(t)) return { ok: false, error: "Invalid watchedAt" };
   return { ok: true, value: new Date(t).toISOString() };
 }
 

@@ -5,10 +5,10 @@
     "main": {
       "type": "record",
       "key": "tid",
-      "description": "A single diary entry: the user watched a movie or TV work at a point in time, with free-form tags. Adds the per-watch diary layer on top of the Popfeed listItem record optionally referenced by 'subject'.",
+      "description": "A single diary entry: the user watched a movie or TV work (at a point in time, when known), with free-form tags. Adds the per-watch diary layer on top of the Popfeed listItem record optionally referenced by 'subject'.",
       "record": {
         "type": "object",
-        "required": ["tmdbId", "mediaType", "watchedAt", "createdAt"],
+        "required": ["tmdbId", "mediaType", "createdAt"],
         "properties": {
           "subject": {
             "type": "ref",
@@ -27,7 +27,7 @@
           "watchedAt": {
             "type": "string",
             "format": "datetime",
-            "description": "When the watch happened."
+            "description": "Optional. When the watch happened. Absent means watched, date unknown (e.g. marking something seen years ago); readers count such a watch as watched but place it on no timeline."
           },
           "rewatch": {
             "type": "boolean",
@@ -49,9 +49,9 @@
           },
           "note": {
             "type": "string",
-            "description": "Optional short note about the watch.",
-            "maxLength": 3000,
-            "maxGraphemes": 300
+            "description": "Optional note about the watch.",
+            "maxLength": 30000,
+            "maxGraphemes": 3000
           },
           "createdAt": {
             "type": "string",

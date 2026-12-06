@@ -22,6 +22,8 @@ flowchart TB
 - One listItem per work (upserted on `identifiers.tmdbId`); one watch record per play — rewatches are additional watch records, and TV episode plays append to the listItem's `watchedEpisodes`.
 - A watch record names its work by `tmdbId` + `mediaType` (+ `season`/`episode` for TV), never by `subject`. The app still writes `subject` (a strongRef to the listItem at log time), but the lexicon makes it optional and readers never need it: the listItem can be re-written, moved between lists or deleted after the fact, so the ref may be stale or missing.
 - `mediaType` is an open set (`knownValues` `movie`, `tv`). Readers skip a watch or shared-watchlist record whose `mediaType` they don't know rather than guess.
+- `watchedAt` is optional: a watch record without it means **watched, date unknown** ("I saw that years ago"). It is written without the field (never `null` or `""`); readers read it as `""`. Such a watch counts fully as watched (shelf, ticks, progress, next episode, completion), is placed on no timeline (History's last group, "Date unknown"; no date range, pace or badge; never "recent"), and counts as **earlier than any dated watch** of the same thing, so a dated watch of it is the rewatch and its "first watched" date is blank. The app's log sheet offers it as a third "When" option; the edit sheet can set or clear it. A Trakt play with no usable date imports this way (see `traktWatchedAt` in `src/lib/import/parse.ts`).
+- `note` allows up to 3000 graphemes / 30000 bytes in the lexicon; the app's own editors still stop at 300 graphemes, and no reader cuts a longer note.
 
 ## Lexicon sources
 
