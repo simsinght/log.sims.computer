@@ -198,6 +198,19 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (did, name)
   ) WITHOUT ROWID;
   `,
+  // 3: watches.watched_precision — at.stim.tv.log#watchedAtPrecision
+  // (2026-12-06; "year" / "month" / "day", NULL = exact or undated). Filled
+  // here from the stored raw records (derive.ts's rule), so no re-index.
+  `
+  ALTER TABLE watches ADD COLUMN watched_precision TEXT;
+  UPDATE watches SET watched_precision = (
+    SELECT CASE WHEN json_extract(r.json, '$.watchedAtPrecision') IN ('year', 'month', 'day')
+      THEN json_extract(r.json, '$.watchedAtPrecision') END
+    FROM records r
+    WHERE r.did = watches.did AND r.collection = '${WATCH}' AND r.rkey = watches.rkey
+  )
+  WHERE watched_ms != 0;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
@@ -330,8 +343,9 @@ function makeStore(db: DatabaseSync, file: string) {
   function insertWatch(did: string, w: WatchRow): void {
     q(
       `INSERT INTO watches (did, rkey, tmdb_id, media_type, season, episode,
-         watched_at, watched_ms, rewatch, tags, note, has_note, subject_uri, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         watched_at, watched_ms, watched_precision, rewatch, tags, note, has_note,
+         subject_uri, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       did,
       w.rkey,
@@ -341,6 +355,7 @@ function makeStore(db: DatabaseSync, file: string) {
       w.episode,
       w.watchedAt,
       w.watchedMs,
+      w.watchedAtPrecision,
       w.rewatch ? 1 : 0,
       JSON.stringify(w.tags),
       w.note,
@@ -818,21 +833,38 @@ function makeStore(db: DatabaseSync, file: string) {
 
     /**
      * When each episode of a show was first watched, keyed "<season>-<episode>"
-     * (watchIndex.firstWatchedAt's key and rule): an undated watch
+     * (watchIndex.firstWatchedAt's key, rule and shape): an undated watch
      * (watched_ms 0) is earlier than any dated one, so such an episode maps
-     * to "" (first watched, date unknown).
+     * to watchedAt "" (first watched, date unknown); a coarse first watch
+     * carries its precision.
      */
-    firstWatchPerEpisode(did: string, tmdbId: number | string): Record<string, string> {
-      // SQLite: the bare watched_at comes from the MIN(watched_ms) row.
+    firstWatchPerEpisode(
+      did: string,
+      tmdbId: number | string,
+    ): Record<string, { watchedAt: string; watchedAtPrecision?: "year" | "month" | "day" }> {
+      // SQLite: the bare watched_at / watched_precision come from the
+      // MIN(watched_ms) row.
       const rows = q(
-        `SELECT season, episode, MIN(watched_ms) AS first_ms, watched_at,
+        `SELECT season, episode, MIN(watched_ms) AS first_ms, watched_at, watched_precision,
            SUM(watched_ms = 0) AS undated
          FROM watches
          WHERE did = ? AND tmdb_id = ? AND season IS NOT NULL AND episode IS NOT NULL
          GROUP BY season, episode ORDER BY season, episode`,
-      ).all(did, String(tmdbId)) as { season: number; episode: number; watched_at: string; undated: number }[];
-      const out: Record<string, string> = {};
-      for (const r of rows) out[`${r.season}-${r.episode}`] = r.undated > 0 ? "" : r.watched_at;
+      ).all(did, String(tmdbId)) as {
+        season: number;
+        episode: number;
+        watched_at: string;
+        watched_precision: string | null;
+        undated: number;
+      }[];
+      const out: Record<string, { watchedAt: string; watchedAtPrecision?: "year" | "month" | "day" }> = {};
+      for (const r of rows) {
+        const p = precisionOf(r.watched_precision);
+        out[`${r.season}-${r.episode}`] =
+          r.undated > 0
+            ? { watchedAt: "" }
+            : { watchedAt: r.watched_at, ...(p ? { watchedAtPrecision: p } : {}) };
+      }
       return out;
     },
 
@@ -990,8 +1022,14 @@ function makeStore(db: DatabaseSync, file: string) {
     showsByLastEpisodeWatch(
       did: string,
       opts: { limit: number; after?: { lastMs: number | null; tmdbId: number } | null },
-    ): { tmdbId: number; lastMs: number | null; lastAt: string }[] {
-      const base = `SELECT tmdb_id, MAX(NULLIF(watched_ms, 0)) AS last_ms, watched_at AS last_at
+    ): {
+      tmdbId: number;
+      lastMs: number | null;
+      lastAt: string;
+      lastPrecision: WatchRow["watchedAtPrecision"];
+    }[] {
+      const base = `SELECT tmdb_id, MAX(NULLIF(watched_ms, 0)) AS last_ms, watched_at AS last_at,
+          watched_precision AS last_precision
         FROM watches
         WHERE did = ? AND media_type = 'tv' AND season IS NOT NULL AND episode IS NOT NULL
           AND tmdb_id GLOB '[1-9]*' AND tmdb_id NOT GLOB '*[^0-9]*'
@@ -1011,11 +1049,12 @@ function makeStore(db: DatabaseSync, file: string) {
                 `${base} HAVING last_ms IS NULL OR last_ms < ?
                    OR (last_ms = ? AND CAST(tmdb_id AS INTEGER) > ?) ${order}`,
               ).all(did, a.lastMs, a.lastMs, a.tmdbId, opts.limit)
-      ) as { tmdb_id: string; last_ms: number | null; last_at: string }[];
+      ) as { tmdb_id: string; last_ms: number | null; last_at: string; last_precision: string | null }[];
       return rows.map((r) => ({
         tmdbId: Number(r.tmdb_id),
         lastMs: r.last_ms ?? null,
         lastAt: r.last_ms === null || r.last_ms === undefined ? "" : r.last_at,
+        lastPrecision: r.last_ms === null || r.last_ms === undefined ? null : precisionOf(r.last_precision),
       }));
     },
 
@@ -1030,8 +1069,15 @@ function makeStore(db: DatabaseSync, file: string) {
         limit: number;
         after?: { lastMs: number | null; tmdbId: number; season: number } | null;
       },
-    ): { tmdbId: number; season: number; lastMs: number | null; lastAt: string }[] {
-      const base = `SELECT tmdb_id, season, MAX(NULLIF(watched_ms, 0)) AS last_ms, watched_at AS last_at
+    ): {
+      tmdbId: number;
+      season: number;
+      lastMs: number | null;
+      lastAt: string;
+      lastPrecision: WatchRow["watchedAtPrecision"];
+    }[] {
+      const base = `SELECT tmdb_id, season, MAX(NULLIF(watched_ms, 0)) AS last_ms, watched_at AS last_at,
+          watched_precision AS last_precision
         FROM watches
         WHERE did = ? AND media_type = 'tv' AND season IS NOT NULL AND episode IS NOT NULL
           AND season >= 0
@@ -1056,12 +1102,19 @@ function makeStore(db: DatabaseSync, file: string) {
                 `${base} HAVING last_ms IS NULL OR last_ms < ?
                    OR (last_ms = ? AND ${later}) ${order}`,
               ).all(did, a.lastMs, a.lastMs, a.tmdbId, a.tmdbId, a.season, opts.limit)
-      ) as { tmdb_id: string; season: number; last_ms: number | null; last_at: string }[];
+      ) as {
+        tmdb_id: string;
+        season: number;
+        last_ms: number | null;
+        last_at: string;
+        last_precision: string | null;
+      }[];
       return rows.map((r) => ({
         tmdbId: Number(r.tmdb_id),
         season: r.season,
         lastMs: r.last_ms ?? null,
         lastAt: r.last_ms === null || r.last_ms === undefined ? "" : r.last_at,
+        lastPrecision: r.last_ms === null || r.last_ms === undefined ? null : precisionOf(r.last_precision),
       }));
     },
 
@@ -1070,16 +1123,25 @@ function makeStore(db: DatabaseSync, file: string) {
      * watches only), one row per (show, season, episode); firstMs null when
      * that first watch has no time — an undated watch (watched_ms 0) counts
      * as earlier than any dated one (showStats' firstWatches rule).
+     * firstPrecision is that first watch's watchedAtPrecision (null = exact).
      */
     firstEpisodeWatches(
       did: string,
       tmdbIds: (number | string)[],
-    ): { tmdbId: string; season: number; episode: number; firstMs: number | null }[] {
+    ): {
+      tmdbId: string;
+      season: number;
+      episode: number;
+      firstMs: number | null;
+      firstPrecision: WatchRow["watchedAtPrecision"];
+    }[] {
       if (tmdbIds.length === 0) return [];
       return (
         q(
+          // SQLite: the bare watched_precision comes from the MIN(watched_ms) row.
           `SELECT tmdb_id, season, episode,
-             CASE WHEN SUM(watched_ms = 0) > 0 THEN NULL ELSE MIN(watched_ms) END AS first_ms
+             CASE WHEN SUM(watched_ms = 0) > 0 THEN NULL ELSE MIN(watched_ms) END AS first_ms,
+             watched_precision
            FROM watches
            WHERE did = ? AND tmdb_id IN (SELECT value FROM json_each(?))
              AND media_type = 'tv' AND season IS NOT NULL AND episode IS NOT NULL
@@ -1089,12 +1151,14 @@ function makeStore(db: DatabaseSync, file: string) {
           season: number;
           episode: number;
           first_ms: number | null;
+          watched_precision: string | null;
         }[]
       ).map((r) => ({
         tmdbId: r.tmdb_id,
         season: r.season,
         episode: r.episode,
         firstMs: r.first_ms ?? null,
+        firstPrecision: r.first_ms === null || r.first_ms === undefined ? null : precisionOf(r.watched_precision),
       }));
     },
 
@@ -1107,14 +1171,27 @@ function makeStore(db: DatabaseSync, file: string) {
       season: number;
       episode: number;
       watchedAt: string;
+      watchedAtPrecision: WatchRow["watchedAtPrecision"];
     }> {
       const it = q(
-        `SELECT tmdb_id, season, episode, watched_at FROM watches
+        `SELECT tmdb_id, season, episode, watched_at, watched_precision FROM watches
          WHERE did = ? AND media_type = 'tv' AND season IS NOT NULL AND episode IS NOT NULL
          ORDER BY watched_ms DESC, rkey DESC`,
-      ).iterate(did) as Iterable<{ tmdb_id: string; season: number; episode: number; watched_at: string }>;
+      ).iterate(did) as Iterable<{
+        tmdb_id: string;
+        season: number;
+        episode: number;
+        watched_at: string;
+        watched_precision: string | null;
+      }>;
       for (const r of it) {
-        yield { tmdbId: r.tmdb_id, season: r.season, episode: r.episode, watchedAt: r.watched_at };
+        yield {
+          tmdbId: r.tmdb_id,
+          season: r.season,
+          episode: r.episode,
+          watchedAt: r.watched_at,
+          watchedAtPrecision: precisionOf(r.watched_precision),
+        };
       }
     },
 
@@ -1217,6 +1294,10 @@ function decodeCursor(c: string | null | undefined): { ms: number; rkey: string 
   return Number.isFinite(ms) && rkey ? { ms, rkey } : null;
 }
 
+function precisionOf(v: unknown): WatchRow["watchedAtPrecision"] {
+  return v === "year" || v === "month" || v === "day" ? v : null;
+}
+
 function toWatch(r: Record<string, unknown>): WatchRow {
   return {
     rkey: r.rkey as string,
@@ -1226,6 +1307,7 @@ function toWatch(r: Record<string, unknown>): WatchRow {
     episode: (r.episode as number | null) ?? null,
     watchedAt: r.watched_at as string,
     watchedMs: r.watched_ms as number,
+    watchedAtPrecision: precisionOf(r.watched_precision),
     rewatch: r.rewatch === 1,
     tags: JSON.parse((r.tags as string) || "[]") as string[],
     note: (r.note as string | null) ?? null,

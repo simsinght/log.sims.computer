@@ -9,9 +9,17 @@
  *            or just "January 2025"; none when that bucket was January)
  *   - year:  each earlier calendar year ("2024")
  *
+ * A coarse log (watchedAtPrecision, src/lib/watchDate.ts) never lands under a
+ * heading that claims more than is known: a month-precision log goes under its
+ * month (never a day: "December", after that month's days) and a
+ * year-precision log under its year ("2026", after that year's other
+ * headings). Their row stamps say only what is known ("Mar 2019", "2019").
+ *
  * Pure (no React, no DOM): callers pass `now` and run it only after mount, as
  * the server can't know the viewer's timezone.
  */
+
+import { formatWatchWhen, type WatchPrecision, type WatchWhen } from "./watchDate.ts";
 
 export type BucketKind = "day" | "month" | "range" | "year" | "undated";
 
@@ -109,6 +117,42 @@ export function timeBucket(d: Date, now: Date): TimeBucket {
 }
 
 /**
+ * timeBucket for a log of the given precision. Exact and day-precision logs
+ * use timeBucket as is. A month-precision log in the daily window goes under
+ * its month, ordered just after that month's day headings; a year-precision
+ * log not already under a year heading goes under one of its own ("2026"),
+ * ordered after every other heading of that year. Either shares the regular
+ * month / year heading when there is one (same key).
+ */
+export function coarseTimeBucket(
+  d: Date,
+  precision: WatchPrecision | undefined,
+  now: Date,
+): TimeBucket {
+  const b = timeBucket(d, now);
+  if (precision === "month" && b.kind === "day") {
+    const mi = monthIndex(d);
+    const year = Math.floor(mi / 12);
+    return {
+      key: `month:${year}-${(mi % 12) + 1}`,
+      kind: "month",
+      label: monthName(mi, "long") + (year !== now.getFullYear() ? ` ${year}` : ""),
+      order: monthStart(mi).getTime() - 1,
+    };
+  }
+  if (precision === "year" && b.kind !== "year") {
+    const year = d.getFullYear();
+    return {
+      key: `year:${year}`,
+      kind: "year",
+      label: String(year),
+      order: new Date(year, 0, 1).getTime() - 1,
+    };
+  }
+  return b;
+}
+
+/**
  * A row's right-hand text: the time inside a day bucket ("11:28 PM"), the
  * date elsewhere ("Nov 12", "Nov 12, 2024" for another year).
  */
@@ -116,11 +160,27 @@ export function rowStamp(d: Date, bucket: TimeBucket, now: Date): string {
   if (bucket.kind === "day") {
     return d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
   }
+  return shortDate(d, now);
+}
+
+function shortDate(d: Date, now: Date): string {
   return d.toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
     ...(d.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}),
   });
+}
+
+/**
+ * rowStamp for a log of any precision: a day-precision log shows its date
+ * (never a time), month "Mar 2019", year "2019".
+ */
+export function rowStampFor(w: WatchWhen, bucket: TimeBucket, now: Date): string {
+  return formatWatchWhen(
+    w,
+    (d) => rowStamp(d, bucket, now),
+    (d) => shortDate(d, now),
+  );
 }
 
 export interface Bucketed<T> {
@@ -135,11 +195,13 @@ export const UNDATED_LABEL = "Date unknown";
  * Groups items into buckets, newest bucket first; items keep their given
  * order inside a bucket. Items with no valid date (a log marked "date
  * unknown") are dropped, or, with `undated`, gathered into one last group
- * under that label ("Date unknown") whose rows have no stamp.
+ * under that label ("Date unknown") whose rows have no stamp. `dateOf` gives
+ * an item's watchedAt, or its watchedAt + watchedAtPrecision (coarse logs:
+ * see coarseTimeBucket).
  */
 export function groupByTimeBucket<T>(
   items: T[],
-  dateOf: (item: T) => string,
+  dateOf: (item: T) => string | WatchWhen,
   now: Date,
   undated?: string,
 ): Bucketed<T>[] {
@@ -149,19 +211,21 @@ export function groupByTimeBucket<T>(
     rows: [],
   };
   for (const item of items) {
-    const iso = dateOf(item);
+    const got = dateOf(item);
+    const when: WatchWhen = typeof got === "string" ? { watchedAt: got } : got;
+    const iso = when.watchedAt;
     const d = new Date(iso);
     if (!iso || Number.isNaN(d.getTime())) {
       if (undated !== undefined) rest.rows.push({ item, stamp: "" });
       continue;
     }
-    const bucket = timeBucket(d, now);
+    const bucket = coarseTimeBucket(d, when.watchedAtPrecision, now);
     let g = groups.get(bucket.key);
     if (!g) {
       g = { bucket, rows: [] };
       groups.set(bucket.key, g);
     }
-    g.rows.push({ item, stamp: rowStamp(d, bucket, now) });
+    g.rows.push({ item, stamp: rowStampFor(when, bucket, now) });
   }
   const out = [...groups.values()].sort((a, b) => b.bucket.order - a.bucket.order);
   if (rest.rows.length > 0) out.push(rest);

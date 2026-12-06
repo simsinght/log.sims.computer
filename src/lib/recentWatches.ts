@@ -1,6 +1,7 @@
 import type { Agent } from "@atproto/api";
 import { listWatches, type WatchRecord } from "@/lib/atproto/records";
 import { PUBLIC_REPO, type WriteDestination } from "@/lib/atproto/write";
+import { isTimed, type WatchPrecision } from "@/lib/watchDate";
 import {
   getSeasonEpisodes,
   getShowDetail,
@@ -47,6 +48,8 @@ export interface RecentWatch {
   episode: number;
   episodeName: string | null;
   watchedAt: string;
+  // Coarse date (src/lib/watchDate.ts); absent = exact (or undated).
+  watchedAtPrecision?: WatchPrecision;
   stillUrl: string | null;
   backdropUrl: string | null;
   posterUrl: string | null;
@@ -68,10 +71,10 @@ export function isEpisodeRow(w: WatchRecord): boolean {
 
 /**
  * A dated episode row: what the "Recently watched" cards take. An undated
- * log is never "recent".
+ * log is never "recent", nor one known only to the month or year (isTimed).
  */
 export function isEpisodeWatch(w: WatchRecord): boolean {
-  return isEpisodeRow(w) && Boolean(w.watchedAt);
+  return isEpisodeRow(w) && isTimed(w);
 }
 
 /**
@@ -132,6 +135,7 @@ export async function enrichEpisodeWatches(
       episode,
       episodeName: ep?.name.trim() || null,
       watchedAt: w.watchedAt,
+      ...(w.watchedAtPrecision ? { watchedAtPrecision: w.watchedAtPrecision } : {}),
       stillUrl: tmdbImageUrl(ep?.stillPath, imageSize),
       backdropUrl: tmdbImageUrl(detail?.backdropPath, imageSize),
       posterUrl: detail?.posterUrl ?? null,
@@ -143,8 +147,10 @@ export interface RecentSeason {
   tmdbId: number;
   title: string;
   season: number;
-  // The newest watchedAt among that season's episodes in the window.
+  // The newest watchedAt among that season's episodes in the window, and its
+  // precision when it is a day-precision log (never month/year: not recent).
   watchedAt: string;
+  watchedAtPrecision?: WatchPrecision;
   // The season's own poster, else the show's; null when TMDB has neither.
   posterUrl: string | null;
 }
@@ -175,17 +181,29 @@ export async function getRecentSeasons(
   return enrichRecentSeasons(kept);
 }
 
+export interface RecentSeasonKey {
+  tmdbId: number;
+  season: number;
+  watchedAt: string;
+  watchedAtPrecision?: WatchPrecision;
+}
+
 /**
  * The first `limit` distinct (show, season) pairs among episode watches given
  * newest first, each with its newest watchedAt. Pure; stops reading the
  * iterable once it has enough (the appview hands it a lazy query).
  */
 export function pickRecentSeasons(
-  watches: Iterable<{ tmdbId: string; season?: number | null; watchedAt: string }>,
+  watches: Iterable<{
+    tmdbId: string;
+    season?: number | null;
+    watchedAt: string;
+    watchedAtPrecision?: WatchPrecision;
+  }>,
   limit: number,
-): { tmdbId: number; season: number; watchedAt: string }[] {
+): RecentSeasonKey[] {
   const seen = new Set<string>();
-  const kept: { tmdbId: number; season: number; watchedAt: string }[] = [];
+  const kept: RecentSeasonKey[] = [];
   if (limit <= 0) return kept;
   for (const w of watches) {
     const key = `${w.tmdbId}:${w.season}`;
@@ -195,6 +213,7 @@ export function pickRecentSeasons(
       tmdbId: Number(w.tmdbId),
       season: w.season as number,
       watchedAt: w.watchedAt,
+      ...(w.watchedAtPrecision ? { watchedAtPrecision: w.watchedAtPrecision } : {}),
     });
     if (kept.length === limit) break;
   }
@@ -203,7 +222,7 @@ export function pickRecentSeasons(
 
 /** Recently-watched season cards: one cached TMDB show detail per distinct show. */
 export async function enrichRecentSeasons(
-  kept: { tmdbId: number; season: number; watchedAt: string }[],
+  kept: RecentSeasonKey[],
 ): Promise<RecentSeason[]> {
   const showIds = [...new Set(kept.map((k) => k.tmdbId))];
   const showById = new Map<number, ShowDetail | null>();

@@ -59,6 +59,7 @@ export async function ShowNotes({
     .map((w) => ({
       rkey: w.rkey,
       watchedAt: w.watchedAt,
+      ...(w.watchedAtPrecision ? { watchedAtPrecision: w.watchedAtPrecision } : {}),
       note: w.note as string,
       label: episodeLabel(w.season, w.episode, names.get(`${w.season}-${w.episode}`)),
       href: episodeHref(tmdbId, w.season, w.episode),
@@ -85,6 +86,7 @@ export async function EpisodeNote({
   const props = watches.map((w) => ({
     rkey: w.rkey,
     watchedAt: w.watchedAt,
+    ...(w.watchedAtPrecision ? { watchedAtPrecision: w.watchedAtPrecision } : {}),
     note: w.note,
   }));
   // Remount when the server data changes (a new log refreshes the page), so

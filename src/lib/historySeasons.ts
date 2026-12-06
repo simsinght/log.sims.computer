@@ -1,6 +1,7 @@
 import type { EpisodeWatch } from "@/lib/watchIndex";
 import { mapLimit, TMDB_CONCURRENCY } from "@/lib/recentWatches";
 import { showStats, type ShowStats, type StatWatch } from "@/lib/showStats";
+import type { WatchPrecision } from "@/lib/watchDate";
 import { getShowDetail, tmdbImageUrl } from "@/lib/tmdb";
 import { POSTER_SIZE, seasonListings, statInfo } from "@/lib/historyShows";
 
@@ -17,6 +18,8 @@ export interface HistorySeason {
   posterUrl: string | null;
   // Newest watch of any of the season's episodes (ISO); "" when none has a time.
   lastWatchedAt: string;
+  // Its precision when that watch is coarse (src/lib/watchDate.ts).
+  lastWatchedPrecision?: WatchPrecision;
   // That season alone: its count of its aired episodes, pace, binge level,
   // "as it aired", date range.
   stats: ShowStats;
@@ -64,7 +67,7 @@ export async function getHistorySeasonsPage(
   watches: readonly EpisodeWatch[],
   cursor?: string,
 ): Promise<HistorySeasonsPage> {
-  const groups = new Map<string, SeasonKey & { lastIso: string; watches: StatWatch[] }>();
+  const groups = new Map<string, SeasonKey & { lastIso: string; lastPrecision?: WatchPrecision; watches: StatWatch[] }>();
   for (const w of watches) {
     const id = Number(w.tmdbId);
     if (!Number.isInteger(id) || id <= 0 || !Number.isInteger(w.season) || w.season < 0) continue;
@@ -79,6 +82,7 @@ export async function getHistorySeasonsPage(
     if (!Number.isNaN(t) && t > g.last) {
       g.last = t;
       g.lastIso = w.watchedAt;
+      g.lastPrecision = w.watchedAtPrecision;
     }
   }
   const ordered = [...groups.values()].sort((a, b) => (before(a, b) ? -1 : before(b, a) ? 1 : 0));
@@ -99,7 +103,7 @@ export async function getHistorySeasonsPage(
  * path above and the appview's (readers.historySeasonsPage).
  */
 export async function enrichSeasonGroups(
-  slice: { tmdbId: number; season: number; lastIso: string; watches: StatWatch[] }[],
+  slice: { tmdbId: number; season: number; lastIso: string; lastPrecision?: WatchPrecision; watches: StatWatch[] }[],
 ): Promise<HistorySeason[]> {
   const ids = [...new Set(slice.map((g) => g.tmdbId))];
   const [airs, details] = await Promise.all([
@@ -119,6 +123,7 @@ export async function enrichSeasonGroups(
         tmdbImageUrl(summary?.posterPath, POSTER_SIZE) ??
         tmdbImageUrl(detail?.posterPath, POSTER_SIZE),
       lastWatchedAt: g.lastIso,
+      ...(g.lastPrecision ? { lastWatchedPrecision: g.lastPrecision } : {}),
       stats: showStats(g.watches, statInfo(g.tmdbId, detail, [g.season], airs, g.season)),
     };
   });

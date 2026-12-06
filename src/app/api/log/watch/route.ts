@@ -6,6 +6,7 @@ import { WATCH_COLLECTION } from "@/lib/atproto/records";
 import { deleteRecord, getRecord, putRecord } from "@/lib/atproto/write";
 import { unwatchEpisode } from "@/lib/atproto/unwatchEpisode";
 import { showDiaryWatches } from "@/lib/appview/readers";
+import { withPrecision, type WatchPrecision } from "@/lib/watchDate";
 import {
   getShowWatches,
   recordWatchDelete,
@@ -13,6 +14,7 @@ import {
 } from "@/lib/watchIndex";
 import {
   checkNote,
+  checkPrecision,
   checkTags,
   checkWatchedAt,
   parseRkey,
@@ -53,9 +55,12 @@ function intField(raw: unknown, min: number): number | null {
  * (resolveRouting — the diary space for spaces accounts, failing closed), like
  * PUT /api/log/note. Only the fields sent change; every other field is kept.
  *
- * Body: { rkey, watchedAt?, tags?, note? } — `tags: []` / `note: ""` remove
- * them, and `watchedAt: null` makes the log undated ("date unknown": the
- * field is removed from the record). The shelf (Popfeed listItem) holds no dates, so it is not touched.
+ * Body: { rkey, watchedAt?, watchedAtPrecision?, tags?, note? } — `tags: []`
+ * / `note: ""` remove them, and `watchedAt: null` makes the log undated
+ * ("date unknown": the field is removed from the record, with any
+ * watchedAtPrecision). A new watchedAt comes with its watchedAtPrecision
+ * ("year" / "month" / "day"), or without one (or null) for an exact time,
+ * which removes the field. The shelf (Popfeed listItem) holds no dates, so it is not touched.
  */
 export async function PUT(request: NextRequest) {
   const agent = await getAuthedAgent();
@@ -67,16 +72,27 @@ export async function PUT(request: NextRequest) {
   const rkey = parseRkey(body.rkey);
   if (!rkey) return bad("Invalid rkey");
 
-  // null: clear it (watched, date unknown).
+  // null: clear it (watched, date unknown), and any precision with it.
   let watchedAt: string | null | undefined;
+  // null: none (watchedAt is exact). Only taken with a new watchedAt: the two
+  // are one value, so a new watchedAt without it is exact.
+  let precision: WatchPrecision | null = null;
   let tags: string[] | undefined;
   let note: string | undefined;
   if (body.watchedAt === null) {
     watchedAt = null;
+    if (body.watchedAtPrecision !== undefined && body.watchedAtPrecision !== null) {
+      return bad("watchedAtPrecision needs a watchedAt");
+    }
   } else if (body.watchedAt !== undefined) {
     const r = checkWatchedAt(body.watchedAt);
     if (!r.ok) return bad(r.error);
     watchedAt = r.value;
+    const p = checkPrecision(body.watchedAtPrecision);
+    if (!p.ok) return bad(p.error);
+    precision = p.value;
+  } else if (body.watchedAtPrecision !== undefined) {
+    return bad("watchedAtPrecision is sent with watchedAt");
   }
   if (body.tags !== undefined) {
     const r = checkTags(body.tags);
@@ -102,8 +118,14 @@ export async function PUT(request: NextRequest) {
     if (!existing) return bad("Watch not found", 404);
 
     const record: Record<string, unknown> = { ...existing.value };
-    if (watchedAt === null) delete record.watchedAt;
-    else if (watchedAt !== undefined) record.watchedAt = watchedAt;
+    if (watchedAt === null) {
+      delete record.watchedAt;
+      delete record.watchedAtPrecision;
+    } else if (watchedAt !== undefined) {
+      record.watchedAt = watchedAt;
+      if (precision) record.watchedAtPrecision = precision;
+      else delete record.watchedAtPrecision;
+    }
     if (tags !== undefined) {
       if (tags.length > 0) record.tags = tags;
       else delete record.tags;
@@ -126,6 +148,7 @@ export async function PUT(request: NextRequest) {
       watch: {
         rkey,
         watchedAt: typeof record.watchedAt === "string" ? record.watchedAt : "",
+        ...withPrecision(record),
         tags: Array.isArray(record.tags) ? record.tags : [],
         note: typeof record.note === "string" ? record.note : null,
       },

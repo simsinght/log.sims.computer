@@ -1,0 +1,129 @@
+/**
+ * How precisely a log's date is known (at.stim.tv.log#watchedAtPrecision),
+ * and the one place a log's date is turned into words.
+ *
+ * Record rules (docs/records.md):
+ *  - no watchedAtPrecision: watchedAt is an exact instant, or, when watchedAt
+ *    is absent too, the date is unknown;
+ *  - "day" / "month" / "year": watchedAt is the START of that period in the
+ *    logger's local time (00:00 of the day, the 1st of the month, Jan 1),
+ *    written as a normal ISO instant (UTC, like every other watchedAt the app
+ *    writes); only the stated part is meaningful.
+ * Readers treat a precision they don't know as exact, and a precision on a
+ * log without a parseable watchedAt as nothing (the log is undated).
+ *
+ * Pure: no React, no DOM. Formatting uses the viewer's local timezone, like
+ * every other date in the app, so callers run it only after mount.
+ */
+
+export const WATCH_PRECISIONS = ["year", "month", "day"] as const;
+export type WatchPrecision = (typeof WATCH_PRECISIONS)[number];
+
+/** What a log says about when it was watched: the record's two fields. */
+export interface WatchWhen {
+  // "" when the log has none (watched, date unknown).
+  watchedAt: string;
+  // Absent: exact (or undated, with watchedAt "").
+  watchedAtPrecision?: WatchPrecision;
+}
+
+export function isWatchPrecision(v: unknown): v is WatchPrecision {
+  return typeof v === "string" && (WATCH_PRECISIONS as readonly string[]).includes(v);
+}
+
+/**
+ * A record's precision as readers take it: undefined (exact) for an absent or
+ * unknown value, and for any value when watchedAt doesn't parse (undated).
+ */
+export function readPrecision(raw: unknown, watchedAt: unknown): WatchPrecision | undefined {
+  if (typeof watchedAt !== "string" || Number.isNaN(Date.parse(watchedAt))) return undefined;
+  return isWatchPrecision(raw) ? raw : undefined;
+}
+
+/**
+ * A record value's precision as a spreadable field: `{ watchedAtPrecision }`
+ * when readPrecision finds one, else `{}` (so exact logs carry no key).
+ */
+export function withPrecision(v: Record<string, unknown>): { watchedAtPrecision?: WatchPrecision } {
+  const p = readPrecision(v.watchedAtPrecision, v.watchedAt);
+  return p ? { watchedAtPrecision: p } : {};
+}
+
+/**
+ * Whether a log's time can place it more finely than a day-or-better
+ * timeline needs: exact and day-precision logs can; month- and year-precision
+ * ones (like undated ones) time nothing — no pace, binge, "as it aired",
+ * "recently watched" or "3h ago".
+ */
+export function isTimed(w: WatchWhen): boolean {
+  if (!w.watchedAt || Number.isNaN(Date.parse(w.watchedAt))) return false;
+  return w.watchedAtPrecision !== "month" && w.watchedAtPrecision !== "year";
+}
+
+/** The start of `d`'s day / month / year, local time. */
+export function periodStart(d: Date, p: WatchPrecision): Date {
+  if (p === "year") return new Date(d.getFullYear(), 0, 1);
+  if (p === "month") return new Date(d.getFullYear(), d.getMonth(), 1);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+}
+
+/**
+ * The record fields for a date picked at `precision` ("exact" or a coarse
+ * one): watchedAt as an ISO instant (the period's local start when coarse),
+ * plus watchedAtPrecision when coarse.
+ */
+export function toWatchWhen(
+  d: Date,
+  precision: "exact" | WatchPrecision,
+): { watchedAt: string; watchedAtPrecision?: WatchPrecision } {
+  if (precision === "exact") return { watchedAt: d.toISOString() };
+  return { watchedAt: periodStart(d, precision).toISOString(), watchedAtPrecision: precision };
+}
+
+const MONTH_YEAR: Intl.DateTimeFormatOptions = { month: "short", year: "numeric" };
+
+/**
+ * A log's date in words, showing only what is known:
+ *   year  -> "2019"
+ *   month -> "Mar 2019"
+ *   day   -> `date(d)` (the context's date-only style; default "Mar 5, 2019")
+ *   exact -> `exact(d)` (the context's usual style, often with a time)
+ *   none  -> ""
+ * Every stamp of a single log goes through here (History rows, first-watched
+ * dates, note meta lines, the log sheet's list, "Recently watched").
+ */
+export function formatWatchWhen(
+  w: WatchWhen,
+  exact: (d: Date) => string,
+  date: (d: Date) => string = defaultDate,
+): string {
+  const t = w.watchedAt ? Date.parse(w.watchedAt) : NaN;
+  if (Number.isNaN(t)) return "";
+  const d = new Date(t);
+  switch (w.watchedAtPrecision) {
+    case "year":
+      return String(d.getFullYear());
+    case "month":
+      return d.toLocaleDateString("en-US", MONTH_YEAR);
+    case "day":
+      return date(d);
+    default:
+      return exact(d);
+  }
+}
+
+function defaultDate(d: Date): string {
+  return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+}
+
+/**
+ * Which of two logs was earlier, by watchedAt; an undated one ("" or
+ * unparseable) is earliest. For "first watched" picks.
+ */
+export function earlierWhen<T extends WatchWhen>(a: T, b: T): T {
+  const ta = Date.parse(a.watchedAt);
+  const tb = Date.parse(b.watchedAt);
+  if (Number.isNaN(ta)) return a;
+  if (Number.isNaN(tb)) return b;
+  return tb < ta ? b : a;
+}

@@ -39,6 +39,10 @@ export interface WatchRow {
   watchedAt: string;
   // Date.parse(watchedAt), or 0 when absent/unparseable (sorts last).
   watchedMs: number;
+  // watchedAtPrecision when it is one we know ("year" / "month" / "day") and
+  // watchedAt parses; null otherwise (exact, or undated). Same rule as
+  // src/lib/watchDate.ts readPrecision.
+  watchedAtPrecision: "year" | "month" | "day" | null;
   rewatch: boolean;
   tags: string[];
   note: string | null;
@@ -92,6 +96,11 @@ function int(v: unknown): number | null {
   return typeof v === "number" && Number.isInteger(v) ? v : null;
 }
 
+function precision(v: unknown, watchedAt: unknown): WatchRow["watchedAtPrecision"] {
+  if (typeof watchedAt !== "string" || Number.isNaN(Date.parse(watchedAt))) return null;
+  return v === "year" || v === "month" || v === "day" ? v : null;
+}
+
 function ms(v: unknown): number {
   if (typeof v !== "string") return 0;
   const t = Date.parse(v);
@@ -119,6 +128,7 @@ export function deriveWatch(rkey: string, value: unknown): WatchRow | null {
     episode: int(value.episode),
     watchedAt: str(value.watchedAt) ?? "",
     watchedMs: ms(value.watchedAt),
+    watchedAtPrecision: precision(value.watchedAtPrecision, value.watchedAt),
     rewatch: value.rewatch === true,
     tags: Array.isArray(value.tags)
       ? value.tags.filter((t): t is string => typeof t === "string")

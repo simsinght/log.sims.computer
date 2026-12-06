@@ -182,7 +182,7 @@ check("aggregate plays/distinct", agg?.plays === 5 && agg.distinctEpisodes === 4
 check("aggregate first/last", agg?.firstWatchedMs === Date.parse("2025-12-31T00:00:00Z") && agg.lastWatchedMs === Date.parse("2026-03-01T00:00:00Z"));
 check("per-season", agg?.seasons.length === 2 && agg.seasons[0].distinctEpisodes === 3 && agg.seasons[1].plays === 1, agg?.seasons);
 const fw = s.firstWatchPerEpisode(DID, 1396);
-check("first watch per episode", fw["1-1"] === "2026-01-05T00:00:00Z" && fw["2-1"] === "2026-02-01T00:00:00Z" && Object.keys(fw).length === 4, fw);
+check("first watch per episode", fw["1-1"]?.watchedAt === "2026-01-05T00:00:00Z" && fw["2-1"]?.watchedAt === "2026-02-01T00:00:00Z" && Object.keys(fw).length === 4, fw);
 check("notes by episode", s.notes(DID, 1396, { season: 1, episode: 2 }).length === 1 && s.notes(DID, 1396, { season: 2 }).length === 0);
 const shows = s.showsByLastWatched(DID, { limit: 10 });
 check("shows by last watched", shows.map((x) => x.tmdbId).join() === "1396,603", shows);
@@ -221,7 +221,7 @@ console.log("store: undated logs (no watchedAt: watched, date unknown)");
   }
   check("undated: record pages too", raw.join() === "3u12,3u11,3u14,3u13,3u10", raw);
   const fwU = s.firstWatchPerEpisode(U, 500);
-  check("undated: first watch is the undated one (\"\")", fwU["1-1"] === "" && fwU["1-2"] === "2026-05-02T00:00:00Z", fwU);
+  check("undated: first watch is the undated one (\"\")", fwU["1-1"]?.watchedAt === "" && fwU["1-2"]?.watchedAt === "2026-05-02T00:00:00Z", fwU);
   const fe = s.firstEpisodeWatches(U, [500, 501]);
   const firstOf = (id: string, ep: number) => fe.find((x) => x.tmdbId === id && x.episode === ep)?.firstMs;
   check(
@@ -239,6 +239,62 @@ console.log("store: undated logs (no watchedAt: watched, date unknown)");
   check("undated: shows keyset reaches it", sp.length === 1 && sp[0].tmdbId === 501, sp);
   const se = s.seasonsByLastEpisodeWatch(U, { limit: 10 });
   check("undated: seasons too", se.map((x) => `${x.tmdbId}:${x.lastMs === null ? "-" : "t"}`).join() === "500:t,501:-", se);
+}
+
+console.log("store: coarse dates (watchedAtPrecision)");
+{
+  const C = "did:plc:coarsecheck";
+  const base = { mediaType: "tv", createdAt: "2026-01-01T00:00:00Z" };
+  const dy = deriveWatch("3y", { ...base, tmdbId: "1", season: 1, episode: 1, watchedAt: "2019-01-01T08:00:00.000Z", watchedAtPrecision: "year" });
+  check("derive: precision kept", dy?.watchedAtPrecision === "year" && dy.watchedMs === Date.parse("2019-01-01T08:00:00.000Z"), dy);
+  const dx = deriveWatch("3x", { ...base, tmdbId: "1", watchedAt: "2019-01-01T08:00:00.000Z", watchedAtPrecision: "decade" });
+  check("derive: unknown precision -> exact (null)", dx?.watchedAtPrecision === null, dx);
+  const dn = deriveWatch("3n", { ...base, tmdbId: "1", watchedAtPrecision: "year" });
+  check("derive: precision without watchedAt -> undated, no precision", dn?.watchedMs === 0 && dn.watchedAtPrecision === null, dn);
+  const dz = deriveWatch("3z", { ...base, tmdbId: "1", watchedAt: "garbage", watchedAtPrecision: "month" });
+  check("derive: precision with unparseable watchedAt -> none", dz?.watchedAtPrecision === null, dz);
+
+  const put = (rkey: string, tmdbId: string, season: number, episode: number, at?: string, p?: string) =>
+    s.applyUpsert(C, WATCH, rkey, `c-${rkey}`, "repo", {
+      ...base, tmdbId, season, episode, ...(at ? { watchedAt: at } : {}), ...(p ? { watchedAtPrecision: p } : {}),
+    });
+  put("3c10", "700", 1, 1, "2019-01-01T08:00:00.000Z", "year"); // first watch, year only
+  put("3c11", "700", 1, 1, "2024-05-01T20:00:00.000Z"); // exact rewatch
+  put("3c12", "700", 1, 2, "2021-03-01T08:00:00.000Z", "month");
+  put("3c13", "700", 1, 3, "2021-03-05T08:00:00.000Z", "day");
+  put("3c14", "701", 1, 1, "2020-01-01T08:00:00.000Z", "year"); // a show whose latest is year-only
+  put("3c15", "700", 1, 4); // undated
+  const rows = s.watchesPage(C, { limit: 10 }).watches.map((x) => `${x.rkey}:${x.watchedAtPrecision ?? "-"}`);
+  check("pages carry precision, ordered by watchedAt, undated last", rows.join() === "3c11:-,3c13:day,3c12:month,3c14:year,3c10:year,3c15:-", rows);
+  const fwC = s.firstWatchPerEpisode(C, 700);
+  check(
+    "first watch per episode keeps precision (earliest by watchedAt)",
+    fwC["1-1"]?.watchedAt === "2019-01-01T08:00:00.000Z" && fwC["1-1"]?.watchedAtPrecision === "year" &&
+      fwC["1-2"]?.watchedAtPrecision === "month" && fwC["1-3"]?.watchedAtPrecision === "day" &&
+      fwC["1-4"]?.watchedAt === "" && fwC["1-4"]?.watchedAtPrecision === undefined,
+    fwC,
+  );
+  const fe = s.firstEpisodeWatches(C, [700]);
+  const of = (ep: number) => fe.find((x) => x.episode === ep);
+  check(
+    "firstEpisodeWatches: firstPrecision from the first watch",
+    of(1)?.firstPrecision === "year" && of(1)?.firstMs === Date.parse("2019-01-01T08:00:00.000Z") &&
+      of(2)?.firstPrecision === "month" && of(3)?.firstPrecision === "day" && of(4)?.firstMs === null && of(4)?.firstPrecision === null,
+    fe,
+  );
+  const sh = s.showsByLastEpisodeWatch(C, { limit: 10 });
+  check(
+    "shows: lastPrecision of the latest watch",
+    sh.map((x) => `${x.tmdbId}:${x.lastPrecision ?? "-"}`).join() === "700:-,701:year",
+    sh,
+  );
+  const se = s.seasonsByLastEpisodeWatch(C, { limit: 10 });
+  check("seasons: lastPrecision", se.map((x) => `${x.tmdbId}:${x.lastPrecision ?? "-"}`).join() === "700:-,701:year", se);
+  const byTime = [...s.episodeWatchesByTime(C)].map((x) => x.watchedAtPrecision ?? "-");
+  check("episodeWatchesByTime carries precision", byTime.join() === "-,day,month,year,year,-", byTime);
+  // An edit that clears the precision (same rkey, new cid) clears the column.
+  s.applyUpsert(C, WATCH, "3c12", "c-3c12b", "repo", { ...base, tmdbId: "700", season: 1, episode: 2, watchedAt: "2021-03-09T20:00:00.000Z" });
+  check("update clears precision", s.watchesPage(C, { limit: 10 }).watches.find((x) => x.rkey === "3c12")?.watchedAtPrecision === null);
 }
 
 s.applyUpsert(DID, LIST_ITEM, "3li", "c-li", "repo", {
@@ -480,6 +536,30 @@ const reopened = openStore(file);
 check("reopen keeps data + version", reopened.countAccounts() === 1 && reopened.schemaVersion() === SCHEMA_VERSION);
 reopened.close();
 fs.rmSync(dir, { recursive: true, force: true });
+
+console.log("store: schema v2 -> v3 migration (watched_precision)");
+{
+  const mdir = fs.mkdtempSync(path.join(os.tmpdir(), "appview-mig-"));
+  const mfile = path.join(mdir, "appview.sqlite");
+  const M = "did:plc:migcheck";
+  const st = openStore(mfile);
+  st.applyUpsert(M, WATCH, "3m1", "c1", "repo", { tmdbId: "9", mediaType: "tv", season: 1, episode: 1, watchedAt: "2026-11-01T20:00:00Z" });
+  st.applyUpsert(M, WATCH, "3m2", "c2", "repo", { tmdbId: "9", mediaType: "tv", season: 1, episode: 2, watchedAt: "2019-01-01T08:00:00Z", watchedAtPrecision: "year" });
+  st.applyUpsert(M, WATCH, "3m3", "c3", "repo", { tmdbId: "9", mediaType: "tv", season: 1, episode: 3, watchedAt: "2019-01-01T08:00:00Z", watchedAtPrecision: "decade" });
+  st.applyUpsert(M, WATCH, "3m4", "c4", "repo", { tmdbId: "9", mediaType: "tv", season: 1, episode: 4, watchedAtPrecision: "year" });
+  st.close();
+  // Turn it back into a v2 database (no column), as production has it today.
+  const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite");
+  const raw = new DatabaseSync(mfile);
+  raw.exec("ALTER TABLE watches DROP COLUMN watched_precision; PRAGMA user_version = 2;");
+  raw.close();
+  const mig = openStore(mfile);
+  const got = mig.watchesPage(M, { limit: 10 }).watches.map((x) => `${x.rkey}:${x.watchedAtPrecision ?? "-"}`).sort();
+  check("migrates to the current version", mig.schemaVersion() === SCHEMA_VERSION && SCHEMA_VERSION === 3, mig.schemaVersion());
+  check("filled from stored records (unknown value / no watchedAt -> NULL)", got.join() === "3m1:-,3m2:year,3m3:-,3m4:-", got);
+  mig.close();
+  fs.rmSync(mdir, { recursive: true, force: true });
+}
 
 console.log(failures ? `\n${failures} FAILED` : "\nall ok");
 process.exit(failures ? 1 : 0);

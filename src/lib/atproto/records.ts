@@ -19,6 +19,7 @@ import { noteIndexReadFailure, readyStore } from "@/lib/appview/service";
 import type { WatchlistRoute } from "@/lib/atproto/routing";
 import { SpaceCredentialManager } from "@/lib/atproto/space-credentials";
 import { episodeAlreadyWatched } from "@/lib/nextEpisode";
+import { withPrecision, type WatchPrecision } from "@/lib/watchDate";
 import { spaceMemberDids } from "@/lib/atproto/spaces";
 import {
   invalidateListItems,
@@ -501,6 +502,9 @@ export interface CreateWatchInput {
   // Absent: "watched, date unknown" — the record is written without the
   // field (the lexicon makes it optional), never null or "".
   watchedAt?: string;
+  // How precisely watchedAt is known (src/lib/watchDate.ts); absent = exact.
+  // Never written without watchedAt.
+  watchedAtPrecision?: WatchPrecision;
   rewatch?: boolean;
   season?: number;
   episode?: number;
@@ -522,7 +526,10 @@ export async function createWatch(
     mediaType: input.mediaType,
     createdAt: new Date().toISOString(),
   };
-  if (input.watchedAt) record.watchedAt = input.watchedAt;
+  if (input.watchedAt) {
+    record.watchedAt = input.watchedAt;
+    if (input.watchedAtPrecision) record.watchedAtPrecision = input.watchedAtPrecision;
+  }
   if (input.rewatch) record.rewatch = true;
   if (input.season !== undefined) record.season = input.season;
   if (input.episode !== undefined) record.episode = input.episode;
@@ -558,7 +565,10 @@ export async function createWatches(
       mediaType: input.mediaType,
       createdAt,
     };
-    if (input.watchedAt) value.watchedAt = input.watchedAt;
+    if (input.watchedAt) {
+      value.watchedAt = input.watchedAt;
+      if (input.watchedAtPrecision) value.watchedAtPrecision = input.watchedAtPrecision;
+    }
     if (input.rewatch) value.rewatch = true;
     if (input.season !== undefined) value.season = input.season;
     if (input.episode !== undefined) value.episode = input.episode;
@@ -890,6 +900,8 @@ export interface WatchRecord {
   // "" when the record has none: watched, date unknown. Sorts last
   // (newest-first string order), counts as watched, times nothing.
   watchedAt: string;
+  // Coarse date (src/lib/watchDate.ts): absent = exact, or undated.
+  watchedAtPrecision?: WatchPrecision;
   rewatch: boolean;
   season?: number;
   episode?: number;
@@ -925,6 +937,7 @@ export function toWatchRecord(r: {
     tmdbId: String(v.tmdbId ?? ""),
     mediaType,
     watchedAt: typeof v.watchedAt === "string" ? v.watchedAt : "",
+    ...withPrecision(v),
     rewatch: v.rewatch === true,
     season: typeof v.season === "number" ? v.season : undefined,
     episode: typeof v.episode === "number" ? v.episode : undefined,

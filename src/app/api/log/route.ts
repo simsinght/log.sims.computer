@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { parseNewWatchedAt } from "@/lib/watchEdit";
+import { parseNewWhen } from "@/lib/watchEdit";
 import { getAuthedAgent } from "@/lib/atproto/agent";
 import { getSession } from "@/lib/session";
 import { resolveRouting } from "@/lib/atproto/routing";
@@ -16,6 +16,7 @@ interface LogBody {
   mediaType?: unknown;
   title?: unknown;
   watchedAt?: unknown;
+  watchedAtPrecision?: unknown;
   tags?: unknown;
   note?: unknown;
   rewatch?: unknown;
@@ -75,11 +76,13 @@ export async function POST(request: NextRequest) {
   }
 
   // Absent (or null / ""): watched, date unknown — written without the field.
-  const when = parseNewWatchedAt(body.watchedAt);
+  // watchedAtPrecision ("year" / "month" / "day"): a coarse date, whose
+  // watchedAt is the period's local start (src/lib/watchDate.ts).
+  const when = parseNewWhen(body.watchedAt, body.watchedAtPrecision);
   if (!when.ok) {
     return NextResponse.json({ error: when.error }, { status: 400 });
   }
-  const watchedAt = when.value;
+  const { watchedAt, watchedAtPrecision } = when.value;
 
   const tags = normalizeTags(body.tags);
   const note =
@@ -122,6 +125,7 @@ export async function POST(request: NextRequest) {
         tmdbId,
         mediaType,
         watchedAt,
+        watchedAtPrecision,
         rewatch,
         season,
         episode,
@@ -136,6 +140,7 @@ export async function POST(request: NextRequest) {
       tmdbId: String(tmdbId),
       mediaType,
       ...(watchedAt ? { watchedAt } : {}),
+      ...(watchedAtPrecision ? { watchedAtPrecision } : {}),
       season,
       episode,
       tags,

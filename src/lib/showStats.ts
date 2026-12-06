@@ -9,7 +9,11 @@
  * An undated watch ("date unknown") is that episode's first watch, before
  * any dated one: it counts toward the count and completion, but takes no part
  * in the date range, pace, binge or "as it aired" — so a show watched only
- * undated has no dates and no pace line or badge:
+ * undated has no dates and no pace line or badge. A first watch known only to
+ * the month or year (watchedAtPrecision) is treated like an undated one for
+ * everything that times (pace, binge, as it aired) but still bounds the date
+ * range, at its precision; a day-precision one times at day resolution (its
+ * watchedAt is that day's local midnight):
  *  - Count: distinct regular episodes watched (season >= 1). Specials
  *    (season 0) count only when nothing else of the show was watched.
  *  - Aired: aired regular episodes, from the seasons' episode counts up to
@@ -50,10 +54,13 @@
  *    episodes logged together (a few in one minute) stay plausible.
  */
 
+import { earlierWhen, isTimed, type WatchPrecision } from "./watchDate.ts";
+
 export interface StatWatch {
   season: number;
   episode: number;
   watchedAt: string;
+  watchedAtPrecision?: WatchPrecision;
 }
 
 export interface StatShowInfo {
@@ -85,6 +92,9 @@ export interface ShowStats {
   // instants); null when none has a time. Formatted in the viewer's zone.
   firstWatchedAt: string | null;
   lastWatchedAt: string | null;
+  // Their precision when coarse (watchedAtPrecision); absent when exact.
+  firstWatchedPrecision?: WatchPrecision;
+  lastWatchedPrecision?: WatchPrecision;
   // 0 none, 1 binged, 2 hard (red), 3 fiery; see BINGE_* below.
   bingeLevel: BingeLevel;
   // bingeLevel >= 1.
@@ -149,23 +159,33 @@ export function airedBySeason(
 }
 
 /**
- * Each episode's first watch time, grouped by season. An undated watch
- * ("watched, date unknown") is earlier than any dated one, so an episode with
- * one has NaN: it counts, but never times anything (a later dated watch of it
- * is a rewatch).
+ * Each episode's first watch, grouped by season: the earliest by watchedAt,
+ * an undated watch ("watched, date unknown") earlier than any dated one (a
+ * later dated watch of it is a rewatch).
  */
-function firstWatches(watches: StatWatch[]): Map<number, Map<number, number>> {
-  const bySeason = new Map<number, Map<number, number>>();
+function firstWatchLogs(watches: StatWatch[]): Map<number, Map<number, StatWatch>> {
+  const bySeason = new Map<number, Map<number, StatWatch>>();
   for (const w of watches) {
     let eps = bySeason.get(w.season);
     if (!eps) bySeason.set(w.season, (eps = new Map()));
-    const t = Date.parse(w.watchedAt);
     const have = eps.get(w.episode);
-    if (have === undefined || Number.isNaN(t) || (!Number.isNaN(have) && t < have)) {
-      eps.set(w.episode, t);
-    }
+    if (have === undefined || earlierWhen(have, w) === w) eps.set(w.episode, w);
   }
   return bySeason;
+}
+
+/**
+ * firstWatchLogs as times: NaN for a first watch that times nothing (undated,
+ * or known only to the month or year) — it counts, but never times anything.
+ */
+function firstTimes(logs: Map<number, Map<number, StatWatch>>): Map<number, Map<number, number>> {
+  const out = new Map<number, Map<number, number>>();
+  for (const [s, eps] of logs) {
+    const m = new Map<number, number>();
+    for (const [e, w] of eps) m.set(e, isTimed(w) ? Date.parse(w.watchedAt) : NaN);
+    out.set(s, m);
+  }
+  return out;
 }
 
 function plausibleSpan(times: number[], runtime: number | null): number | null {
@@ -242,20 +262,25 @@ export function bingeLevel(episodes: number, days: number, hours: number | null)
 }
 
 export function showStats(watches: StatWatch[], info: StatShowInfo): ShowStats {
-  const bySeason = firstWatches(watches);
+  const logs = firstWatchLogs(watches);
+  const bySeason = firstTimes(logs);
   const regular = [...bySeason.keys()].filter((s) => s >= 1);
   const specialsOnly = regular.length === 0 && bySeason.has(0);
   const counted = specialsOnly ? [0] : regular;
 
   const watched = counted.reduce((n, s) => n + (bySeason.get(s)?.size ?? 0), 0);
 
+  // The range runs over every first watch with a date, coarse ones included.
   let first = Infinity;
   let last = -Infinity;
+  let firstP: WatchPrecision | undefined;
+  let lastP: WatchPrecision | undefined;
   for (const s of counted) {
-    for (const t of bySeason.get(s)?.values() ?? []) {
+    for (const w of logs.get(s)?.values() ?? []) {
+      const t = Date.parse(w.watchedAt);
       if (Number.isNaN(t)) continue;
-      if (t < first) first = t;
-      if (t > last) last = t;
+      if (t < first) [first, firstP] = [t, w.watchedAtPrecision];
+      if (t > last) [last, lastP] = [t, w.watchedAtPrecision];
     }
   }
   const dated = Number.isFinite(first);
@@ -313,6 +338,8 @@ export function showStats(watches: StatWatch[], info: StatShowInfo): ShowStats {
     paceMs: paced ? paceMs : null,
     firstWatchedAt: dated ? new Date(first).toISOString() : null,
     lastWatchedAt: dated ? new Date(last).toISOString() : null,
+    ...(dated && firstP ? { firstWatchedPrecision: firstP } : {}),
+    ...(dated && lastP ? { lastWatchedPrecision: lastP } : {}),
     bingeLevel: level,
     binged: level > 0,
     asAired: judgedEps > 0 && asAiredEps >= AS_AIRED_SHARE * judgedEps,

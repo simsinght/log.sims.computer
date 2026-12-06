@@ -15,6 +15,14 @@ nothing but specials was watched. A watch with no usable time (a log marked
 and completion but never toward timing, and it is that episode's first watch
 (earlier than any dated one), so a later dated watch of it is a rewatch. A
 show or season watched only undated has no date range, pace or badge.
+A first watch known only to the month or year (`watchedAtPrecision`
+`"month"` / `"year"`) is treated the same way for timing: it counts, but its
+stored instant (the 1st of the month, Jan 1) is a placeholder, so it never
+feeds a span, pace, binge level or "as it aired", and a season whose first
+watches are all coarse gets no pace line or badge. It does bound the date
+range, shown at its precision ("2019 –", "Mar 2021"). A day-precision first
+watch (stored as that day's local midnight) times at day resolution like any
+dated one.
 
 **Bulk marks are left out.** A season is dropped from pace and binge (not from
 the count) when it looks bulk-marked, i.e. imported or "mark season watched":

@@ -2,6 +2,7 @@ import type { Agent } from "@atproto/api";
 import { listWatches, type WatchRecord } from "@/lib/atproto/records";
 import { PUBLIC_REPO, type WriteDestination } from "@/lib/atproto/write";
 import { getTitle } from "@/lib/tmdb";
+import type { WatchPrecision } from "@/lib/watchDate";
 
 export interface DiaryEntry {
   uri: string;
@@ -11,6 +12,8 @@ export interface DiaryEntry {
   year: string | null;
   // "" when the log has no date (watched, date unknown).
   watchedAt: string;
+  // Coarse date (src/lib/watchDate.ts); absent = exact (or undated).
+  watchedAtPrecision?: WatchPrecision;
   rewatch: boolean;
   season?: number;
   episode?: number;
@@ -76,6 +79,7 @@ export async function listDiaryEntries(
       title: resolved?.title ?? `${w.mediaType === "tv" ? "TV" : "Movie"} #${w.tmdbId}`,
       year: resolved?.year ?? null,
       watchedAt: w.watchedAt,
+      ...(w.watchedAtPrecision ? { watchedAtPrecision: w.watchedAtPrecision } : {}),
       rewatch: w.rewatch,
       season: w.season,
       episode: w.episode,

@@ -55,6 +55,7 @@ import {
   type HistorySeasonsPage,
 } from "@/lib/historySeasons";
 import type { StatWatch } from "@/lib/showStats";
+import { isTimed } from "@/lib/watchDate";
 import {
   enrichRecentSeasons,
   getRecentSeasons,
@@ -214,14 +215,16 @@ export async function showsPageFromIndex(
       season: e.season,
       episode: e.episode,
       // The first watch, or "" when it is undated — showStats counts it but
-      // times nothing.
+      // times nothing (nor a month- or year-precision one).
       watchedAt: e.firstMs === null ? "" : new Date(e.firstMs).toISOString(),
+      ...(e.firstPrecision ? { watchedAtPrecision: e.firstPrecision } : {}),
     });
   }
   const shows = await enrichShowGroups(
     page.map((r) => ({
       tmdbId: r.tmdbId,
       lastIso: r.lastAt,
+      ...(r.lastPrecision ? { lastPrecision: r.lastPrecision } : {}),
       watches: watchesByShow.get(String(r.tmdbId)) ?? [],
     })),
   );
@@ -280,8 +283,9 @@ export async function seasonsPageFromIndex(
       season: e.season,
       episode: e.episode,
       // The first watch, or "" when it is undated — showStats counts it but
-      // times nothing.
+      // times nothing (nor a month- or year-precision one).
       watchedAt: e.firstMs === null ? "" : new Date(e.firstMs).toISOString(),
+      ...(e.firstPrecision ? { watchedAtPrecision: e.firstPrecision } : {}),
     });
   }
   const seasons = await enrichSeasonGroups(
@@ -289,6 +293,7 @@ export async function seasonsPageFromIndex(
       tmdbId: r.tmdbId,
       season: r.season,
       lastIso: r.lastAt,
+      ...(r.lastPrecision ? { lastPrecision: r.lastPrecision } : {}),
       watches: watchesBySeason.get(`${r.tmdbId}:${r.season}`) ?? [],
     })),
   );
@@ -334,12 +339,14 @@ export function recentSeasonKeysFromIndex(store: Store, did: string, limit: numb
 }
 
 // isEpisodeWatch's rule (records.ts / recentWatches.ts) over the index's
-// TV episode rows: a time, and a positive integer TMDB id.
+// TV episode rows: a time (exact or to the day; isTimed), and a positive
+// integer TMDB id.
 function* episodeWatchesForCards(store: Store, did: string) {
   for (const w of store.episodeWatchesByTime(did)) {
     const id = Number(w.tmdbId);
-    if (!w.watchedAt || !Number.isInteger(id) || id <= 0) continue;
-    yield w;
+    const when = { watchedAt: w.watchedAt, watchedAtPrecision: w.watchedAtPrecision ?? undefined };
+    if (!isTimed(when) || !Number.isInteger(id) || id <= 0) continue;
+    yield { tmdbId: w.tmdbId, season: w.season, episode: w.episode, ...when };
   }
 }
 

@@ -7,6 +7,7 @@ import {
   type RecentWatch,
 } from "@/lib/recentWatches";
 import { getWorkDetail } from "@/lib/tmdb";
+import type { WatchPrecision } from "@/lib/watchDate";
 
 // Diary records per /history page (one listRecords request each).
 export const HISTORY_PAGE_SIZE = 50;
@@ -24,6 +25,7 @@ export type HistoryEntry =
       year: string | null;
       // "" when the log has no date ("Date unknown").
       watchedAt: string;
+      watchedAtPrecision?: WatchPrecision;
       posterUrl: string | null;
     };
 
@@ -54,6 +56,7 @@ async function enrichMovies(watches: WatchRecord[]): Promise<HistoryEntry[]> {
         title: detail?.title ?? `Movie #${tmdbId}`,
         year: detail?.releaseDate?.slice(0, 4) ?? null,
         watchedAt: w.watchedAt,
+        ...(w.watchedAtPrecision ? { watchedAtPrecision: w.watchedAtPrecision } : {}),
         posterUrl: detail?.posterUrl("w185") ?? null,
       };
     }),

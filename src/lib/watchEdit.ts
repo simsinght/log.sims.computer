@@ -3,6 +3,8 @@
  * the at.stim.tv.log lexicon's limits.
  */
 
+import { isWatchPrecision, type WatchPrecision } from "@/lib/watchDate";
+
 // A record key as atproto allows it (diary records use TIDs).
 const RKEY_RE = /^[A-Za-z0-9._:~-]{1,512}$/;
 
@@ -63,6 +65,41 @@ export function parseNewWatchedAt(raw: unknown): Checked<string | undefined> {
   const t = Date.parse(raw);
   if (Number.isNaN(t)) return { ok: false, error: "Invalid watchedAt" };
   return { ok: true, value: new Date(t).toISOString() };
+}
+
+/**
+ * watchedAtPrecision as the log routes take it: absent, null or "" means none
+ * (watchedAt is exact), else "year" / "month" / "day". The value is not
+ * checked against watchedAt (the server can't know the logger's timezone,
+ * so it can't tell a period's local start); the client writes it.
+ */
+export function checkPrecision(raw: unknown): Checked<WatchPrecision | null> {
+  if (raw === undefined || raw === null || raw === "") return { ok: true, value: null };
+  if (!isWatchPrecision(raw)) return { ok: false, error: "Invalid watchedAtPrecision" };
+  return { ok: true, value: raw };
+}
+
+/**
+ * A new log's date fields (POST /api/log, /api/log/catch-up): watchedAt per
+ * parseNewWatchedAt, plus watchedAtPrecision per checkPrecision, which needs
+ * a watchedAt (a precision on an undated log is refused).
+ */
+export function parseNewWhen(
+  rawAt: unknown,
+  rawPrecision: unknown,
+): Checked<{ watchedAt?: string; watchedAtPrecision?: WatchPrecision }> {
+  const at = parseNewWatchedAt(rawAt);
+  if (!at.ok) return at;
+  const p = checkPrecision(rawPrecision);
+  if (!p.ok) return p;
+  if (p.value && !at.value) return { ok: false, error: "watchedAtPrecision needs a watchedAt" };
+  return {
+    ok: true,
+    value: {
+      ...(at.value ? { watchedAt: at.value } : {}),
+      ...(p.value ? { watchedAtPrecision: p.value } : {}),
+    },
+  };
 }
 
 // Lowercased, trimmed, de-duplicated (as POST /api/log stores them).

@@ -4,6 +4,7 @@ import { useEffect, useId, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { sectionHeading } from "@/components/ProfileRows";
+import { formatWatchWhen, type WatchPrecision } from "@/lib/watchDate";
 
 // The lexicon's limit on at.stim.tv.log#note (also enforced by
 // PUT /api/log/note).
@@ -13,6 +14,8 @@ const MAX_NOTE = 300;
 export interface NoteWatch {
   rkey: string;
   watchedAt: string;
+  // Coarse date (src/lib/watchDate.ts): the meta line shows only what is known.
+  watchedAtPrecision?: WatchPrecision;
   note?: string;
 }
 
@@ -33,23 +36,26 @@ function graphemes(s: string): number {
   }
 }
 
-function formatDate(iso: string, timeZone?: string): string {
+function formatDate(iso: string, precision?: WatchPrecision, timeZone?: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    timeZone,
-  });
+  if (timeZone) {
+    // The server's first render: no local zone to place a coarse date in.
+    if (precision === "year" || precision === "month") return "";
+    return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone });
+  }
+  return formatWatchWhen({ watchedAt: iso, watchedAtPrecision: precision }, (x) =>
+    x.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }),
+  );
 }
 
 // The watch date, in the viewer's timezone once mounted. The server can't know
 // it, so the first (hydrated) render is UTC and swaps after mount; the two only
-// differ for a watch logged late in the evening.
-function WatchDate({ iso }: { iso: string }) {
-  const [text, setText] = useState(() => formatDate(iso, "UTC"));
-  useEffect(() => setText(formatDate(iso)), [iso]);
+// differ for a watch logged late in the evening. A coarse date ("Mar 2019",
+// "2019") shows only what is known.
+function WatchDate({ iso, precision }: { iso: string; precision?: WatchPrecision }) {
+  const [text, setText] = useState(() => formatDate(iso, precision, "UTC"));
+  useEffect(() => setText(formatDate(iso, precision)), [iso, precision]);
   if (!text) return null;
   return <time dateTime={iso}>{text}</time>;
 }
@@ -331,7 +337,11 @@ export function EpisodeNotes({
           editLabel={`Edit note for ${label}`}
           meta={
             <div className={metaLine}>
-              {w.watchedAt ? <WatchDate iso={w.watchedAt} /> : "\u00a0"}
+              {w.watchedAt ? (
+                <WatchDate iso={w.watchedAt} precision={w.watchedAtPrecision} />
+              ) : (
+                "\u00a0"
+              )}
             </div>
           }
           onChange={(note) => update(w.rkey, note)}
@@ -372,7 +382,7 @@ export function NotesSection({ items: initial }: { items: NoteListItem[] }) {
                 <>
                   <span className="text-gray-600">·</span>
                   <span className="shrink-0">
-                    <WatchDate iso={item.watchedAt} />
+                    <WatchDate iso={item.watchedAt} precision={item.watchedAtPrecision} />
                   </span>
                 </>
               )}

@@ -27,7 +27,12 @@
           "watchedAt": {
             "type": "string",
             "format": "datetime",
-            "description": "Optional. When the watch happened. Absent means watched, date unknown (e.g. marking something seen years ago); readers count such a watch as watched but place it on no timeline."
+            "description": "Optional. When the watch happened. Absent means watched, date unknown (e.g. marking something seen years ago); readers count such a watch as watched but place it on no timeline. See watchedAtPrecision for a date known only to the day, month or year."
+          },
+          "watchedAtPrecision": {
+            "type": "string",
+            "knownValues": ["year", "month", "day"],
+            "description": "Optional. How precisely watchedAt is known. Absent means watchedAt is exact (or, if watchedAt is also absent, the date is unknown). When present, watchedAt is the START of that period in the logger's local time (00:00 on Jan 1 for year, on the 1st for month, on the day for day) and only the stated part is meaningful. Never set without watchedAt. Readers should treat a value they don't know as exact, and this field on a record without a usable watchedAt as an undated watch."
           },
           "rewatch": {
             "type": "boolean",

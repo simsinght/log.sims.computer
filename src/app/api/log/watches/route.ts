@@ -47,6 +47,7 @@ export async function GET(request: NextRequest) {
       .map((w) => ({
         rkey: w.rkey,
         watchedAt: w.watchedAt,
+        ...(w.watchedAtPrecision ? { watchedAtPrecision: w.watchedAtPrecision } : {}),
         tags: w.tags ?? [],
         note: w.note ?? null,
       }));

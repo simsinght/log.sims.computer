@@ -312,6 +312,52 @@ function eq(name, got, want) {
   eq("undated: not judged as it aired", [au.asAired, au.complete], [false, true]);
 }
 
+const wrLines = (st) => watchRangeLines(
+  st.firstWatchedAt && { watchedAt: st.firstWatchedAt, watchedAtPrecision: st.firstWatchedPrecision },
+  st.lastWatchedAt && { watchedAt: st.lastWatchedAt, watchedAtPrecision: st.lastWatchedPrecision },
+  new Date("2026-12-03T20:00:00Z"),
+);
+// Coarse first watches (watchedAtPrecision): month / year ones count like
+// undated ones (count, completion) and time nothing, but bound the range at
+// their precision; day ones time at day resolution.
+{
+  const yr = (season, episode, y) => ({ season, episode, watchedAt: new Date(y, 0, 1).toISOString(), watchedAtPrecision: "year" });
+  const mo = (season, episode, y, m) => ({ season, episode, watchedAt: new Date(y, m, 1).toISOString(), watchedAtPrecision: "month" });
+  const dy = (season, episode, y, m, d) => ({ season, episode, watchedAt: new Date(y, m, d).toISOString(), watchedAtPrecision: "day" });
+  // All ten first watched "in 2019" (stored Jan 1 2019 00:00): one minute,
+  // but no bulk-mark judgement, pace or badge from the fake timestamps.
+  const allYear = showStats([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((e) => yr(1, e, 2019)), tenEps);
+  eq("year-only: complete, no pace/badge, range at its precision",
+    { count: countLabel(allYear), complete: allYear.complete, pace: allYear.paceMs, level: allYear.bingeLevel, range: wrLines(allYear) },
+    { count: "All 10 episodes", complete: true, pace: null, level: 0, range: ["2019"] });
+  // Partly coarse: E1-E6 month-precision (Mar 2021), E7-E10 exact in one
+  // night. Pace/badge only from the four exact ones; range "Mar 2021 –".
+  const part = showStats([...[1, 2, 3, 4, 5, 6].map((e) => mo(1, e, 2021, 2)), ...eps(1, [0, 1, 2, 3], 7)], tenEps);
+  eq("month + exact: counted, only exact timed",
+    { count: countLabel(part), pace: part.paceMs === null ? null : paceLabel(part.paceMs), level: part.bingeLevel, range: wrLines(part), firstP: part.firstWatchedPrecision, lastP: part.lastWatchedPrecision ?? null },
+    { count: "All 10 episodes", pace: "in a day", level: 3, range: ["Mar 2021 –", "Jan 5"], firstP: "month", lastP: null });
+  // Two coarse watches only: no span at all (a fake Jan 1 to Mar 1 would read
+  // as "in 59 days").
+  const two = showStats([yr(1, 1, 2019), mo(1, 2, 2019, 2)], tenEps);
+  eq("year + month only: no pace", [two.paceMs, two.bingeLevel, wrLines(two)], [null, 0, ["2019 –", "Mar 2019"]]);
+  // Day precision times at day resolution: ten days, one a day.
+  const days = showStats([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((e) => dy(1, e, 2025, 4, e)), tenEps);
+  eq("day precision: dated at day resolution",
+    { pace: days.paceMs === null ? null : paceLabel(days.paceMs), level: days.bingeLevel, range: wrLines(days) },
+    { pace: "in 9 days", level: 1, range: ["May 1 –", "May 10 2025"] });
+  // An earlier coarse watch is the first watch; a later exact one a rewatch.
+  const re = showStats([...eps(1, [0, 1, 2, 3]), yr(1, 1, 2019), yr(1, 2, 2019), yr(1, 3, 2019), yr(1, 4, 2019)], tenEps);
+  eq("year-precision first, exact rewatch ignored", [re.paceMs, re.bingeLevel, re.firstWatchedPrecision, re.lastWatchedPrecision], [null, 0, "year", "year"]);
+  // An exact watch BEFORE a coarse one stays the first watch.
+  const ex = showStats([{ season: 1, episode: 1, watchedAt: "2018-06-01T20:00:00.000Z" }, yr(1, 1, 2019)], tenEps);
+  eq("exact earlier than coarse stays first", [ex.firstWatchedAt, ex.firstWatchedPrecision ?? null], ["2018-06-01T20:00:00.000Z", null]);
+  // As it aired: month-precision first watches are never judged.
+  const weeklyC = { 1: "2026-01-05", 2: "2026-01-12", 3: "2026-01-19", 4: "2026-01-26" };
+  const airedC = { seasons: [{ seasonNumber: 1, episodeCount: 4 }], lastAired: { season: 1, episode: 4 }, airDatesBySeason: { 1: weeklyC } };
+  const ac = showStats([1, 2, 3, 4].map((e) => mo(1, e, 2026, 0)), airedC);
+  eq("month precision: not judged as it aired", [ac.asAired, ac.complete], [false, true]);
+}
+
 // Formatting, in America/Los_Angeles, "now" = Dec 3 2026.
 const NOW = new Date("2026-12-03T20:00:00Z");
 const wr = (a, b) => watchRangeLines(a, b, NOW);
@@ -328,6 +374,16 @@ eq("fmt: local new year", wr("2026-01-01T05:00:00Z", "2026-01-01T06:00:00Z"), ["
 eq("fmt: missing", wr(null, "2026-11-27T18:00:00Z"), null);
 eq("fmt: invalid", wr("nope", "2026-11-27T18:00:00Z"), null);
 eq("fmt: reversed", wr("2026-11-27T18:00:00Z", "2026-11-16T18:00:00Z"), ["Nov 16 –", "Nov 27"]);
+// Coarse ends show only what is known.
+const Y = (y) => ({ watchedAt: new Date(y, 0, 1).toISOString(), watchedAtPrecision: "year" });
+const Mo = (y, m) => ({ watchedAt: new Date(y, m, 1).toISOString(), watchedAtPrecision: "month" });
+const Dy = (y, m, d) => ({ watchedAt: new Date(y, m, d).toISOString(), watchedAtPrecision: "day" });
+eq("fmt coarse: year to month", wr(Y(2019), Mo(2021, 2)), ["2019 –", "Mar 2021"]);
+eq("fmt coarse: one year", wr(Y(2019), Y(2019)), ["2019"]);
+eq("fmt coarse: one month", wr(Mo(2021, 2), Mo(2021, 2)), ["Mar 2021"]);
+eq("fmt coarse: month to a day this year", wr(Mo(2021, 2), "2026-11-01T18:00:00Z"), ["Mar 2021 –", "Nov 1"]);
+eq("fmt coarse: exact to year (reversed input)", wr(Y(2026), "2025-06-22T18:00:00Z"), ["Jun 22 2025 –", "2026"]);
+eq("fmt coarse: day precision is a day", wr(Dy(2026, 10, 16), Dy(2026, 10, 27)), ["Nov 16 –", "Nov 27"]);
 
 // /history grouping: undated rows (Episodes, or a Shows row with only undated
 // logs) form one last group, "Date unknown", with no stamp; without the

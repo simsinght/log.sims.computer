@@ -1,6 +1,7 @@
 import type { EpisodeWatch } from "@/lib/watchIndex";
 import { mapLimit, TMDB_CONCURRENCY } from "@/lib/recentWatches";
 import { showStats, type ShowStats, type StatWatch } from "@/lib/showStats";
+import type { WatchPrecision } from "@/lib/watchDate";
 import {
   cachedSeasonRuntime,
   getSeasonEpisodes,
@@ -23,6 +24,8 @@ export interface HistoryShow {
   posterUrl: string | null;
   // Newest watch of any of its episodes (ISO); "" when none has a time.
   lastWatchedAt: string;
+  // Its precision when that watch is coarse (src/lib/watchDate.ts).
+  lastWatchedPrecision?: WatchPrecision;
   stats: ShowStats;
 }
 
@@ -36,6 +39,7 @@ interface Group {
   tmdbId: number;
   last: number; // ms, -Infinity when no watch has a time
   lastIso: string;
+  lastPrecision?: WatchPrecision;
   watches: StatWatch[];
 }
 
@@ -84,6 +88,7 @@ export async function getHistoryShowsPage(
     if (!Number.isNaN(t) && t > g.last) {
       g.last = t;
       g.lastIso = w.watchedAt;
+      g.lastPrecision = w.watchedAtPrecision;
     }
   }
   const ordered = [...groups.values()].sort((a, b) =>
@@ -150,7 +155,7 @@ export function statInfo(
  * (readers.historyShowsPage).
  */
 export async function enrichShowGroups(
-  slice: { tmdbId: number; lastIso: string; watches: StatWatch[] }[],
+  slice: { tmdbId: number; lastIso: string; lastPrecision?: WatchPrecision; watches: StatWatch[] }[],
 ): Promise<HistoryShow[]> {
   const pairs = slice.flatMap((g) =>
     [...new Set(g.watches.map((w) => w.season))].map((season) => ({ tmdbId: g.tmdbId, season })),
@@ -166,6 +171,7 @@ export async function enrichShowGroups(
       title: detail?.title || `TV #${g.tmdbId}`,
       posterUrl: tmdbImageUrl(detail?.posterPath, POSTER_SIZE),
       lastWatchedAt: g.lastIso,
+      ...(g.lastPrecision ? { lastWatchedPrecision: g.lastPrecision } : {}),
       stats: showStats(
         g.watches,
         statInfo(g.tmdbId, detail, new Set(g.watches.map((w) => w.season)), airs),

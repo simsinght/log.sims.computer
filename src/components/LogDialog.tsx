@@ -3,9 +3,16 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { showToast } from "@/components/Toaster";
-import WheelDatePicker from "@/components/WheelDatePicker";
+import WheelDatePicker, { type PickPrecision } from "@/components/WheelDatePicker";
 import { hasEarlierUnwatched, type EpisodeRef } from "@/lib/nextEpisode";
 import { useScrollLock } from "@/lib/useScrollLock";
+import {
+  formatWatchWhen,
+  periodStart,
+  toWatchWhen,
+  type WatchPrecision,
+  type WatchWhen,
+} from "@/lib/watchDate";
 
 export interface LogTarget {
   tmdbId: number;
@@ -87,14 +94,18 @@ function parseTags(raw: string): string[] {
   return out;
 }
 
-// "unknown": watched, date unknown — the log is written without watchedAt.
-type When = "now" | "other" | "unknown";
+// "other" ("Earlier") takes a date at any precision, or none: the picker's
+// Year wheel ends with "Unknown" (watched, date unknown — the log is written
+// without watchedAt).
+type When = "now" | "other";
 
 // One diary log of the episode, as GET /api/log/watches returns it.
 interface ExistingWatch {
   rkey: string;
   // "" when the log has no date.
   watchedAt: string;
+  // Coarse date (src/lib/watchDate.ts); absent = exact (or undated).
+  watchedAtPrecision?: WatchPrecision;
   tags: string[];
   note: string | null;
 }
@@ -111,22 +122,33 @@ function sameTags(a: string[], b: string[]): boolean {
   return a.length === b.length && a.every((t, i) => t === b[i]);
 }
 
-// "Mon, Nov 30, 2026 · 9:41 PM" in the viewer's timezone.
-function watchLabel(iso: string): string {
-  const t = Date.parse(iso);
-  if (Number.isNaN(t)) return "Date unknown";
-  const d = new Date(t);
-  const date = d.toLocaleDateString("en-US", {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  });
-  const time = d.toLocaleTimeString("en-US", {
-    hour: "numeric",
-    minute: "2-digit",
-  });
-  return `${date} · ${time}`;
+// "Mon, Nov 30, 2026 · 9:41 PM" in the viewer's timezone; a coarse log shows
+// only what is known ("Mon, Nov 30, 2026", "Nov 2026", "2026").
+function watchLabel(w: WatchWhen): string {
+  const date = (d: Date) =>
+    d.toLocaleDateString("en-US", {
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+    });
+  const label = formatWatchWhen(
+    w,
+    (d) => `${date(d)} · ${d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`,
+    date,
+  );
+  return label || "Date unknown";
+}
+
+// The request fields for a picked date: watchedAt (+ watchedAtPrecision when
+// coarse), or none at all for "Unknown".
+function pickedWhen(
+  date: Date,
+  precision: PickPrecision,
+  undated: boolean,
+): { watchedAt?: string; watchedAtPrecision?: WatchPrecision } {
+  if (precision === "year" && undated) return {};
+  return toWatchWhen(date, precision);
 }
 
 // `day` (a calendar date) at `timeOf`'s time of day.
@@ -191,9 +213,9 @@ export default function LogDialog({
 }: {
   target: LogTarget;
   onClose: () => void;
-  // Called with the watch's watchedAt (ISO; "" for "Date unknown") once the
-  // log succeeded.
-  onLogged?: (watchedAt: string) => void;
+  // Called with the watch's watchedAt (ISO; "" for "Date unknown") and
+  // precision once the log succeeded.
+  onLogged?: (when: WatchWhen) => void;
   // Called after an existing log was saved or deleted; `unwatched` when that
   // delete took the episode off the shelf.
   onEdited?: (result: { unwatched: boolean }) => void;
@@ -202,12 +224,15 @@ export default function LogDialog({
   const headingId = useId();
   const [view, setView] = useState<View>({ kind: "log" });
   const [editDate, setEditDate] = useState<Date>(() => new Date());
-  // The edited log has (or is being given) no date.
+  const [editPrecision, setEditPrecision] = useState<PickPrecision>("exact");
+  // The edited log has (or is being given) no date (Year wheel on "Unknown").
   const [editUndated, setEditUndated] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const watchesSeq = useRef(0);
   const [when, setWhen] = useState<When>("now");
   const [pickedDate, setPickedDate] = useState<Date>(() => todayNoon());
+  const [pickedPrecision, setPickedPrecision] = useState<PickPrecision>("exact");
+  const [pickedUndated, setPickedUndated] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [chips, setChips] = useState<string[]>([]);
   const [draft, setDraft] = useState("");
@@ -271,10 +296,11 @@ export default function LogDialog({
   const catchUpEligible = (knownGap ?? probedGap) === true;
   const episodeLabel = `S${target.season}E${target.episode}`;
 
-  // undefined for "Date unknown": the request leaves watchedAt out.
-  function currentWatchedAt(): string | undefined {
-    if (when === "unknown") return undefined;
-    return when === "now" ? new Date().toISOString() : pickedDate.toISOString();
+  // The request's date fields; none for "Unknown" (the request leaves
+  // watchedAt out: watched, date unknown).
+  function currentWhen(): { watchedAt?: string; watchedAtPrecision?: WatchPrecision } {
+    if (when === "now") return { watchedAt: new Date().toISOString() };
+    return pickedWhen(pickedDate, pickedPrecision, pickedUndated);
   }
 
   async function onToggleCatchUp(checked: boolean) {
@@ -294,7 +320,7 @@ export default function LogDialog({
           title: target.title,
           season: target.season,
           episode: target.episode,
-          watchedAt: currentWatchedAt(),
+          ...currentWhen(),
           dryRun: true,
         }),
       });
@@ -617,8 +643,10 @@ export default function LogDialog({
 
   function openEdit(watch: ExistingWatch, siblings: ExistingWatch[]) {
     const t = Date.parse(watch.watchedAt);
-    setEditDate(Number.isNaN(t) ? new Date() : new Date(t));
+    setEditDate(Number.isNaN(t) ? todayNoon() : new Date(t));
+    // An undated log opens on Year with the wheel on "Unknown".
     setEditUndated(Number.isNaN(t));
+    setEditPrecision(Number.isNaN(t) ? "year" : (watch.watchedAtPrecision ?? "exact"));
     resetFields(watch);
     setDetailsOpen(true);
     setView({ kind: "edit", watch, siblings });
@@ -674,11 +702,26 @@ export default function LogDialog({
   function editChanges(watch: ExistingWatch): Record<string, unknown> {
     const changes: Record<string, unknown> = {};
     const was = Date.parse(watch.watchedAt);
-    if (editUndated) {
-      // null clears the date (the route drops the field).
+    const wasP = Number.isNaN(was) ? undefined : watch.watchedAtPrecision;
+    const next = pickedWhen(editDate, editPrecision, editUndated);
+    if (next.watchedAt === undefined) {
+      // null clears the date (the route drops it and any precision).
       if (!Number.isNaN(was)) changes.watchedAt = null;
-    } else if (editDate.getTime() !== was) {
-      changes.watchedAt = editDate.toISOString();
+    } else {
+      // Compared at the log's own precision, so an untouched coarse log is
+      // never rewritten.
+      const same =
+        !Number.isNaN(was) &&
+        next.watchedAtPrecision === wasP &&
+        (wasP
+          ? periodStart(editDate, wasP).getTime() === periodStart(new Date(was), wasP).getTime()
+          : editDate.getTime() === was);
+      if (!same) {
+        changes.watchedAt = next.watchedAt;
+        // null removes a precision the log had: the new date is exact.
+        if (next.watchedAtPrecision) changes.watchedAtPrecision = next.watchedAtPrecision;
+        else if (wasP) changes.watchedAtPrecision = null;
+      }
     }
     if (!sameTags(tags, watch.tags)) changes.tags = tags;
     if (note.trim() !== (watch.note ?? "").trim()) changes.note = note.trim();
@@ -792,7 +835,7 @@ export default function LogDialog({
     setSubmitting(true);
     setError(null);
     try {
-      const watchedAt = currentWatchedAt();
+      const picked = currentWhen();
       const res = await fetch("/api/log", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -800,7 +843,7 @@ export default function LogDialog({
           tmdbId: target.tmdbId,
           mediaType: target.mediaType,
           title: target.title,
-          watchedAt,
+          ...picked,
           tags,
           note: note.trim() || undefined,
           // No rewatch field: the server sets it when the episode is already
@@ -828,7 +871,7 @@ export default function LogDialog({
               title: target.title,
               season: target.season,
               episode: target.episode,
-              watchedAt,
+              ...picked,
             }),
           });
           const body = await catchUpRes.json().catch(() => ({}));
@@ -854,7 +897,10 @@ export default function LogDialog({
             : `Logged ${target.title}.`,
         );
       }
-      onLogged?.(watchedAt ?? "");
+      onLogged?.({
+        watchedAt: picked.watchedAt ?? "",
+        ...(picked.watchedAtPrecision ? { watchedAtPrecision: picked.watchedAtPrecision } : {}),
+      });
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to log");
@@ -983,9 +1029,9 @@ export default function LogDialog({
         <div
           role="radiogroup"
           aria-label="When did you watch this?"
-          className="grid grid-cols-3 gap-1 rounded-xl bg-white/[0.06] p-1"
+          className="grid grid-cols-2 gap-1 rounded-xl bg-white/[0.06] p-1"
         >
-          {(["now", "other", "unknown"] as const).map((option) => (
+          {(["now", "other"] as const).map((option) => (
             <button
               key={option}
               type="button"
@@ -998,15 +1044,22 @@ export default function LogDialog({
                   : "text-gray-400 hover:text-gray-200"
               }`}
             >
-              {option === "now" ? "Now" : option === "other" ? "Earlier" : "Date unknown"}
+              {option === "now" ? "Now" : "Earlier"}
             </button>
           ))}
         </div>
 
         {when === "other" && (
           <div>
-            <WheelDatePicker value={pickedDate} onChange={setPickedDate} />
-            {airDate && (
+            <WheelDatePicker
+              value={pickedDate}
+              onChange={setPickedDate}
+              precision={pickedPrecision}
+              onPrecisionChange={setPickedPrecision}
+              undated={pickedUndated}
+              onUndatedChange={setPickedUndated}
+            />
+            {airDate && (pickedPrecision === "exact" || pickedPrecision === "day") && (
               <button
                 type="button"
                 onClick={() => setPickedDate(airDate)}
@@ -1113,7 +1166,7 @@ export default function LogDialog({
                   className="block min-h-[52px] w-full py-3 text-left transition-opacity active:opacity-60"
                 >
                   <span className="block text-sm tabular-nums text-gray-100">
-                    {watchLabel(w.watchedAt)}
+                    {watchLabel(w)}
                   </span>
                   {extra && (
                     <span className="mt-0.5 block truncate text-xs text-gray-500">
@@ -1183,40 +1236,27 @@ export default function LogDialog({
     const { watch, siblings } = view;
     body = (
       <>
-        {editUndated ? (
-          // No date on this log: say so, with a way back to the picker.
-          <div className="pt-2 text-center">
-            <p className="text-sm text-gray-200">Date unknown</p>
+        <div>
+          <WheelDatePicker
+            value={editDate}
+            onChange={setEditDate}
+            showTime
+            precision={editPrecision}
+            onPrecisionChange={setEditPrecision}
+            undated={editUndated}
+            onUndatedChange={setEditUndated}
+          />
+          {airDate && (editPrecision === "exact" || editPrecision === "day") && (
             <button
               type="button"
-              onClick={() => setEditUndated(false)}
+              onClick={() => setEditDate(onDayAt(airDate, editDate))}
+              aria-label="Use air date"
               className={`${textButtonClass} mx-auto -mb-2`}
             >
-              Set a date
+              Aired {airDateLabel} · use this date
             </button>
-          </div>
-        ) : (
-          <div>
-            <WheelDatePicker value={editDate} onChange={setEditDate} showTime />
-            {airDate && (
-              <button
-                type="button"
-                onClick={() => setEditDate(onDayAt(airDate, editDate))}
-                aria-label="Use air date"
-                className={`${textButtonClass} mx-auto`}
-              >
-                Aired {airDateLabel} · use this date
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setEditUndated(true)}
-              className={`${textButtonClass} mx-auto -mb-2`}
-            >
-              Date unknown
-            </button>
-          </div>
-        )}
+          )}
+        </div>
         <div className="border-t border-white/[0.07] pt-2">{tagsAndNote}</div>
         {errorLine}
       </>

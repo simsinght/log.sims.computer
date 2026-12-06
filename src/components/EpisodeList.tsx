@@ -13,6 +13,7 @@ import {
 import { episodeMetaLabel } from "@/lib/format";
 import { episodeHref } from "@/lib/routes";
 import type { EpisodeRef } from "@/lib/nextEpisode";
+import { earlierWhen, formatWatchWhen, type WatchWhen } from "@/lib/watchDate";
 
 export interface EpisodeRow {
   episodeNumber: number;
@@ -23,33 +24,30 @@ export interface EpisodeRow {
   stillUrl: string | null;
 }
 
-// "Jun 2, 2025" for a watch time, in the viewer's timezone. Rendered only
-// after mount (like WatchedAgo): the server can't know the viewer's timezone,
-// so formatting it there would mismatch at hydration.
-function LocalDate({ iso }: { iso: string | undefined }) {
+// "Jun 2, 2025" for a watch time, in the viewer's timezone ("Mar 2019" /
+// "2019" when only that much is known). Rendered only after mount (like
+// WatchedAgo): the server can't know the viewer's timezone, so formatting it
+// there would mismatch at hydration.
+function LocalDate({ when }: { when: WatchWhen | undefined }) {
   const [text, setText] = useState("");
+  const iso = when?.watchedAt;
+  const precision = when?.watchedAtPrecision;
   useEffect(() => {
-    const t = iso ? Date.parse(iso) : NaN;
     setText(
-      Number.isNaN(t)
-        ? ""
-        : new Date(t).toLocaleDateString("en-US", {
-            month: "short",
-            day: "numeric",
-            year: "numeric",
-          }),
+      formatWatchWhen({ watchedAt: iso ?? "", watchedAtPrecision: precision }, (d) =>
+        d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }),
+      ),
     );
-  }, [iso]);
+  }, [iso, precision]);
   return <>{text}</>;
 }
 
-// "" is a watch with no date ("date unknown"), earlier than any dated one;
-// undefined is no watch known.
-function earliest(a: string | undefined, b: string | undefined) {
+// watchedAt "" is a watch with no date ("date unknown"), earlier than any
+// dated one; undefined is no watch known.
+function earliest(a: WatchWhen | undefined, b: WatchWhen | undefined) {
   if (a === undefined) return b;
   if (b === undefined) return a;
-  if (a === "" || b === "") return "";
-  return Date.parse(b) < Date.parse(a) ? b : a;
+  return earlierWhen(a, b);
 }
 
 // The first-watched date under "Watched": the earlier of the server's
@@ -59,12 +57,12 @@ function FirstWatched({
   dateKey,
   local,
 }: {
-  dates: Promise<Record<string, string>> | undefined;
+  dates: Promise<Record<string, WatchWhen>> | undefined;
   dateKey: string;
-  local: string | undefined;
+  local: WatchWhen | undefined;
 }) {
   const server = dates ? use(dates)[dateKey] : undefined;
-  return <LocalDate iso={earliest(server, local)} />;
+  return <LocalDate when={earliest(server, local)} />;
 }
 
 /**
@@ -103,15 +101,15 @@ export default function EpisodeList({
   seasonEpisodeCounts: Record<number, number>;
   signedIn: boolean;
   today: string;
-  // Earliest watchedAt per "<season>-<episode>", streamed from the diary
-  // index ("" when first watched on an unknown date); until it lands (or
+  // First watch per "<season>-<episode>", streamed from the diary index
+  // (watchedAt "" when first watched on an unknown date); until it lands (or
   // without it, or undated) the date line stays blank.
-  firstWatched?: Promise<Record<string, string>>;
+  firstWatched?: Promise<Record<string, WatchWhen>>;
 }) {
   const router = useRouter();
   const [logTarget, setLogTarget] = useState<LogTarget | null>(null);
-  // Episode key -> watchedAt of the watch logged here.
-  const [justLogged, setJustLogged] = useState<Record<string, string>>({});
+  // Episode key -> when the watch logged here was watched.
+  const [justLogged, setJustLogged] = useState<Record<string, WatchWhen>>({});
 
   // Episodes logged here are merged over the server-rendered set so a row
   // flips immediately; router.refresh() then brings back the authoritative
@@ -209,7 +207,7 @@ export default function EpisodeList({
                         Watched
                       </span>
                       <span className="mt-0.5 h-4 whitespace-nowrap text-xs text-gray-500">
-                        <Suspense fallback={<LocalDate iso={justLogged[key]} />}>
+                        <Suspense fallback={<LocalDate when={justLogged[key]} />}>
                           <FirstWatched
                             dates={firstWatched}
                             dateKey={key}
@@ -233,11 +231,11 @@ export default function EpisodeList({
         <LogDialog
           target={logTarget}
           onClose={() => setLogTarget(null)}
-          onLogged={(watchedAt) => {
+          onLogged={(when) => {
             const key = episodeKey(logTarget.season, logTarget.episode);
             setJustLogged((prev) => ({
               ...prev,
-              [key]: earliest(prev[key], watchedAt) ?? watchedAt,
+              [key]: earliest(prev[key], when) ?? when,
             }));
             router.refresh();
           }}

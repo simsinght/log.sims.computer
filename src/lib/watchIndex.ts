@@ -28,6 +28,7 @@ import {
   type SeamRecord,
   type WriteDestination,
 } from "@/lib/atproto/write";
+import { earlierWhen, withPrecision, type WatchPrecision, type WatchWhen } from "@/lib/watchDate";
 
 export interface EpisodeWatch {
   rkey: string;
@@ -36,6 +37,8 @@ export interface EpisodeWatch {
   episode: number;
   // "" when the record has none: watched, date unknown.
   watchedAt: string;
+  // Coarse date (src/lib/watchDate.ts); absent = exact (or undated).
+  watchedAtPrecision?: WatchPrecision;
   note?: string;
   tags?: string[];
 }
@@ -85,6 +88,7 @@ export function toEpisodeWatch(
     season: v.season,
     episode: v.episode,
     watchedAt: typeof v.watchedAt === "string" ? v.watchedAt : "",
+    ...withPrecision(v),
     note,
     ...(tags.length > 0 ? { tags } : {}),
   };
@@ -222,23 +226,26 @@ export function byEpisodeThenWatched(a: EpisodeWatch, b: EpisodeWatch): number {
 }
 
 /**
- * The earliest watchedAt per episode, keyed "<season>-<episode>" (the same key
- * as WatchedMarkers' episodeKey): when each episode was first watched. Pure,
- * over watches already read (e.g. getShowWatches' result). A watch without a
- * parseable watchedAt ("date unknown") counts as earlier than any dated one:
- * its episode maps to "" (first watched, date unknown — no date shown).
+ * The first watch per episode, keyed "<season>-<episode>" (the same key as
+ * WatchedMarkers' episodeKey): when each episode was first watched, with its
+ * precision (src/lib/watchDate.ts) so a coarse one shows only what is known.
+ * Pure, over watches already read (e.g. getShowWatches' result). Earliest by
+ * watchedAt; a watch without a parseable watchedAt ("date unknown") counts as
+ * earlier than any dated one: its episode maps to watchedAt "" (first
+ * watched, date unknown — no date shown).
  */
-export function firstWatchedAt(watches: EpisodeWatch[]): Record<string, string> {
-  const out: Record<string, string> = {};
-  const times: Record<string, number> = {};
+export function firstWatchedAt(watches: EpisodeWatch[]): Record<string, WatchWhen> {
+  const firsts: Record<string, EpisodeWatch> = {};
   for (const w of watches) {
-    const parsed = Date.parse(w.watchedAt);
-    const t = Number.isNaN(parsed) ? -Infinity : parsed;
     const key = `${w.season}-${w.episode}`;
-    if (!(key in times) || t < times[key]) {
-      times[key] = t;
-      out[key] = t === -Infinity ? "" : w.watchedAt;
-    }
+    const have = firsts[key];
+    if (!have || earlierWhen(have, w) === w) firsts[key] = w;
+  }
+  const out: Record<string, WatchWhen> = {};
+  for (const [key, w] of Object.entries(firsts)) {
+    out[key] = Number.isNaN(Date.parse(w.watchedAt))
+      ? { watchedAt: "" }
+      : { watchedAt: w.watchedAt, ...(w.watchedAtPrecision ? { watchedAtPrecision: w.watchedAtPrecision } : {}) };
   }
   return out;
 }

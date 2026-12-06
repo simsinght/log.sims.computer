@@ -125,7 +125,9 @@ export default function HistoryList({ initial }: { initial: HistoryPage }) {
   // Viewer-timezone buckets (days, then months, a range, years): only ever
   // after mount, as the server can't know the timezone (see WatchedAgo).
   // Logs marked "date unknown" come last, in a group of their own.
-  const groups = groupByTimeBucket(entries, (e) => e.watchedAt, new Date(), UNDATED_LABEL);
+  // A coarse log goes under a heading no finer than what it knows, stamped
+  // "Mar 2019" / "2019" (timeBuckets.coarseTimeBucket).
+  const groups = groupByTimeBucket(entries, (e) => e, new Date(), UNDATED_LABEL);
   return (
     <div className={listTop}>
       {groups.map(({ bucket, rows }) => (

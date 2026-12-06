@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { parseNewWatchedAt } from "@/lib/watchEdit";
+import { parseNewWhen } from "@/lib/watchEdit";
 import { getAuthedAgent } from "@/lib/atproto/agent";
 import { getSession } from "@/lib/session";
 import { resolveRouting } from "@/lib/atproto/routing";
@@ -25,6 +25,7 @@ interface CatchUpBody {
   season?: unknown;
   episode?: unknown;
   watchedAt?: unknown;
+  watchedAtPrecision?: unknown;
   dryRun?: unknown;
 }
 
@@ -79,11 +80,12 @@ export async function POST(request: NextRequest) {
   }
 
   // Absent (or null / ""): watched, date unknown — written without the field.
-  const when = parseNewWatchedAt(body.watchedAt);
+  // With watchedAtPrecision: a coarse date (src/lib/watchDate.ts).
+  const when = parseNewWhen(body.watchedAt, body.watchedAtPrecision);
   if (!when.ok) {
     return NextResponse.json({ error: when.error }, { status: 400 });
   }
-  const watchedAt = when.value;
+  const { watchedAt, watchedAtPrecision } = when.value;
 
   const dryRun = body.dryRun === true;
 
@@ -170,7 +172,9 @@ export async function POST(request: NextRequest) {
 
     // Each backfilled episode lands one second earlier than the next, so the
     // whole run sorts before the target watch and stays in episode order. An
-    // undated target backfills undated logs (no watchedAt field) too.
+    // undated target backfills undated logs (no watchedAt field) too, and a
+    // coarse one (watchedAtPrecision) copies its watchedAt and precision as
+    // they are: a second off would no longer be the period's start.
     const base = watchedAt === undefined ? null : new Date(watchedAt).getTime();
     const inputs: CreateWatchInput[] = candidates.map((c, i) => ({
       subject,
@@ -178,7 +182,9 @@ export async function POST(request: NextRequest) {
       mediaType: "tv",
       ...(base === null
         ? {}
-        : { watchedAt: new Date(base - (candidates.length - i) * 1000).toISOString() }),
+        : watchedAtPrecision
+          ? { watchedAt, watchedAtPrecision }
+          : { watchedAt: new Date(base - (candidates.length - i) * 1000).toISOString() }),
       season: c.season,
       episode: c.episode,
     }));

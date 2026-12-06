@@ -1,11 +1,14 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { WatchPrecision } from "@/lib/watchDate";
 
 const ITEM_H = 40;
 const VISIBLE_ROWS = 5;
 const PAD = ITEM_H * 2;
-const START_YEAR = 2000;
+// Far enough back for "I saw that as a kid"; the wheel opens on the value's
+// year (today's by default), so the range costs nothing until it's wanted.
+const START_YEAR = 1950;
 const SETTLE_MS = 600;
 // Quiet time after the last scroll event (with no finger down) before a
 // column counts as at rest.
@@ -245,23 +248,60 @@ function WheelColumn({
 }
 
 /**
+ * How precisely the date is known: "exact" (the full value, as before) or a
+ * coarse watchedAtPrecision (src/lib/watchDate.ts).
+ */
+export type PickPrecision = "exact" | WatchPrecision;
+
+const PRECISIONS: { value: PickPrecision; label: string }[] = [
+  { value: "exact", label: "Exact" },
+  { value: "day", label: "Day" },
+  { value: "month", label: "Month" },
+  { value: "year", label: "Year" },
+];
+
+// The year wheel's extra last row in Year precision: no date at all.
+const UNKNOWN_LABEL = "Unknown";
+
+/**
  * Month / day / year wheels for a past date. The day wheel rolls over
  * continuously: it holds the days of the previous, current and next month
  * (never past today), so scrolling up from the 1st lands on the last day of
  * the month before and the month (and year) wheels follow. Once it comes to
  * rest it quietly re-centres on the selected month. Dates after today are
  * never offered; the value's time of day is kept as it is.
+ *
+ * With `precision`, a row of plain text choices (Exact · Day · Month · Year)
+ * sits above the readout and the wheels that no longer apply are hidden:
+ * Month shows month + year, Year only the year. In Year the year wheel ends
+ * with one more row, "Unknown" (one step below this year, where the wheel
+ * opens), meaning no date at all (`undated`). The wheels keep their height in
+ * every precision, so the sheet never jumps. The value itself is never
+ * rounded here: the caller writes the period's start (watchDate.toWatchWhen),
+ * so stepping back to Exact restores the day and time.
  */
 export default function WheelDatePicker({
   value,
   onChange,
   showTime = false,
+  precision,
+  onPrecisionChange,
+  undated = false,
+  onUndatedChange,
 }: {
   value: Date;
   onChange: (next: Date) => void;
   // Add the value's time of day to the readout (editing an existing watch).
   showTime?: boolean;
+  // Absent: no precision row (always exact).
+  precision?: PickPrecision;
+  onPrecisionChange?: (next: PickPrecision) => void;
+  // Year precision only: the wheel sits on "Unknown".
+  undated?: boolean;
+  onUndatedChange?: (next: boolean) => void;
 }) {
+  const mode: PickPrecision = precision ?? "exact";
+  const isUndated = mode === "year" && undated;
   const year = value.getFullYear();
   const month = value.getMonth();
   const valueMonth = monthKey(value);
@@ -301,13 +341,16 @@ export default function WheelDatePicker({
     dayDates.findIndex((d) => dayKey(d) === valueDay),
   );
 
-  const readout = new Intl.DateTimeFormat("en-US", {
-    weekday: "long",
-    month: "long",
-    day: "numeric",
-    year: "numeric",
-    ...(showTime ? { hour: "numeric", minute: "2-digit" } : {}),
-  }).format(value);
+  const readout = isUndated
+    ? "Date unknown"
+    : mode === "year"
+      ? String(year)
+      : new Intl.DateTimeFormat("en-US", {
+          ...(mode === "month" ? {} : { weekday: "long", day: "numeric" }),
+          month: "long",
+          year: "numeric",
+          ...(showTime && mode === "exact" ? { hour: "numeric", minute: "2-digit" } : {}),
+        }).format(value);
 
   function commitMonthYear(nextYear: number, nextMonth: number) {
     const day = Math.min(value.getDate(), daysInMonth(nextYear, nextMonth));
@@ -330,10 +373,51 @@ export default function WheelDatePicker({
     key: `y${y}`,
     label: String(y),
   }));
+  if (mode === "year") yearItems.push({ key: "unknown", label: UNKNOWN_LABEL });
+  const yearIndex = isUndated ? years.length : year - START_YEAR;
+
+  const showDay = mode === "exact" || mode === "day";
+  const showMonth = mode !== "year";
 
   return (
     <div>
-      <p className="mb-1 text-center text-sm font-medium text-gray-200">
+      {precision !== undefined && (
+        <div
+          role="radiogroup"
+          aria-label="How well do you know the date?"
+          className="-mt-1 mb-1 grid grid-cols-4"
+        >
+          {PRECISIONS.map((p) => {
+            const on = p.value === mode;
+            return (
+              <button
+                key={p.value}
+                type="button"
+                role="radio"
+                aria-checked={on}
+                onClick={() => {
+                  if (on) return;
+                  if (p.value !== "year" && undated) onUndatedChange?.(false);
+                  onPrecisionChange?.(p.value);
+                }}
+                className={`flex h-10 items-center justify-center text-sm transition-colors ${
+                  on
+                    ? "font-medium text-white underline decoration-white/40 underline-offset-[6px]"
+                    : "text-gray-500 hover:text-gray-300"
+                }`}
+              >
+                {p.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      <p
+        className={`mb-1 text-center text-sm font-medium ${
+          isUndated ? "text-gray-500" : "text-gray-200"
+        }`}
+        aria-live="polite"
+      >
         {readout}
       </p>
       <div className="relative">
@@ -343,33 +427,48 @@ export default function WheelDatePicker({
           aria-hidden="true"
         />
         <div className="flex">
+          {showMonth && (
+            <WheelColumn
+              key={`month-${mode}`}
+              items={monthItems}
+              selectedIndex={month}
+              onSelect={(i) => commitMonthYear(year, i)}
+              ariaLabel="Month"
+              align="start"
+            />
+          )}
+          {showDay && (
+            <WheelColumn
+              key={`day-${mode}`}
+              items={dayItems}
+              selectedIndex={dayIndex}
+              resetKey={String(effectiveAnchor)}
+              onSelect={(i) => {
+                const d = dayDates[i];
+                if (d) onChange(atTimeOf(d, value));
+              }}
+              onSettle={() => {
+                if (valueMonth !== effectiveAnchor) setAnchor(valueMonth);
+              }}
+              ariaLabel="Day"
+              align="center"
+            />
+          )}
           <WheelColumn
-            items={monthItems}
-            selectedIndex={month}
-            onSelect={(i) => commitMonthYear(year, i)}
-            ariaLabel="Month"
-            align="start"
-          />
-          <WheelColumn
-            items={dayItems}
-            selectedIndex={dayIndex}
-            resetKey={String(effectiveAnchor)}
-            onSelect={(i) => {
-              const d = dayDates[i];
-              if (d) onChange(atTimeOf(d, value));
-            }}
-            onSettle={() => {
-              if (valueMonth !== effectiveAnchor) setAnchor(valueMonth);
-            }}
-            ariaLabel="Day"
-            align="center"
-          />
-          <WheelColumn
+            // Remount per precision: Year's list has the extra "Unknown" row.
+            key={`year-${mode}`}
             items={yearItems}
-            selectedIndex={year - START_YEAR}
-            onSelect={(i) => commitMonthYear(START_YEAR + i, month)}
+            selectedIndex={yearIndex}
+            onSelect={(i) => {
+              if (i >= years.length) {
+                onUndatedChange?.(true);
+                return;
+              }
+              if (undated) onUndatedChange?.(false);
+              commitMonthYear(START_YEAR + i, month);
+            }}
             ariaLabel="Year"
-            align="end"
+            align={mode === "year" ? "center" : "end"}
           />
         </div>
       </div>

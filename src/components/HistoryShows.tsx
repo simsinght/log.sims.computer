@@ -10,6 +10,7 @@ import BingeBadge, { AsAiredBadge, drawsOutside } from "@/components/BingeBadge"
 import { seasonHref, showHref } from "@/lib/routes";
 import { UNDATED_LABEL, groupByTimeBucket } from "@/lib/timeBuckets";
 import { watchRangeLines } from "@/lib/watchRange";
+import type { WatchPrecision } from "@/lib/watchDate";
 
 // After this long without a first page, say why (a cold watch index reads the
 // whole diary once).
@@ -33,6 +34,7 @@ interface RollupRow {
   season?: string;
   posterUrl: string | null;
   lastWatchedAt: string;
+  lastWatchedPrecision?: WatchPrecision;
   stats: ShowStats;
 }
 
@@ -131,6 +133,7 @@ const KINDS = {
           title: x.title,
           posterUrl: x.posterUrl,
           lastWatchedAt: x.lastWatchedAt,
+          lastWatchedPrecision: x.lastWatchedPrecision,
           stats: x.stats,
         })),
         cursor: p.cursor,
@@ -151,6 +154,7 @@ const KINDS = {
           season: x.season === 0 ? undefined : x.seasonName,
           posterUrl: x.posterUrl,
           lastWatchedAt: x.lastWatchedAt,
+          lastWatchedPrecision: x.lastWatchedPrecision,
           stats: x.stats,
         })),
         cursor: p.cursor,
@@ -269,7 +273,13 @@ function HistoryRollup({ kind }: { kind: keyof typeof KINDS }) {
   // renders in the browser: its data is fetched after mount). Shows whose
   // logs are all undated come last, under "Date unknown".
   const now = new Date();
-  const groups = groupByTimeBucket(shows, (s) => s.lastWatchedAt, now, UNDATED_LABEL);
+  // A coarse latest watch groups (and stamps) at its own precision.
+  const groups = groupByTimeBucket(
+    shows,
+    (s) => ({ watchedAt: s.lastWatchedAt, watchedAtPrecision: s.lastWatchedPrecision }),
+    now,
+    UNDATED_LABEL,
+  );
   return (
     <div className={listTop}>
       {groups.map(({ bucket, rows }) => (
@@ -281,7 +291,17 @@ function HistoryRollup({ kind }: { kind: keyof typeof KINDS }) {
                 key={row.key}
                 row={row}
                 stamp={stamp}
-                range={watchRangeLines(row.stats.firstWatchedAt, row.stats.lastWatchedAt, now)}
+                range={watchRangeLines(
+                  row.stats.firstWatchedAt && {
+                    watchedAt: row.stats.firstWatchedAt,
+                    watchedAtPrecision: row.stats.firstWatchedPrecision,
+                  },
+                  row.stats.lastWatchedAt && {
+                    watchedAt: row.stats.lastWatchedAt,
+                    watchedAtPrecision: row.stats.lastWatchedPrecision,
+                  },
+                  now,
+                )}
               />
             ))}
           </ul>

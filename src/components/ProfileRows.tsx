@@ -77,7 +77,7 @@ export function RecentRow({ seasons }: { seasons: RecentSeason[] }) {
                 {label}
               </p>
               <p className="h-4 truncate text-xs leading-4 text-gray-600">
-                <WatchedAgo iso={s.watchedAt} />
+                <WatchedAgo iso={s.watchedAt} precision={s.watchedAtPrecision} />
               </p>
             </Link>
           </li>
