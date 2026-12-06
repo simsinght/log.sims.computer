@@ -32,6 +32,13 @@ const nextConfig: NextConfig = {
     // router.refresh() on success, which clears this cache (docs/architecture.md
     // "Client reuse").
     staleTimes: { dynamic: 300, static: 300 },
+    // Request bodies pass through the middleware (the auth gate), which
+    // buffers them and silently truncates anything past this size: 10 MB by
+    // default, which cut off Trakt export uploads and surfaced as "Failed to
+    // parse body as FormData". 100 MB is Cloudflare's own upload ceiling for
+    // this zone, so nothing larger reaches the app anyway. Guests are held
+    // to their smaller cap in /api/import.
+    middlewareClientMaxBodySize: "100mb",
   },
   async redirects() {
     return [
