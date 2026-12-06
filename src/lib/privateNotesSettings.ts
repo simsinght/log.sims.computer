@@ -49,16 +49,14 @@ export type EnableResult =
 
 // One calm line per outcome, for Settings (?notes=<result>).
 export const NOTES_MESSAGES: Record<string, string> = {
-  on: "Notes are private now. Notes you wrote before stay public.",
-  off: "New notes are public again. Notes you kept private stay private.",
-  declined: "Private notes weren't turned on: tvlog wasn't given access to a private space.",
-  unsupported: "Your PDS doesn't support private spaces, so notes stay public.",
-  unauthorized:
-    "Your PDS didn't give tvlog access to a private space, so notes stay public.",
-  "app-password":
-    "Private notes need you to sign in with your handle, not an app password.",
+  on: "Notes are private now. Logs and earlier notes stay public.",
+  off: "New notes are public. Private ones stay private.",
+  declined: "Private notes weren't turned on: access wasn't granted.",
+  unsupported: "Your PDS can't keep private notes, so notes stay public.",
+  unauthorized: "Your PDS didn't give tvlog access, so notes stay public.",
+  "app-password": "Private notes need handle sign-in, not an app password.",
   "whole-diary": "Your whole diary is already private.",
-  error: "Couldn't turn on private notes just now, so notes stay public. Try again in a moment.",
+  error: "Couldn't turn on private notes. Try again in a moment.",
 };
 
 export class SettingsError extends Error {

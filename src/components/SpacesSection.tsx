@@ -24,23 +24,23 @@ interface SpacesResponse {
   spaces: AppSpace[];
 }
 
-const SPACE_META: Record<
-  AppSpace["kind"],
-  { title: string; blurb: string; memberNoun: string }
-> = {
+const SPACE_META: Record<AppSpace["kind"], { title: string; blurb: string }> = {
   diary: {
     title: "Diary",
-    blurb:
-      "Your personal watch diary — tags, notes and mood. You're the only writer; members you add can read it.",
-    memberNoun: "Readers",
+    blurb: "People you add can read it.",
   },
   watchlist: {
     title: "Shared watchlist",
-    blurb:
-      "A multi-writer space — every member can add to the watchlist and everyone sees it.",
-    memberNoun: "Members",
+    blurb: "Everyone you add can add to it.",
   },
 };
+
+// Same plain controls as the rest of Settings.
+const headingClass =
+  "text-sm font-semibold uppercase tracking-wide text-gray-500";
+const textButtonClass =
+  "inline-flex min-h-11 items-center text-sm text-gray-400 transition-colors hover:text-white disabled:opacity-50";
+const errorClass = "text-sm text-red-300";
 
 function memberLabel(m: SpaceMember): string {
   return m.handle ? `@${m.handle}` : m.did;
@@ -100,22 +100,12 @@ function SpaceCard({
   }
 
   return (
-    <div className="rounded-lg border border-gray-800 bg-[#0f0f0f] p-4">
-      <div className="flex items-baseline justify-between gap-4">
-        <h3 className="text-base font-semibold">{meta.title}</h3>
-        <span className="text-xs uppercase tracking-wide text-gray-600">
-          {space.multiWriter ? "Multi-writer" : "Single-writer"}
-        </span>
-      </div>
-      <p className="mt-1 text-sm text-gray-400">{meta.blurb}</p>
+    <div>
+      <h3 className="text-sm font-medium text-gray-200">{meta.title}</h3>
+      <p className="text-sm text-gray-500">{meta.blurb}</p>
 
-      <p className="mt-4 text-xs font-semibold uppercase tracking-wide text-gray-500">
-        {meta.memberNoun}
-      </p>
-      {space.members.length === 0 ? (
-        <p className="mt-2 text-sm text-gray-500">No members yet.</p>
-      ) : (
-        <ul className="mt-2 space-y-2">
+      {space.members.length > 0 && (
+        <ul className="mt-1 divide-y divide-gray-900">
           {space.members.map((m) => {
             const removing = pendingRemoval.has(m.did);
             return (
@@ -128,15 +118,13 @@ function SpaceCard({
                     {memberLabel(m)}
                   </span>
                   {removing && (
-                    <span className="ml-2 text-xs text-amber-400/80">
-                      removing…
-                    </span>
+                    <span className="ml-2 text-xs text-gray-500">removing…</span>
                   )}
                 </span>
                 <button
                   onClick={() => onRemove(m.did)}
                   disabled={busy || removing}
-                  className="shrink-0 rounded-full border border-gray-700 px-3 py-1 text-xs font-medium text-gray-300 transition-colors hover:border-gray-500 hover:text-white disabled:opacity-50"
+                  className={`${textButtonClass} -mr-2 shrink-0 px-2`}
                 >
                   Remove
                 </button>
@@ -146,39 +134,34 @@ function SpaceCard({
         </ul>
       )}
 
-      <div className="mt-4 flex flex-wrap items-center gap-2">
+      <div className="mt-2 flex items-center gap-2">
         <input
           value={identifier}
           onChange={(e) => setIdentifier(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter") void onAdd();
           }}
-          placeholder="handle or did:plc:…"
+          placeholder="Handle or DID"
+          aria-label={`Add to ${meta.title.toLowerCase()}`}
           autoCapitalize="none"
           autoCorrect="off"
           spellCheck={false}
-          className="min-w-0 flex-1 rounded-lg border border-gray-800 bg-[#141414] px-3 py-2 text-sm placeholder-gray-600 outline-none transition-colors focus:border-gray-600"
+          className="min-h-11 min-w-0 flex-1 rounded-md bg-[#141414] px-3 text-sm placeholder-gray-600 outline-none transition-colors focus:bg-[#1c1c1c]"
         />
         <button
           onClick={() => void onAdd()}
           disabled={busy || !identifier.trim()}
-          className="rounded-full bg-white px-4 py-2 text-sm font-semibold text-black transition-colors hover:bg-gray-200 disabled:cursor-not-allowed disabled:opacity-50"
+          className={`${textButtonClass} -mr-2 shrink-0 px-2 text-gray-200`}
         >
-          Add member
+          Add
         </button>
       </div>
 
-      {error && (
-        <p className="mt-3 rounded-md border border-red-900/60 bg-red-950/40 px-3 py-2 text-sm text-red-300">
-          {error}
-        </p>
-      )}
+      {error && <p className={`mt-1 ${errorClass}`}>{error}</p>}
 
       {pendingRemoval.size > 0 && (
-        <p className="mt-3 text-xs text-gray-500">
-          Removing a member revokes new reads immediately, but any credential
-          they already hold keeps working until it expires — removal takes up to
-          ~2 hours to fully apply.
+        <p className="mt-1 text-sm text-gray-500">
+          Removal can take up to 2 hours to apply fully.
         </p>
       )}
     </div>
@@ -190,10 +173,8 @@ function SpaceCard({
 // definitively not spaces-capable.
 function SpacesShell({ children }: { children: React.ReactNode }) {
   return (
-    <section className="rounded-lg border border-gray-800 bg-[#141414] p-5">
-      <h2 className="text-sm font-semibold uppercase tracking-wide text-gray-500">
-        Spaces
-      </h2>
+    <section className="py-6 first:pt-0">
+      <h2 className={headingClass}>Spaces</h2>
       {children}
     </section>
   );
@@ -202,7 +183,7 @@ function SpacesShell({ children }: { children: React.ReactNode }) {
 function SpacesSkeleton() {
   return (
     <SpacesShell>
-      <div className="mt-5 animate-pulse space-y-3">
+      <div className="mt-3 animate-pulse space-y-3">
         <div className="h-3.5 w-3/4 rounded bg-[#1c1c1c]" />
         <div className="h-3.5 w-1/2 rounded bg-[#1c1c1c]" />
       </div>
@@ -221,14 +202,10 @@ function SpacesError({
 }) {
   return (
     <SpacesShell>
-      <p className="mt-3 rounded-md border border-red-900/60 bg-red-950/40 px-3 py-2 text-sm text-red-300">
-        {message ?? "Couldn't load your spaces. Please try again."}
+      <p className={`mt-3 ${errorClass}`}>
+        {message ?? "Couldn't load your spaces."}
       </p>
-      <button
-        onClick={onRetry}
-        disabled={retrying}
-        className="mt-4 rounded-full border border-gray-700 px-4 py-2 text-sm font-medium text-gray-300 transition-colors hover:border-gray-500 hover:text-white disabled:opacity-50"
-      >
+      <button onClick={onRetry} disabled={retrying} className={textButtonClass}>
         {retrying ? "Retrying…" : "Retry"}
       </button>
     </SpacesShell>
@@ -345,14 +322,10 @@ export default function SpacesSection() {
   if (state.status === "needsReauth") {
     return (
       <SpacesShell>
-        <p className="mt-3 rounded-md border border-amber-900/60 bg-amber-950/40 px-3 py-2 text-sm text-amber-200">
-          tvlog needs updated permissions to use spaces on this account. Sign out
-          and back in to grant them.
+        <p className="mt-3 text-sm text-amber-200">
+          Sign out and back in to use spaces.
         </p>
-        <button
-          onClick={() => void onReauth()}
-          className="mt-4 rounded-full border border-gray-700 px-4 py-2 text-sm font-medium text-gray-300 transition-colors hover:border-gray-500 hover:text-white"
-        >
+        <button onClick={() => void onReauth()} className={textButtonClass}>
           Sign out
         </button>
       </SpacesShell>
@@ -372,37 +345,25 @@ export default function SpacesSection() {
 
   return (
     <SpacesShell>
-      <p className="mt-3 text-sm text-gray-400">
-        Permissioned spaces on your PDS. Add friends by handle or DID to share
-        access.
-      </p>
-
-      <div className="mt-5 space-y-4">
+      <div className="mt-3 space-y-6">
         {state.spaces.map((space) => (
           <SpaceCard key={space.uri} space={space} onChanged={onChanged} />
         ))}
       </div>
 
       {!hasWatchlist && (
-        <div className="mt-4">
+        <div className={state.spaces.length > 0 ? "mt-4" : "mt-1"}>
           <button
             onClick={() => void onCreateWatchlist()}
             disabled={creating}
-            className="rounded-full border border-gray-700 px-4 py-2 text-sm font-medium text-gray-300 transition-colors hover:border-gray-500 hover:text-white disabled:opacity-50"
+            className={textButtonClass}
           >
             {creating ? "Creating…" : "Create shared watchlist"}
           </button>
-          <p className="mt-2 text-xs text-gray-500">
-            A multi-writer space you own — invite members afterwards.
-          </p>
         </div>
       )}
 
-      {createError && (
-        <p className="mt-4 rounded-md border border-red-900/60 bg-red-950/40 px-3 py-2 text-sm text-red-300">
-          {createError}
-        </p>
-      )}
+      {createError && <p className={errorClass}>{createError}</p>}
     </SpacesShell>
   );
 }

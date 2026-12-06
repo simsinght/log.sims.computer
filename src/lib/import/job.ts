@@ -193,9 +193,8 @@ export function runJobInBackground(
  * reporting limits, get the limited estimate; other servers, unknown.
  */
 export function estimateFor(agent: Agent, did: string, plan: ImportPlan): string {
-  const bluesky = isBlueskyHost(agentHost(agent));
-  const limited = bluesky || reportsLimits(did) ? true : null;
-  return importEstimateMessage(plan.counts.watchesToWrite, planPoints(plan), limited, bluesky);
+  const limited = isBlueskyHost(agentHost(agent)) || reportsLimits(did) ? true : null;
+  return importEstimateMessage(planPoints(plan), limited);
 }
 
 function runJob(

@@ -12,7 +12,7 @@
  * com.atproto.space.getSpace" (the reference PDS's proxy fallback), 404/501,
  * or MethodNotImplemented. Anything else (401 AuthMissing from a PDS that
  * auth-gates before routing, a network error, a 5xx) can't be told apart and
- * is "unknown": Settings still offers "Try private notes", and the consent
+ * is "unknown": Settings still offers Private notes, and the consent
  * plus the authenticated probe (detectSpacesCapability) decide.
  *
  * Standalone-loadable (no imports) for scripts/private-notes-check.ts.
