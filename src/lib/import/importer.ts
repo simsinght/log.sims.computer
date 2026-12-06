@@ -16,6 +16,7 @@ import type { Agent } from "@atproto/api";
 import type {
   Logger,
   ParsedExport,
+  PlayEvent,
   WatchlistEntry,
   WatchedEpisode,
 } from "./parse.ts";
@@ -46,7 +47,7 @@ import {
   mergeEpisodes,
   planWatchValue,
   targetListType,
-  watchKey,
+  watchKeys,
   withRateLimit,
   type ListType,
   type RepoRecord,
@@ -93,6 +94,12 @@ export interface ComputePlanOptions {
 
 const noop: Logger = () => {};
 
+// Each event's idempotency key, in event order (undated plays numbered by
+// occurrence: watchKeys).
+function eventWatchKeys(events: PlayEvent[], rewatchFlags: boolean[]): string[] {
+  return watchKeys(events.map((ev, i) => planWatchValue(ev, rewatchFlags[i])));
+}
+
 export async function computePlan(
   agent: Agent | null,
   did: string,
@@ -111,7 +118,7 @@ export async function computePlan(
     existingItems = await listAllRecords(agent, did, LIST_ITEM_COLLECTION);
     existingLists = await listAllRecords(agent, did, LIST_COLLECTION);
     const watches = await listAllRecords(agent, did, WATCH_COLLECTION, diary);
-    for (const w of watches) existingWatchKeys.add(watchKey(w.value));
+    for (const k of watchKeys(watches.map((w) => w.value))) existingWatchKeys.add(k);
     log(
       `  existing: ${existingItems.length} listItems, ${watches.length} watch records`,
     );
@@ -131,9 +138,8 @@ export async function computePlan(
   }
 
   let watchesToWrite = 0;
-  for (let i = 0; i < events.length; i++) {
-    if (!existingWatchKeys.has(watchKey(planWatchValue(events[i], rewatchFlags[i]))))
-      watchesToWrite++;
+  for (const k of eventWatchKeys(events, rewatchFlags)) {
+    if (!existingWatchKeys.has(k)) watchesToWrite++;
   }
 
   let listItemsToCreate = 0;
@@ -385,18 +391,17 @@ export async function executeImport(
   log("\nPhase 2: writing watch diary records...");
   const writes: BatchCreate[] = [];
   let missingSubject = 0;
+  const keys = eventWatchKeys(events, rewatchFlags);
   for (let i = 0; i < events.length; i++) {
     const ev = events[i];
     const subject = subjectByWork.get(`${ev.mediaType}:${ev.workTmdbId}`);
-    const planned = !existingWatchKeys.has(
-      watchKey(planWatchValue(ev, rewatchFlags[i])),
-    );
+    const planned = !existingWatchKeys.has(keys[i]);
     if (!subject) {
       if (planned) missingSubject++; // its listItem failed; can't write the diary entry
       continue;
     }
+    if (!planned) continue;
     const value = buildWatchValue(ev, rewatchFlags[i], subject);
-    if (existingWatchKeys.has(watchKey(value))) continue;
     writes.push({
       collection: WATCH_COLLECTION,
       value,

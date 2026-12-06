@@ -22,7 +22,10 @@ interface TraktIds {
   imdb?: string;
 }
 interface TraktHistoryEvent {
-  watched_at: string;
+  // Normally an ISO instant. Treated as unknown (see traktWatchedAt): absent,
+  // null, unparseable, or a placeholder before 1971 (the Unix epoch, year
+  // 0000/0001 — what "unknown date" plays come out as in the wild).
+  watched_at?: string | null;
   action?: string;
   type: "movie" | "episode";
   movie?: { ids: TraktIds; title?: string };
@@ -35,10 +38,29 @@ export interface PlayEvent {
   workTmdbId: number; // movie tmdb id, or SHOW tmdb id for episodes
   workImdbId?: string;
   workTitle: string;
+  // "" when the play has no usable date: imported as an undated log (no
+  // watchedAt field).
   watchedAt: string;
   season?: number;
   episode?: number;
   episodeTmdbId?: string;
+}
+
+// Before this, a Trakt watched_at is a placeholder rather than a real play:
+// the Unix epoch (1970-01-01T00:00:00Z, how an "unknown date" play tends to
+// come back) or a year-0/1 default. Nobody logged a real watch in 1970.
+const EARLIEST_REAL_PLAY = Date.UTC(1971, 0, 1);
+
+/**
+ * A Trakt play's watched_at as the log's watchedAt: the string unchanged when
+ * it is a real instant (kept byte-for-byte, so a re-import's idempotency key
+ * matches what an earlier import wrote), else "" (date unknown).
+ */
+export function traktWatchedAt(raw: unknown): string {
+  if (typeof raw !== "string" || !raw) return "";
+  const t = Date.parse(raw);
+  if (Number.isNaN(t) || t < EARLIEST_REAL_PLAY) return "";
+  return raw;
 }
 
 export function normalizeEvent(e: TraktHistoryEvent): PlayEvent | null {
@@ -50,7 +72,7 @@ export function normalizeEvent(e: TraktHistoryEvent): PlayEvent | null {
       workTmdbId: tmdb,
       workImdbId: e.movie?.ids.imdb,
       workTitle: e.movie?.title ?? "",
-      watchedAt: e.watched_at,
+      watchedAt: traktWatchedAt(e.watched_at),
     };
   }
   const showTmdb = e.show?.ids.tmdb;
@@ -59,7 +81,7 @@ export function normalizeEvent(e: TraktHistoryEvent): PlayEvent | null {
     mediaType: "tv",
     workTmdbId: showTmdb,
     workTitle: e.show?.title ?? "",
-    watchedAt: e.watched_at,
+    watchedAt: traktWatchedAt(e.watched_at),
     season: e.episode?.season,
     episode: e.episode?.number,
     episodeTmdbId:
@@ -257,9 +279,12 @@ export function parseExport(
     if (!n) skippedNoTmdb++;
     else events.push(n);
   }
+  // Oldest first; undated plays ("") sort first, as the earliest — so a dated
+  // play of the same thing is the rewatch.
   events.sort((a, b) => a.watchedAt.localeCompare(b.watchedAt));
 
   if (opts.since) {
+    // Undated plays can't be placed after a date, so --since leaves them out.
     const before = events.length;
     events = events.filter((e) => e.watchedAt >= opts.since!);
     log(`--since ${opts.since}: ${before} -> ${events.length} events`);

@@ -6,6 +6,7 @@
  */
 import type { Agent } from "@atproto/api";
 import type { MediaType, WorkGroup, WatchedEpisode, PlayEvent } from "./parse.ts";
+import { traktWatchedAt } from "./parse.ts";
 import type { WorkDetail } from "./tmdb.ts";
 import {
   PUBLIC_REPO,
@@ -196,10 +197,11 @@ export function buildWatchValue(
     subject,
     tmdbId: String(ev.workTmdbId),
     mediaType: ev.mediaType,
-    watchedAt: ev.watchedAt,
     createdAt: new Date().toISOString(),
     tags: [IMPORT_TAG],
   };
+  // An undated play is written without the field (not null, not "").
+  if (ev.watchedAt) value.watchedAt = ev.watchedAt;
   if (rewatch) value.rewatch = true;
   if (ev.season !== undefined) value.season = ev.season;
   if (ev.episode !== undefined) value.episode = ev.episode;
@@ -213,10 +215,37 @@ export function planWatchValue(
   return buildWatchValue(ev, rewatch, { uri: "", cid: "" });
 }
 
+/**
+ * A diary record's import identity: tmdbId|watchedAt|season|episode. An
+ * undated record has an empty watchedAt, so every undated play of the same
+ * thing shares one key; use watchKeys over a whole list to tell them apart.
+ */
 export function watchKey(v: Record<string, unknown>): string {
   return [v.tmdbId ?? "", v.watchedAt ?? "", v.season ?? "", v.episode ?? ""].join(
     "|",
   );
+}
+
+/**
+ * watchKey for each record, with undated ones numbered by occurrence
+ * ("603|||#1", "603|||#2", in list order): two undated plays of a movie are
+ * two plays, yet indistinguishable, so the nth undated play here matches the
+ * nth already in the repo. A re-import then writes only the undated plays
+ * beyond those already there, and never duplicates them. (Dated keys stay
+ * plain: two plays at the same instant are one.)
+ */
+export function watchKeys(values: Record<string, unknown>[]): string[] {
+  const seen = new Map<string, number>();
+  return values.map((v) => {
+    // A record stamped with a placeholder date (an epoch watchedAt from some
+    // earlier writer) counts as the undated play it stands for.
+    const watchedAt = traktWatchedAt(v.watchedAt);
+    const key = watchKey({ ...v, watchedAt });
+    if (watchedAt) return key;
+    const n = (seen.get(key) ?? 0) + 1;
+    seen.set(key, n);
+    return `${key}#${n}`;
+  });
 }
 
 export function mergeEpisodes(
