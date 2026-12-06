@@ -3,7 +3,13 @@ import { getAuthedAgent } from "@/lib/atproto/agent";
 import { getSession } from "@/lib/session";
 import { resolveRouting } from "@/lib/atproto/routing";
 import { WATCH_COLLECTION } from "@/lib/atproto/records";
-import { deleteRecord, getRecord, putRecord } from "@/lib/atproto/write";
+import { deleteRecord, getRecord } from "@/lib/atproto/write";
+import {
+  PrivateNoteError,
+  deleteNoteAfterLog,
+  editLog,
+} from "@/lib/atproto/privateNotes";
+import { recordPrivateNoteWrite } from "@/lib/privateNotesIndex";
 import { unwatchEpisode } from "@/lib/atproto/unwatchEpisode";
 import { showDiaryWatches } from "@/lib/appview/readers";
 import { withPrecision, type WatchPrecision } from "@/lib/watchDate";
@@ -110,37 +116,40 @@ export async function PUT(request: NextRequest) {
 
   try {
     const routing = await resolveRouting(agent, await getSession());
-    const existing = await getRecord(agent, routing.diary, {
-      repo: did,
-      collection: WATCH_COLLECTION,
+    // The note follows routing.notes (private notes: space first, then the
+    // public log without one); see editLog in @/lib/atproto/privateNotes.
+    const space = routing.notes.spaceUri;
+    const changesOther = watchedAt !== undefined || tags !== undefined;
+    const { record, note: shownNote, notePrivate } = await editLog({
+      agent,
+      did,
+      diary: routing.diary,
+      notes: routing.notes,
       rkey,
-    });
-    if (!existing) return bad("Watch not found", 404);
-
-    const record: Record<string, unknown> = { ...existing.value };
-    if (watchedAt === null) {
-      delete record.watchedAt;
-      delete record.watchedAtPrecision;
-    } else if (watchedAt !== undefined) {
-      record.watchedAt = watchedAt;
-      if (precision) record.watchedAtPrecision = precision;
-      else delete record.watchedAtPrecision;
-    }
-    if (tags !== undefined) {
-      if (tags.length > 0) record.tags = tags;
-      else delete record.tags;
-    }
-    if (note !== undefined) {
-      if (note) record.note = note;
-      else delete record.note;
-    }
-
-    await putRecord(agent, routing.diary, {
-      repo: did,
-      collection: WATCH_COLLECTION,
-      rkey,
-      record,
-      validate: false,
+      edit: {
+        note,
+        apply: changesOther
+          ? (record) => {
+              // watchedAt and watchedAtPrecision are one value: null drops
+              // both; a new watchedAt without a precision is exact.
+              if (watchedAt === null) {
+                delete record.watchedAt;
+                delete record.watchedAtPrecision;
+              } else if (watchedAt !== undefined) {
+                record.watchedAt = watchedAt;
+                if (precision) record.watchedAtPrecision = precision;
+                else delete record.watchedAtPrecision;
+              }
+              if (tags !== undefined) {
+                if (tags.length > 0) record.tags = tags;
+                else delete record.tags;
+              }
+            }
+          : undefined,
+      },
+      onNote: space
+        ? (k, text) => recordPrivateNoteWrite(did, space, k, text)
+        : undefined,
     });
     recordWatchWrite(did, routing.diary, rkey, record);
 
@@ -150,10 +159,12 @@ export async function PUT(request: NextRequest) {
         watchedAt: typeof record.watchedAt === "string" ? record.watchedAt : "",
         ...withPrecision(record),
         tags: Array.isArray(record.tags) ? record.tags : [],
-        note: typeof record.note === "string" ? record.note : null,
+        note: shownNote,
+        notePrivate,
       },
     });
   } catch (err) {
+    if (err instanceof PrivateNoteError) return bad(err.message, err.status);
     const message = err instanceof Error ? err.message : "PDS write failed";
     return bad(message, 502);
   }
@@ -257,6 +268,19 @@ async function deleteWatch(
       rkey,
     });
     recordWatchDelete(did, routing.diary, rkey);
+    // Then its private note, if this session can reach the space (best
+    // effort: an orphan note is never shown).
+    const space = routing.notes.spaceUri;
+    await deleteNoteAfterLog({
+      agent,
+      did,
+      notes: routing.notes,
+      diary: routing.diary,
+      rkey,
+      onNote: space
+        ? (k, text) => recordPrivateNoteWrite(did, space, k, text)
+        : undefined,
+    });
   } catch (err) {
     const message = err instanceof Error ? err.message : "PDS write failed";
     return bad(message, 502);

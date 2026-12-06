@@ -27,7 +27,7 @@ import { resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { AtpAgent } from "@atproto/api";
 import { makeSource } from "../src/lib/import/source.ts";
-import { isSpacesPdsUrl } from "../src/lib/atproto/spaces-hosts.ts";
+import { currentDiaryMode } from "../src/lib/atproto/diaryMode.ts";
 import {
   parseExport,
   reportSideChannels,
@@ -166,9 +166,15 @@ async function run(): Promise<void> {
     console.log(`\nAccount: ${handle} (${did}) @ ${id.pdsUrl}`);
     // The CLI has no spaces routing: it would write a spaces account's private
     // diary into its public repo. The web importer routes it to the diary space.
-    if (isSpacesPdsUrl(id.pdsUrl)) {
+    // The account's diary mode decides (its settings record, else the host
+    // list); a mode that can't be read refuses too. Imports carry no notes,
+    // so private notes don't matter here.
+    const { mode } = await currentDiaryMode({ did: id.did, pdsUrl: id.pdsUrl, force: true });
+    if (mode.diaryLocation === "space" || !mode.verified) {
       throw new Error(
-        "This account is on a spaces PDS; the CLI would write its diary to the public repo. Use the web importer (Settings > Import) instead.",
+        mode.verified
+          ? "This account keeps its diary in a space; the CLI would write it to the public repo. Use the web importer (Settings > Import) instead."
+          : "Couldn't read this account's tvlog settings, so it can't tell where the diary belongs. Try again, or use the web importer.",
       );
     }
     agent = new AtpAgent({ service: id.pdsUrl });

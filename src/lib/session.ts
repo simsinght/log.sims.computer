@@ -3,6 +3,7 @@ import { getIronSession, type IronSession } from "iron-session";
 import { sessionOptions } from "@/lib/sessionOptions";
 import type { AtpSessionData } from "@atproto/api";
 import type { OAuthClientTag } from "@/lib/atproto/oauth";
+import type { CachedMode } from "@/lib/atproto/diaryMode";
 
 export type AuthMethod = "oauth" | "app_password";
 
@@ -30,12 +31,18 @@ export interface AppSession {
   // the spaces beta refuses outright). The UI prompts the user to sign out and
   // back in with OAuth to pick up the spaces client's grants.
   spacesUnauthorized?: boolean;
-  // Whether this account's PDS host is on the spaces allowlist
-  // (./atproto/spaces-hosts), set at sign-in. Such an account's diary is
-  // private by design, so routing fails closed for it: if spaces can't be
+  // Whether this account keeps its whole diary in a space: derived from
+  // `diaryMode` (diaryLocation "space") whenever that is set; older cookies
+  // carry the value sign-in took from the host list. Such an account's diary
+  // is private by design, so routing fails closed for it: if spaces can't be
   // confirmed, diary operations error rather than fall back to the public repo.
   // False/undefined (bsky.social etc.) keeps the plain public behaviour.
   spacesExpected?: boolean;
+  // The last good read of the account's at.stim.tv.settings/self (or of its
+  // absence): where the diary and the notes live. See ./atproto/diaryMode.
+  // Refreshed at sign-in, after a Settings change and every few minutes;
+  // a failed read never replaces it.
+  diaryMode?: CachedMode;
 }
 
 export { sessionOptions } from "@/lib/sessionOptions";

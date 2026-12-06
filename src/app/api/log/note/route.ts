@@ -2,9 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAuthedAgent } from "@/lib/atproto/agent";
 import { getSession } from "@/lib/session";
 import { resolveRouting } from "@/lib/atproto/routing";
-import { WATCH_COLLECTION } from "@/lib/atproto/records";
-import { getRecord, putRecord } from "@/lib/atproto/write";
 import { recordWatchWrite } from "@/lib/watchIndex";
+import { PrivateNoteError, editLog } from "@/lib/atproto/privateNotes";
+import { recordPrivateNoteWrite } from "@/lib/privateNotesIndex";
 
 export const runtime = "nodejs";
 
@@ -25,7 +25,8 @@ function graphemeCount(s: string): number {
  * a read-modify-write of the same record, same rkey, in the same place the
  * diary lives (resolveRouting — the diary space for spaces accounts, which
  * fails closed rather than touching the public repo). Every other field of the
- * record is kept as it is.
+ * record is kept as it is. With private notes the text goes to the diary
+ * space instead and the public log loses any note it had (editLog).
  *
  * Body: { rkey: string, note: string } — an empty/blank note removes it.
  */
@@ -60,30 +61,30 @@ export async function PUT(request: NextRequest) {
 
   try {
     const routing = await resolveRouting(agent, await getSession());
-    const existing = await getRecord(agent, routing.diary, {
-      repo: did,
-      collection: WATCH_COLLECTION,
+    // Inline, or private (space first, then the public log without a note);
+    // see editLog in @/lib/atproto/privateNotes.
+    const space = routing.notes.spaceUri;
+    const result = await editLog({
+      agent,
+      did,
+      diary: routing.diary,
+      notes: routing.notes,
       rkey,
+      edit: { note },
+      onNote: space
+        ? (k, text) => recordPrivateNoteWrite(did, space, k, text)
+        : undefined,
     });
-    if (!existing) {
-      return NextResponse.json({ error: "Watch not found" }, { status: 404 });
-    }
+    recordWatchWrite(did, routing.diary, rkey, result.record);
 
-    const record: Record<string, unknown> = { ...existing.value };
-    if (note) record.note = note;
-    else delete record.note;
-
-    await putRecord(agent, routing.diary, {
-      repo: did,
-      collection: WATCH_COLLECTION,
-      rkey,
-      record,
-      validate: false,
+    return NextResponse.json({
+      note: result.note,
+      notePrivate: result.notePrivate,
     });
-    recordWatchWrite(did, routing.diary, rkey, record);
-
-    return NextResponse.json({ note: note || null });
   } catch (err) {
+    if (err instanceof PrivateNoteError) {
+      return NextResponse.json({ error: err.message }, { status: err.status });
+    }
     const message = err instanceof Error ? err.message : "PDS write failed";
     return NextResponse.json({ error: message }, { status: 502 });
   }

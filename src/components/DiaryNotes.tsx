@@ -17,6 +17,8 @@ export interface NoteWatch {
   // Coarse date (src/lib/watchDate.ts): the meta line shows only what is known.
   watchedAtPrecision?: WatchPrecision;
   note?: string;
+  // The note is kept in the account's private space (private notes).
+  notePrivate?: boolean;
 }
 
 export interface NoteListItem extends NoteWatch {
@@ -78,7 +80,12 @@ function PencilIcon({ className }: { className: string }) {
   );
 }
 
-async function saveNote(rkey: string, note: string): Promise<string | null> {
+interface SavedNote {
+  note: string | null;
+  notePrivate: boolean;
+}
+
+async function saveNote(rkey: string, note: string): Promise<SavedNote> {
   const res = await fetch("/api/log/note", {
     method: "PUT",
     headers: { "content-type": "application/json" },
@@ -86,10 +93,11 @@ async function saveNote(rkey: string, note: string): Promise<string | null> {
   });
   const data = (await res.json().catch(() => ({}))) as {
     note?: string | null;
+    notePrivate?: boolean;
     error?: string;
   };
   if (!res.ok) throw new Error(data.error || "Couldn't save the note.");
-  return data.note ?? null;
+  return { note: data.note ?? null, notePrivate: data.notePrivate === true };
 }
 
 /**
@@ -107,7 +115,7 @@ function NoteEditor({
   rkey: string;
   initial: string;
   ariaLabel: string;
-  onDone: (note: string | null) => void;
+  onDone: (saved: SavedNote) => void;
   onCancel: () => void;
 }) {
   const router = useRouter();
@@ -208,7 +216,7 @@ function NoteRow({
   meta: React.ReactNode;
   editLabel: string;
   editable: boolean;
-  onChange: (note: string | null) => void;
+  onChange: (saved: SavedNote) => void;
 }) {
   const [editing, setEditing] = useState(false);
   const textId = useId();
@@ -253,6 +261,17 @@ function NoteRow({
 
 const metaLine = "block pb-1 pt-3 text-xs text-gray-500";
 
+// A small grey word after the date for a note kept in the private space.
+function PrivateMark({ show }: { show?: boolean }) {
+  if (!show) return null;
+  return (
+    <>
+      <span className="text-gray-600"> · </span>
+      <span className="text-gray-600">Private</span>
+    </>
+  );
+}
+
 /** The "Notes" heading and the hairline-divided rows under it. */
 function NotesList({
   className,
@@ -292,9 +311,13 @@ export function EpisodeNotes({
     (best, w) => (!best || w.watchedAt > best.watchedAt ? w : best),
     null,
   );
-  const update = (rkey: string, note: string | null) =>
+  const update = (rkey: string, saved: SavedNote) =>
     setWatches((ws) =>
-      ws.map((w) => (w.rkey === rkey ? { ...w, note: note ?? undefined } : w)),
+      ws.map((w) =>
+        w.rkey === rkey
+          ? { ...w, note: saved.note ?? undefined, notePrivate: saved.notePrivate }
+          : w,
+      ),
     );
 
   if (watches.length === 0) return null;
@@ -342,6 +365,7 @@ export function EpisodeNotes({
               ) : (
                 "\u00a0"
               )}
+              <PrivateMark show={w.notePrivate} />
             </div>
           }
           onChange={(note) => update(w.rkey, note)}
@@ -386,12 +410,20 @@ export function NotesSection({ items: initial }: { items: NoteListItem[] }) {
                   </span>
                 </>
               )}
+              {item.notePrivate && (
+                <>
+                  <span className="text-gray-600">·</span>
+                  <span className="shrink-0 text-gray-600">Private</span>
+                </>
+              )}
             </Link>
           }
-          onChange={(note) =>
+          onChange={({ note, notePrivate }) =>
             setItems((list) =>
               note
-                ? list.map((i) => (i.rkey === item.rkey ? { ...i, note } : i))
+                ? list.map((i) =>
+                    i.rkey === item.rkey ? { ...i, note, notePrivate } : i,
+                  )
                 : list.filter((i) => i.rkey !== item.rkey),
             )
           }

@@ -137,10 +137,22 @@ async function listAll(
 }
 
 // Finished (possibly with nothing to do): record it, don't run again.
-export type MigrationResult = { status: "done"; where: "repo" | "space"; moved: number; alreadyMoved: number };
+// Skipped: old records exist but this token may not delete them (see
+// MigrationOpts.canWriteOld); nothing was written, try again later.
+export type MigrationResult =
+  | { status: "done"; where: "repo" | "space"; moved: number; alreadyMoved: number }
+  | { status: "skipped"; where: "repo"; reason: "no-grant"; pending: number };
 
 export interface MigrationOpts {
   onWait?: (ms: number) => void;
+  // False for a token from the spaces OAuth client: its granular scope has
+  // no grant on the old collections (computer.sims.log.watch,
+  // at.stim.tv.watch), so moving would fail on the deletes. A public-diary
+  // account holds such a token once it turns private notes on. With old
+  // records present the move is skipped cleanly (nothing written, not
+  // recorded as done) and runs on a later sign-in with the default client.
+  // Default true.
+  canWriteOld?: boolean;
 }
 
 /** Public repo: move every old diary record to the new collection. */
@@ -155,6 +167,10 @@ export async function movePublicDiary(
   ];
   if (sources.every((s) => s.records.length === 0)) {
     return { status: "done", where: "repo", moved: 0, alreadyMoved: 0 };
+  }
+  if (opts.canWriteOld === false) {
+    const pending = new Set(sources.flatMap((s) => s.records.map((r) => r.rkey))).size;
+    return { status: "skipped", where: "repo", reason: "no-grant", pending };
   }
   const existingNew = new Set((await listAll(agent, PUBLIC_REPO, did, NEW_WATCH)).map((r) => r.rkey));
   let moved = 0;

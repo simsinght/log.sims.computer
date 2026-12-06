@@ -537,28 +537,68 @@ check("reopen keeps data + version", reopened.countAccounts() === 1 && reopened.
 reopened.close();
 fs.rmSync(dir, { recursive: true, force: true });
 
-console.log("store: schema v2 -> v3 migration (watched_precision)");
+console.log("store: schema ladder (v3 watched_precision, v4 private_notes)");
 {
-  const mdir = fs.mkdtempSync(path.join(os.tmpdir(), "appview-mig-"));
-  const mfile = path.join(mdir, "appview.sqlite");
-  const M = "did:plc:migcheck";
-  const st = openStore(mfile);
-  st.applyUpsert(M, WATCH, "3m1", "c1", "repo", { tmdbId: "9", mediaType: "tv", season: 1, episode: 1, watchedAt: "2026-11-01T20:00:00Z" });
-  st.applyUpsert(M, WATCH, "3m2", "c2", "repo", { tmdbId: "9", mediaType: "tv", season: 1, episode: 2, watchedAt: "2019-01-01T08:00:00Z", watchedAtPrecision: "year" });
-  st.applyUpsert(M, WATCH, "3m3", "c3", "repo", { tmdbId: "9", mediaType: "tv", season: 1, episode: 3, watchedAt: "2019-01-01T08:00:00Z", watchedAtPrecision: "decade" });
-  st.applyUpsert(M, WATCH, "3m4", "c4", "repo", { tmdbId: "9", mediaType: "tv", season: 1, episode: 4, watchedAtPrecision: "year" });
-  st.close();
-  // Turn it back into a v2 database (no column), as production has it today.
   const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite");
-  const raw = new DatabaseSync(mfile);
-  raw.exec("ALTER TABLE watches DROP COLUMN watched_precision; PRAGMA user_version = 2;");
-  raw.close();
-  const mig = openStore(mfile);
-  const got = mig.watchesPage(M, { limit: 10 }).watches.map((x) => `${x.rkey}:${x.watchedAtPrecision ?? "-"}`).sort();
-  check("migrates to the current version", mig.schemaVersion() === SCHEMA_VERSION && SCHEMA_VERSION === 3, mig.schemaVersion());
-  check("filled from stored records (unknown value / no watchedAt -> NULL)", got.join() === "3m1:-,3m2:year,3m3:-,3m4:-", got);
-  mig.close();
-  fs.rmSync(mdir, { recursive: true, force: true });
+  const tables = (file: string) => {
+    const raw = new DatabaseSync(file);
+    const names = (raw.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((r) => r.name);
+    const cols = (raw.prepare("PRAGMA table_info(watches)").all() as { name: string }[]).map((r) => r.name);
+    raw.close();
+    return { privateNotes: names.includes("private_notes") && names.includes("private_note_sync"), precision: cols.includes("watched_precision") };
+  };
+  check("ladder ends at v4", SCHEMA_VERSION === 4, SCHEMA_VERSION);
+
+  // A fresh database runs every step.
+  {
+    const fdir = fs.mkdtempSync(path.join(os.tmpdir(), "appview-fresh-"));
+    const ffile = path.join(fdir, "appview.sqlite");
+    const fresh = openStore(ffile);
+    check("fresh database ends at v4", fresh.schemaVersion() === 4, fresh.schemaVersion());
+    fresh.close();
+    const t = tables(ffile);
+    check("fresh: watched_precision + private_notes tables", t.precision && t.privateNotes, t);
+    fs.rmSync(fdir, { recursive: true, force: true });
+  }
+
+  // Build a database as an older build left it: `to` = 2 (production before
+  // both), or 3 (coarse dates deployed, private notes not yet).
+  const older = (to: 2 | 3) => {
+    const mdir = fs.mkdtempSync(path.join(os.tmpdir(), "appview-mig-"));
+    const mfile = path.join(mdir, "appview.sqlite");
+    const M = "did:plc:migcheck";
+    const st = openStore(mfile);
+    st.applyUpsert(M, WATCH, "3m1", "c1", "repo", { tmdbId: "9", mediaType: "tv", season: 1, episode: 1, watchedAt: "2026-11-01T20:00:00Z" });
+    st.applyUpsert(M, WATCH, "3m2", "c2", "repo", { tmdbId: "9", mediaType: "tv", season: 1, episode: 2, watchedAt: "2019-01-01T08:00:00Z", watchedAtPrecision: "year" });
+    st.applyUpsert(M, WATCH, "3m3", "c3", "repo", { tmdbId: "9", mediaType: "tv", season: 1, episode: 3, watchedAt: "2019-01-01T08:00:00Z", watchedAtPrecision: "decade" });
+    st.applyUpsert(M, WATCH, "3m4", "c4", "repo", { tmdbId: "9", mediaType: "tv", season: 1, episode: 4, watchedAtPrecision: "year" });
+    st.close();
+    const raw = new DatabaseSync(mfile);
+    raw.exec("DROP TABLE private_notes; DROP TABLE private_note_sync;");
+    if (to === 2) raw.exec("ALTER TABLE watches DROP COLUMN watched_precision;");
+    raw.exec(`PRAGMA user_version = ${to};`);
+    raw.close();
+    const t = tables(mfile);
+    check(`v${to} fixture has the v${to} shape`, !t.privateNotes && t.precision === (to === 3), t);
+    return { mdir, mfile, M };
+  };
+
+  for (const from of [2, 3] as const) {
+    const { mdir, mfile, M } = older(from);
+    const mig = openStore(mfile);
+    const got = mig.watchesPage(M, { limit: 10 }).watches.map((x) => `${x.rkey}:${x.watchedAtPrecision ?? "-"}`).sort();
+    check(`v${from} migrates to v4`, mig.schemaVersion() === 4, mig.schemaVersion());
+    check(`v${from}: watched_precision filled (unknown value / no watchedAt -> NULL)`, got.join() === "3m1:-,3m2:year,3m3:-,3m4:-", got);
+    mig.setPrivateNote(M, "3m1", "p", 1);
+    check(`v${from}: private_notes usable, apart from watches.note`, mig.privateNotes(M).get("3m1") === "p" && mig.derivedCounts(M).notes === 0);
+    mig.close();
+    const t = tables(mfile);
+    check(`v${from}: both steps applied`, t.precision && t.privateNotes, t);
+    const again = openStore(mfile);
+    check(`v${from}: reopen at v4 keeps the private note`, again.schemaVersion() === 4 && again.privateNotes(M).get("3m1") === "p");
+    again.close();
+    fs.rmSync(mdir, { recursive: true, force: true });
+  }
 }
 
 console.log(failures ? `\n${failures} FAILED` : "\nall ok");

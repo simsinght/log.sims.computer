@@ -22,16 +22,26 @@ export { resolveClientTagFromState };
 export const OAUTH_SCOPE = "atproto transition:generic";
 
 // The spaces client's scope. It drops transition:generic (which grants no space
-// access at all — see docs/plans/spaces-oauth-scopes.md) in favour of the
-// granular grants a spaces-capable account needs:
-//   - include:at.stim.tv.permissions — the diary + shared-watchlist
-//     space grants, resolved from the published permission set.
-//   - repo:social.popfeed.feed.list / .listItem — the public "shelf" cards a
-//     spaces account still writes to its public repo.
+// access at all — see docs/plans/spaces-oauth-scopes.md) in favour of granular
+// grants. Since private notes, a PUBLIC-diary account also holds a token from
+// this client (turning private notes on re-authorizes through it, and the new
+// token replaces the old one: both clients share one session per DID), so
+// the scope must carry every write the app makes for either kind of account:
+//   - include:at.stim.tv.permissions — the diary space (at.stim.tv.log,
+//     at.stim.tv.note) + shared-watchlist space grants, resolved from the
+//     published permission set.
+//   - repo:at.stim.tv.log — the diary of a public-repo account (logs stay
+//     public when only the notes are private), incl. catch-up and imports.
+//   - repo:at.stim.tv.settings — the settings record (Settings' Notes row).
+//   - repo:social.popfeed.feed.list / .listItem — the public "shelf" cards
+//     every account writes to its public repo.
 //   - blob accept=image/... — the poster blobs uploaded alongside those cards.
 // Reads of public repo data aren't scope-gated, so no repo read grant is needed.
+// Not granted: the pre-rename collections (computer.sims.log.watch,
+// at.stim.tv.watch); the lexicon migration skips its deletes under this
+// client (lexiconMigration.ts canWriteOld).
 export const SPACES_OAUTH_SCOPE =
-  "atproto include:at.stim.tv.permissions repo:social.popfeed.feed.list repo:social.popfeed.feed.listItem blob?accept=image/jpeg&accept=image/png&accept=image/webp";
+  "atproto include:at.stim.tv.permissions repo:at.stim.tv.log repo:at.stim.tv.settings repo:social.popfeed.feed.list repo:social.popfeed.feed.listItem blob?accept=image/jpeg&accept=image/png&accept=image/webp";
 
 const HANDLE_RESOLVER = "https://bsky.social";
 
@@ -71,9 +81,9 @@ export function clientMetadata(baseUrl: string = BASE_URL) {
   return buildMetadata("default", baseUrl);
 }
 
-// Second client for spaces-capable PDSes. Shares the jwks/callback with the
-// legacy client but declares the granular spaces scope; bsky.social logins never
-// see this metadata (see the login route's PDS-based routing).
+// Second client, for accounts that keep their diary or their notes in a space.
+// Shares the jwks/callback with the legacy client but declares the granular
+// spaces scope; other logins never see this metadata (see the login route).
 export function spacesClientMetadata(baseUrl: string = BASE_URL) {
   return buildMetadata("spaces", baseUrl);
 }

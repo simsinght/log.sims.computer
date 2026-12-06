@@ -70,6 +70,8 @@ import {
   type WatchingResult,
 } from "@/lib/watching";
 import { getStore, indexReadiness, noteIndexReadFailure, readyStore } from "./service";
+import { overlayNotes } from "@/lib/atproto/privateNotes";
+import { privateNotesFor } from "@/lib/privateNotesIndex";
 import type { RawRecord, Store } from "./store";
 
 type Caller = Agent & { did: string };
@@ -389,12 +391,30 @@ export async function showDiaryWatches(
 ): Promise<EpisodeWatch[]> {
   const did = agent.did;
   const store = readyStore(did, routing);
-  return indexOrPds(
+  const watches = await indexOrPds(
     "show-diary",
     store,
     (store) => showDiaryWatchesFromIndex(store, did, tmdbId),
     () => getShowWatches(agent, did, routing.diary, tmdbId),
   );
+  return withPrivateNotes(agent, routing, watches);
+}
+
+/**
+ * The caller's private notes (at.stim.tv.note in their diary space) laid
+ * over their own logs by rkey, when routing says this session can read them.
+ * The notes come from ./privateNotesIndex (the appview's private_notes table,
+ * or memory), never from watches.note. Without a readable space the logs come
+ * back as they are; a failed read leaves the notes out, never fails the page.
+ */
+export async function withPrivateNotes<T extends { rkey: string; note?: string }>(
+  agent: Caller,
+  routing: RecordRouting,
+  items: T[],
+): Promise<(T & { notePrivate?: boolean })[]> {
+  const space = routing.notes.spaceUri;
+  if (!space || items.length === 0) return items;
+  return overlayNotes(items, await privateNotesFor(agent, agent.did, space));
 }
 
 export function showDiaryWatchesFromIndex(store: Store, did: string, tmdbId: number): EpisodeWatch[] {

@@ -8,6 +8,12 @@ import {
   upsertListItemWithHistory,
 } from "@/lib/atproto/records";
 import { recordWatchWrite } from "@/lib/watchIndex";
+import {
+  PrivateNoteError,
+  createWithPrivateNote,
+  nextTid,
+} from "@/lib/atproto/privateNotes";
+import { recordPrivateNoteWrite } from "@/lib/privateNotesIndex";
 
 export const runtime = "nodejs";
 
@@ -101,41 +107,73 @@ export async function POST(request: NextRequest) {
     // follows the routing (diary space for spike accounts).
     const routing = await resolveRouting(agent, await getSession());
 
-    const { subject, alreadyWatched } = await upsertListItemWithHistory(
-      agent,
-      did,
-      {
-        tmdbId,
-        mediaType,
-        title,
-        watchedAt,
-        season,
-        episode,
-      },
-    );
-    // An undated log ("watched, date unknown") is never flagged a rewatch:
-    // readers place it before every dated watch, so it is the first watch.
-    const rewatch = rewatchRequested || (alreadyWatched && watchedAt !== undefined);
+    // Where the note goes (routing.notes): inside the log, or — private
+    // notes — an at.stim.tv.note in the diary space written BEFORE anything
+    // public, under the log's rkey; never the public record.
+    if (note && routing.notes.write === "unavailable") {
+      return NextResponse.json({ error: routing.notes.message }, { status: 503 });
+    }
+    const privateSpace =
+      note && routing.notes.write === "private" ? routing.notes.spaceUri : null;
 
-    const watch = await createWatch(
-      agent,
-      did,
-      {
-        subject,
-        tmdbId,
-        mediaType,
-        watchedAt,
-        watchedAtPrecision,
-        rewatch,
-        season,
-        episode,
-        tags,
-        note,
-      },
-      routing.diary,
-    );
+    const writePublic = async (rkey?: string) => {
+      const { subject, alreadyWatched } = await upsertListItemWithHistory(
+        agent,
+        did,
+        {
+          tmdbId,
+          mediaType,
+          title,
+          watchedAt,
+          season,
+          episode,
+        },
+      );
+      // An undated log ("watched, date unknown") is never flagged a rewatch:
+      // readers place it before every dated watch, so it is the first watch.
+      const rewatch =
+        rewatchRequested || (alreadyWatched && watchedAt !== undefined);
+
+      const watch = await createWatch(
+        agent,
+        did,
+        {
+          subject,
+          tmdbId,
+          mediaType,
+          watchedAt,
+          watchedAtPrecision,
+          rewatch,
+          season,
+          episode,
+          tags,
+          note: privateSpace ? undefined : note,
+          rkey,
+        },
+        routing.diary,
+      );
+      return { subject, watch };
+    };
+
+    let written: Awaited<ReturnType<typeof writePublic>>;
+    if (privateSpace && note) {
+      const rkey = nextTid();
+      written = await createWithPrivateNote({
+        agent,
+        did,
+        spaceUri: privateSpace,
+        rkey,
+        text: note,
+        log: { tmdbId: String(tmdbId), mediaType, season, episode },
+        writePublic: () => writePublic(rkey),
+        onNote: (k, text) => recordPrivateNoteWrite(did, privateSpace, k, text),
+      });
+    } else {
+      written = await writePublic();
+    }
+    const { subject, watch } = written;
     // Keep the Notes index (show/season/episode pages) current without a
-    // rescan. Same fields createWatch wrote.
+    // rescan. Same fields createWatch wrote (a private note isn't one).
     recordWatchWrite(did, routing.diary, watch.uri.split("/").pop() ?? "", {
       tmdbId: String(tmdbId),
       mediaType,
@@ -144,7 +182,7 @@ export async function POST(request: NextRequest) {
       season,
       episode,
       tags,
-      note,
+      note: privateSpace ? undefined : note,
     });
 
     return NextResponse.json({
@@ -152,6 +190,9 @@ export async function POST(request: NextRequest) {
       watchUri: watch.uri,
     });
   } catch (err) {
+    if (err instanceof PrivateNoteError) {
+      return NextResponse.json({ error: err.message }, { status: err.status });
+    }
     const message = err instanceof Error ? err.message : "PDS write failed";
     return NextResponse.json({ error: message }, { status: 502 });
   }

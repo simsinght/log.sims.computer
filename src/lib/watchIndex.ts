@@ -40,6 +40,9 @@ export interface EpisodeWatch {
   // Coarse date (src/lib/watchDate.ts); absent = exact (or undated).
   watchedAtPrecision?: WatchPrecision;
   note?: string;
+  // Set by the private-notes overlay (appview/readers withPrivateNotes) when
+  // `note` came from the account's diary space; never stored in the index.
+  notePrivate?: boolean;
   tags?: string[];
 }
 

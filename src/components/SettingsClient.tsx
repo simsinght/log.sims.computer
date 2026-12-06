@@ -72,14 +72,143 @@ function progressFraction(p: Progress): number {
   return 1;
 }
 
+export interface NotesSetting {
+  visibility: "public" | "private";
+  // Whether the PDS answered the unauthenticated spaces check: "unknown"
+  // offers "Try private notes" and lets the consent screen decide.
+  support: "supported" | "unsupported" | "unknown";
+  // False when the account's settings record couldn't be read just now.
+  verified: boolean;
+}
+
+// Starts the re-authorization that grants tvlog the private space
+// (/api/auth/upgrade answers with a redirect to the PDS). A real form post,
+// so the browser follows it to the consent screen.
+function startUpgrade() {
+  const form = document.createElement("form");
+  form.method = "POST";
+  form.action = "/api/auth/upgrade";
+  document.body.appendChild(form);
+  form.submit();
+}
+
+/**
+ * The Notes default: public (inside each log) or private (only the text, in
+ * a private space on the user's PDS). No picker when logging; this is it.
+ */
+function NotesRow({
+  initial,
+  initialMessage,
+}: {
+  initial: NotesSetting;
+  initialMessage: string | null;
+}) {
+  const router = useRouter();
+  const [visibility, setVisibility] = useState(initial.visibility);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState(
+    initialMessage ??
+      (initial.verified
+        ? null
+        : "Couldn't read your current setting from your PDS just now."),
+  );
+
+  async function choose(next: "public" | "private") {
+    if (next === visibility || busy) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      const res = await fetch("/api/settings/notes", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ visibility: next }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        reauth?: boolean;
+        noteVisibility?: "public" | "private";
+        message?: string;
+        error?: string;
+      };
+      if (data.reauth) {
+        // Off to the PDS to grant access; comes back to /settings?notes=…
+        startUpgrade();
+        return;
+      }
+      if (!res.ok) {
+        setMessage(data.error ?? "Couldn't save the setting. Try again in a moment.");
+      } else {
+        if (data.noteVisibility) setVisibility(data.noteVisibility);
+        setMessage(data.message ?? null);
+        router.refresh();
+      }
+    } catch {
+      setMessage("Couldn't save the setting. Check your connection and try again.");
+    }
+    setBusy(false);
+  }
+
+  const privateLabel =
+    initial.support === "unknown" && visibility === "public"
+      ? "Try private notes"
+      : "Private (only you)";
+  const option = (value: "public" | "private", label: string) => (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={visibility === value}
+      onClick={() => choose(value)}
+      disabled={busy}
+      className={`min-h-11 px-2 text-sm transition-colors disabled:opacity-50 ${
+        visibility === value
+          ? "font-semibold text-white"
+          : "text-gray-500 hover:text-gray-200"
+      }`}
+    >
+      {label}
+    </button>
+  );
+
+  return (
+    <div className="mt-4 border-t border-gray-800 pt-3">
+      <div className="flex items-center justify-between gap-4">
+        <span id="notes-setting-label" className="text-sm text-gray-500">
+          Notes
+        </span>
+        <div
+          role="radiogroup"
+          aria-labelledby="notes-setting-label"
+          className="-mr-2 flex items-center"
+        >
+          {option("public", "Public")}
+          {option("private", privateLabel)}
+        </div>
+      </div>
+      <p className="mt-1 text-xs text-gray-500">
+        Your logs stay public. Private keeps the text of new notes in a space
+        on your PDS that only you can read; notes already published stay
+        public.
+      </p>
+      {message && (
+        <p role="status" className="mt-2 text-xs text-gray-300">
+          {message}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function AccountSection({
   handle,
   did,
   publicDiary,
+  notes,
+  notesMessage,
 }: {
   handle: string;
   did: string;
   publicDiary: boolean;
+  notes: NotesSetting | null;
+  notesMessage: string | null;
 }) {
   const [signingOut, setSigningOut] = useState(false);
   async function onSignOut() {
@@ -106,9 +235,13 @@ function AccountSection({
       </dl>
       {publicDiary && (
         <p className="mt-4 text-xs text-gray-500">
-          Your diary is in your public repo: anyone can see what you logged,
-          when, and your notes.
+          {notes?.visibility === "private"
+            ? "Your diary is in your public repo: anyone can see what you logged and when. New notes are private."
+            : "Your diary is in your public repo: anyone can see what you logged, when, and your notes."}
         </p>
+      )}
+      {publicDiary && notes && (
+        <NotesRow initial={notes} initialMessage={notesMessage} />
       )}
       <button
         onClick={onSignOut}
@@ -375,6 +508,8 @@ export default function SettingsClient({
   sampleImportEnabled,
   spacesCapable,
   publicDiary,
+  notes,
+  notesMessage,
 }: {
   handle: string;
   did: string;
@@ -383,13 +518,22 @@ export default function SettingsClient({
   // nothing and make no space calls; true/null = capable or not-yet-probed, let
   // the section resolve for itself.
   spacesCapable: boolean | null;
-  // The diary lives in the public repo (not an allowlisted spaces host), so
+  // The diary lives in the public repo (not a whole diary in a space), so
   // anyone can read it.
   publicDiary: boolean;
+  // The Notes row, or null when it isn't offered (see the settings page).
+  notes: NotesSetting | null;
+  notesMessage: string | null;
 }) {
   return (
     <div className="mt-8 space-y-6">
-      <AccountSection handle={handle} did={did} publicDiary={publicDiary} />
+      <AccountSection
+        handle={handle}
+        did={did}
+        publicDiary={publicDiary}
+        notes={notes}
+        notesMessage={notesMessage}
+      />
       {spacesCapable !== false && <SpacesSection />}
       <ImportSection sampleEnabled={sampleImportEnabled} />
     </div>

@@ -10,6 +10,10 @@ export const PATH_HEADER = "x-tvlog-path";
 // callback (kept out of the OAuth state on purpose).
 export const NEXT_COOKIE = "tvlog_next";
 
+// Cookie /api/auth/upgrade sets (to the signed-in DID) so the callback knows
+// it is finishing a private-notes upgrade rather than a sign-in.
+export const UPGRADE_COOKIE = "tvlog_upgrade";
+
 // Exact paths reachable without a session. Everything not listed here (or
 // under a prefix below) needs a signed-in session: pages redirect to /login,
 // /api/* and /_next/image answer 401.

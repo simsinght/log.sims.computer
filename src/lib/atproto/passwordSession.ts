@@ -1,7 +1,7 @@
 import { AtpAgent } from "@atproto/api";
 import { resolveIdentity } from "@/lib/atproto/identity";
 import { initSpacesForSession } from "@/lib/atproto/spaces";
-import { isSpacesPdsUrl } from "@/lib/atproto/spaces-hosts";
+import { refreshSessionMode } from "@/lib/atproto/diaryMode";
 import { fetchPublicProfile } from "@/lib/atproto/publicProfile";
 import { getSession } from "@/lib/session";
 import { savePasswordSession } from "@/lib/atproto/passwordTokens";
@@ -33,6 +33,7 @@ export async function establishPasswordSession(
   }
 
   const session = await getSession();
+  const sameAccount = session.did === agent.session.did;
   session.did = agent.session.did;
   session.handle = agent.session.handle;
   session.method = "app_password";
@@ -42,7 +43,16 @@ export async function establishPasswordSession(
   // re-probing, so a stale flag can never cross accounts.
   session.spacesCapable = undefined;
   session.spacesUnauthorized = undefined;
-  session.spacesExpected = isSpacesPdsUrl(pdsUrl);
+  // Where the diary and notes live (the account's settings record, or the
+  // host list without one). A mode cached for another account never carries
+  // over; the same account's stays as the fallback if the read fails.
+  if (!sameAccount) session.diaryMode = undefined;
+  // Read through a plain copy (no save): nothing is kept until the checks
+  // below pass.
+  const modeHolder = { did: session.did, pdsUrl, diaryMode: session.diaryMode };
+  const mode = await refreshSessionMode(modeHolder, { force: true });
+  session.diaryMode = modeHolder.diaryMode;
+  session.spacesExpected = mode.diaryLocation === "space";
   const [profile] = await Promise.all([
     fetchPublicProfile(agent.session.did),
     initSpacesForSession(agent, session),
