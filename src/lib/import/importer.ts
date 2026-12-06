@@ -15,6 +15,7 @@
 import type { Agent } from "@atproto/api";
 import type {
   Logger,
+  MoviesSkipped,
   ParsedExport,
   PlayEvent,
   WatchlistEntry,
@@ -62,9 +63,14 @@ import {
 
 export interface ImportCounts {
   events: number;
+  // Distinct titles played (shows + movies; only shows in a TV-only plan).
   works: number;
   movies: number;
   shows: number;
+  // Whether movies are in the plan (off by default; parse.ts ParseOptions),
+  // and what a TV-only plan left out of the export.
+  moviesIncluded: boolean;
+  moviesSkipped: MoviesSkipped;
   listItemsToCreate: number;
   listItemsToUpdate: number;
   watchesToWrite: number;
@@ -187,6 +193,8 @@ export async function computePlan(
     works: works.length,
     movies,
     shows,
+    moviesIncluded: parsed.includesMovies,
+    moviesSkipped: { ...parsed.moviesSkipped },
     listItemsToCreate,
     listItemsToUpdate,
     watchesToWrite,
@@ -211,14 +219,36 @@ export async function computePlan(
 }
 
 /**
+ * The shelf lists a plan may write into (ensureList creates one only when an
+ * item goes in it): the two show lists when there are shows (which one is
+ * decided per show, from TMDB), the movie list when there are movies, and
+ * each watchlist that gets an entry.
+ */
+export function planListTypes(plan: Pick<ImportPlan, "counts" | "watchlistToCreate">): Set<ListType> {
+  const c = plan.counts;
+  const out = new Set<ListType>();
+  if (c.shows > 0) {
+    out.add("currently_watching_tv_shows");
+    out.add("watched_tv_shows");
+  }
+  if (c.movies > 0) out.add("watched_movies");
+  for (const e of plan.watchlistToCreate) {
+    out.add(e.mediaType === "movie" ? "movie_watchlist" : "tv_show_watchlist");
+  }
+  return out;
+}
+
+/**
  * The plan's cost against the account's write budget, in points
  * (src/lib/atproto/writeBudget): a create per play and per watchlist item, a
  * create or an update per show's shelf item (one per show, however many
- * plays), and up to one create per shelf list not there yet.
+ * plays), and up to one create per shelf list the plan writes into that is
+ * not there yet.
  */
-export function planPoints(plan: Pick<ImportPlan, "counts" | "existingLists">): number {
+export function planPoints(plan: Pick<ImportPlan, "counts" | "existingLists" | "watchlistToCreate">): number {
   const c = plan.counts;
-  const listsMissing = Math.max(0, 5 - new Set(plan.existingLists.map((l) => l.value.listType)).size);
+  const existing = new Set(plan.existingLists.map((l) => l.value.listType));
+  const listsMissing = [...planListTypes(plan)].filter((t) => !existing.has(t)).length;
   return (
     (c.watchesToWrite + c.listItemsToCreate + c.watchlistToCreate + listsMissing) * POINTS.create +
     c.listItemsToUpdate * POINTS.update

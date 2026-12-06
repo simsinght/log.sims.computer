@@ -14,11 +14,11 @@ interface Summary {
   watchlistToImport: number;
   // How long the import takes against the account's write limits.
   estimate?: string | null;
-  // TODO(tv-only-import): sent once the import is TV-only by default. With
-  // `shows` present the counts line names shows (and movies) instead of
-  // titles; `moviesSkipped` adds the "N movie plays skipped." line.
+  // The titles split (works = shows + movies). With `shows` present the
+  // counts line names shows (and movies) instead of titles.
   shows?: number;
   movies?: number;
+  // What a TV-only import left out of the export: "N movie plays skipped."
   moviesSkipped?: { plays: number; titles: number; watchlist: number } | null;
 }
 
@@ -298,18 +298,46 @@ function AccountSection({
   );
 }
 
+// GET /api/import/movies: movie records an earlier import left in the account.
+interface MovieCounts {
+  logs: number;
+  shelfItems: number;
+  watchlistItems: number;
+  lists: number;
+}
+
+// What "Remove N movies" counts: the lists go with their items.
+function movieTotal(c: MovieCounts | null | undefined): number {
+  return c ? c.logs + c.shelfItems + c.watchlistItems : 0;
+}
+
 /**
  * "Remove N movies": a plain text action with a two-tap confirm, like
- * "Delete log" in the edit sheet.
- * TODO(tv-only-import): the count comes from GET /api/import/movies;
- * SettingsClient passes none yet, so this stays hidden until it does.
+ * "Delete log" in the edit sheet. Reads its count from GET
+ * /api/import/movies when it mounts, which is on page load and again when an
+ * import finishes (the Import section hides it while one runs), and after
+ * every removal.
  */
-function RemoveMovies({ total }: { total: number }) {
+function RemoveMovies() {
   const router = useRouter();
+  const [counts, setCounts] = useState<MovieCounts | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [removed, setRemoved] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch("/api/import/movies");
+      if (res.ok) setCounts((await res.json()) as MovieCounts);
+    } catch {
+      /* the action just stays hidden */
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
 
   useEffect(() => {
     if (!confirming) return;
@@ -325,57 +353,69 @@ function RemoveMovies({ total }: { total: number }) {
     setConfirming(false);
     setBusy(true);
     setError(null);
+    setRemoved(null);
     try {
       const res = await fetch("/api/import/movies/remove", { method: "POST" });
+      // 200 {removed, remaining}; 429/503 {error, removed, remaining} when it
+      // stopped part way; 409 {error} while an import runs.
       const data = (await res.json().catch(() => ({}))) as {
-        removed?: number;
         error?: string;
+        removed?: MovieCounts;
+        remaining?: MovieCounts;
       };
-      if (!res.ok) {
-        setError(data.error ?? "Couldn't remove movies. Try again in a moment.");
+      const gone = movieTotal(data.removed);
+      if (data.remaining) setCounts(data.remaining);
+      if (res.ok) {
+        setRemoved(gone);
+      } else if (data.removed && data.remaining) {
+        const reason = data.error ?? "Try again in a moment.";
+        setError(
+          `Removed ${count(gone, "movie")}. ${fmt(movieTotal(data.remaining))} left: ${reason}`,
+        );
       } else {
-        setRemoved(data.removed ?? 0);
-        router.refresh();
+        setError(data.error ?? `Couldn't remove movies (HTTP ${res.status}).`);
       }
+      if (gone > 0) router.refresh();
     } catch {
       setError("Couldn't remove movies. Check your connection and try again.");
+    } finally {
+      setBusy(false);
+      void load();
     }
-    setBusy(false);
   }
 
-  if (removed !== null)
-    return (
-      <p role="status" className="mt-3 text-sm text-gray-400">
-        Removed {count(removed, "movie")}.
-      </p>
-    );
-  // Sits with the result lines above it; the button's 44px slack is taken
-  // back so its text lines up with them.
+  const total = movieTotal(counts);
+  const showButton = total > 0 || busy;
   return (
-    <div className="-mb-3 -mt-1">
-      <button
-        onClick={() => void onClick()}
-        disabled={busy}
-        className={`${textButtonClass} ${confirming ? "!text-red-300" : ""}`}
-      >
-        {busy
-          ? "Removing…"
-          : confirming
-            ? "Tap again to remove"
-            : `Remove ${count(total, "movie")}`}
-      </button>
-      {error && <p className={errorClass}>{error}</p>}
-    </div>
+    <>
+      {removed !== null && (
+        <p role="status" className="mt-3 text-sm text-gray-400">
+          Removed {count(removed, "movie")}.
+        </p>
+      )}
+      {showButton && (
+        // A 44px row like the Notes toggle, its slack below taken back so
+        // the next line sits as close as after plain text.
+        <div className="-mb-3 mt-1">
+          <button
+            onClick={() => void onClick()}
+            disabled={busy}
+            className={`${textButtonClass} ${confirming ? "!text-red-300" : ""}`}
+          >
+            {busy
+              ? "Removing…"
+              : confirming
+                ? "Tap again to remove"
+                : `Remove ${count(total, "movie")}`}
+          </button>
+        </div>
+      )}
+      {error && <p className={`mt-3 ${errorClass}`}>{error}</p>}
+    </>
   );
 }
 
-function ImportSection({
-  sampleEnabled,
-  movieCount,
-}: {
-  sampleEnabled: boolean;
-  movieCount: number | null;
-}) {
+function ImportSection({ sampleEnabled }: { sampleEnabled: boolean }) {
   const router = useRouter();
   const [file, setFile] = useState<File | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
@@ -600,7 +640,7 @@ function ImportSection({
               Import stopped: {status?.error ?? "unknown error"}. {RESUME_HINT}
             </p>
           )}
-          {movieCount !== null && movieCount > 0 && <RemoveMovies total={movieCount} />}
+          {!uploading && <RemoveMovies />}
 
           <p className={`${phase && phase !== "idle" ? "mt-5" : "mt-3"} text-sm text-gray-400`}>
             Upload the .zip from Trakt&nbsp;→ Settings&nbsp;→ Data.
@@ -662,7 +702,6 @@ export default function SettingsClient({
   publicDiary,
   notes,
   notesMessage,
-  movieCount = null,
 }: {
   handle: string;
   did: string;
@@ -677,9 +716,6 @@ export default function SettingsClient({
   // The Notes row, or null when it isn't offered (see the settings page).
   notes: NotesSetting | null;
   notesMessage: string | null;
-  // TODO(tv-only-import): movie records on the account (GET
-  // /api/import/movies); offers "Remove N movies" when no import runs.
-  movieCount?: number | null;
 }) {
   return (
     <div className="mt-6 divide-y divide-gray-900">
@@ -693,7 +729,7 @@ export default function SettingsClient({
         <NotesSection initial={notes} initialMessage={notesMessage} />
       )}
       {spacesCapable !== false && <SpacesSection />}
-      <ImportSection sampleEnabled={sampleImportEnabled} movieCount={movieCount} />
+      <ImportSection sampleEnabled={sampleImportEnabled} />
     </div>
   );
 }
