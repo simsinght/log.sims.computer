@@ -167,7 +167,6 @@ export async function POST(request: NextRequest) {
 
     const subject = await upsertListItem(agent, did, {
       tmdbId,
-      mediaType: "tv",
       title,
       watchedAt,
       season,
@@ -184,7 +183,6 @@ export async function POST(request: NextRequest) {
     const inputs: CreateWatchInput[] = candidates.map((c, i) => ({
       subject,
       tmdbId,
-      mediaType: "tv",
       ...(base === null
         ? {}
         : watchedAtPrecision

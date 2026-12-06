@@ -6,8 +6,6 @@ import {
   isEpisodeRow,
   type RecentWatch,
 } from "@/lib/recentWatches";
-import { getWorkDetail } from "@/lib/tmdb";
-import type { WatchPrecision } from "@/lib/watchDate";
 
 // Diary records per /history page (one listRecords request each).
 export const HISTORY_PAGE_SIZE = 50;
@@ -15,19 +13,9 @@ export const HISTORY_PAGE_SIZE = 50;
 // for stills and backdrops alike.
 const ROW_IMAGE_SIZE = "w300";
 
-export type HistoryEntry =
-  | ({ kind: "episode" } & RecentWatch)
-  | {
-      kind: "movie";
-      uri: string;
-      tmdbId: number;
-      title: string;
-      year: string | null;
-      // "" when the log has no date ("Date unknown").
-      watchedAt: string;
-      watchedAtPrecision?: WatchPrecision;
-      posterUrl: string | null;
-    };
+// One /history row: an episode watch. tvlog is TV only, so a movie log in
+// the diary (an earlier import's) never becomes a row (toWatchRecord skips it).
+export type HistoryEntry = RecentWatch;
 
 export interface HistoryPage {
   entries: HistoryEntry[];
@@ -38,37 +26,19 @@ export interface HistoryPage {
   ordered?: boolean;
 }
 
-// Dated or not: an undated log ("" watchedAt) is a row too, sorted last.
-function isMovieWatch(w: WatchRecord): boolean {
-  const id = Number(w.tmdbId);
-  return w.mediaType === "movie" && Number.isInteger(id) && id > 0;
-}
-
-async function enrichMovies(watches: WatchRecord[]): Promise<HistoryEntry[]> {
-  return Promise.all(
-    watches.map(async (w) => {
-      const tmdbId = Number(w.tmdbId);
-      const detail = await getWorkDetail("movie", tmdbId).catch(() => null);
-      return {
-        kind: "movie" as const,
-        uri: w.uri,
-        tmdbId,
-        title: detail?.title ?? `Movie #${tmdbId}`,
-        year: detail?.releaseDate?.slice(0, 4) ?? null,
-        watchedAt: w.watchedAt,
-        ...(w.watchedAtPrecision ? { watchedAtPrecision: w.watchedAtPrecision } : {}),
-        posterUrl: detail?.posterUrl("w185") ?? null,
-      };
-    }),
-  );
-}
+// A PDS page holds whatever records come next by rkey, so it may hold no
+// TV episodes at all (say, a run of movie logs an earlier import wrote).
+// getHistoryPage reads on up to this many pages to find a row to show.
+const MAX_EMPTY_PAGES = 10;
 
 /**
- * One page of the account's watch history from the PDS: ONE diary
+ * One page of the account's watch history from the PDS: one diary
  * listRecords request (HISTORY_PAGE_SIZE records, from `cursor`), then TMDB
- * lookups for just the shows/seasons (and any movies) on that page — cached
- * per process. The whole diary is never read. (The appview's true
- * watched-order page is readers.historyPage; this is its fallback.)
+ * lookups for just the shows/seasons on that page — cached per process. The
+ * whole diary is never read. A page with no rows (only records the app
+ * skips) reads on to the next, up to MAX_EMPTY_PAGES, so "Load more" never
+ * answers with nothing. (The appview's true watched-order page is
+ * readers.historyPage; this is its fallback.)
  *
  * Ordering: listRecords pages are in rkey (creation-time) order, so the page
  * is re-sorted by watchedAt here. That fixes order *within* a page; a watch
@@ -82,16 +52,22 @@ export async function getHistoryPage(
   dest: WriteDestination,
   cursor?: string,
 ): Promise<HistoryPage> {
-  const page = await listWatchPage(agent, did, dest, {
-    limit: HISTORY_PAGE_SIZE,
-    cursor,
-  });
-  return { entries: await historyEntries(page.watches), cursor: page.cursor };
+  let next = cursor;
+  for (let read = 1; ; read++) {
+    const page = await listWatchPage(agent, did, dest, {
+      limit: HISTORY_PAGE_SIZE,
+      cursor: next,
+    });
+    next = page.cursor;
+    if (page.watches.some(isEpisodeRow) || !next || read >= MAX_EMPTY_PAGES) {
+      return { entries: await historyEntries(page.watches), cursor: next };
+    }
+  }
 }
 
 /**
- * A page's rows from its diary records: episode and movie rows with their
- * TMDB enrichment. `order`:
+ * A page's rows from its diary records: episode rows with their TMDB
+ * enrichment. `order`:
  *  - "watchedAt" (the PDS path, unchanged): re-sorted newest watchedAt first,
  *    undated ("") last;
  *  - "as-given": records already in true watched order (the appview's
@@ -101,14 +77,10 @@ export async function historyEntries(
   watches: WatchRecord[],
   order: "watchedAt" | "as-given" = "watchedAt",
 ): Promise<HistoryEntry[]> {
-  const [episodes, movies] = await Promise.all([
-    enrichEpisodeWatches(watches.filter(isEpisodeRow), ROW_IMAGE_SIZE),
-    enrichMovies(watches.filter(isMovieWatch)),
-  ]);
-  const entries: HistoryEntry[] = [
-    ...episodes.map((e) => ({ kind: "episode" as const, ...e })),
-    ...movies,
-  ];
+  const entries = await enrichEpisodeWatches(
+    watches.filter(isEpisodeRow),
+    ROW_IMAGE_SIZE,
+  );
   if (order === "as-given") {
     const at = new Map(watches.map((w, i) => [w.uri, i]));
     return entries.sort((a, b) => (at.get(a.uri) ?? 0) - (at.get(b.uri) ?? 0));

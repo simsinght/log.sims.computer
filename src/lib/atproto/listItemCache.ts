@@ -53,6 +53,7 @@ function slimListItem(value: Record<string, unknown>): SlimItem | null {
   if (!CACHED_LIST_TYPES.has(value.listType as string)) return null;
   const slim: Record<string, unknown> = {
     listType: value.listType,
+    creativeWorkType: value.creativeWorkType,
     identifiers: value.identifiers,
     title: value.title,
     posterUrl: value.posterUrl,

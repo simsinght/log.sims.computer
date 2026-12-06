@@ -56,12 +56,12 @@ export interface RecentWatch {
 }
 
 /**
- * A diary record that can be drawn as an episode row (/history), dated or
- * not: a log without watchedAt ("date unknown") still has a row.
+ * A diary record (TV only: toWatchRecord) that can be drawn as an episode row
+ * (/history), dated or not: a log without watchedAt ("date unknown") still
+ * has a row.
  */
 export function isEpisodeRow(w: WatchRecord): boolean {
   return (
-    w.mediaType === "tv" &&
     Number.isInteger(Number(w.tmdbId)) &&
     Number(w.tmdbId) > 0 &&
     typeof w.season === "number" &&

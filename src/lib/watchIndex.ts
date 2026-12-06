@@ -23,6 +23,7 @@
  */
 import type { Agent } from "@atproto/api";
 import { WATCH_COLLECTION } from "@/lib/atproto/records";
+import { isTvMediaType } from "@/lib/mediaType";
 import {
   listRecords,
   type SeamRecord,
@@ -77,7 +78,7 @@ export function toEpisodeWatch(
   rkey: string,
   v: Record<string, unknown>,
 ): EpisodeWatch | null {
-  if (v.mediaType !== "tv") return null;
+  if (!isTvMediaType(v.mediaType)) return null;
   if (typeof v.season !== "number" || typeof v.episode !== "number") return null;
   const tmdbId = String(v.tmdbId ?? "");
   if (!tmdbId) return null;

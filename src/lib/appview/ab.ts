@@ -78,7 +78,7 @@ export function compareLines(index: string[], pds: string[], detail: boolean, no
 // A watch as the history rows see it (keys only; no note text).
 function watchKey(w: WatchRecord): string {
   const rkey = w.uri.split("/").pop();
-  return [rkey, w.mediaType, w.tmdbId, w.season ?? "", w.episode ?? "", w.watchedAt, w.rewatch ? 1 : 0].join(" ");
+  return [rkey, w.tmdbId, w.season ?? "", w.episode ?? "", w.watchedAt, w.rewatch ? 1 : 0].join(" ");
 }
 
 // The true watched order both paths must agree on: newest instant first,
@@ -327,7 +327,7 @@ export async function abLists(agent: Caller, routing: RecordRouting, store: Stor
  */
 export async function abWriteLocate(agent: Caller, _routing: RecordRouting, store: Store, detail: boolean) {
   const did = agent.did;
-  const types = ["watched_movies", "currently_watching_tv_shows", "watched_tv_shows", "movie_watchlist", "tv_show_watchlist"];
+  const types = ["currently_watching_tv_shows", "watched_tv_shows", "tv_show_watchlist"];
   const scannedLists = await listAllRecords(agent, did, LIST_COLLECTION);
   const idxLists = store.listRecordsRaw(did);
   const lists = compareLines(
@@ -337,7 +337,7 @@ export async function abWriteLocate(agent: Caller, _routing: RecordRouting, stor
   );
   const scannedItems = await listAllRecords(agent, did, LIST_ITEM_COLLECTION);
   const onWatchlist = (v: Record<string, unknown>, id: string) =>
-    matchesWork(v, "tv_show", id) && v.listType === "tv_show_watchlist";
+    matchesWork(v, id) && v.listType === "tv_show_watchlist";
   const ids = [...new Set(store.listItemRecords(did, {}).map((r) => {
     const i = r.value.identifiers as Record<string, unknown> | undefined;
     return String(i?.tmdbId ?? i?.tmdbTvSeriesId ?? "");

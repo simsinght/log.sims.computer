@@ -10,7 +10,7 @@
  * and when to retry, and the next run finishes; it is refused during an
  * import; every delete reaches the write observer (the appview's
  * write-through). Also: a TV-only import writes no movie record and creates
- * no movie list, and removal after a --movies import leaves the TV import
+ * no movie list, and removal after an earlier movie import leaves the TV import
  * intact.
  *
  * No network, no accounts: the PDS is a fake agent (Bluesky-style
@@ -500,9 +500,9 @@ console.log("guards: refused during an import, one removal at a time");
   releaseMovieRemoval(DID);
 }
 
-// --- 7. imports: TV only writes no movies; removal after --movies keeps TV ---------
+// --- 7. imports: TV only writes no movies; removal after an old movie import keeps TV ---
 
-console.log("import: TV only writes no movie record; removal after a --movies import keeps the TV import");
+console.log("import: TV only writes no movie record; removal after an earlier movie import keeps the TV import");
 {
   const history = [
     { watched_at: "2025-01-05T20:00:00.000Z", type: "episode", episode: { ids: { tmdb: 1 }, season: 1, number: 1 }, show: { ids: { tmdb: 1396 }, title: "Breaking Bad" } },
@@ -518,8 +518,8 @@ console.log("import: TV only writes no movie record; removal after a --movies im
     listEntries: () => ["watched-history-1.json", "lists-watchlist.json"],
     read: (name) => JSON.stringify(name === "lists-watchlist.json" ? watchlist : history),
   };
-  const run = async (pds: FakePds, movies: boolean) => {
-    const parsed = parseExport(source, source.listEntries(), { movies });
+  const run = async (pds: FakePds) => {
+    const parsed = parseExport(source, source.listEntries());
     const plan = await computePlan(pds.agent, DID, parsed);
     return executeImport(pds.agent, DID, plan, { pace: { batchPauseMs: 0 } });
   };
@@ -527,16 +527,31 @@ console.log("import: TV only writes no movie record; removal after a --movies im
 
   resetBudgets();
   const tv = new FakePds();
-  const res = await run(tv, false);
+  const res = await run(tv);
   check("TV only: 2 plays written", res.watchesWritten === 2 && res.failures === 0, res);
   check("TV only: no movie log", [...tv.coll(undefined, LOG).values()].every((v) => v.mediaType === "tv"));
   check("TV only: no movie listItem", [...tv.coll(undefined, ITEM).values()].every((v) => v.creativeWorkType !== "movie"));
   check("TV only: no movie list created", !types(tv).includes("watched_movies") && !types(tv).includes("movie_watchlist"), types(tv));
 
+  // What an import from before tvlog went TV only left in an account (the
+  // --movies option is gone): 2 movie logs, 2 movie shelf items, 1 movie
+  // watchlist item and the two movie lists. Then today's import on top.
   resetBudgets();
   const both = new FakePds();
-  await run(both, true);
-  check("--movies: movie lists created", types(both).includes("watched_movies") && types(both).includes("movie_watchlist"), types(both));
+  both.put(undefined, LIST, "Lwm", { $type: LIST, name: "Watched Movies", listType: "watched_movies" });
+  both.put(undefined, LIST, "Lmw", { $type: LIST, name: "Movie Watchlist", listType: "movie_watchlist" });
+  for (const [rkey, id, list, listType] of [
+    ["om603", "603", "Lwm", "watched_movies"],
+    ["om550", "550", "Lwm", "watched_movies"],
+    ["om680", "680", "Lmw", "movie_watchlist"],
+  ] as const) {
+    both.put(undefined, ITEM, rkey, { $type: ITEM, creativeWorkType: "movie", identifiers: { tmdbId: id }, listType, listUri: listUri(list) });
+  }
+  both.put(undefined, LOG, "ol603", { $type: LOG, tmdbId: "603", mediaType: "movie", watchedAt: "2025-01-02T20:00:00.000Z", tags: ["trakt-import"] });
+  both.put(undefined, LOG, "ol550", { $type: LOG, tmdbId: "550", mediaType: "movie", watchedAt: "2025-02-02T20:00:00.000Z", tags: ["trakt-import"] });
+  const imported = await run(both);
+  check("the TV import over it writes its 2 plays", imported.watchesWritten === 2 && imported.failures === 0, imported);
+  check("the earlier movie lists are still there", types(both).includes("watched_movies") && types(both).includes("movie_watchlist"), types(both));
   const tvBefore = [...both.keys()].filter((k) => {
     const [coll, rkey] = k.split("|")[1].split("/");
     const v = both.coll(undefined, coll).get(rkey);

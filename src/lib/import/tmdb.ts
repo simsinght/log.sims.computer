@@ -4,9 +4,10 @@
  * currently-watching) and is erasable-syntax-only so the CLI can strip-types it.
  * Bulk economics: posters are NOT uploaded as blobs — posterUrl points straight
  * at the TMDB w500 image; per-episode ids come from the Trakt event, so no
- * per-episode TMDB lookups are made.
+ * per-episode TMDB lookups are made. TV shows only (/tv/{id}): the import
+ * never looks a movie up.
  */
-import type { MediaType, WorkGroup, Logger } from "./parse.ts";
+import type { WorkGroup, Logger } from "./parse.ts";
 
 const TMDB_BASE = "https://api.themoviedb.org/3";
 const TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p";
@@ -19,9 +20,8 @@ export interface WorkDetail {
   genres: string[];
   posterUrl: string | null;
   backdropUrl: string | null;
-  imdbId: string | null;
   mainCredit: string | null;
-  mainCreditRole: "director" | "network" | null;
+  mainCreditRole: "network" | null;
   numberOfEpisodes: number | null;
 }
 
@@ -58,61 +58,38 @@ async function tmdbJson(path: string): Promise<Record<string, unknown>> {
   throw new Error(`TMDB rate-limited repeatedly for ${path}`);
 }
 
-const detailCache = new Map<string, WorkDetail | null>();
+const detailCache = new Map<number, WorkDetail | null>();
 
-export function getCachedDetail(
-  type: MediaType,
-  id: number,
-): WorkDetail | null {
-  return detailCache.get(`${type}:${id}`) ?? null;
+export function getCachedDetail(id: number): WorkDetail | null {
+  return detailCache.get(id) ?? null;
 }
 
-export async function getWorkDetail(
-  type: MediaType,
-  id: number,
-): Promise<WorkDetail | null> {
-  const cacheKey = `${type}:${id}`;
-  if (detailCache.has(cacheKey)) return detailCache.get(cacheKey) ?? null;
+export async function getWorkDetail(id: number): Promise<WorkDetail | null> {
+  if (detailCache.has(id)) return detailCache.get(id) ?? null;
 
   let detail: WorkDetail | null = null;
   try {
-    const raw = await tmdbJson(
-      type === "movie" ? `/movie/${id}?append_to_response=credits` : `/tv/${id}`,
-    );
+    const raw = await tmdbJson(`/tv/${id}`);
     const posterPath = (raw.poster_path as string | null) ?? null;
     const backdropPath = (raw.backdrop_path as string | null) ?? null;
     const genres = ((raw.genres as { name?: string }[] | undefined) ?? [])
       .map((g) => g.name)
       .filter((n): n is string => Boolean(n));
 
-    let mainCredit: string | null = null;
-    let mainCreditRole: "director" | "network" | null = null;
-    if (type === "movie") {
-      const crew =
-        (raw.credits as { crew?: { job?: string; name?: string }[] } | undefined)
-          ?.crew ?? [];
-      mainCredit = crew.find((c) => c.job === "Director")?.name ?? null;
-      mainCreditRole = mainCredit ? "director" : null;
-    } else {
-      const networks = (raw.networks as { name?: string }[] | undefined) ?? [];
-      mainCredit = networks[0]?.name ?? null;
-      mainCreditRole = mainCredit ? "network" : null;
-    }
+    const networks = (raw.networks as { name?: string }[] | undefined) ?? [];
+    const mainCredit = networks[0]?.name ?? null;
 
     detail = {
       tmdbId: raw.id as number,
-      title: ((type === "movie" ? raw.title : raw.name) as string) ?? "",
-      releaseDate: isoDate(
-        (type === "movie" ? raw.release_date : raw.first_air_date) as string,
-      ),
+      title: (raw.name as string) ?? "",
+      releaseDate: isoDate(raw.first_air_date as string),
       genres,
       posterUrl: posterPath ? `${TMDB_IMAGE_BASE}/w500${posterPath}` : null,
       backdropUrl: backdropPath
         ? `${TMDB_IMAGE_BASE}/original${backdropPath}`
         : null,
-      imdbId: type === "movie" ? ((raw.imdb_id as string | null) ?? null) : null,
       mainCredit,
-      mainCreditRole,
+      mainCreditRole: mainCredit ? "network" : null,
       numberOfEpisodes:
         typeof raw.number_of_episodes === "number"
           ? raw.number_of_episodes
@@ -121,13 +98,11 @@ export async function getWorkDetail(
   } catch (err) {
     detail = null;
     throw Object.assign(
-      new Error(
-        `TMDB detail failed for ${type}/${id}: ${(err as Error).message}`,
-      ),
-      { tmdbType: type, tmdbId: id },
+      new Error(`TMDB detail failed for tv/${id}: ${(err as Error).message}`),
+      { tmdbType: "tv", tmdbId: id },
     );
   } finally {
-    detailCache.set(cacheKey, detail);
+    detailCache.set(id, detail);
   }
   return detail;
 }
@@ -149,9 +124,9 @@ export async function prefetchDetails(
   async function worker(): Promise<void> {
     while (i < works.length) {
       const w = works[i++];
-      const fetched = getCachedDetail(w.mediaType, w.tmdbId) === null;
+      const fetched = getCachedDetail(w.tmdbId) === null;
       try {
-        await getWorkDetail(w.mediaType, w.tmdbId);
+        await getWorkDetail(w.tmdbId);
       } catch (err) {
         opts.onError?.((err as Error).message);
       }

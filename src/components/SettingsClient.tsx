@@ -9,16 +9,11 @@ interface Summary {
   eventsFound: number;
   alreadyPresent: number;
   toImport: number;
-  // Shows and movies together.
-  works: number;
+  shows: number;
   watchlistToImport: number;
   // How long the import takes against the account's write limits.
   estimate?: string | null;
-  // The titles split (works = shows + movies). With `shows` present the
-  // counts line names shows (and movies) instead of titles.
-  shows?: number;
-  movies?: number;
-  // What a TV-only import left out of the export: "N movie plays skipped."
+  // What the (TV-only) import left out of the export: "N movie plays skipped."
   moviesSkipped?: { plays: number; titles: number; watchlist: number } | null;
 }
 
@@ -87,14 +82,7 @@ function isPaused(p: Progress | null | undefined): boolean {
 }
 
 function countsLine(s: Summary): string {
-  const parts = [count(s.toImport, "play")];
-  if (typeof s.shows === "number") {
-    parts.push(count(s.shows, "show"));
-    if (s.movies) parts.push(count(s.movies, "movie"));
-  } else {
-    // `works` counts shows and movies alike.
-    parts.push(count(s.works, "title"));
-  }
+  const parts = [count(s.toImport, "play"), count(s.shows, "show")];
   if (s.watchlistToImport > 0) parts.push(`${fmt(s.watchlistToImport)} watchlist`);
   if (s.alreadyPresent > 0) parts.push(`${fmt(s.alreadyPresent)} already imported`);
   return parts.join(" · ");

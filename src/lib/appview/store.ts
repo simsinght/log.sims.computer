@@ -1022,9 +1022,11 @@ function makeStore(db: DatabaseSync, file: string) {
     // index path and the PDS path produce the same objects.
 
     /**
-     * One page of diary records in true watched order (newest first), as raw
-     * values: watchesPage's keyset over (watched_ms, rkey), joined to the
-     * stored JSON.
+     * One page of TV diary records in true watched order (newest first), as
+     * raw values: watchesPage's keyset over (watched_ms, rkey), joined to the
+     * stored JSON. Records of any other mediaType (movie logs an earlier
+     * import wrote) stay in the index but are never on a page
+     * (src/lib/mediaType.ts), so a page is full of rows the reader shows.
      */
     watchRecordsPage(did: string, opts: { limit: number; cursor?: string | null }): {
       records: RawRecord[];
@@ -1038,11 +1040,11 @@ function makeStore(db: DatabaseSync, file: string) {
       const rows = (
         c
           ? q(
-              `SELECT ${cols} WHERE w.did = ? AND (w.watched_ms, w.rkey) < (?, ?)
+              `SELECT ${cols} WHERE w.did = ? AND w.media_type = 'tv' AND (w.watched_ms, w.rkey) < (?, ?)
                ORDER BY w.watched_ms DESC, w.rkey DESC LIMIT ?`,
             ).all(did, c.ms, c.rkey, limit + 1)
           : q(
-              `SELECT ${cols} WHERE w.did = ?
+              `SELECT ${cols} WHERE w.did = ? AND w.media_type = 'tv'
                ORDER BY w.watched_ms DESC, w.rkey DESC LIMIT ?`,
             ).all(did, limit + 1)
       ) as { rkey: string; watched_ms: number; cid: string; json: string }[];

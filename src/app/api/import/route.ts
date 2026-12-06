@@ -83,20 +83,12 @@ export async function POST(request: NextRequest) {
     .get("content-type")
     ?.includes("application/json");
 
+  // The import is TV only, unconditionally (src/lib/import/parse.ts): the
+  // export's movies are counted in the summary's moviesSkipped, never written.
   let tmpPath: string | null = null;
-  // TV-only unless the request says `movies` = "1" (a multipart field, or
-  // `movies: true` in the sample's JSON body). The app's own form never
-  // sends it; it is there for later and mirrors the CLI's --movies.
-  let movies = false;
   try {
     let sourcePath: string;
     if (isSample) {
-      try {
-        const body = (await request.json()) as { movies?: unknown } | null;
-        movies = body?.movies === true || body?.movies === "1";
-      } catch {
-        movies = false;
-      }
       if (!sampleImportEnabled()) {
         removeJob(did);
         return NextResponse.json({ error: "Not available." }, { status: 403 });
@@ -117,7 +109,6 @@ export async function POST(request: NextRequest) {
       try {
         const form = await request.formData();
         file = form.get("file");
-        movies = form.get("movies") === "1";
       } catch {
         file = null;
       }
@@ -151,7 +142,7 @@ export async function POST(request: NextRequest) {
     // Identical from here whether the zip came from an upload or the fixture.
     const source = makeSource(sourcePath);
     const entries = source.listEntries();
-    const parsed = parseExport(source, entries, { movies });
+    const parsed = parseExport(source, entries);
 
     // Diary records follow the account's routing (its diary space on a spaces
     // PDS, failing closed there); the Popfeed shelf stays public.

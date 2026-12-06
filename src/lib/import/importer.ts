@@ -1,5 +1,6 @@
 /**
- * Import orchestration shared by the CLI and the web API route.
+ * Import orchestration shared by the CLI and the web API route. TV only:
+ * parse.ts has already left the export's movies out (moviesSkipped).
  *
  *   computePlan  — reads existing records for idempotency and diffs the export
  *                  against them (create/update/skip counts). Pure read side.
@@ -21,7 +22,8 @@ import type {
   WatchlistEntry,
   WatchedEpisode,
 } from "./parse.ts";
-import { watchlistGroup } from "./parse.ts";
+import { watchlistGroup, workKey } from "./parse.ts";
+import { isTvMediaType } from "../mediaType.ts";
 import {
   getCachedDetail,
   getTmdbCallCount,
@@ -63,13 +65,9 @@ import {
 
 export interface ImportCounts {
   events: number;
-  // Distinct titles played (shows + movies; only shows in a TV-only plan).
-  works: number;
-  movies: number;
+  // Distinct shows played.
   shows: number;
-  // Whether movies are in the plan (off by default; parse.ts ParseOptions),
-  // and what a TV-only plan left out of the export.
-  moviesIncluded: boolean;
+  // What the plan left out of the export (movies are never imported).
   moviesSkipped: MoviesSkipped;
   listItemsToCreate: number;
   listItemsToUpdate: number;
@@ -77,8 +75,6 @@ export interface ImportCounts {
   watchesSkipped: number;
   watchlistParsed: number;
   watchlistToCreate: number;
-  watchlistMovies: number;
-  watchlistShows: number;
   watchlistSkipped: number;
   tmdbCallsNeeded: number;
 }
@@ -130,7 +126,10 @@ export async function computePlan(
     existingItems = await listAllRecords(agent, did, LIST_ITEM_COLLECTION);
     existingLists = await listAllRecords(agent, did, LIST_COLLECTION);
     const watches = await listAllRecords(agent, did, WATCH_COLLECTION, diary);
-    for (const k of watchKeys(watches.map((w) => w.value))) existingWatchKeys.add(k);
+    // Only TV logs are plays this import could have written; a movie log an
+    // earlier import left is never mistaken for one (src/lib/mediaType.ts).
+    const tvValues = watches.map((w) => w.value).filter((v) => isTvMediaType(v.mediaType));
+    for (const k of watchKeys(tvValues)) existingWatchKeys.add(k);
     log(
       `  existing: ${existingItems.length} listItems, ${watches.length} watch records`,
     );
@@ -139,7 +138,7 @@ export async function computePlan(
   const itemByTmdb = indexExistingItems(existingItems);
 
   const tmdbNeeded = works.filter(
-    (w) => getCachedDetail(w.mediaType, w.tmdbId) === null,
+    (w) => getCachedDetail(w.tmdbId) === null,
   ).length;
   if (agent && opts.prefetch) {
     log(`Fetching TMDB details for ${works.length} works...`);
@@ -157,7 +156,7 @@ export async function computePlan(
   let listItemsToCreate = 0;
   let listItemsToUpdate = 0;
   for (const g of works) {
-    const existing = itemByTmdb.get(`${g.mediaType}:${g.tmdbId}`);
+    const existing = itemByTmdb.get(g.key);
     if (!existing) {
       listItemsToCreate++;
     } else {
@@ -176,24 +175,15 @@ export async function computePlan(
   // among the history works this run imports (a watched show shouldn't re-enter
   // the watchlist).
   const trackedKeys = new Set<string>(itemByTmdb.keys());
-  for (const w of works) trackedKeys.add(`${w.mediaType}:${w.tmdbId}`);
+  for (const w of works) trackedKeys.add(w.key);
   const watchlistToCreate = watchlistEntries.filter(
-    (e) => !trackedKeys.has(`${e.mediaType}:${e.tmdbId}`),
+    (e) => !trackedKeys.has(workKey(e.tmdbId)),
   );
   const watchlistSkipped = watchlistEntries.length - watchlistToCreate.length;
 
-  const movies = works.filter((w) => w.mediaType === "movie").length;
-  const shows = works.length - movies;
-  const watchlistMovies = watchlistToCreate.filter(
-    (e) => e.mediaType === "movie",
-  ).length;
-
   const counts: ImportCounts = {
     events: events.length,
-    works: works.length,
-    movies,
-    shows,
-    moviesIncluded: parsed.includesMovies,
+    shows: works.length,
     moviesSkipped: { ...parsed.moviesSkipped },
     listItemsToCreate,
     listItemsToUpdate,
@@ -201,8 +191,6 @@ export async function computePlan(
     watchesSkipped,
     watchlistParsed: watchlistEntries.length,
     watchlistToCreate: watchlistToCreate.length,
-    watchlistMovies,
-    watchlistShows: watchlistToCreate.length - watchlistMovies,
     watchlistSkipped,
     tmdbCallsNeeded: agent && opts.prefetch ? getTmdbCallCount() : tmdbNeeded,
   };
@@ -221,8 +209,8 @@ export async function computePlan(
 /**
  * The shelf lists a plan may write into (ensureList creates one only when an
  * item goes in it): the two show lists when there are shows (which one is
- * decided per show, from TMDB), the movie list when there are movies, and
- * each watchlist that gets an entry.
+ * decided per show, from TMDB), and the TV watchlist when it gets an entry.
+ * Never a movie list.
  */
 export function planListTypes(plan: Pick<ImportPlan, "counts" | "watchlistToCreate">): Set<ListType> {
   const c = plan.counts;
@@ -231,10 +219,7 @@ export function planListTypes(plan: Pick<ImportPlan, "counts" | "watchlistToCrea
     out.add("currently_watching_tv_shows");
     out.add("watched_tv_shows");
   }
-  if (c.movies > 0) out.add("watched_movies");
-  for (const e of plan.watchlistToCreate) {
-    out.add(e.mediaType === "movie" ? "movie_watchlist" : "tv_show_watchlist");
-  }
+  if (plan.watchlistToCreate.length > 0) out.add("tv_show_watchlist");
   return out;
 }
 
@@ -376,7 +361,7 @@ export async function executeImport(
   let done = 0;
   for (const g of works) {
     done++;
-    const detail = getCachedDetail(g.mediaType, g.tmdbId);
+    const detail = getCachedDetail(g.tmdbId);
     const listType = targetListType(g, detail);
     const listUri = await ensureList(
       agent,
@@ -385,7 +370,7 @@ export async function executeImport(
       existingLists,
       listUriCache,
     );
-    const existing = itemByTmdb.get(`${g.mediaType}:${g.tmdbId}`);
+    const existing = itemByTmdb.get(g.key);
     const newEps = [...g.episodes.values()];
 
     try {
@@ -467,7 +452,7 @@ export async function executeImport(
   const keys = eventWatchKeys(events, rewatchFlags);
   for (let i = 0; i < events.length; i++) {
     const ev = events[i];
-    const subject = subjectByWork.get(`${ev.mediaType}:${ev.workTmdbId}`);
+    const subject = subjectByWork.get(workKey(ev.workTmdbId));
     const planned = !existingWatchKeys.has(keys[i]);
     if (!subject) {
       if (planned) missingSubject++; // its listItem failed; can't write the diary entry
@@ -528,9 +513,8 @@ export async function executeImport(
     });
     for (const entry of watchlistToCreate) {
       const g = watchlistGroup(entry);
-      const detail = getCachedDetail(g.mediaType, g.tmdbId);
-      const listType: ListType =
-        entry.mediaType === "movie" ? "movie_watchlist" : "tv_show_watchlist";
+      const detail = getCachedDetail(g.tmdbId);
+      const listType: ListType = "tv_show_watchlist";
       const listUri = await ensureList(
         agent,
         did,

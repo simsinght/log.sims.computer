@@ -26,16 +26,13 @@ function merge(have: HistoryEntry[], page: HistoryPage): HistoryEntry[] {
 }
 
 function RowBody({ entry, time }: { entry: HistoryEntry; time: string }) {
-  const subtitle =
-    entry.kind === "episode"
-      ? `S${entry.season}E${entry.episode}${entry.episodeName ? ` · ${entry.episodeName}` : ""}`
-      : `Movie${entry.year ? ` · ${entry.year}` : ""}`;
+  const subtitle = `S${entry.season}E${entry.episode}${entry.episodeName ? ` · ${entry.episodeName}` : ""}`;
   return (
     <>
       <div className="w-24 shrink-0">
         <EpisodeArt
-          stillUrl={entry.kind === "episode" ? entry.stillUrl : null}
-          backdropUrl={entry.kind === "episode" ? entry.backdropUrl : null}
+          stillUrl={entry.stillUrl}
+          backdropUrl={entry.backdropUrl}
           posterUrl={entry.posterUrl}
           sizes="96px"
           className="rounded"
@@ -138,19 +135,13 @@ export default function HistoryList({ initial }: { initial: HistoryPage }) {
           <ul className="mt-1 divide-y divide-gray-900">
             {rows.map(({ item: entry, stamp: time }) => (
               <li key={entry.uri}>
-                {entry.kind === "episode" ? (
-                  <Link
-                    href={episodeHref(entry.tmdbId, entry.season, entry.episode)}
-                    prefetch={false}
-                    className={rowClass}
-                  >
-                    <RowBody entry={entry} time={time} />
-                  </Link>
-                ) : (
-                  <div className={rowClass}>
-                    <RowBody entry={entry} time={time} />
-                  </div>
-                )}
+                <Link
+                  href={episodeHref(entry.tmdbId, entry.season, entry.episode)}
+                  prefetch={false}
+                  className={rowClass}
+                >
+                  <RowBody entry={entry} time={time} />
+                </Link>
               </li>
             ))}
           </ul>

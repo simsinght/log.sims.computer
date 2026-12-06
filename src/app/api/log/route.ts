@@ -15,6 +15,7 @@ import {
 } from "@/lib/atproto/privateNotes";
 import { recordPrivateNoteWrite } from "@/lib/privateNotesIndex";
 import { upstreamError } from "@/lib/apiErrors";
+import { isTvMediaType } from "@/lib/mediaType";
 import { POINTS, assertWriteBudget } from "@/lib/atproto/writeBudget";
 
 export const runtime = "nodejs";
@@ -73,9 +74,14 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Invalid tmdbId" }, { status: 400 });
   }
 
+  // tvlog logs TV shows only (src/lib/mediaType.ts): "movie", or anything
+  // else, is refused before anything is written.
   const mediaType = body.mediaType;
-  if (mediaType !== "movie" && mediaType !== "tv") {
-    return NextResponse.json({ error: "Invalid mediaType" }, { status: 400 });
+  if (!isTvMediaType(mediaType)) {
+    return NextResponse.json(
+      { error: "tvlog logs TV shows only (mediaType must be \"tv\")" },
+      { status: 400 },
+    );
   }
 
   const title = typeof body.title === "string" ? body.title.trim() : "";
@@ -129,7 +135,6 @@ export async function POST(request: NextRequest) {
         did,
         {
           tmdbId,
-          mediaType,
           title,
           watchedAt,
           season,
@@ -147,7 +152,6 @@ export async function POST(request: NextRequest) {
         {
           subject,
           tmdbId,
-          mediaType,
           watchedAt,
           watchedAtPrecision,
           rewatch,

@@ -1,6 +1,6 @@
 # log.sims.computer
 
-A personal movie & TV log on [AT Protocol](https://atproto.com) — logging-first, tag-heavy, and interoperable with [Popfeed](https://popfeed.social) via shared lexicons.
+A personal TV log on [AT Protocol](https://atproto.com) — logging-first, tag-heavy, and interoperable with [Popfeed](https://popfeed.social) via shared lexicons.
 
 Lives at [log.sims.computer](https://log.sims.computer).
 

@@ -3,13 +3,13 @@
  *
  * Reads an official Trakt export (zip or already-extracted directory) and writes
  * the watch history into the owner's PDS as Popfeed + at.stim.tv records:
- *   - one social.popfeed.feed.listItem per tracked work (movie or show), carrying
- *     all watched episodes and the TMDB-derived display fields,
+ *   - one social.popfeed.feed.listItem per show, carrying all watched
+ *     episodes and the TMDB-derived display fields,
  *   - one at.stim.tv.log diary entry per play event, and
- *   - one social.popfeed.feed.listItem per watchlist entry.
+ *   - one social.popfeed.feed.listItem per watchlist show.
  *
- * TV only by default, like the web importer: movie plays and movie watchlist
- * entries are left out (and counted) unless --movies is passed.
+ * TV only, like the web importer: movie plays and movie watchlist entries are
+ * always left out (and counted).
  *
  * Run: node scripts/import-trakt.ts <zip-or-dir> --handle <h> --password <p> [flags]
  * (Node 25's native TS type-stripping runs this directly.)
@@ -54,17 +54,15 @@ interface Args {
   since?: string;
   dryRun: boolean;
   yes: boolean;
-  movies: boolean;
 }
 
 function parseArgs(argv: string[]): Args {
-  const args: Args = { input: "", dryRun: false, yes: false, movies: false };
+  const args: Args = { input: "", dryRun: false, yes: false };
   const positional: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--dry-run") args.dryRun = true;
     else if (a === "--yes" || a === "-y") args.yes = true;
-    else if (a === "--movies") args.movies = true;
     else if (a === "--handle") args.handle = argv[++i];
     else if (a === "--password") args.password = argv[++i];
     else if (a === "--limit") args.limit = Number(argv[++i]);
@@ -120,23 +118,17 @@ async function confirm(prompt: string): Promise<boolean> {
 function printPlan(counts: ImportCounts): void {
   console.log("\n=== Import plan ===");
   console.log(`  play events (after filters):   ${counts.events}`);
+  console.log(`  distinct shows:                ${counts.shows}`);
+  const s = counts.moviesSkipped;
   console.log(
-    `  distinct titles:               ${counts.works} (${counts.shows} shows, ${counts.movies} movies)`,
+    `  movies left out (TV only):     ${s.plays} plays of ${s.titles} movies, ${s.watchlist} watchlist items`,
   );
-  if (!counts.moviesIncluded) {
-    const s = counts.moviesSkipped;
-    console.log(
-      `  movies left out (TV only):     ${s.plays} plays of ${s.titles} movies, ${s.watchlist} watchlist items (--movies includes them)`,
-    );
-  }
   console.log(`  listItems to create:           ${counts.listItemsToCreate}`);
   console.log(`  listItems to update:           ${counts.listItemsToUpdate}`);
   console.log(`  watch records to write:        ${counts.watchesToWrite}`);
   console.log(`  watch records already present: ${counts.watchesSkipped}`);
   console.log(`  watchlist items parsed:        ${counts.watchlistParsed}`);
-  console.log(
-    `  watchlist items to add:        ${counts.watchlistToCreate} (${counts.watchlistMovies} movies, ${counts.watchlistShows} shows)`,
-  );
+  console.log(`  watchlist shows to add:        ${counts.watchlistToCreate}`);
   console.log(`  watchlist already tracked:     ${counts.watchlistSkipped}`);
   console.log(`  TMDB detail calls:             ${counts.tmdbCallsNeeded}`);
 }
@@ -150,7 +142,7 @@ async function run(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   if (!args.input) {
     throw new Error(
-      "Usage: node scripts/import-trakt.ts <zip-or-dir> --handle <h> --password <p> [--limit N] [--since ISO] [--movies] [--dry-run] [--yes]",
+      "Usage: node scripts/import-trakt.ts <zip-or-dir> --handle <h> --password <p> [--limit N] [--since ISO] [--dry-run] [--yes]",
     );
   }
   const handle = args.handle ?? process.env.ATP_TEST_HANDLE;
@@ -162,7 +154,6 @@ async function run(): Promise<void> {
   const parsed = parseExport(source, entries, {
     since: args.since,
     limit: args.limit,
-    movies: args.movies,
     log: (m) => console.log(m),
   });
 

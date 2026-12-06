@@ -20,6 +20,7 @@ import type { WatchlistRoute } from "@/lib/atproto/routing";
 import { SpaceCredentialManager } from "@/lib/atproto/space-credentials";
 import { episodeAlreadyWatched } from "@/lib/nextEpisode";
 import { setWhen, withPrecision, type WatchPrecision } from "@/lib/watchDate";
+import { TV, TV_SHOW_WORK_TYPE, isTvMediaType, isTvShowItem } from "@/lib/mediaType";
 import { spaceMemberDids } from "@/lib/atproto/spaces";
 import {
   invalidateListItems,
@@ -46,28 +47,22 @@ export const WATCHLIST_ITEM_COLLECTION = "at.stim.tv.watchlistItem";
 // applyWrites accepts up to 200 operations per request.
 const WRITE_BATCH = 200;
 
-type MediaType = "movie" | "tv";
-
 // Popfeed keys "watched" state by which media-type-specific list an item lives
-// in — there is no status field. Movies land in watched_movies; a show logged
-// per-episode is "currently watching", a show logged whole is "watched".
+// in — there is no status field. A show logged per-episode is "currently
+// watching", a show logged whole is "watched". tvlog is TV only
+// (src/lib/mediaType.ts): it never creates Popfeed's movie lists.
 export type ListType =
-  | "watched_movies"
   | "currently_watching_tv_shows"
   | "watched_tv_shows"
-  | "movie_watchlist"
   | "tv_show_watchlist";
 
 const LIST_NAMES: Record<ListType, string> = {
-  watched_movies: "Watched Movies",
   currently_watching_tv_shows: "Currently Watching",
   watched_tv_shows: "Watched Shows",
-  movie_watchlist: "Movie Watchlist",
   tv_show_watchlist: "TV Watchlist",
 };
 
-function targetListType(mediaType: MediaType, isPerEpisode: boolean): ListType {
-  if (mediaType === "movie") return "watched_movies";
+function targetListType(isPerEpisode: boolean): ListType {
   return isPerEpisode ? "currently_watching_tv_shows" : "watched_tv_shows";
 }
 
@@ -171,12 +166,12 @@ export async function ensureList(
   return created.uri;
 }
 
+/** Whether a listItem is the TV show `idStr` (a TMDB id). Movie items never match. */
 export function matchesWork(
   value: Record<string, unknown>,
-  creativeWorkType: string,
   idStr: string,
 ): boolean {
-  if (value.creativeWorkType !== creativeWorkType) return false;
+  if (!isTvShowItem(value)) return false;
   const identifiers = value.identifiers as Record<string, unknown> | undefined;
   if (!identifiers) return false;
   // Match on tmdbId; also honor the legacy tmdbTvSeriesId key so pre-migration
@@ -203,13 +198,12 @@ interface RepoRecord {
 async function findWorkItem(
   agent: Agent,
   did: string,
-  creativeWorkType: string,
   tmdbId: number,
   listType?: string,
 ): Promise<RepoRecord | null> {
   const idStr = String(tmdbId);
   const fits = (value: Record<string, unknown>) =>
-    matchesWork(value, creativeWorkType, idStr) &&
+    matchesWork(value, idStr) &&
     (listType === undefined || value.listType === listType);
 
   const store = readyStore(did);
@@ -257,7 +251,7 @@ export async function getShowListItem(
   did: string,
   tmdbId: number,
 ): Promise<ShowListItem | null> {
-  const existing = await findWorkItem(agent, did, "tv_show", tmdbId);
+  const existing = await findWorkItem(agent, did, tmdbId);
   return existing ? toShowListItem(existing) : null;
 }
 
@@ -291,7 +285,7 @@ export function pickShowItem<T extends { value: Record<string, unknown> }>(
   tmdbId: number,
 ): T | null {
   const idStr = String(tmdbId);
-  return items.find((r) => matchesWork(r.value, "tv_show", idStr)) ?? null;
+  return items.find((r) => matchesWork(r.value, idStr)) ?? null;
 }
 
 function dedupeEpisodes(episodes: WatchedEpisode[]): WatchedEpisode[] {
@@ -365,9 +359,9 @@ export async function buildDisplayFields(
   return fields;
 }
 
+// A TV show (the only kind of work tvlog writes).
 export interface UpsertWorkInput {
   tmdbId: number;
-  mediaType: MediaType;
   title: string;
   // Absent: watched, date unknown. (The shelf holds no dates; unused here.)
   watchedAt?: string;
@@ -386,35 +380,26 @@ export async function upsertListItem(
   return (await upsertListItemWithHistory(agent, did, input)).subject;
 }
 
-// upsertListItem, also reporting whether the work being logged was already in
-// the account's history before this write: for an episode, whether the
-// listItem's watchedEpisodes already held it; for a movie, whether it already
-// sat in the watched-movies list. POST /api/log uses it to set a watch's
-// rewatch flag, reading the same listItem the upsert reads anyway.
+// upsertListItem, also reporting whether the episode being logged was already
+// in the account's history before this write (the listItem's watchedEpisodes
+// already held it). POST /api/log uses it to set a watch's rewatch flag,
+// reading the same listItem the upsert reads anyway.
 export async function upsertListItemWithHistory(
   agent: Agent,
   did: string,
   input: UpsertWorkInput,
 ): Promise<{ subject: StrongRef; alreadyWatched: boolean }> {
-  const creativeWorkType = input.mediaType === "movie" ? "movie" : "tv_show";
-  const isPerEpisode =
-    input.mediaType === "tv" &&
-    (input.season !== undefined || input.episode !== undefined);
-  const listType = targetListType(input.mediaType, isPerEpisode);
+  const isPerEpisode = input.season !== undefined || input.episode !== undefined;
+  const listType = targetListType(isPerEpisode);
   const listUri = await ensureList(agent, did, listType);
 
-  const detail = await getWorkDetail(input.mediaType, input.tmdbId);
+  const detail = await getWorkDetail(TV, input.tmdbId);
 
   // Match on tmdbId across ALL lists, not just the target one. A show sitting in
   // the watchlist is found here and putRecord'd in place with the new listType +
   // listUri, so its first logged episode migrates it out of the watchlist into
   // currently-watching rather than creating a duplicate.
-  const existing = await findWorkItem(
-    agent,
-    did,
-    creativeWorkType,
-    input.tmdbId,
-  );
+  const existing = await findWorkItem(agent, did, input.tmdbId);
 
   const now = new Date().toISOString();
   const prev = existing?.value as ListItemValue | undefined;
@@ -430,16 +415,10 @@ export async function upsertListItemWithHistory(
 
   const episodes = [...(prev?.watchedEpisodes ?? [])];
   const alreadyWatched =
-    input.mediaType === "movie"
-      ? prev?.listType === listType
-      : input.season !== undefined &&
-        input.episode !== undefined &&
-        episodeAlreadyWatched(episodes, input.season, input.episode);
-  if (
-    input.mediaType === "tv" &&
     input.season !== undefined &&
-    input.episode !== undefined
-  ) {
+    input.episode !== undefined &&
+    episodeAlreadyWatched(episodes, input.season, input.episode);
+  if (input.season !== undefined && input.episode !== undefined) {
     const epTmdbId = await getEpisodeTmdbId(
       input.tmdbId,
       input.season,
@@ -459,7 +438,7 @@ export async function upsertListItemWithHistory(
   const value: ListItemValue = {
     $type: LIST_ITEM_COLLECTION,
     ...display,
-    creativeWorkType,
+    creativeWorkType: TV_SHOW_WORK_TYPE,
     listUri,
     listType,
     addedAt: prev?.addedAt ?? now,
@@ -495,10 +474,11 @@ export async function upsertListItemWithHistory(
   }
 }
 
+// One TV play; the record is written with mediaType "tv" (the schema
+// requires the field).
 export interface CreateWatchInput {
   subject: StrongRef;
   tmdbId: number;
-  mediaType: MediaType;
   // Absent: "watched, date unknown" — the record is written without the
   // field (the lexicon makes it optional), never null or "".
   watchedAt?: string;
@@ -526,7 +506,7 @@ export async function createWatch(
   const record: Record<string, unknown> = {
     subject: input.subject,
     tmdbId: String(input.tmdbId),
-    mediaType: input.mediaType,
+    mediaType: TV,
     createdAt: new Date().toISOString(),
   };
   // Absent watchedAt: written without either date field.
@@ -564,7 +544,7 @@ export async function createWatches(
       $type: WATCH_COLLECTION,
       subject: input.subject,
       tmdbId: String(input.tmdbId),
-      mediaType: input.mediaType,
+      mediaType: TV,
       createdAt,
     };
     if (input.watchedAt) setWhen(value, input.watchedAt, input.watchedAtPrecision);
@@ -619,7 +599,7 @@ export function toCurrentlyWatching(
 ): CurrentlyWatchingItem[] {
   const out: CurrentlyWatchingItem[] = [];
   for (const { value } of items) {
-    if (value.listType !== "currently_watching_tv_shows") continue;
+    if (value.listType !== "currently_watching_tv_shows" || !isTvShowItem(value)) continue;
 
     const identifiers = value.identifiers as
       | Record<string, unknown>
@@ -690,11 +670,11 @@ export async function addToWatchlist(
 ): Promise<StrongRef> {
   if (wl.mode === "space") {
     const dest: WriteDestination = { kind: "space", spaceUri: wl.spaceUri };
-    const detail = await getWorkDetail("tv", input.tmdbId);
+    const detail = await getWorkDetail(TV, input.tmdbId);
     const value: Record<string, unknown> = {
       $type: WATCHLIST_ITEM_COLLECTION,
       tmdbId: String(input.tmdbId),
-      mediaType: "tv",
+      mediaType: TV,
       title: input.title || detail.title,
       addedAt: new Date().toISOString(),
     };
@@ -711,17 +691,17 @@ export async function addToWatchlist(
     return { uri: put.uri, cid: put.cid };
   }
 
-  const existing = await findWorkItem(agent, did, "tv_show", input.tmdbId);
+  const existing = await findWorkItem(agent, did, input.tmdbId);
   if (existing) return { uri: existing.uri, cid: existing.cid };
 
   const listUri = await ensureList(agent, did, "tv_show_watchlist");
-  const detail = await getWorkDetail("tv", input.tmdbId);
+  const detail = await getWorkDetail(TV, input.tmdbId);
   const display = await buildDisplayFields(agent, did, detail, input.title);
 
   const value: ListItemValue = {
     $type: LIST_ITEM_COLLECTION,
     ...display,
-    creativeWorkType: "tv_show",
+    creativeWorkType: TV_SHOW_WORK_TYPE,
     listUri,
     listType: "tv_show_watchlist",
     addedAt: new Date().toISOString(),
@@ -766,13 +746,7 @@ export async function removeFromWatchlist(
     }
   }
 
-  const existing = await findWorkItem(
-    agent,
-    did,
-    "tv_show",
-    tmdbId,
-    "tv_show_watchlist",
-  );
+  const existing = await findWorkItem(agent, did, tmdbId, "tv_show_watchlist");
   if (!existing) return false;
   const rkey = existing.uri.split("/").pop() as string;
   try {
@@ -811,7 +785,7 @@ export function toWatchlistShows(
 ): WatchlistShow[] {
   const out: WatchlistShow[] = [];
   for (const { value } of items) {
-    if (value.listType !== "tv_show_watchlist") continue;
+    if (value.listType !== "tv_show_watchlist" || !isTvShowItem(value)) continue;
 
     const identifiers = value.identifiers as
       | Record<string, unknown>
@@ -872,7 +846,7 @@ async function listSharedWatchlist(
     for (const { value } of records) {
       // The shared watchlist is TV shows: an entry of any other mediaType
       // (a movie, or a value from a newer writer) would open the wrong work.
-      if (value.mediaType !== "tv") continue;
+      if (!isTvMediaType(value.mediaType)) continue;
       const tmdbId = Number(value.tmdbId);
       if (!Number.isInteger(tmdbId) || tmdbId <= 0) continue;
       const addedAt = typeof value.addedAt === "string" ? value.addedAt : "";
@@ -892,10 +866,10 @@ async function listSharedWatchlist(
   return [...byTmdb.values()].sort((a, b) => (a.addedAt < b.addedAt ? 1 : -1));
 }
 
+// A TV diary record (toWatchRecord skips every other mediaType).
 export interface WatchRecord {
   uri: string;
   tmdbId: string;
-  mediaType: MediaType;
   // "" when the record has none: watched, date unknown. Sorts last
   // (newest-first string order), counts as watched, times nothing.
   watchedAt: string;
@@ -909,32 +883,21 @@ export interface WatchRecord {
 }
 
 /**
- * The record's mediaType if it is one this app understands, else null. The
- * lexicon's mediaType is an open set (knownValues "movie", "tv"), so another
- * writer or a later version may use a value we don't know; readers skip such
- * a record rather than guess (a guessed "movie" would look the TMDB id up as
- * the wrong work).
- */
-export function knownMediaType(v: unknown): MediaType | null {
-  return v === "movie" || v === "tv" ? v : null;
-}
-
-/**
- * One diary record as the app reads it, or null when its mediaType isn't one
- * we know (see knownMediaType). `subject` is optional and never read: the work
- * is identified by tmdbId + mediaType (+ season/episode).
+ * One diary record as the app reads it, or null when it isn't a TV record
+ * (src/lib/mediaType.ts): a movie log an earlier import wrote, or a mediaType
+ * from another writer, is skipped rather than shown or guessed at. `subject`
+ * is optional and never read: the show is identified by tmdbId (+
+ * season/episode).
  */
 export function toWatchRecord(r: {
   uri: string;
   value: Record<string, unknown>;
 }): WatchRecord | null {
   const v = r.value;
-  const mediaType = knownMediaType(v.mediaType);
-  if (!mediaType) return null;
+  if (!isTvMediaType(v.mediaType)) return null;
   return {
     uri: r.uri,
     tmdbId: String(v.tmdbId ?? ""),
-    mediaType,
     watchedAt: typeof v.watchedAt === "string" ? v.watchedAt : "",
     ...withPrecision(v),
     rewatch: v.rewatch === true,

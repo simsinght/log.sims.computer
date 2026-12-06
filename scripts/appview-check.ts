@@ -455,7 +455,8 @@ console.log("store: reader queries (src/lib/appview/readers.ts) + account isolat
     cursor = p.cursor;
     pages++;
   } while (cursor && pages < 10);
-  check("history keyset: watched order across pages", order.join() === "3a5,3a6,3a3,3a1,3a2,3a4", order);
+  // 3a6 is a movie log: kept in the index, never on a history page (TV only).
+  check("history keyset: watched order across pages, TV only", order.join() === "3a5,3a3,3a1,3a2,3a4", order);
   check("history pages carry raw values", rs.watchRecordsPage(A, { limit: 1 }).records[0]?.value.note === "again");
   check("rkey window = newest rkeys", rs.watchRecordsByRkey(A, 2).map((r) => r.rkey).join() === "3a6,3a5");
   check("show watches newest rkey first", rs.watchRecordsForShow(A, 10).map((r) => r.rkey).join() === "3a5,3a2,3a1");

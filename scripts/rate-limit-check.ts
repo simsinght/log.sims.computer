@@ -259,7 +259,6 @@ function fresh(opts: FakeOpts = {}): FakePds {
 
 function parsedShow(plays: number, showId = 1399): ParsedExport {
   const events: PlayEvent[] = Array.from({ length: plays }, (_, i) => ({
-    mediaType: "tv",
     workTmdbId: showId,
     workTitle: "A Show",
     watchedAt: new Date(Date.UTC(2020, 0, 1) + i * 60_000).toISOString(),
@@ -273,7 +272,6 @@ function parsedShow(plays: number, showId = 1399): ParsedExport {
     watchlistEntries: [],
     skippedNoTmdb: 0,
     historyFileCount: 1,
-    includesMovies: false,
     moviesSkipped: { plays: 0, titles: 0, watchlist: 0 },
   };
 }

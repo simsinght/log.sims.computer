@@ -2,7 +2,7 @@
 
 ## What this app is
 
-**tvlog** — a personal TV log on atproto (AT Protocol). TV-only: you search and log TV shows; there is no movie search or movie logging in the UI. Movies appear only as read-only pages reached from a person's Movies row (see `/person/<id>` and `/movie/<id>` below). Logging-first: the signed-in home leads with the shows you're currently watching, each with its next unwatched episode ready to log in one tap; free-form tags matter more than ratings. Users authenticate with their atproto identity; records are written to their own PDS. (The domain is still log.sims.computer, but the app calls itself "tvlog" everywhere user-visible.)
+**tvlog** — a personal TV log on atproto (AT Protocol). TV-only: you search and log TV shows; there is no movie search or movie logging in the UI, and `POST /api/log` answers **400** for `mediaType: "movie"`. Movies appear only as read-only pages reached from a person's Movies row (see `/person/<id>` and `/movie/<id>` below). A movie log or movie shelf item already in an account (an earlier Trakt import) is never shown: not in History, the profile, home, the watchlist or any count. The Trakt import is TV only, always (no option to import movies); it says how many movie plays it skipped. Logging-first: the signed-in home leads with the shows you're currently watching, each with its next unwatched episode ready to log in one tap; free-form tags matter more than ratings. Users authenticate with their atproto identity; records are written to their own PDS. (The domain is still log.sims.computer, but the app calls itself "tvlog" everywhere user-visible.)
 
 ## Authenticating (do this first for any logged-in surface)
 

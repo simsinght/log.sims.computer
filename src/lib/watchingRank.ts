@@ -17,6 +17,9 @@
 //  - at most WATCHING_MAX_CARDS cards. The owner's call: ten is "prob too
 //    much" for a phone home screen; eight is two screens of cards.
 
+// Relative: this module takes no "@/" imports.
+import { isTvMediaType } from "./mediaType.ts";
+
 /** Most cards the home shows. */
 export const WATCHING_MAX_CARDS = 8;
 /** Next-episode lookups made up front (in parallel): a little over the cap,
@@ -48,7 +51,7 @@ export function lastDatedTvWatches(
 ): Map<number, number> {
   const out = new Map<number, number>();
   for (const v of values) {
-    if (v.mediaType !== "tv") continue;
+    if (!isTvMediaType(v.mediaType)) continue;
     if (typeof v.watchedAtPrecision === "string" && COARSE.has(v.watchedAtPrecision)) continue;
     const id = Number(v.tmdbId);
     if (!Number.isInteger(id) || id <= 0) continue;

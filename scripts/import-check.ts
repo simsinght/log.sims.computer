@@ -3,16 +3,17 @@
  * date (src/lib/import/{parse,records,importer}.ts): what counts as undated,
  * that such a play becomes a log with no watchedAt field, and that the
  * idempotency keys never duplicate an undated play on a re-import; and that
- * the import is TV only unless asked (movies leave the plan, are counted in
- * moviesSkipped, and TV plays keep their keys). No network,
+ * the import is TV only, unconditionally (movies leave the plan, are counted
+ * in moviesSkipped, TV plays keep their keys, and movie records already in
+ * the account are never matched or rewritten). No network,
  * no accounts: the export is an in-memory Source and the repo a fake agent
  * that only answers listRecords. Run: node scripts/import-check.ts
  * (Node >= 22.18, native type-stripping). Exits non-zero on any failure.
  */
 import type { Agent } from "@atproto/api";
-import { normalizeEvent, parseExport, traktWatchedAt } from "../src/lib/import/parse.ts";
+import { normalizeEvent, parseExport, traktWatchedAt, type PlayEvent } from "../src/lib/import/parse.ts";
 import type { Source } from "../src/lib/import/source.ts";
-import { buildWatchValue, watchKey, watchKeys, WATCH_COLLECTION } from "../src/lib/import/records.ts";
+import { buildWatchValue, watchKey, watchKeys, LIST_ITEM_COLLECTION, WATCH_COLLECTION } from "../src/lib/import/records.ts";
 import { computePlan, planListTypes, planPoints } from "../src/lib/import/importer.ts";
 
 let failures = 0;
@@ -47,14 +48,23 @@ const movie = (watched_at: string | null | undefined) => ({
   movie: { ids: { tmdb: 603 }, title: "The Matrix" },
 });
 
+// normalizeEvent's TV play, or null (a movie, or no tmdb id).
+function tvEvent(e: unknown): PlayEvent | null {
+  const n = normalizeEvent(e as never);
+  return n && !("movie" in n) ? n : null;
+}
+
 console.log("normalizeEvent / buildWatchValue");
-const undatedEp = normalizeEvent(ep("1970-01-01T00:00:00.000Z"));
+const undatedEp = tvEvent(ep("1970-01-01T00:00:00.000Z"));
 check("epoch play -> event with watchedAt \"\"", undatedEp?.watchedAt === "" && undatedEp.season === 1, undatedEp);
 const value = buildWatchValue(undatedEp!, false, { uri: "at://x", cid: "c" });
 check("undated log written without the field", !("watchedAt" in value) && value.createdAt !== undefined, value);
-const datedValue = buildWatchValue(normalizeEvent(ep("2025-01-05T20:00:00.000Z"))!, false, { uri: "at://x", cid: "c" });
+const datedValue = buildWatchValue(tvEvent(ep("2025-01-05T20:00:00.000Z"))!, false, { uri: "at://x", cid: "c" });
 check("dated log keeps it", datedValue.watchedAt === "2025-01-05T20:00:00.000Z");
-check("missing watched_at -> undated", normalizeEvent(movie(undefined) as never)?.watchedAt === "");
+check("written as mediaType tv", datedValue.mediaType === "tv" && value.mediaType === "tv", datedValue);
+check("missing watched_at -> undated", tvEvent(ep(undefined))?.watchedAt === "");
+const moviePlay = normalizeEvent(movie("2025-01-05T20:00:00.000Z") as never);
+check("a movie play is only counted, never a play event", moviePlay !== null && "movie" in moviePlay && moviePlay.movie === 603, moviePlay);
 
 console.log("watchKeys: stable keys for undated plays");
 const k = watchKeys([
@@ -88,23 +98,31 @@ const source: Source = {
   listEntries: () => ["watched-history-1.json"],
   read: () => JSON.stringify(history),
 };
-const parsed = parseExport(source, source.listEntries(), { movies: true });
-check("every play kept (none skipped for its date)", parsed.events.length === 5 && parsed.skippedNoTmdb === 0, parsed.events.length);
-check("undated sort first", parsed.events.slice(0, 4).every((e) => e.watchedAt === "") && parsed.events[4].watchedAt !== "");
+const parsed = parseExport(source, source.listEntries());
+check(
+  "every TV play kept (none skipped for its date); the movie counted",
+  parsed.events.length === 4 && parsed.skippedNoTmdb === 0 && parsed.moviesSkipped.plays === 1,
+  parsed.events.length,
+);
+check("undated sort first", parsed.events.slice(0, 3).every((e) => e.watchedAt === "") && parsed.events[3].watchedAt !== "");
 const flagOf = (season: number, episode: number, dated: boolean) =>
   parsed.rewatchFlags[parsed.events.findIndex((e) => e.season === season && e.episode === episode && Boolean(e.watchedAt) === dated)];
 check("the dated play of an undated-first episode is the rewatch", flagOf(1, 1, true) === true && flagOf(1, 1, false) === false);
-check("--since leaves undated plays out", parseExport(source, source.listEntries(), { since: "2024-01-01", movies: true }).events.length === 1);
+{
+  const since = parseExport(source, source.listEntries(), { since: "2024-01-01" });
+  check("--since leaves undated plays out (movie plays too)", since.events.length === 1 && since.moviesSkipped.plays === 0, since.moviesSkipped);
+}
 
-// A fake repo: listRecords returns `diary` for the log collection, nothing else.
-function fakeAgent(diary: Record<string, unknown>[]): Agent {
+// A fake repo: listRecords returns `diary` for the log collection, `items`
+// for listItems, nothing else.
+function fakeAgent(diary: Record<string, unknown>[], items: Record<string, unknown>[] = []): Agent {
   return {
     com: {
       atproto: {
         repo: {
           listRecords: async (p: { collection: string }) => ({
             data: {
-              records: (p.collection === WATCH_COLLECTION ? diary : []).map((value, i) => ({
+              records: (p.collection === WATCH_COLLECTION ? diary : p.collection === LIST_ITEM_COLLECTION ? items : []).map((value, i) => ({
                 uri: `at://did:plc:check/${p.collection}/3k${i}`,
                 cid: `c${i}`,
                 value,
@@ -118,12 +136,12 @@ function fakeAgent(diary: Record<string, unknown>[]): Agent {
 }
 
 const fresh = await computePlan(fakeAgent([]), "did:plc:check", parsed);
-check("first import writes all 5", fresh.counts.watchesToWrite === 5, fresh.counts);
+check("first import writes all 4", fresh.counts.watchesToWrite === 4, fresh.counts);
 
 // What that import would have written, now in the repo: a re-import writes nothing.
 const written = parsed.events.map((e, i) => buildWatchValue(e, parsed.rewatchFlags[i], { uri: "", cid: "" }));
 const again = await computePlan(fakeAgent(written), "did:plc:check", parsed);
-check("re-import writes nothing", again.counts.watchesToWrite === 0 && again.counts.watchesSkipped === 5, again.counts);
+check("re-import writes nothing", again.counts.watchesToWrite === 0 && again.counts.watchesSkipped === 4, again.counts);
 
 // Only one of the two undated 1x2 plays made it (say, a crash): the re-run
 // writes exactly the missing one.
@@ -131,13 +149,16 @@ const partial = written.filter((v, i) => !(i === parsed.events.findIndex((e) => 
 const resumed = await computePlan(fakeAgent(partial), "did:plc:check", parsed);
 check("resume writes only the missing undated play", resumed.counts.watchesToWrite === 1, resumed.counts);
 
-console.log("TV only by default: movies leave the plan");
+console.log("TV only: movies leave the plan, always");
 {
-  const mixedHistory = [
+  const tvHistory = [
     ep("2025-01-05T20:00:00.000Z", 1),
     ep("2025-01-06T20:00:00.000Z", 2),
     ep("1970-01-01T00:00:00.000Z", 3), // undated TV play
     ep("2025-01-07T20:00:00.000Z", 1), // a TV rewatch
+  ];
+  const mixedHistory = [
+    ...tvHistory,
     movie("2025-01-02T20:00:00.000Z"),
     movie("2025-03-02T20:00:00.000Z"), // a movie rewatch
     { watched_at: "2025-02-01T00:00:00.000Z", type: "movie", movie: { ids: { tmdb: 550 }, title: "Fight Club" } },
@@ -148,64 +169,77 @@ console.log("TV only by default: movies leave the plan");
     { type: "movie", movie: { ids: { tmdb: 13 }, title: "Forrest Gump" }, listed_at: "2024-01-02T00:00:00.000Z" },
     { type: "show", show: { ids: { tmdb: 1399 }, title: "Game of Thrones" }, listed_at: "2024-01-03T00:00:00.000Z" },
   ];
-  const mixed: Source = {
+  const exportOf = (hist: unknown[]): Source => ({
     listEntries: () => ["watched-history-1.json", "lists-watchlist.json"],
-    read: (name) => JSON.stringify(name === "lists-watchlist.json" ? watchlist : mixedHistory),
-  };
+    read: (name) => JSON.stringify(name === "lists-watchlist.json" ? watchlist : hist),
+  });
+  const mixed = exportOf(mixedHistory);
   const tv = parseExport(mixed, mixed.listEntries());
-  check("default parse: no movie plays", tv.events.length === 4 && tv.events.every((e) => e.mediaType === "tv"), tv.events.length);
-  check("default parse: no movie works", tv.works.length === 1 && tv.works[0].mediaType === "tv", tv.works.map((w) => w.key));
-  check("default parse: no movie watchlist entries", tv.watchlistEntries.length === 1 && tv.watchlistEntries[0].mediaType === "tv");
+  check("no movie plays", tv.events.length === 4 && tv.events.every((e) => e.workTmdbId === 1396), tv.events.length);
+  check("no movie works", tv.works.length === 1 && tv.works[0].key === "tv:1396", tv.works.map((w) => w.key));
+  check("no movie watchlist entries", tv.watchlistEntries.length === 1 && tv.watchlistEntries[0].tmdbId === 1399);
   check(
     "moviesSkipped: 4 plays of 2 movies, 2 watchlist",
-    JSON.stringify(tv.moviesSkipped) === JSON.stringify({ plays: 4, titles: 2, watchlist: 2 }) && !tv.includesMovies,
+    JSON.stringify(tv.moviesSkipped) === JSON.stringify({ plays: 4, titles: 2, watchlist: 2 }),
     tv.moviesSkipped,
   );
   const tvPlan = await computePlan(fakeAgent([]), "did:plc:check", tv);
   const c = tvPlan.counts;
   check(
-    "TV-only counts: 4 plays, 1 title (1 show, 0 movies), 1 watchlist",
-    c.events === 4 && c.works === 1 && c.shows === 1 && c.movies === 0 && c.watchesToWrite === 4 && c.watchlistToCreate === 1 && c.watchlistMovies === 0,
+    "counts: 4 plays, 1 show, 1 watchlist",
+    c.events === 4 && c.shows === 1 && c.watchesToWrite === 4 && c.watchlistToCreate === 1,
     c,
   );
-  check("TV-only counts carry moviesSkipped", !c.moviesIncluded && c.moviesSkipped.plays === 4 && c.moviesSkipped.titles === 2 && c.moviesSkipped.watchlist === 2, c);
+  check("counts carry moviesSkipped", c.moviesSkipped.plays === 4 && c.moviesSkipped.titles === 2 && c.moviesSkipped.watchlist === 2, c);
   const tvLists = [...planListTypes(tvPlan)].sort();
   check(
-    "TV-only plan writes into no movie list",
+    "the plan writes into no movie list",
     JSON.stringify(tvLists) === JSON.stringify(["currently_watching_tv_shows", "tv_show_watchlist", "watched_tv_shows"]),
     tvLists,
   );
-  check("TV-only estimate: 4 plays + 1 show + 1 watchlist + 3 lists", planPoints(tvPlan) === (4 + 1 + 1 + 3) * 3, planPoints(tvPlan));
+  check("estimate: 4 plays + 1 show + 1 watchlist + 3 lists", planPoints(tvPlan) === (4 + 1 + 1 + 3) * 3, planPoints(tvPlan));
 
-  const all = parseExport(mixed, mixed.listEntries(), { movies: true });
-  const allPlan = await computePlan(fakeAgent([]), "did:plc:check", all);
-  const a = allPlan.counts;
+  // TV plays keep their idempotency keys (and rewatch flags) whether or not
+  // the export had movies in it.
+  const tvSrc = exportOf(tvHistory);
+  const plain = parseExport(tvSrc, tvSrc.listEntries());
+  const keysOf = (p: typeof tv) =>
+    watchKeys(p.events.map((e, i) => buildWatchValue(e, p.rewatchFlags[i], { uri: "", cid: "" })));
+  check("TV keys identical with and without movies in the export", JSON.stringify(keysOf(tv)) === JSON.stringify(keysOf(plain)), [keysOf(tv), keysOf(plain)]);
+  check("TV rewatch flags identical", JSON.stringify(tv.rewatchFlags) === JSON.stringify(plain.rewatchFlags));
+
+  // An account an earlier import filled with movie logs and two TV plays: the
+  // re-upload writes the two missing TV plays, nothing else; the movie logs
+  // neither count as present plays nor get written again.
+  const writtenTv = tv.events.map((e, i) => buildWatchValue(e, tv.rewatchFlags[i], { uri: "", cid: "" }));
+  const movieLogs = [
+    { tmdbId: "603", mediaType: "movie", watchedAt: "2025-01-02T20:00:00.000Z", tags: ["trakt-import"] },
+    { tmdbId: "550", mediaType: "movie", watchedAt: "2025-02-01T00:00:00.000Z", tags: ["trakt-import"] },
+    // A movie log whose key would equal an undated TV play of show 1396
+    // without an episode: never mistaken for it.
+    { tmdbId: "1396", mediaType: "movie", tags: ["trakt-import"] },
+  ];
+  const reup = await computePlan(fakeAgent([...movieLogs, ...writtenTv.slice(0, 2)]), "did:plc:check", tv);
   check(
-    "with movies: the old behaviour (8 plays, 3 titles, 3 watchlist)",
-    a.events === 8 && a.works === 3 && a.shows === 1 && a.movies === 2 && a.watchlistToCreate === 3 && a.watchlistMovies === 2 && a.moviesIncluded,
-    a,
+    "re-upload over an earlier movie import writes only the missing TV plays",
+    reup.counts.watchesToWrite === 2 && reup.counts.watchesSkipped === 2,
+    reup.counts,
   );
-  check("with movies: nothing reported skipped", JSON.stringify(a.moviesSkipped) === JSON.stringify({ plays: 0, titles: 0, watchlist: 0 }));
-  check("with movies: all 5 lists", planListTypes(allPlan).size === 5);
 
-  // TV plays keep their idempotency keys (and rewatch flags) with movies left out.
-  const tvKeysOf = (p: typeof tv) =>
-    watchKeys(p.events.map((e, i) => buildWatchValue(e, p.rewatchFlags[i], { uri: "", cid: "" })))
-      .filter((_, i) => p.events[i].mediaType === "tv");
-  check("TV keys identical with and without movies", JSON.stringify(tvKeysOf(tv)) === JSON.stringify(tvKeysOf(all)), [tvKeysOf(tv), tvKeysOf(all)]);
-  const tvFlags = (p: typeof tv) => p.rewatchFlags.filter((_, i) => p.events[i].mediaType === "tv");
-  check("TV rewatch flags identical", JSON.stringify(tvFlags(tv)) === JSON.stringify(tvFlags(all)));
-
-  // A mixed import stopped part way (the movie plays and two TV plays in the
-  // repo): the TV-only re-upload writes the two missing TV plays, nothing else.
-  const writtenAll = all.events.map((e, i) => buildWatchValue(e, all.rewatchFlags[i], { uri: "", cid: "" }));
-  const partialMixed = writtenAll.filter((v, i) => all.events[i].mediaType === "movie" || i < 3);
-  const tvPresent = partialMixed.filter((v) => v.mediaType === "tv").length;
-  const reup = await computePlan(fakeAgent(partialMixed), "did:plc:check", tv);
+  // A movie listItem whose TMDB id equals the show's: the show gets its own
+  // item; the movie item is never matched (or rewritten).
+  const movieItem = {
+    creativeWorkType: "movie",
+    identifiers: { tmdbId: "1396" },
+    listType: "watched_movies",
+    listUri: "at://did:plc:check/social.popfeed.feed.list/movies",
+    title: "Some film",
+  };
+  const withMovieItem = await computePlan(fakeAgent([], [movieItem]), "did:plc:check", tv);
   check(
-    "re-upload after a mixed partial import skips what exists",
-    reup.counts.watchesToWrite === 4 - tvPresent && reup.counts.watchesSkipped === tvPresent && tvPresent > 0,
-    { tvPresent, counts: reup.counts },
+    "a movie item with the show's id is not the show's item",
+    withMovieItem.counts.listItemsToCreate === 1 && withMovieItem.counts.listItemsToUpdate === 0 && withMovieItem.itemByTmdb.size === 0,
+    withMovieItem.counts,
   );
 }
 

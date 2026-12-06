@@ -1,7 +1,11 @@
 /**
- * Trakt export parsing: watched history -> play events -> per-work groups, plus
+ * Trakt export parsing: watched history -> play events -> per-show groups, plus
  * the watchlist mapping. Pure and erasable-syntax-only (shared by the CLI and the
  * web API route).
+ *
+ * TV only, unconditionally (src/lib/mediaType.ts): a Trakt export mixes movies
+ * and episodes, and the movies leave here, counted in `moviesSkipped`, before
+ * anything looks them up or writes them.
  *
  * The `log` callback carries the CLI's exact progress lines so they stay next to
  * the logic that produces them; the web route passes a no-op.
@@ -9,7 +13,6 @@
 import type { Source } from "./source.ts";
 import { readJson } from "./source.ts";
 
-export type MediaType = "movie" | "tv";
 export type Logger = (msg: string) => void;
 const noop: Logger = () => {};
 
@@ -33,10 +36,9 @@ interface TraktHistoryEvent {
   episode?: { ids: TraktIds; season?: number; number?: number; title?: string };
 }
 
+// One TV play (an episode, or a show without one).
 export interface PlayEvent {
-  mediaType: MediaType;
-  workTmdbId: number; // movie tmdb id, or SHOW tmdb id for episodes
-  workImdbId?: string;
+  workTmdbId: number; // the SHOW's tmdb id
   workTitle: string;
   // "" when the play has no usable date: imported as an undated log (no
   // watchedAt field).
@@ -63,22 +65,20 @@ export function traktWatchedAt(raw: unknown): string {
   return raw;
 }
 
-export function normalizeEvent(e: TraktHistoryEvent): PlayEvent | null {
+/**
+ * A Trakt history event as a TV play; a movie play as { movie: its tmdb id }
+ * (counted, never imported); null without a tmdb id.
+ */
+export function normalizeEvent(
+  e: TraktHistoryEvent,
+): PlayEvent | { movie: number; watchedAt: string } | null {
   if (e.type === "movie") {
     const tmdb = e.movie?.ids.tmdb;
-    if (!tmdb) return null;
-    return {
-      mediaType: "movie",
-      workTmdbId: tmdb,
-      workImdbId: e.movie?.ids.imdb,
-      workTitle: e.movie?.title ?? "",
-      watchedAt: traktWatchedAt(e.watched_at),
-    };
+    return tmdb ? { movie: tmdb, watchedAt: traktWatchedAt(e.watched_at) } : null;
   }
   const showTmdb = e.show?.ids.tmdb;
   if (!showTmdb) return null;
   return {
-    mediaType: "tv",
     workTmdbId: showTmdb,
     workTitle: e.show?.title ?? "",
     watchedAt: traktWatchedAt(e.watched_at),
@@ -101,38 +101,36 @@ export interface WatchedEpisode {
   tmdbId?: string;
 }
 
+// One show: its plays' episodes, or a watchlist entry (no episodes).
 export interface WorkGroup {
   key: string;
-  mediaType: MediaType;
   tmdbId: number;
   imdbId?: string;
   title: string;
   episodes: Map<string, WatchedEpisode>; // key `${s}-${e}`
 }
 
+/** A show's key in the plan (subjects, existing items): "tv:<tmdbId>". */
+export function workKey(tmdbId: number | string): string {
+  return `tv:${tmdbId}`;
+}
+
 export function groupWorks(events: PlayEvent[]): WorkGroup[] {
   const map = new Map<string, WorkGroup>();
   for (const ev of events) {
-    const key = `${ev.mediaType}:${ev.workTmdbId}`;
+    const key = workKey(ev.workTmdbId);
     let g = map.get(key);
     if (!g) {
       g = {
         key,
-        mediaType: ev.mediaType,
         tmdbId: ev.workTmdbId,
-        imdbId: ev.workImdbId,
         title: ev.workTitle,
         episodes: new Map(),
       };
       map.set(key, g);
     }
-    if (!g.imdbId && ev.workImdbId) g.imdbId = ev.workImdbId;
     if (!g.title && ev.workTitle) g.title = ev.workTitle;
-    if (
-      ev.mediaType === "tv" &&
-      ev.season !== undefined &&
-      ev.episode !== undefined
-    ) {
+    if (ev.season !== undefined && ev.episode !== undefined) {
       const epKey = `${ev.season}-${ev.episode}`;
       if (!g.episodes.has(epKey)) {
         g.episodes.set(epKey, {
@@ -146,16 +144,12 @@ export function groupWorks(events: PlayEvent[]): WorkGroup[] {
   return [...map.values()];
 }
 
-// rewatch: same specific thing (movie, or show+season+episode) seen earlier in
-// the ascending stream.
+// rewatch: same show+season+episode seen earlier in the ascending stream.
 export function computeRewatchFlags(events: PlayEvent[]): boolean[] {
   const seen = new Set<string>();
   const flags: boolean[] = [];
   for (const ev of events) {
-    const idKey =
-      ev.mediaType === "movie"
-        ? `m:${ev.workTmdbId}`
-        : `e:${ev.workTmdbId}:${ev.season}:${ev.episode}`;
+    const idKey = `e:${ev.workTmdbId}:${ev.season}:${ev.episode}`;
     flags.push(seen.has(idKey));
     seen.add(idKey);
   }
@@ -163,7 +157,8 @@ export function computeRewatchFlags(events: PlayEvent[]): boolean[] {
 }
 
 // ---------------------------------------------------------------------------
-// Watchlist (lists-watchlist.json): mixed movies/shows the user means to watch
+// Watchlist (lists-watchlist.json): mixed movies/shows the user means to watch;
+// only the shows are kept.
 // ---------------------------------------------------------------------------
 
 interface TraktListEntry {
@@ -173,57 +168,53 @@ interface TraktListEntry {
   listed_at?: string;
 }
 
+// A show on the Trakt watchlist.
 export interface WatchlistEntry {
-  mediaType: MediaType;
   tmdbId: number;
   imdbId?: string;
   title: string;
   listedAt: string;
 }
 
-function normalizeWatchlistEntry(e: TraktListEntry): WatchlistEntry | null {
-  const node = e.type === "movie" ? e.movie : e.show;
-  const tmdb = node?.ids.tmdb;
-  if (!tmdb) return null;
-  return {
-    mediaType: e.type === "movie" ? "movie" : "tv",
-    tmdbId: tmdb,
-    imdbId: node?.ids.imdb,
-    title: node?.title ?? "",
-    listedAt: e.listed_at ?? new Date().toISOString(),
-  };
-}
-
+/** The watchlist's shows, and how many (distinct) movies it left out. */
 export function parseWatchlist(
   source: Source,
   entries: string[],
-): WatchlistEntry[] {
+): { shows: WatchlistEntry[]; movies: number } {
   const file = entries.find((e) => /(^|\/)lists-watchlist\.json$/.test(e));
-  if (!file) return [];
+  if (!file) return { shows: [], movies: 0 };
   let raw: TraktListEntry[];
   try {
     raw = readJson<TraktListEntry[]>(source, file);
   } catch {
-    return [];
+    return { shows: [], movies: 0 };
   }
-  const out: WatchlistEntry[] = [];
-  const seen = new Set<string>();
+  const shows: WatchlistEntry[] = [];
+  const seen = new Set<number>();
+  const movies = new Set<number>();
   for (const e of raw) {
-    const n = normalizeWatchlistEntry(e);
-    if (!n) continue;
-    const key = `${n.mediaType}:${n.tmdbId}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(n);
+    if (e.type === "movie") {
+      const tmdb = e.movie?.ids.tmdb;
+      if (tmdb) movies.add(tmdb);
+      continue;
+    }
+    const tmdb = e.show?.ids.tmdb;
+    if (!tmdb || seen.has(tmdb)) continue;
+    seen.add(tmdb);
+    shows.push({
+      tmdbId: tmdb,
+      imdbId: e.show?.ids.imdb,
+      title: e.show?.title ?? "",
+      listedAt: e.listed_at ?? new Date().toISOString(),
+    });
   }
-  return out;
+  return { shows, movies: movies.size };
 }
 
 // A watchlist entry reuses the listItem builder via a WorkGroup with no episodes.
 export function watchlistGroup(entry: WatchlistEntry): WorkGroup {
   return {
-    key: `${entry.mediaType}:${entry.tmdbId}`,
-    mediaType: entry.mediaType,
+    key: workKey(entry.tmdbId),
     tmdbId: entry.tmdbId,
     imdbId: entry.imdbId,
     title: entry.title,
@@ -239,13 +230,9 @@ export interface ParseOptions {
   since?: string;
   limit?: number;
   log?: Logger;
-  // Import movies too (movie plays, movie shelf items, movie watchlist
-  // entries). Off by default: tvlog is a TV diary, and a movie import fills
-  // the account's public repo with records the app never shows.
-  movies?: boolean;
 }
 
-/** What a TV-only parse left out of the export (all 0 with `movies` on). */
+/** What the (TV-only) parse left out of the export. */
 export interface MoviesSkipped {
   plays: number;
   // Distinct movies among those plays.
@@ -260,7 +247,6 @@ export interface ParsedExport {
   watchlistEntries: WatchlistEntry[];
   skippedNoTmdb: number;
   historyFileCount: number;
-  includesMovies: boolean;
   moviesSkipped: MoviesSkipped;
 }
 
@@ -288,9 +274,15 @@ export function parseExport(
 
   let skippedNoTmdb = 0;
   let events: PlayEvent[] = [];
+  // Movie plays leave the plan here, before anything looks them up or writes
+  // them; they are only counted (after --since, like the plays that stay).
+  // Leaving them out changes no TV play's idempotency key (watchKeys number
+  // undated plays per show and episode) or rewatch flag (keyed per episode).
+  let moviePlays: { movie: number; watchedAt: string }[] = [];
   for (const e of raw) {
     const n = normalizeEvent(e);
     if (!n) skippedNoTmdb++;
+    else if ("movie" in n) moviePlays.push(n);
     else events.push(n);
   }
   // Oldest first; undated plays ("") sort first, as the earliest — so a dated
@@ -301,26 +293,16 @@ export function parseExport(
     // Undated plays can't be placed after a date, so --since leaves them out.
     const before = events.length;
     events = events.filter((e) => e.watchedAt >= opts.since!);
+    moviePlays = moviePlays.filter((e) => e.watchedAt >= opts.since!);
     log(`--since ${opts.since}: ${before} -> ${events.length} events`);
   }
-  // TV-only unless asked: movie plays leave the plan here, before anything
-  // counts, looks up or writes them. Dropping them changes no TV play's
-  // idempotency key (watchKeys number undated plays per thing) or rewatch
-  // flag (keyed per episode).
-  const includesMovies = opts.movies === true;
-  const moviesSkipped: MoviesSkipped = { plays: 0, titles: 0, watchlist: 0 };
-  if (!includesMovies) {
-    const movieIds = new Set<number>();
-    events = events.filter((e) => {
-      if (e.mediaType !== "movie") return true;
-      moviesSkipped.plays++;
-      movieIds.add(e.workTmdbId);
-      return false;
-    });
-    moviesSkipped.titles = movieIds.size;
-    if (moviesSkipped.plays > 0)
-      log(`Leaving out ${moviesSkipped.plays} movie plays (${moviesSkipped.titles} movies); --movies includes them.`);
-  }
+  const moviesSkipped: MoviesSkipped = {
+    plays: moviePlays.length,
+    titles: new Set(moviePlays.map((m) => m.movie)).size,
+    watchlist: 0,
+  };
+  if (moviesSkipped.plays > 0)
+    log(`Leaving out ${moviesSkipped.plays} movie plays (${moviesSkipped.titles} movies): tvlog is TV only.`);
   if (opts.limit !== undefined && Number.isFinite(opts.limit)) {
     events = events.slice(0, opts.limit);
     log(`--limit ${opts.limit}: ${events.length} events`);
@@ -332,15 +314,12 @@ export function parseExport(
     `Parsed ${events.length} events (${skippedNoTmdb} skipped, no tmdb id); ${works.length} distinct works.`,
   );
 
-  let watchlistEntries = parseWatchlist(source, entries);
-  log(`Parsed ${watchlistEntries.length} watchlist items.`);
-  if (!includesMovies) {
-    const before = watchlistEntries.length;
-    watchlistEntries = watchlistEntries.filter((e) => e.mediaType !== "movie");
-    moviesSkipped.watchlist = before - watchlistEntries.length;
-    if (moviesSkipped.watchlist > 0)
-      log(`Leaving out ${moviesSkipped.watchlist} movie watchlist items.`);
-  }
+  const watchlist = parseWatchlist(source, entries);
+  let watchlistEntries = watchlist.shows;
+  moviesSkipped.watchlist = watchlist.movies;
+  log(`Parsed ${watchlistEntries.length} watchlist shows.`);
+  if (moviesSkipped.watchlist > 0)
+    log(`Leaving out ${moviesSkipped.watchlist} movie watchlist items.`);
   // Apply --limit up front (deterministic first-N) so a re-run considers the
   // same items and skips them — slicing after the tracked-filter would instead
   // pull in the next unimported batch each run.
@@ -356,7 +335,6 @@ export function parseExport(
     watchlistEntries,
     skippedNoTmdb,
     historyFileCount: historyFiles.length,
-    includesMovies,
     moviesSkipped,
   };
 }
@@ -406,13 +384,9 @@ export function crossCheck(
   works: WorkGroup[],
   log: Logger,
 ): void {
-  const aggMovies = countJson(source, entries, /watched-movies.*\.json$/);
   const aggShows = countJson(source, entries, /watched-shows.*\.json$/);
-  const importedMovies = works.filter((w) => w.mediaType === "movie").length;
-  const importedShows = works.filter((w) => w.mediaType === "tv").length;
   log(
     `\nCross-check vs Trakt aggregates:\n` +
-      `  movies: ${importedMovies} works imported vs ${aggMovies} in watched-movies\n` +
-      `  shows:  ${importedShows} works imported vs ${aggShows} in watched-shows`,
+      `  shows: ${works.length} imported vs ${aggShows} in watched-shows`,
   );
 }

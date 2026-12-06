@@ -127,21 +127,16 @@ export function importQueueHealth() {
 
 /**
  * The import summary as the API answers it (POST /api/import and its status
- * endpoint). `titles` is shows + movies (the old `works`, kept under that
- * name too); `moviesSkipped` is what a TV-only import left out of the export,
- * for "520 movie plays skipped."
+ * endpoint). `moviesSkipped` is what the (TV-only) import left out of the
+ * export, for "520 movie plays skipped."
  */
 export function summaryFields(c: ImportCounts, estimate: string | null) {
   return {
     eventsFound: c.events,
     alreadyPresent: c.watchesSkipped,
     toImport: c.watchesToWrite,
-    titles: c.works,
-    works: c.works,
     shows: c.shows,
-    movies: c.movies,
     watchlistToImport: c.watchlistToCreate,
-    moviesIncluded: c.moviesIncluded,
     moviesSkipped: c.moviesSkipped,
     estimate,
   };

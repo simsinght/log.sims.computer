@@ -5,8 +5,9 @@
  * Erasable-syntax-only (shared by the CLI and the web route).
  */
 import type { Agent } from "@atproto/api";
-import type { MediaType, WorkGroup, WatchedEpisode, PlayEvent } from "./parse.ts";
-import { traktWatchedAt } from "./parse.ts";
+import type { WorkGroup, WatchedEpisode, PlayEvent } from "./parse.ts";
+import { traktWatchedAt, workKey } from "./parse.ts";
+import { TV, TV_SHOW_WORK_TYPE, isTvShowItem } from "../mediaType.ts";
 import type { WorkDetail } from "./tmdb.ts";
 import {
   PUBLIC_REPO,
@@ -22,18 +23,16 @@ export const WATCH_COLLECTION = "at.stim.tv.log";
 export const IMPORT_TAG = "trakt-import";
 export const WRITE_BATCH = 200;
 
+// The shelf lists the import writes into: TV only (it never creates
+// Popfeed's movie lists).
 export type ListType =
-  | "watched_movies"
   | "currently_watching_tv_shows"
   | "watched_tv_shows"
-  | "movie_watchlist"
   | "tv_show_watchlist";
 
 export const LIST_NAMES: Record<ListType, string> = {
-  watched_movies: "Watched Movies",
   currently_watching_tv_shows: "Currently Watching",
   watched_tv_shows: "Watched Shows",
-  movie_watchlist: "Movie Watchlist",
   tv_show_watchlist: "TV Watchlist",
 };
 
@@ -109,7 +108,6 @@ export function targetListType(
   g: WorkGroup,
   detail: WorkDetail | null,
 ): ListType {
-  if (g.mediaType === "movie") return "watched_movies";
   const total = detail?.numberOfEpisodes ?? null;
   if (total !== null && g.episodes.size >= total) return "watched_tv_shows";
   return "currently_watching_tv_shows";
@@ -159,14 +157,13 @@ export function buildListItemValue(
   mergedEpisodes: WatchedEpisode[],
 ): Record<string, unknown> {
   const identifiers: Record<string, string> = { tmdbId: String(g.tmdbId) };
-  const imdb = detail?.imdbId ?? g.imdbId;
-  if (imdb) identifiers.imdbId = imdb;
+  if (g.imdbId) identifiers.imdbId = g.imdbId;
 
   const value: Record<string, unknown> = {
     $type: LIST_ITEM_COLLECTION,
     title: g.title || detail?.title || "",
     identifiers,
-    creativeWorkType: g.mediaType === "movie" ? "movie" : "tv_show",
+    creativeWorkType: TV_SHOW_WORK_TYPE,
     listUri,
     listType,
     addedAt,
@@ -192,7 +189,7 @@ export function buildWatchValue(
     $type: WATCH_COLLECTION,
     subject,
     tmdbId: String(ev.workTmdbId),
-    mediaType: ev.mediaType,
+    mediaType: TV,
     createdAt: new Date().toISOString(),
     tags: [IMPORT_TAG],
   };
@@ -224,8 +221,8 @@ export function watchKey(v: Record<string, unknown>): string {
 
 /**
  * watchKey for each record, with undated ones numbered by occurrence
- * ("603|||#1", "603|||#2", in list order): two undated plays of a movie are
- * two plays, yet indistinguishable, so the nth undated play here matches the
+ * ("1396||1|1#1", "1396||1|1#2", in list order): two undated plays of an
+ * episode are two plays, yet indistinguishable, so the nth undated play here matches the
  * nth already in the repo. A re-import then writes only the undated plays
  * beyond those already there, and never duplicates them. (Dated keys stay
  * plain: two plays at the same instant are one.)
@@ -257,16 +254,18 @@ export function mergeEpisodes(
   return [...out.values()];
 }
 
-// Index existing listItems by `${movie|tv}:${tmdbId}` for the create/update diff.
+// Index the existing TV show listItems by workKey ("tv:<tmdbId>") for the
+// create/update diff. Other items (a movie an earlier import shelved, whose
+// TMDB id can equal a show's) are left out: never matched, never rewritten.
 export function indexExistingItems(
   existingItems: RepoRecord[],
 ): Map<string, RepoRecord> {
   const itemByTmdb = new Map<string, RepoRecord>();
   for (const it of existingItems) {
+    if (!isTvShowItem(it.value)) continue;
     const ids = (it.value.identifiers ?? {}) as Record<string, unknown>;
     const t = ids.tmdbId ?? ids.tmdbTvSeriesId;
-    const cwt = it.value.creativeWorkType === "movie" ? "movie" : "tv";
-    if (t) itemByTmdb.set(`${cwt}:${t}`, it);
+    if (t) itemByTmdb.set(workKey(t as string), it);
   }
   return itemByTmdb;
 }

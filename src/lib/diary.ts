@@ -4,10 +4,10 @@ import { PUBLIC_REPO, type WriteDestination } from "@/lib/atproto/write";
 import { getTitle } from "@/lib/tmdb";
 import type { WatchPrecision } from "@/lib/watchDate";
 
+// One TV diary log (a movie log is skipped by toWatchRecord).
 export interface DiaryEntry {
   uri: string;
   tmdbId: string;
-  mediaType: "movie" | "tv";
   title: string;
   year: string | null;
   // "" when the log has no date (watched, date unknown).
@@ -38,19 +38,18 @@ function utcDayKey(iso: string): string {
 async function resolveTitles(
   watches: WatchRecord[],
 ): Promise<Map<string, { title: string; year: string | null }>> {
-  const keys = new Map<string, { type: "movie" | "tv"; id: number }>();
+  const ids = new Set<number>();
   for (const w of watches) {
     const id = Number(w.tmdbId);
-    if (!Number.isInteger(id) || id <= 0) continue;
-    keys.set(`${w.mediaType}:${w.tmdbId}`, { type: w.mediaType, id });
+    if (Number.isInteger(id) && id > 0) ids.add(id);
   }
 
   const resolved = new Map<string, { title: string; year: string | null }>();
   await Promise.all(
-    [...keys.entries()].map(async ([key, { type, id }]) => {
+    [...ids].map(async (id) => {
       try {
-        const t = await getTitle(type, id);
-        resolved.set(key, { title: t.title, year: t.year });
+        const t = await getTitle("tv", id);
+        resolved.set(String(id), { title: t.title, year: t.year });
       } catch {
         // Leave unresolved; the view falls back to the id.
       }
@@ -71,12 +70,11 @@ export async function listDiaryEntries(
   const titles = await resolveTitles(watches);
 
   const entries: DiaryEntry[] = watches.map((w) => {
-    const resolved = titles.get(`${w.mediaType}:${w.tmdbId}`);
+    const resolved = titles.get(w.tmdbId);
     return {
       uri: w.uri,
       tmdbId: w.tmdbId,
-      mediaType: w.mediaType,
-      title: resolved?.title ?? `${w.mediaType === "tv" ? "TV" : "Movie"} #${w.tmdbId}`,
+      title: resolved?.title ?? `TV #${w.tmdbId}`,
       year: resolved?.year ?? null,
       watchedAt: w.watchedAt,
       ...(w.watchedAtPrecision ? { watchedAtPrecision: w.watchedAtPrecision } : {}),

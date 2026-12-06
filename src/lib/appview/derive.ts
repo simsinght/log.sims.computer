@@ -108,11 +108,14 @@ function ms(v: unknown): number {
 }
 
 /**
- * A at.stim.tv.log record (one play: movie, or a TV episode). Null for a
- * mediaType other than "movie"/"tv" (the lexicon's mediaType is an open set;
- * records.ts toWatchRecord skips the same records). `subject` is optional:
- * without one the row is identified by tmdbId + mediaType + season/episode
- * like any other.
+ * A at.stim.tv.log record (one play: a TV episode, or a movie). Null for a
+ * mediaType other than "movie"/"tv" (the lexicon's mediaType is an open set).
+ * Movie rows are still derived (indexes built before tvlog went TV only
+ * hold them anyway), but the app is TV only: every query a page reads
+ * filters media_type = 'tv' (src/lib/mediaType.ts), as records.ts
+ * toWatchRecord does. `subject` is
+ * optional: without one the row is identified by tmdbId + mediaType +
+ * season/episode like any other.
  */
 export function deriveWatch(rkey: string, value: unknown): WatchRow | null {
   if (!rkey || !isObj(value)) return null;
