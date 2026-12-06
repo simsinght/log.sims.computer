@@ -71,5 +71,11 @@ export const config = {
   // Node runtime (stable in Next 15.5): SESSION_SECRET is read at runtime from
   // the container env, exactly as the route handlers read it.
   runtime: "nodejs",
-  matcher: ["/((?!_next/static/).*)"],
+  // The Trakt upload (POST /api/import, exactly) skips the middleware: a
+  // request that passes through it has its body buffered and re-streamed by
+  // Next, and uploads through that path failed in production (an unparseable
+  // body, then a non-JSON error). The route authenticates itself with
+  // getAuthedAgent and answers 401 the same way. /api/import/status stays
+  // behind the gate.
+  matcher: ["/((?!_next/static/|api/import$).*)"],
 };

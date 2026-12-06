@@ -328,10 +328,16 @@ function ImportSection({ sampleEnabled }: { sampleEnabled: boolean }) {
     setUploading(true);
     try {
       const res = await fetch("/api/import", { method: "POST", ...init });
-      const data = (await res.json()) as {
-        error?: string;
-        started?: boolean;
-      };
+      // An error page from the server or the CDN is not JSON: say which
+      // status came back instead of blaming the connection.
+      const text = await res.text();
+      let data: { error?: string; started?: boolean };
+      try {
+        data = JSON.parse(text) as typeof data;
+      } catch {
+        setError(`The server couldn't take the upload (HTTP ${res.status}). Try again in a moment.`);
+        return;
+      }
       if (res.status === 409) {
         setError(data.error ?? "An import is already running for this account.");
         startPolling();
