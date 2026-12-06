@@ -503,6 +503,9 @@ export interface CreateWatchInput {
   episode?: number;
   tags?: string[];
   note?: string;
+  // The record key, when the caller picked it (a TID) — a private note
+  // shares its log's rkey. Otherwise the PDS assigns one.
+  rkey?: string;
 }
 
 // `dest` routes the diary record: PUBLIC_REPO (bsky, unchanged) or the user's
@@ -529,6 +532,7 @@ export async function createWatch(
   const created = await writeCreate(agent, dest, {
     repo: did,
     collection: WATCH_COLLECTION,
+    rkey: input.rkey,
     record,
     validate: false,
   });
