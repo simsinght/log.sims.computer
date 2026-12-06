@@ -503,22 +503,16 @@ export function retryAfterSeconds(resetAt: number | null, at: number = now()): n
   return Math.max(1, Math.ceil((resetAt - at) / 1000));
 }
 
-function fmt(n: number): string {
-  return n.toLocaleString("en-US");
-}
-
 /**
- * The up-front estimate for an import: `plays` diary writes costing `points`
- * in all. `limited`: true for a server that limits writes (Bluesky's, or one
- * seen reporting limits), false for one known not to, null when unknown.
+ * The up-front estimate for an import costing `points` in all, one short
+ * line under its counts (which already give the number of plays).
+ * `limited`: true for a server that limits writes (Bluesky's, or one seen
+ * reporting limits), false for one known not to, null when unknown.
  */
-export function importEstimateMessage(plays: number, points: number, limited: boolean | null, bluesky: boolean): string {
-  const head = `About ${fmt(plays)} ${plays === 1 ? "play" : "plays"}.`;
-  if (limited === null) return `${head} If your account's server limits writes, a large import pauses and resumes by itself.`;
-  if (!limited) return `${head} This should take a few minutes.`;
-  const ms = bulkDurationMs(points);
-  if (ms === 0) return `${head} This should take a few minutes.`;
-  const where = bluesky ? "On a Bluesky-hosted account" : "On your account's server";
-  const span = aboutDuration(ms).replace(/^about /, "roughly ");
-  return `${head} ${where} this takes ${span} because the server limits writes.`;
+export function importEstimateMessage(points: number, limited: boolean | null): string {
+  if (limited === null) return "If your server limits writes, it pauses and resumes by itself.";
+  const ms = limited ? bulkDurationMs(points) : 0;
+  if (ms === 0) return "A few minutes.";
+  const span = aboutDuration(ms).replace(/^about /, "");
+  return `About ${span}. Your server limits writes.`;
 }

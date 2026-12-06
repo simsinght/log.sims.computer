@@ -392,15 +392,15 @@ console.log("import estimate");
   check("20,000 plays: 8 windows on day 1, 7 more after the daily reset -> 30 hours", hours(20000) === 30, hours(20000));
   check(
     "message for a Bluesky account",
-    importEstimateMessage(6800, 6800 * 3, true, true) === "About 6,800 plays. On a Bluesky-hosted account this takes roughly 5 hours because the server limits writes.",
-    importEstimateMessage(6800, 6800 * 3, true, true),
+    importEstimateMessage(6800 * 3, true) === "About 5 hours. Your server limits writes.",
+    importEstimateMessage(6800 * 3, true),
   );
   check(
     "a big one reads in days (40,000 plays: 32,000 points a day -> 3 days 5 hours)",
-    importEstimateMessage(40000, 120000, true, true).includes("roughly 3 days"),
-    importEstimateMessage(40000, 120000, true, true),
+    importEstimateMessage(120000, true) === "About 3 days. Your server limits writes.",
+    importEstimateMessage(120000, true),
   );
-  check("a small one: a few minutes", importEstimateMessage(300, 900, true, true) === "About 300 plays. This should take a few minutes.");
+  check("a small one: a few minutes", importEstimateMessage(900, true) === "A few minutes.");
 }
 
 // --- 4. servers without headers ------------------------------------------------
