@@ -39,6 +39,8 @@ All in `src/lib/tmdb.ts`: module-level `Map`s (title, work detail, show detail, 
 | Watchlist add/remove | **7 + 1–2 writes** | 0–1 | full scan per toggle |
 | Import (read side) | 3 full scans — the watch scan is **56 pages** | prefetch at concurrency 4 | importer's own `listAllRecords` caps at 500 pages |
 
+Writes also cost against the account's PDS write budget (Bluesky: 5,000 points an hour, 35,000 a day; create 3, update 2, delete 1): a log is 5–6 points (+2 with a private note), a catch-up of N episodes 3N + 2, an import 3 per play + 2–3 per show. Bulk jobs keep 1,000 of the hour and 3,000 of the day for interactive use ([architecture → PDS rate limits](./architecture.md#pds-rate-limits)).
+
 ## Measured: `/profile` and `/history` (2026-11-30)
 
 Test account (app-password, public repo; 8 listItem pages ≈ 700–800 items, 2 on the watchlist), local production build, counted with a temporary outbound-`fetch` logger. "Row" times are the server-side data time of each Suspense row.
