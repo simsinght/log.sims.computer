@@ -40,6 +40,7 @@ import { formatSpaceUri } from "../src/lib/atproto/space-uri.ts";
 import { OLD_WATCH, migrateAccount } from "../src/lib/atproto/lexiconMigration.ts";
 import { SCHEMA_VERSION, openStore } from "../src/lib/appview/store.ts";
 import type { NotesRoute } from "../src/lib/atproto/routing.ts";
+import { setWhen, type WatchPrecision } from "../src/lib/watchDate.ts";
 
 let failures = 0;
 function check(name: string, cond: boolean, detail?: unknown): void {
@@ -423,6 +424,98 @@ console.log("edit / clear (editLog)");
   check("missing log: 404, nothing written", missing instanceof PrivateNoteError && (missing as PrivateNoteError).status === 404 && !pds.ops.some((o) => o.includes("nope") && o.includes(".put")));
 }
 
+console.log("private notes with coarse and absent dates");
+{
+  // The route's writePublic for a dated / coarse / undated log: the date
+  // fields as createWatch writes them (setWhen), never a note.
+  const datedLog = (pds: ReturnType<typeof fakePds>, rkey: string, watchedAt?: string, precision?: WatchPrecision) => () => {
+    const record: Rec = { $type: LOG_COLLECTION, tmdbId: "1396", mediaType: "tv", season: 2, episode: 4, createdAt: "2026-12-06T21:00:00Z" };
+    if (watchedAt) setWhen(record, watchedAt, precision);
+    return createRecord(pds.agent, PUBLIC_REPO, { repo: DID, collection: LOG_COLLECTION, rkey, record, validate: false });
+  };
+  const cases: [string, string | undefined, WatchPrecision | undefined][] = [
+    ["year", "2019-01-01T08:00:00.000Z", "year"],
+    ["month", "2021-03-01T08:00:00.000Z", "month"],
+    ["day", "2026-12-05T08:00:00.000Z", "day"],
+    ["no date", undefined, undefined],
+  ];
+  for (const [label, watchedAt, precision] of cases) {
+    const pds = fakePds();
+    const rkey = nextTid();
+    await createWithPrivateNote({
+      agent: pds.agent, did: DID, spaceUri: SPACE, rkey, text: `secret ${label}`,
+      log: { tmdbId: "1396", mediaType: "tv", season: 2, episode: 4 },
+      writePublic: datedLog(pds, rkey, watchedAt, precision),
+    });
+    const pub = pds.coll("repo", LOG_COLLECTION).get(rkey)!;
+    const note = pds.coll(SPACE, NOTE_COLLECTION).get(rkey)!;
+    check(`create (${label}): space note FIRST, then the public log`, pds.ops.join(",") === `space.put ${NOTE_COLLECTION}/${rkey},repo.create ${LOG_COLLECTION}/${rkey}`, pds.ops);
+    check(
+      `create (${label}): public log has the date as given and no note`,
+      !("note" in pub) &&
+        pub.watchedAt === watchedAt &&
+        pub.watchedAtPrecision === precision &&
+        (watchedAt !== undefined || (!("watchedAt" in pub) && !("watchedAtPrecision" in pub))) &&
+        !JSON.stringify(pub).includes("secret"),
+      pub,
+    );
+    check(
+      `create (${label}): note carries the work and the log uri, no dates`,
+      note.text === `secret ${label}` && note.tmdbId === "1396" && note.mediaType === "tv" && note.season === 2 && note.episode === 4 &&
+        note.log === `at://${DID}/${LOG_COLLECTION}/${rkey}` && !("watchedAt" in note) && !("watchedAtPrecision" in note),
+      note,
+    );
+  }
+  {
+    const pds = fakePds({ failSpace: "put" });
+    const rkey = nextTid();
+    const err = await throws(() =>
+      createWithPrivateNote({ agent: pds.agent, did: DID, spaceUri: SPACE, rkey, text: "secret", log: {}, writePublic: datedLog(pds, rkey, "2019-01-01T08:00:00.000Z", "year") }),
+    );
+    check("create (year), space write fails: nothing public at all", err instanceof PrivateNoteError && !pds.ops.some((o) => o.startsWith("repo.")) && pds.coll("repo", LOG_COLLECTION).size === 0, pds.ops);
+  }
+
+  // Editing the date of a log whose note is private: the note stays where it
+  // is, untouched; the public log changes only its date and never gains a note.
+  for (const notes of [PRIVATE, INLINE_READABLE] as const) {
+    const label = notes === PRIVATE ? "private mode" : "public mode, note kept private";
+    const pds = fakePds();
+    pds.coll("repo", LOG_COLLECTION).set("3e1", logValue());
+    const original = noteRecord(DID, "3e1", "private words", logValue(), null);
+    pds.coll(SPACE, NOTE_COLLECTION).set("3e1", original);
+    const frozen = JSON.stringify(original);
+    const steps: [string, string | null, WatchPrecision | null, Rec][] = [
+      ["to a month", "2021-03-01T08:00:00.000Z", "month", { watchedAt: "2021-03-01T08:00:00.000Z", watchedAtPrecision: "month" }],
+      ["to a year", "2019-01-01T08:00:00.000Z", "year", { watchedAt: "2019-01-01T08:00:00.000Z", watchedAtPrecision: "year" }],
+      ["to exact (precision dropped)", "2019-06-01T19:30:00.000Z", null, { watchedAt: "2019-06-01T19:30:00.000Z" }],
+      ["to a day", "2019-06-01T07:00:00.000Z", "day", { watchedAt: "2019-06-01T07:00:00.000Z", watchedAtPrecision: "day" }],
+      ["to undated (both dropped)", null, null, {}],
+    ];
+    for (const [step, watchedAt, precision, want] of steps) {
+      pds.ops.length = 0;
+      const r = await editLog({
+        agent: pds.agent, did: DID, diary: PUBLIC_REPO, notes, rkey: "3e1",
+        edit: { apply: (rec) => setWhen(rec, watchedAt, precision) },
+      });
+      const pub = pds.coll("repo", LOG_COLLECTION).get("3e1")!;
+      check(
+        `${label}: date ${step}: public log has exactly the new date, no note`,
+        pub.watchedAt === want.watchedAt && pub.watchedAtPrecision === want.watchedAtPrecision &&
+          ("watchedAt" in pub) === ("watchedAt" in want) && ("watchedAtPrecision" in pub) === ("watchedAtPrecision" in want) &&
+          !("note" in pub) && !JSON.stringify(pub).includes("private words"),
+        pub,
+      );
+      check(
+        `${label}: date ${step}: private note untouched, no space write`,
+        JSON.stringify(pds.coll(SPACE, NOTE_COLLECTION).get("3e1")) === frozen &&
+          !pds.ops.some((o) => o.startsWith("space.put") || o.startsWith("space.delete")),
+        pds.ops,
+      );
+      check(`${label}: date ${step}: answer reports the private note`, r.note === "private words" && r.notePrivate);
+    }
+  }
+}
+
 console.log("delete");
 {
   const pds = fakePds();
@@ -525,6 +618,22 @@ console.log("lexicons, scope, names");
     check(`spaces scope carries ${g}`, scope.split(" ").includes(g), scope);
   }
   check("LOG_COLLECTION = records.ts WATCH_COLLECTION", src("../src/lib/atproto/records.ts").includes(`WATCH_COLLECTION = "${LOG_COLLECTION}"`));
+  const log = lex("at.stim.tv.log").defs.main.record;
+  check(
+    "log lexicon: subject/watchedAt/watchedAtPrecision optional, open mediaType + precision, note 3000/30000",
+    log.required.join() === "tmdbId,mediaType,createdAt" &&
+      log.properties.mediaType.knownValues?.join() === "movie,tv" && !log.properties.mediaType.enum &&
+      log.properties.watchedAtPrecision.knownValues?.join() === "year,month,day" &&
+      log.properties.note.maxGraphemes === 3000 && log.properties.note.maxLength === 30000,
+    log.required,
+  );
+  // The log route: with a private note, createWatch gets no note (the space
+  // got it first, under the same rkey) and neither does the index.
+  const post = src("../src/app/api/log/route.ts");
+  check(
+    "POST /api/log: private note never handed to createWatch or the index",
+    (post.match(/note: privateSpace \? undefined : note/g) ?? []).length === 2 && /createWithPrivateNote\(/.test(post) && /writePublic\(rkey\)/.test(post),
+  );
   check("catch-up and import write no notes", !/\bnote\b/.test(src("../src/app/api/log/catch-up/route.ts")) && !/\bnote\b/.test(src("../src/lib/import/importer.ts")));
 }
 

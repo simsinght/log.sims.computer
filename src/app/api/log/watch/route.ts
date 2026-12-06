@@ -12,7 +12,7 @@ import {
 import { recordPrivateNoteWrite } from "@/lib/privateNotesIndex";
 import { unwatchEpisode } from "@/lib/atproto/unwatchEpisode";
 import { showDiaryWatches } from "@/lib/appview/readers";
-import { withPrecision, type WatchPrecision } from "@/lib/watchDate";
+import { setWhen, withPrecision, type WatchPrecision } from "@/lib/watchDate";
 import {
   getShowWatches,
   recordWatchDelete,
@@ -132,14 +132,7 @@ export async function PUT(request: NextRequest) {
           ? (record) => {
               // watchedAt and watchedAtPrecision are one value: null drops
               // both; a new watchedAt without a precision is exact.
-              if (watchedAt === null) {
-                delete record.watchedAt;
-                delete record.watchedAtPrecision;
-              } else if (watchedAt !== undefined) {
-                record.watchedAt = watchedAt;
-                if (precision) record.watchedAtPrecision = precision;
-                else delete record.watchedAtPrecision;
-              }
+              setWhen(record, watchedAt, precision);
               if (tags !== undefined) {
                 if (tags.length > 0) record.tags = tags;
                 else delete record.tags;

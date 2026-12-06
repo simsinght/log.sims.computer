@@ -50,6 +50,29 @@ export function withPrecision(v: Record<string, unknown>): { watchedAtPrecision?
 }
 
 /**
+ * Writes a log's date into a record value, the two fields as one value:
+ * `undefined` leaves both as they are, `null` removes both (watched, date
+ * unknown), a watchedAt sets it with `precision` or, without one, as exact
+ * (removing any precision). A precision is never written without watchedAt.
+ * Used by createWatch / createWatches (records.ts) and PUT /api/log/watch.
+ */
+export function setWhen(
+  record: Record<string, unknown>,
+  watchedAt: string | null | undefined,
+  precision?: WatchPrecision | null,
+): void {
+  if (watchedAt === undefined) return;
+  if (watchedAt === null || watchedAt === "") {
+    delete record.watchedAt;
+    delete record.watchedAtPrecision;
+    return;
+  }
+  record.watchedAt = watchedAt;
+  if (precision) record.watchedAtPrecision = precision;
+  else delete record.watchedAtPrecision;
+}
+
+/**
  * Whether a log's time can place it more finely than a day-or-better
  * timeline needs: exact and day-precision logs can; month- and year-precision
  * ones (like undated ones) time nothing — no pace, binge, "as it aired",

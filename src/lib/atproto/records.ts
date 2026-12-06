@@ -19,7 +19,7 @@ import { noteIndexReadFailure, readyStore } from "@/lib/appview/service";
 import type { WatchlistRoute } from "@/lib/atproto/routing";
 import { SpaceCredentialManager } from "@/lib/atproto/space-credentials";
 import { episodeAlreadyWatched } from "@/lib/nextEpisode";
-import { withPrecision, type WatchPrecision } from "@/lib/watchDate";
+import { setWhen, withPrecision, type WatchPrecision } from "@/lib/watchDate";
 import { spaceMemberDids } from "@/lib/atproto/spaces";
 import {
   invalidateListItems,
@@ -529,10 +529,8 @@ export async function createWatch(
     mediaType: input.mediaType,
     createdAt: new Date().toISOString(),
   };
-  if (input.watchedAt) {
-    record.watchedAt = input.watchedAt;
-    if (input.watchedAtPrecision) record.watchedAtPrecision = input.watchedAtPrecision;
-  }
+  // Absent watchedAt: written without either date field.
+  if (input.watchedAt) setWhen(record, input.watchedAt, input.watchedAtPrecision);
   if (input.rewatch) record.rewatch = true;
   if (input.season !== undefined) record.season = input.season;
   if (input.episode !== undefined) record.episode = input.episode;
@@ -569,10 +567,7 @@ export async function createWatches(
       mediaType: input.mediaType,
       createdAt,
     };
-    if (input.watchedAt) {
-      value.watchedAt = input.watchedAt;
-      if (input.watchedAtPrecision) value.watchedAtPrecision = input.watchedAtPrecision;
-    }
+    if (input.watchedAt) setWhen(value, input.watchedAt, input.watchedAtPrecision);
     if (input.rewatch) value.rewatch = true;
     if (input.season !== undefined) value.season = input.season;
     if (input.episode !== undefined) value.episode = input.episode;
