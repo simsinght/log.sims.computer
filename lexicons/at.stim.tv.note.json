@@ -1,0 +1,48 @@
+{
+  "lexicon": 1,
+  "id": "at.stim.tv.note",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "any",
+      "description": "A note kept in the author's diary space. For a note on one diary entry the rkey equals that at.stim.tv.log's rkey.",
+      "record": {
+        "type": "object",
+        "required": ["text", "createdAt"],
+        "properties": {
+          "log": {
+            "type": "string",
+            "format": "at-uri",
+            "description": "Optional. The public at.stim.tv.log this annotates."
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 30000,
+            "maxGraphemes": 3000
+          },
+          "tmdbId": {
+            "type": "string"
+          },
+          "mediaType": {
+            "type": "string",
+            "knownValues": ["movie", "tv"]
+          },
+          "season": {
+            "type": "integer"
+          },
+          "episode": {
+            "type": "integer"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "datetime"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "datetime"
+          }
+        }
+      }
+    }
+  }
+}

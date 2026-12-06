@@ -21,6 +21,7 @@ flowchart TB
 - Records store ids and Popfeed display fields, never other resolved metadata; titles are resolved via TMDB at read time.
 - One listItem per work (upserted on `identifiers.tmdbId`); one watch record per play — rewatches are additional watch records, and TV episode plays append to the listItem's `watchedEpisodes`.
 - A watch record names its work by `tmdbId` + `mediaType` (+ `season`/`episode` for TV), never by `subject`. The app still writes `subject` (a strongRef to the listItem at log time), but the lexicon makes it optional and readers never need it: the listItem can be re-written, moved between lists or deleted after the fact, so the ref may be stale or missing.
+- **Private notes** (accounts that chose them in Settings, PDS with spaces): the note is not in the log but in an `at.stim.tv.note` record in the account's diary space, under the log's own rkey; the log in the public repo has no `note`. Where notes live is recorded in the public `at.stim.tv.settings/self` record. See [Lexicons §8](./lexicons.md#8-private-notes-and-the-settings-record-december-2026).
 - `mediaType` is an open set (`knownValues` `movie`, `tv`). Readers skip a watch or shared-watchlist record whose `mediaType` they don't know rather than guess.
 
 ## Lexicon sources

@@ -6,8 +6,8 @@
       "type": "space",
       "key": "literal:diary",
       "title": "tvlog diary",
-      "description": "Your private watch diary — tags, notes, and mood.",
-      "collections": ["at.stim.tv.log"]
+      "description": "Your private diary: whole diary entries, or just the notes on entries kept in your public repo.",
+      "collections": ["at.stim.tv.log", "at.stim.tv.note"]
     }
   }
 }

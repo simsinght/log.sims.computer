@@ -13,8 +13,10 @@ This is the single reference for every record and space type tvlog touches: the 
 | `social.popfeed.feed.list` | vendored | record | `name*`, `createdAt*` / `authorDid`, `description`, `tags`, `listType`, `ordered`, `itemOrder` | `tid` | **public repo, always** |
 | `social.popfeed.feed.listItem` | vendored | record | `identifiers*`, `creativeWorkType*`, `addedAt*`, `listUri*` / `title`, `posterUrl`, `poster` (blob), `backdropUrl`, `backdrop` (blob), `genres`, `mainCredit`, `mainCreditRole`, `releaseDate`, `watchedEpisodes`, `listType` | `tid` | **public repo, always** |
 | `at.stim.tv.log` | ours | record | `tmdbId*`, `mediaType*` (open: `movie`, `tv`), `watchedAt*`, `createdAt*` / `subject` (strongRef), `rewatch`, `season`, `episode`, `tags`, `note` | `tid` | **diary space** on spaces-capable accounts; **public repo** otherwise |
+| `at.stim.tv.note` | ours | record | `text*` (≤ 3000 graphemes / 30000 bytes), `createdAt*` / `log` (at-uri of the public log), `tmdbId`, `mediaType` (open: `movie`, `tv`), `season`, `episode`, `updatedAt` | `any` (code uses the log's rkey) | **diary space only** — the private note on a public-repo log (see §8) |
+| `at.stim.tv.settings` | ours | record | *(all optional)* `diaryLocation` (open: `repo`, `space`), `noteVisibility` (open: `public`, `private`) | `literal:self` | **public repo, always** — says where the diary and notes live, never their content (see §8) |
 | `at.stim.tv.watchlistItem` | ours | record | `tmdbId*`, `mediaType*` (open: `movie`, `tv`), `title*`, `addedAt*` / `posterUrl`, `year` | `any` (code uses `tmdb-<id>`) | **shared watchlist space only** — never written to the public repo (see §2) |
-| `at.stim.tv.diary` | ours | space type | `collections: [at.stim.tv.log]`, `key: literal:diary` | skey `diary` (one per owner) | space definition; published as a schema record on the authority repo |
+| `at.stim.tv.diary` | ours | space type | `collections: [at.stim.tv.log, at.stim.tv.note]`, `key: literal:diary` | skey `diary` (one per owner) | space definition; published as a schema record on the authority repo |
 | `at.stim.tv.watchlist` | ours | space type | `collections: [at.stim.tv.watchlistItem]`, `key: literal:watchlist` | skey `watchlist` (one per owner) | space definition; published as a schema record on the authority repo |
 | `at.stim.tv.permissions` | ours | permission-set | 2 `space` permissions (diary + watchlist) | rkey = the NSID when published | authority repo, collection `com.atproto.lexicon.schema` (see §3) |
 | `at.stim.tv.party` | ours | space type | *(planned — not yet in `lexicons/`)* | skey = per-party `tid` | **planned**, see §3 and [watch-parties-v1](./plans/watch-parties-v1.md) |
@@ -80,7 +82,7 @@ Spaces do **not** validate app lexicons (`validationStatus: "unknown"`) — sche
 
 ### The permission set
 
-`at.stim.tv.permissions` is a `permission-set` with two `space` permissions, one per shipped space type. Each grants, on its space type: `action: [read, create, update, delete]` on the type's one collection, and `manage: [create, update, delete]` for space/membership lifecycle.
+`at.stim.tv.permissions` is a `permission-set` with two `space` permissions, one per shipped space type. Each grants, on its space type: `action: [read, create, update, delete]` on the type's collections (the diary's are `at.stim.tv.log` and, since the private-notes change, `at.stim.tv.note`), and `manage: [create, update, delete]` for space/membership lifecycle.
 
 - **Why skey-specific (`skey: "diary"` / `"watchlist"`).** The grant is scoped to the exact fixed skey each space uses, matching `spaces.ts`. A wildcard `skey: "*"` would also work (there is one space per type per owner), so this is a tightening choice, not a requirement.
 - **Why `authority: "*"`.** `authority` is the *owner DID whose spaces the token may act on*. tvlog is social: a user reads a friend's diary and co-writes a shared watchlist **owned by another member**, and every such cross-owner operation asserts against the owner's DID. `authority: "self"` resolves to the caller's own DID and would never match another owner, breaking friend-reads and shared writes — so both entries need `"*"`. The owner's PDS still enforces membership independently, and `manage` operations additionally call `assertSpaceOwner`, so holding the grant never lets a member manage someone else's space.
@@ -117,13 +119,13 @@ tvlog moved from the 13 Nov alpha SDK builds to the spaces **public beta** (anno
    - **Re-consent required** for changes to the **permission set that affect granted scope** — new/changed space permissions, collections, actions, or `manage` ops. A token carries the permissions *resolved at issuance*, so existing sessions keep the old grants until the user re-authorizes through the spaces client. Republish the set (and any new space-type lexicon) **before** the next spaces login: an unresolvable permission set hard-fails the authorization request.
    - **No re-consent** for changes that are documentation only — edits to the **record-shape lexicons** (`at.stim.tv.log`, `.watchlistItem`). Spaces don't validate lexicons, so these files never gate a runtime write; they exist for humans and codegen. Editing them changes nothing users have consented to.
 
-> Note: the script publishes **all** `at.stim.tv.*` files it finds — currently five, including the two record-shape lexicons — but OAuth resolution only *consumes* three (`permissions`, and the `diary`/`watchlist` space types). Publishing the record-shape schemas is harmless (extra, unreferenced schema records), just broader than the resolver needs.
+> Note: the script publishes **all** `at.stim.tv.*` files it finds — currently seven (five before `note` and `settings` were added), including the two record-shape lexicons — but OAuth resolution only *consumes* three (`permissions`, and the `diary`/`watchlist` space types). Publishing the record-shape schemas is harmless (extra, unreferenced schema records), just broader than the resolver needs.
 
 ## 5. Accuracy notes (code vs docs)
 
 Where a plan or a description disagrees with the code, the code is authoritative. The discrepancies found while writing this:
 
-- **"mood" is advertised but not modeled.** The `at.stim.tv.diary` space description ("tags, notes, and mood") and `spaces-v1.md` both list *mood* as a diary field, but `at.stim.tv.log` has no `mood` property — the per-play fields are `tags`, `note`, `rewatch`, `season`, `episode`, `watchedAt`. Treat "mood" as aspirational copy, not a field.
+- **"mood" was advertised but never modeled.** The `at.stim.tv.diary` space description used to say "tags, notes, and mood" (fixed with the private-notes change); `spaces-v1.md` still lists *mood* as a diary field, but `at.stim.tv.log` has no `mood` property — the per-play fields are `tags`, `note`, `rewatch`, `season`, `episode`, `watchedAt`. Treat "mood" as aspirational copy, not a field.
 - **The "ships without a lexicon file" comment is stale.** `records.ts` says `at.stim.tv.watchlistItem` "ships without a lexicon file" (because spaces don't validate). A `lexicons/at.stim.tv.watchlistItem.json` file *does* exist now (as does one for `watch`), and `publish-lexicons.mjs` publishes it. The claim that spaces don't validate is still true; the "no file" half is outdated.
 - **Space URIs are `at:space/…` (beta), not `at://…/space/…` or `ats://…`.** `space-uri.ts` emits `at:space/<did>/<type>/<skey>[/<writer-did>/<collection>/<rkey>]` and parses the alpha forms for stored values. `watch-parties-v1.md` sketches use `ats://…` and `spaces-v1.md` calls the scheme unsettled; both predate the beta.
 - **`movie_watchlist` is defined but unused.** The `ListType` union and `LIST_NAMES` include `movie_watchlist`, but no code path writes it — the only watchlist list type actually created is `tv_show_watchlist`. (`tv_show_watchlist` itself remains our own coinage, not a value seen in live Popfeed repos; adopt Popfeed's value verbatim if a TV watchlist type ever appears there.)
@@ -154,3 +156,18 @@ Made before other people's records exist, because atproto lexicon evolution only
 - **`subject` is optional** on `at.stim.tv.log`. The app still writes it on every log, but it points at a listItem that is re-written in place, moved between lists and can be deleted, so it is a hint that may be stale, not an identity. Readers already identify the work by `tmdbId` + `mediaType` + `season`/`episode`; the only reader of `subject` (the appview's nullable `subject_uri`) tolerates its absence.
 
 Both are documentation-only changes in the sense of §4: no re-consent, and nothing at runtime validates against these files. Republish them with `scripts/publish-lexicons.mjs` (the two record lexicons print `published`, the other three `unchanged`).
+
+## 8. Private notes and the settings record (December 2026)
+
+Logs are public by default on every PDS. An account whose PDS supports spaces can keep just its **notes** private: the note text goes to an `at.stim.tv.note` record in the account's diary space (`at.stim.tv.diary`, skey `diary`) under **the same rkey as the public log**, and the public `at.stim.tv.log` carries no `note`. The choice is a default in Settings, not a per-log picker, and it is stored in the user's own PDS as the public record `at.stim.tv.settings/self`:
+
+| `diaryLocation` | `noteVisibility` | Logs | Note text |
+|---|---|---|---|
+| `repo` (or no record, host not allowlisted) | `public` | public repo | inside the log (`note`) |
+| `repo` | `private` | public repo, no `note` | `at.stim.tv.note` in the diary space, same rkey |
+| `space` (or no record, host on the `spaces-hosts.ts` allowlist) | (moot) | diary space | inside the log, in the space |
+
+- **The settings record is public on purpose**: the login route reads it without auth to pick the OAuth client, and it says only where things live. An unknown `diaryLocation` reads as `space` and an unknown `noteVisibility` as `private` (fail closed).
+- **`at.stim.tv.note` shape**: `text` (≤ 3000 graphemes / 30000 bytes, matching the raised log-note cap; the app's editor still stops at 300), `createdAt`, optional `log` (the public log's at-uri), `tmdbId`/`mediaType`/`season`/`episode` copied from the log so a note can be understood on its own, `updatedAt` on edits. `key: any` leaves room for notes that annotate something other than one log; the app only writes rkey = log rkey.
+- **What a public observer learns**: that the account keeps private notes (the settings record), and nothing about which logs have one. A note written while notes were public stays in that log's public history; making notes private later (or editing such a note while private) removes it from the current record but cannot recall copies already served.
+- **Re-consent**: adding `at.stim.tv.note` to the diary permission (and the space type's collections) changes granted scope, so the permission set must be republished **before** any account turns private notes on (see §4). Whole-diary accounts write no note records and do not need to re-consent.
