@@ -49,6 +49,7 @@ export async function GET(request: NextRequest) {
         watchedAt: w.watchedAt,
         tags: w.tags ?? [],
         note: w.note ?? null,
+        notePrivate: w.notePrivate === true,
       }));
     return NextResponse.json(
       { watches },

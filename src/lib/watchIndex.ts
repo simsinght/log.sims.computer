@@ -36,6 +36,9 @@ export interface EpisodeWatch {
   episode: number;
   watchedAt: string;
   note?: string;
+  // Set by the private-notes overlay (appview/readers withPrivateNotes) when
+  // `note` came from the account's diary space; never stored in the index.
+  notePrivate?: boolean;
   tags?: string[];
 }
 

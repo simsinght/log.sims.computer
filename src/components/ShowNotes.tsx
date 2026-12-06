@@ -60,11 +60,14 @@ export async function ShowNotes({
       rkey: w.rkey,
       watchedAt: w.watchedAt,
       note: w.note as string,
+      notePrivate: w.notePrivate,
       label: episodeLabel(w.season, w.episode, names.get(`${w.season}-${w.episode}`)),
       href: episodeHref(tmdbId, w.season, w.episode),
     }));
 
-  const key = items.map((i) => `${i.rkey}:${i.note}`).join("|");
+  const key = items
+    .map((i) => `${i.rkey}:${i.notePrivate ? "p" : ""}:${i.note}`)
+    .join("|");
   return <NotesSection key={key} items={items} />;
 }
 
@@ -86,10 +89,13 @@ export async function EpisodeNote({
     rkey: w.rkey,
     watchedAt: w.watchedAt,
     note: w.note,
+    notePrivate: w.notePrivate,
   }));
   // Remount when the server data changes (a new log refreshes the page), so
   // the client state starts from it rather than its first props.
-  const key = props.map((w) => `${w.rkey}:${w.note ?? ""}`).join("|");
+  const key = props
+    .map((w) => `${w.rkey}:${w.notePrivate ? "p" : ""}:${w.note ?? ""}`)
+    .join("|");
   return (
     <EpisodeNotes key={key} label={`S${season}E${episode}`} watches={props} />
   );
