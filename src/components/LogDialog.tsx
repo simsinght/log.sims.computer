@@ -99,6 +99,10 @@ function parseTags(raw: string): string[] {
 // without watchedAt).
 type When = "now" | "other";
 
+// The log sheet's precision row (the edit sheet, which shows a time, keeps
+// all four).
+const LOG_SHEET_PRECISIONS = ["day", "month", "year"] as const;
+
 // One diary log of the episode, as GET /api/log/watches returns it.
 interface ExistingWatch {
   rkey: string;
@@ -231,7 +235,11 @@ export default function LogDialog({
   const watchesSeq = useRef(0);
   const [when, setWhen] = useState<When>("now");
   const [pickedDate, setPickedDate] = useState<Date>(() => todayNoon());
-  const [pickedPrecision, setPickedPrecision] = useState<PickPrecision>("exact");
+  // The log sheet's Earlier picker has no time control, so it offers Day,
+  // Month and Year only (no Exact) and starts on Day: an Earlier log is
+  // written as its local day's start with watchedAtPrecision "day". "Now" is
+  // the exact log.
+  const [pickedPrecision, setPickedPrecision] = useState<PickPrecision>("day");
   const [pickedUndated, setPickedUndated] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [chips, setChips] = useState<string[]>([]);
@@ -1058,8 +1066,9 @@ export default function LogDialog({
               onPrecisionChange={setPickedPrecision}
               undated={pickedUndated}
               onUndatedChange={setPickedUndated}
+              precisions={LOG_SHEET_PRECISIONS}
             />
-            {airDate && (pickedPrecision === "exact" || pickedPrecision === "day") && (
+            {airDate && pickedPrecision === "day" && (
               <button
                 type="button"
                 onClick={() => setPickedDate(airDate)}

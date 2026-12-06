@@ -271,8 +271,8 @@ const UNKNOWN_LABEL = "Unknown";
  * rest it quietly re-centres on the selected month. Dates after today are
  * never offered; the value's time of day is kept as it is.
  *
- * With `precision`, a row of plain text choices (Exact · Day · Month · Year)
- * sits above the readout and the wheels that no longer apply are hidden:
+ * With `precision`, a row of plain text choices (Exact · Day · Month · Year,
+ * or the subset in `precisions`) sits above the readout and the wheels that no longer apply are hidden:
  * Month shows month + year, Year only the year. In Year the year wheel ends
  * with one more row, "Unknown" (one step below this year, where the wheel
  * opens), meaning no date at all (`undated`). The wheels keep their height in
@@ -288,6 +288,7 @@ export default function WheelDatePicker({
   onPrecisionChange,
   undated = false,
   onUndatedChange,
+  precisions,
 }: {
   value: Date;
   onChange: (next: Date) => void;
@@ -299,6 +300,10 @@ export default function WheelDatePicker({
   // Year precision only: the wheel sits on "Unknown".
   undated?: boolean;
   onUndatedChange?: (next: boolean) => void;
+  // The choices offered in the precision row (in PRECISIONS order); absent:
+  // all four. The log sheet leaves out Exact: it has no time control, so an
+  // "exact" Earlier date would carry a made-up time of day.
+  precisions?: readonly PickPrecision[];
 }) {
   const mode: PickPrecision = precision ?? "exact";
   const isUndated = mode === "year" && undated;
@@ -376,6 +381,10 @@ export default function WheelDatePicker({
   if (mode === "year") yearItems.push({ key: "unknown", label: UNKNOWN_LABEL });
   const yearIndex = isUndated ? years.length : year - START_YEAR;
 
+  const choices = precisions
+    ? PRECISIONS.filter((p) => precisions.includes(p.value))
+    : PRECISIONS;
+
   const showDay = mode === "exact" || mode === "day";
   const showMonth = mode !== "year";
 
@@ -385,9 +394,9 @@ export default function WheelDatePicker({
         <div
           role="radiogroup"
           aria-label="How well do you know the date?"
-          className="-mt-1 mb-1 grid grid-cols-4"
+          className={`-mt-1 mb-1 grid ${choices.length === 3 ? "grid-cols-3" : "grid-cols-4"}`}
         >
-          {PRECISIONS.map((p) => {
+          {choices.map((p) => {
             const on = p.value === mode;
             return (
               <button
