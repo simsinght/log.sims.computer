@@ -19,6 +19,15 @@
  *     Accounts that start on the beta only ever write at.stim.tv.log. See
  *     docs/lexicons.md ("Spaces beta").
  *
+ * Write budget (./writeBudget): the move is bulk work and must leave the
+ * account room to log. Before each batch it asks for the bulk allowance and
+ * sizes the batch to fit; when the allowance is spent (writing more would
+ * dip into the reserve kept for interactive writes), or the server refuses a
+ * batch (429), it stops with status "paused" and the time it may go on. It
+ * never sleeps: the appview (src/lib/appview/service.ts) runs it detached
+ * from sign-in and tries again on a request after that time. What was moved
+ * stays moved; the next run carries on from what is left.
+ *
  * Standalone-loadable (relative .ts imports, no @/ alias) so
  * scripts/lexicon-migration-check.ts can drive it with a fake agent.
  */
@@ -31,7 +40,7 @@ import {
   type WriteDestination,
 } from "./write.ts";
 import { rkeyFromUri } from "./writeObserver.ts";
-import { withRateLimit } from "../import/records.ts";
+import { POINTS, bulkAllowance, now as budgetNow, rateLimitResetAt } from "./writeBudget.ts";
 
 // The name the appview records completion under (one row per account). A
 // new name (the record became at.stim.tv.log), so accounts that completed the
@@ -91,31 +100,66 @@ function byRkey(sources: Source[]): Map<string, { value: Record<string, unknown>
 }
 
 /**
- * Pure: the applyWrites batches that move `sources` into the new collection.
- * Each rkey is a group — a create (unless the new collection already has
- * that rkey) plus a delete per source collection holding it — and a group is
- * never split across batches, so every delete commits with its create.
+ * Pure: one group per rkey — a create (unless the new collection already has
+ * that rkey) plus a delete per source collection holding it. A group is never
+ * split across batches, so every delete commits with its create.
  */
-export function planPublicMove(
-  sources: Source[],
-  existingNew: ReadonlySet<string>,
-  maxOps = MAX_OPS,
-): BatchWrite[][] {
-  const batches: BatchWrite[][] = [];
-  let cur: BatchWrite[] = [];
+export function moveGroups(sources: Source[], existingNew: ReadonlySet<string>): BatchWrite[][] {
+  const groups: BatchWrite[][] = [];
   for (const [rkey, { value, from }] of byRkey(sources)) {
     const group: BatchWrite[] = [];
     if (!existingNew.has(rkey)) {
       group.push({ op: "create", collection: NEW_WATCH, rkey, value: renamedValue(value, NEW_WATCH) });
     }
     for (const collection of from) group.push({ op: "delete", collection, rkey });
-    if (cur.length + group.length > maxOps) {
-      batches.push(cur);
-      cur = [];
-    }
-    cur.push(...group);
+    groups.push(group);
   }
-  if (cur.length > 0) batches.push(cur);
+  return groups;
+}
+
+/** A batch's cost against the write budget. */
+export function batchPoints(writes: BatchWrite[]): number {
+  return writes.reduce((n, w) => n + (w.op === "create" ? POINTS.create : POINTS.delete), 0);
+}
+
+/**
+ * Pure: whole groups from `groups[start]` on, up to `maxOps` operations and
+ * `maxPoints` points (at least one group whatever its cost, so a caller that
+ * checked the first group fits always progresses). Returns the batch and the
+ * index after it.
+ */
+export function takeBatch(
+  groups: BatchWrite[][],
+  start: number,
+  maxOps = MAX_OPS,
+  maxPoints = Infinity,
+): { batch: BatchWrite[]; next: number } {
+  const batch: BatchWrite[] = [];
+  let points = 0;
+  let i = start;
+  for (; i < groups.length; i++) {
+    const g = groups[i];
+    const p = batchPoints(g);
+    if (batch.length > 0 && (batch.length + g.length > maxOps || points + p > maxPoints)) break;
+    batch.push(...g);
+    points += p;
+  }
+  return { batch, next: i };
+}
+
+/** Pure: the applyWrites batches that move `sources` (no budget limit). */
+export function planPublicMove(
+  sources: Source[],
+  existingNew: ReadonlySet<string>,
+  maxOps = MAX_OPS,
+): BatchWrite[][] {
+  const groups = moveGroups(sources, existingNew);
+  const batches: BatchWrite[][] = [];
+  for (let i = 0; i < groups.length; ) {
+    const { batch, next } = takeBatch(groups, i, maxOps);
+    batches.push(batch);
+    i = next;
+  }
   return batches;
 }
 
@@ -139,12 +183,18 @@ async function listAll(
 // Finished (possibly with nothing to do): record it, don't run again.
 // Skipped: old records exist but this token may not delete them (see
 // MigrationOpts.canWriteOld); nothing was written, try again later.
+// Paused: the account's write budget is down to the reserve (or the server
+// refused a batch); what was moved stays moved, go on after `until` (epoch
+// ms).
 export type MigrationResult =
   | { status: "done"; where: "repo" | "space"; moved: number; alreadyMoved: number }
-  | { status: "skipped"; where: "repo"; reason: "no-grant"; pending: number };
+  | { status: "skipped"; where: "repo"; reason: "no-grant"; pending: number }
+  | { status: "paused"; where: "repo"; moved: number; alreadyMoved: number; pending: number; until: number };
+
+// When a paused move's next go is unknown (a refusal without a reset time).
+export const MIGRATION_PAUSE_FALLBACK_MS = 15 * 60 * 1000;
 
 export interface MigrationOpts {
-  onWait?: (ms: number) => void;
   // False for a token from the spaces OAuth client: its granular scope has
   // no grant on the old collections (computer.sims.log.watch,
   // at.stim.tv.watch), so moving would fail on the deletes. A public-diary
@@ -173,12 +223,31 @@ export async function movePublicDiary(
     return { status: "skipped", where: "repo", reason: "no-grant", pending };
   }
   const existingNew = new Set((await listAll(agent, PUBLIC_REPO, did, NEW_WATCH)).map((r) => r.rkey));
+  const groups = moveGroups(sources, existingNew);
   let moved = 0;
   let alreadyMoved = 0;
-  for (const batch of planPublicMove(sources, existingNew)) {
-    await withRateLimit(() => applyWrites(agent, PUBLIC_REPO, { repo: did, writes: batch, validate: false }), {
-      onWait: opts.onWait,
+  for (let i = 0; i < groups.length; ) {
+    const paused = (until: number | null) => ({
+      status: "paused" as const,
+      where: "repo" as const,
+      moved,
+      alreadyMoved,
+      pending: groups.length - i,
+      until: until ?? budgetNow() + MIGRATION_PAUSE_FALLBACK_MS,
     });
+    // Leave the reserve for interactive writes: stop when even the next
+    // group doesn't fit the bulk allowance.
+    const allowance = bulkAllowance(did);
+    if (allowance.points < batchPoints(groups[i])) return paused(allowance.until);
+    const { batch, next } = takeBatch(groups, i, MAX_OPS, allowance.points);
+    try {
+      await applyWrites(agent, PUBLIC_REPO, { repo: did, writes: batch, validate: false });
+    } catch (err) {
+      const resetAt = rateLimitResetAt(err);
+      if (resetAt !== undefined) return paused(resetAt);
+      throw err;
+    }
+    i = next;
     const created = new Set(batch.filter((w) => w.op === "create").map((w) => w.rkey));
     moved += created.size;
     alreadyMoved += new Set(batch.filter((w) => !created.has(w.rkey)).map((w) => w.rkey)).size;

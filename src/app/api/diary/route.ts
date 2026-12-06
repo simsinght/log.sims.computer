@@ -4,6 +4,7 @@ import { getSession } from "@/lib/session";
 import { resolveRouting } from "@/lib/atproto/routing";
 import { buildDiary } from "@/lib/diary";
 import { withPrivateNotes } from "@/lib/appview/readers";
+import { upstreamError } from "@/lib/apiErrors";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -30,7 +31,6 @@ export async function GET() {
     );
     return NextResponse.json({ days });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Failed to load diary";
-    return NextResponse.json({ error: message }, { status: 502 });
+    return upstreamError(err);
   }
 }

@@ -14,6 +14,7 @@ import {
   listRecords as seamListRecords,
   type WriteDestination,
 } from "../atproto/write.ts";
+import { POINTS, rateLimitResetAt, now as budgetNow, sleep as budgetSleep, waitForBulkBudget } from "../atproto/writeBudget.ts";
 
 export const LIST_COLLECTION = "social.popfeed.feed.list";
 export const LIST_ITEM_COLLECTION = "social.popfeed.feed.listItem";
@@ -45,10 +46,6 @@ export interface RepoRecord {
 export interface StrongRef {
   uri: string;
   cid: string;
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((r) => setTimeout(r, ms));
 }
 
 export async function listAllRecords(
@@ -84,6 +81,12 @@ export interface RateLimitOptions {
   onWait?: (waitMs: number) => void;
 }
 
+/**
+ * Retries `fn` when the PDS refuses it for the rate limit, sleeping until the
+ * reset it names (write.ts turns the refusal into RateLimitedError with the
+ * reset time; a bare 429 still counts). For bulk jobs only: an interactive
+ * route lets the refusal through as a 429 instead (src/lib/apiErrors.ts).
+ */
 export async function withRateLimit<T>(
   fn: () => Promise<T>,
   opts: RateLimitOptions = {},
@@ -92,19 +95,11 @@ export async function withRateLimit<T>(
     try {
       return await fn();
     } catch (err) {
-      const e = err as { status?: number; headers?: Record<string, string> };
-      const rateLimited =
-        e.status === 429 ||
-        (err as Error).message?.includes("RateLimitExceeded");
-      if (!rateLimited || attempt === 7) throw err;
-      const reset = Number(e.headers?.["ratelimit-reset"]);
-      const retryAfter = Number(e.headers?.["retry-after"]);
-      let waitMs = 5000;
-      if (Number.isFinite(retryAfter)) waitMs = retryAfter * 1000;
-      else if (Number.isFinite(reset))
-        waitMs = Math.max(1000, reset * 1000 - Date.now());
+      const resetAt = rateLimitResetAt(err);
+      if (resetAt === undefined || attempt === 7) throw err;
+      const waitMs = resetAt === null ? 60_000 : Math.max(1000, resetAt - budgetNow());
       opts.onWait?.(waitMs);
-      await sleep(waitMs + 500);
+      await budgetSleep(waitMs + 2000);
     }
   }
   throw new Error("unreachable");
@@ -134,6 +129,7 @@ export async function ensureList(
     cache.set(listType, existing.uri);
     return existing.uri;
   }
+  await waitForBulkBudget(did, POINTS.create);
   const created = await withRateLimit(() =>
     writeCreate(agent, PUBLIC_REPO, {
       repo: did,

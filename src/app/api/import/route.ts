@@ -144,6 +144,7 @@ export async function POST(request: NextRequest) {
         listItemsToUpdate: plan.counts.listItemsToUpdate,
         watchlistParsed: plan.counts.watchlistParsed,
         watchlistToImport: plan.counts.watchlistToCreate,
+        estimate: job.estimate,
       },
     });
   } catch (err) {

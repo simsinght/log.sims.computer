@@ -3,6 +3,7 @@ import { getAuthedAgent } from "@/lib/atproto/agent";
 import { getSession } from "@/lib/session";
 import { resolveRouting } from "@/lib/atproto/routing";
 import { listWatches } from "@/lib/atproto/records";
+import { upstreamError } from "@/lib/apiErrors";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -40,7 +41,6 @@ export async function GET() {
 
     return NextResponse.json({ tags });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Failed to load tags";
-    return NextResponse.json({ error: message }, { status: 502 });
+    return upstreamError(err);
   }
 }

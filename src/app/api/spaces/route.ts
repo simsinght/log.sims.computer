@@ -12,6 +12,7 @@ import {
 } from "@/lib/atproto/spaces";
 import { spacesExpectedFor } from "@/lib/atproto/spaces-hosts";
 import { refreshSessionMode } from "@/lib/atproto/diaryMode";
+import { upstreamError } from "@/lib/apiErrors";
 
 export const runtime = "nodejs";
 
@@ -91,8 +92,7 @@ export async function GET() {
       did: agent.did,
       ...errFields(err),
     });
-    const message = err instanceof Error ? err.message : "Failed to load spaces";
-    return NextResponse.json({ error: message }, { status: 502 });
+    return upstreamError(err);
   }
 }
 
@@ -175,7 +175,6 @@ export async function POST(request: NextRequest) {
       action,
       ...errFields(err),
     });
-    const message = err instanceof Error ? err.message : "Space update failed";
-    return NextResponse.json({ error: message }, { status: 502 });
+    return upstreamError(err);
   }
 }

@@ -45,7 +45,9 @@ const SPACE_RESYNC_MS = 15 * MINUTE;
 // Don't retry a failed backfill more often than this.
 const RETRY_FAILED_MS = 5 * MINUTE;
 const RECONCILE_TICK_MS = 30 * MINUTE;
-// Don't retry a failed lexicon migration more often than this.
+// Don't retry a failed lexicon migration more often than this. A migration
+// paused for the write budget (an hourly window, usually) goes again at the
+// time it names instead (S.migrationNotBefore).
 const RETRY_MIGRATION_MS = 15 * MINUTE;
 // Readers stop trusting a public account's index once the stream has been
 // down this long (writes from other clients would be missing).
@@ -83,6 +85,7 @@ interface AppviewGlobal {
   // and — only when there is no store to record it in — done this process.
   migrating: Set<string>;
   migrationAttempt: Map<string, number>;
+  migrationNotBefore: Map<string, number>;
   migratedNoStore: Set<string>;
 }
 
@@ -106,12 +109,14 @@ const S: AppviewGlobal = (g.__tvlogAppview ??= {
   gapRepairing: false,
   migrating: new Set(),
   migrationAttempt: new Map(),
+  migrationNotBefore: new Map(),
   migratedNoStore: new Set(),
 });
 
 S.stale ??= new Map();
 S.migrating ??= new Set();
 S.migrationAttempt ??= new Map();
+S.migrationNotBefore ??= new Map();
 S.migratedNoStore ??= new Set();
 
 // Runs `fn` in the server's root async context (captured by
@@ -420,6 +425,7 @@ function migrateLexicon(
     }
     const now = Date.now();
     if (now - (S.migrationAttempt.get(did) ?? 0) < RETRY_MIGRATION_MS) return;
+    if (now < (S.migrationNotBefore.get(did) ?? 0)) return;
     S.migrationAttempt.set(did, now);
     S.migrating.add(did);
   } catch (err) {
@@ -428,10 +434,19 @@ function migrateLexicon(
   }
   void detached(async () => {
     try {
-      const r = await migrateAccount(agent, did, routing.diary, {
-        onWait: (ms) => log("lexicon migration rate-limited", { waitSeconds: Math.ceil(ms / 1000) }),
-        canWriteOld,
-      });
+      const r = await migrateAccount(agent, did, routing.diary, { canWriteOld });
+      if (r.status === "paused") {
+        // The account's write budget is down to the reserve kept for
+        // interactive logging (src/lib/atproto/writeBudget). Go on after the
+        // reset, on a later request; never sooner than the usual retry.
+        S.migrationNotBefore.set(did, r.until);
+        log("lexicon migration paused for the write budget", {
+          moved: r.moved,
+          pending: r.pending,
+          resumeInSeconds: Math.max(0, Math.ceil((r.until - Date.now()) / 1000)),
+        });
+        return;
+      }
       if (r.status === "skipped") {
         // Not done: retried (RETRY_MIGRATION_MS) and run by a later sign-in
         // with the default client. Pages read the PDS meanwhile.

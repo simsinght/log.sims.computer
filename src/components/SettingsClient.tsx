@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import SpacesSection from "@/components/SpacesSection";
+import { aboutDuration } from "@/lib/atproto/writeBudget";
 
 interface Summary {
   eventsFound: number;
@@ -11,6 +12,8 @@ interface Summary {
   toImport: number;
   works: number;
   watchlistToImport: number;
+  // How long the import takes against the account's write limits.
+  estimate?: string | null;
 }
 
 interface Progress {
@@ -22,6 +25,8 @@ interface Progress {
   watchlistWritten: number;
   watchlistTotal: number;
   rateLimitedUntil: number | null;
+  // What the import waits on: the hourly or daily write limit, or a refusal.
+  pausedReason?: "hour" | "day" | "server" | null;
 }
 
 interface Result {
@@ -32,7 +37,9 @@ interface Result {
 }
 
 interface Status {
-  phase: "idle" | "parsing" | "queued" | "importing" | "done" | "error";
+  phase: "idle" | "parsing" | "queued" | "importing" | "done" | "error" | "interrupted";
+  // phase "interrupted": tvlog restarted mid-import; plays written of total.
+  interrupted?: { written: number; total: number } | null;
   // While queued: guest imports ahead of this one (0 = next).
   queuePosition?: number | null;
   summary: Summary | null;
@@ -47,11 +54,11 @@ function fmt(n: number): string {
 
 function phaseLabel(p: Progress): string {
   if (p.rateLimitedUntil && p.rateLimitedUntil > Date.now()) {
-    const t = new Date(p.rateLimitedUntil).toLocaleTimeString("en-US", {
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-    return `Waiting out rate limit until ${t}`;
+    const resumes = `Resumes in ${aboutDuration(p.rateLimitedUntil - Date.now())}.`;
+    const count = `${fmt(p.watchesWritten)} of ${fmt(p.watchesTotal)} imported.`;
+    return p.pausedReason === "day"
+      ? `Paused for today: your server limits writes per day. ${resumes} ${count}`
+      : `Paused: your server limits writes. ${resumes} ${count}`;
   }
   if (p.subPhase === "listItems")
     return `Preparing shows… ${fmt(p.listItemsDone)}/${fmt(p.listItemsTotal)}`;
@@ -275,7 +282,12 @@ function ImportSection({ sampleEnabled }: { sampleEnabled: boolean }) {
       if (!res.ok) return;
       const data = (await res.json()) as Status;
       setStatus(data);
-      if (data.phase === "done" || data.phase === "error" || data.phase === "idle")
+      if (
+        data.phase === "done" ||
+        data.phase === "error" ||
+        data.phase === "idle" ||
+        data.phase === "interrupted"
+      )
         stopPolling();
       // Imported history (even a partial one that errored) changes every
       // page: drop the client router cache. Only reached while polling.
@@ -423,6 +435,14 @@ function ImportSection({ sampleEnabled }: { sampleEnabled: boolean }) {
         </p>
       )}
 
+      {status?.phase === "interrupted" && status.interrupted && (
+        <p className="mt-5 rounded-md border border-gray-800 bg-[#0f0f0f] p-4 text-sm text-gray-300">
+          Import stopped at {fmt(status.interrupted.written)} of{" "}
+          {fmt(status.interrupted.total)} when tvlog restarted. Upload the same
+          file again to continue; nothing is duplicated.
+        </p>
+      )}
+
       {status?.summary && (
         <div className="mt-5 rounded-md border border-gray-800 bg-[#0f0f0f] p-4 text-sm">
           <p className="text-gray-300">
@@ -439,6 +459,9 @@ function ImportSection({ sampleEnabled }: { sampleEnabled: boolean }) {
             )}
             .
           </p>
+          {status.summary.estimate && (
+            <p className="mt-2 text-gray-400">{status.summary.estimate}</p>
+          )}
 
           {queued && (
             <p className="mt-4 text-gray-400">

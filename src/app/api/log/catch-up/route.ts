@@ -12,6 +12,8 @@ import {
 } from "@/lib/atproto/records";
 import { getSeasonEpisodes, getShowDetail } from "@/lib/tmdb";
 import { invalidateWatchIndex } from "@/lib/watchIndex";
+import { upstreamError } from "@/lib/apiErrors";
+import { POINTS, assertWriteBudget } from "@/lib/atproto/writeBudget";
 
 export const runtime = "nodejs";
 
@@ -160,6 +162,9 @@ export async function POST(request: NextRequest) {
     // spaces can't be confirmed this throws, so nothing is written at all.
     const routing = await resolveRouting(agent, await getSession());
 
+    // Known to be refused right now: say so before writing anything.
+    assertWriteBudget(did, POINTS.update + candidates.length * POINTS.create);
+
     const subject = await upsertListItem(agent, did, {
       tmdbId,
       mediaType: "tv",
@@ -198,7 +203,6 @@ export async function POST(request: NextRequest) {
     }
     return NextResponse.json({ added, first, last });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "PDS write failed";
-    return NextResponse.json({ error: message }, { status: 502 });
+    return upstreamError(err);
   }
 }

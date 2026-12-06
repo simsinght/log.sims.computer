@@ -25,6 +25,7 @@ import {
   checkWatchedAt,
   parseRkey,
 } from "@/lib/watchEdit";
+import { upstreamError } from "@/lib/apiErrors";
 
 export const runtime = "nodejs";
 
@@ -158,8 +159,7 @@ export async function PUT(request: NextRequest) {
     });
   } catch (err) {
     if (err instanceof PrivateNoteError) return bad(err.message, err.status);
-    const message = err instanceof Error ? err.message : "PDS write failed";
-    return bad(message, 502);
+    return upstreamError(err);
   }
 }
 
@@ -220,8 +220,7 @@ async function unwatchShelfOnly(
     const unwatched = await unwatchEpisode(agent, did, show, season, episode);
     return NextResponse.json({ unwatched });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "PDS write failed";
-    return bad(message, 502);
+    return upstreamError(err);
   }
 }
 
@@ -275,8 +274,7 @@ async function deleteWatch(
         : undefined,
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "PDS write failed";
-    return bad(message, 502);
+    return upstreamError(err);
   }
 
   const tmdbId = Number(value.tmdbId);

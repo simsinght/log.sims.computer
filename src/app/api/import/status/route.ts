@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getAuthedAgent } from "@/lib/atproto/agent";
-import { getJob, queuePosition } from "@/lib/import/job";
+import { getJob, interruptedImport, queuePosition } from "@/lib/import/job";
 
 export const runtime = "nodejs";
 
@@ -12,6 +12,19 @@ export async function GET() {
 
   const job = getJob(agent.did);
   if (!job) {
+    // An import that was running when tvlog restarted (only counts survive;
+    // see src/lib/import/job.ts): the user re-uploads to continue.
+    const stopped = interruptedImport(agent.did);
+    if (stopped) {
+      return NextResponse.json({
+        phase: "interrupted",
+        interrupted: { written: stopped.written, total: stopped.total },
+        summary: null,
+        progress: null,
+        result: null,
+        error: null,
+      });
+    }
     return NextResponse.json({ phase: "idle" });
   }
 
@@ -26,6 +39,7 @@ export async function GET() {
           toImport: job.summary.watchesToWrite,
           works: job.summary.works,
           watchlistToImport: job.summary.watchlistToCreate,
+          estimate: job.estimate,
         }
       : null,
     progress: job.progress
@@ -38,6 +52,7 @@ export async function GET() {
           watchlistWritten: job.progress.watchlistWritten,
           watchlistTotal: job.progress.watchlistTotal,
           rateLimitedUntil: job.progress.rateLimitedUntil,
+          pausedReason: job.progress.pausedReason,
         }
       : null,
     result: job.result

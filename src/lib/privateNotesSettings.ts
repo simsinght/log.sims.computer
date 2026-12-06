@@ -63,7 +63,7 @@ export const NOTES_MESSAGES: Record<string, string> = {
 
 export class SettingsError extends Error {
   status: number;
-  constructor(message: string, status = 502) {
+  constructor(message: string, status = 503) {
     super(message);
     this.name = "SettingsError";
     this.status = status;

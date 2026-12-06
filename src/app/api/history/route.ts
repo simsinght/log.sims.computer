@@ -4,6 +4,7 @@ import { getSession } from "@/lib/session";
 import { resolveRouting } from "@/lib/atproto/routing";
 import { errFields } from "@/lib/atproto/spaces";
 import { historyPage } from "@/lib/appview/readers";
+import { upstreamError } from "@/lib/apiErrors";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -34,7 +35,6 @@ export async function GET(request: NextRequest) {
     });
   } catch (err) {
     console.error("[history] page failed", { did: agent.did, ...errFields(err) });
-    const message = err instanceof Error ? err.message : "Failed to load history";
-    return NextResponse.json({ error: message }, { status: 502 });
+    return upstreamError(err);
   }
 }

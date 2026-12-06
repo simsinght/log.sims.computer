@@ -5,6 +5,7 @@ import { resolveRouting } from "@/lib/atproto/routing";
 import { recordWatchWrite } from "@/lib/watchIndex";
 import { PrivateNoteError, editLog } from "@/lib/atproto/privateNotes";
 import { recordPrivateNoteWrite } from "@/lib/privateNotesIndex";
+import { upstreamError } from "@/lib/apiErrors";
 
 export const runtime = "nodejs";
 
@@ -85,7 +86,6 @@ export async function PUT(request: NextRequest) {
     if (err instanceof PrivateNoteError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }
-    const message = err instanceof Error ? err.message : "PDS write failed";
-    return NextResponse.json({ error: message }, { status: 502 });
+    return upstreamError(err);
   }
 }

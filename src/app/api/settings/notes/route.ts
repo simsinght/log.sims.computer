@@ -8,6 +8,7 @@ import {
   writeNoteVisibility,
 } from "@/lib/privateNotesSettings";
 import { errFields } from "@/lib/atproto/spaces";
+import { upstreamError } from "@/lib/apiErrors";
 
 export const runtime = "nodejs";
 
@@ -50,10 +51,9 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: err.message }, { status: err.status });
       }
       console.error("[settings/notes] turning private notes off failed", errFields(err));
-      return NextResponse.json(
-        { error: "Couldn't save the setting to your PDS. Try again in a moment." },
-        { status: 502 },
-      );
+      return upstreamError(err, {
+        message: "Couldn't save the setting to your PDS. Try again in a moment.",
+      });
     }
   }
 

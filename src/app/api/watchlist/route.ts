@@ -3,6 +3,7 @@ import { getAuthedAgent } from "@/lib/atproto/agent";
 import { getSession } from "@/lib/session";
 import { resolveRouting } from "@/lib/atproto/routing";
 import { addToWatchlist, removeFromWatchlist } from "@/lib/atproto/records";
+import { upstreamError } from "@/lib/apiErrors";
 
 export const runtime = "nodejs";
 
@@ -44,8 +45,7 @@ export async function POST(request: NextRequest) {
     );
     return NextResponse.json({ listItemUri: ref.uri });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "PDS write failed";
-    return NextResponse.json({ error: message }, { status: 502 });
+    return upstreamError(err);
   }
 }
 
@@ -70,7 +70,6 @@ export async function DELETE(request: NextRequest) {
     );
     return NextResponse.json({ removed });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "PDS write failed";
-    return NextResponse.json({ error: message }, { status: 502 });
+    return upstreamError(err);
   }
 }

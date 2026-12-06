@@ -14,6 +14,8 @@ import {
   nextTid,
 } from "@/lib/atproto/privateNotes";
 import { recordPrivateNoteWrite } from "@/lib/privateNotesIndex";
+import { upstreamError } from "@/lib/apiErrors";
+import { POINTS, assertWriteBudget } from "@/lib/atproto/writeBudget";
 
 export const runtime = "nodejs";
 
@@ -116,6 +118,11 @@ export async function POST(request: NextRequest) {
     const privateSpace =
       note && routing.notes.write === "private" ? routing.notes.spaceUri : null;
 
+    // A server known to be refusing this account's writes right now: say so
+    // before writing anything, rather than fail halfway (shelf written, log
+    // not). Shelf item (create at most) + the log + a private note.
+    assertWriteBudget(did, 2 * POINTS.create + (privateSpace ? POINTS.update : 0));
+
     const writePublic = async (rkey?: string) => {
       const { subject, alreadyWatched } = await upsertListItemWithHistory(
         agent,
@@ -193,7 +200,6 @@ export async function POST(request: NextRequest) {
     if (err instanceof PrivateNoteError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }
-    const message = err instanceof Error ? err.message : "PDS write failed";
-    return NextResponse.json({ error: message }, { status: 502 });
+    return upstreamError(err);
   }
 }

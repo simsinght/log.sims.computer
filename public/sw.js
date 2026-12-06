@@ -42,7 +42,9 @@ const MAX_IMAGES = 300;
 const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const IMAGE_REVALIDATE_MS = 7 * 24 * 60 * 60 * 1000;
 // Statuses meaning "the server isn't there" (Cloudflare 52x/530 when the NAS
-// is down or unreachable, a proxy's 502/504) — not app errors.
+// is down or unreachable, a proxy's 502/504) — not app errors. tvlog's own
+// routes never answer 502/504 (src/lib/apiErrors.ts), so these are always
+// the gateway's.
 const GATEWAY_STATUSES = new Set([502, 504, 520, 521, 522, 523, 524, 525, 526, 527, 530]);
 
 // ---------------------------------------------------------------------------
@@ -412,8 +414,10 @@ async function handleWrite(event) {
   };
   // Always try: navigator.onLine can be wrong, and a write must never be
   // blocked by a guess. Any HTTP answer passes through untouched — the app's
-  // own routes use 502 for a failed PDS write and their message must reach the
-  // page. Only a request that could not be sent at all is "offline".
+  // own routes answer a failed PDS write with 503 (429 when the account's
+  // server is limiting writes; never 502/504, which Cloudflare replaces: see
+  // src/lib/apiErrors.ts) and their message must reach the page. Only a
+  // request that could not be sent at all is "offline".
   try {
     return await fetch(req);
   } catch {

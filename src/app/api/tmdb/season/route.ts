@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { apiUnauthorized } from "@/lib/requireAuth";
 import { getSeasonEpisodes, isConfigured, TmdbError } from "@/lib/tmdb";
+import { upstreamError } from "@/lib/apiErrors";
 
 export async function GET(request: NextRequest) {
   // Signed-in only (middleware gates first): not an open TMDB proxy.
@@ -31,6 +32,6 @@ export async function GET(request: NextRequest) {
     if (err instanceof TmdbError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }
-    return NextResponse.json({ error: "TMDB request failed" }, { status: 502 });
+    return upstreamError(err, { message: "TMDB request failed" });
   }
 }

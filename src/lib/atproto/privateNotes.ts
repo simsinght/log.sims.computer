@@ -33,6 +33,7 @@ import {
 } from "./write.ts";
 import { rkeyFromUri } from "./writeObserver.ts";
 import type { NotesRoute } from "./routing.ts";
+import { isRateLimitedError, now as budgetNow, sleep as budgetSleep } from "./writeBudget.ts";
 
 export const NOTE_COLLECTION = "at.stim.tv.note";
 // Duplicated from records.ts (it can't load standalone); the check asserts
@@ -44,7 +45,7 @@ const MAX_PAGES = 500;
 /** A user-facing failure: nothing (or nothing more) was written. */
 export class PrivateNoteError extends Error {
   status: number;
-  constructor(message: string, status = 502) {
+  constructor(message: string, status = 503) {
     super(message);
     this.name = "PrivateNoteError";
     this.status = status;
@@ -231,6 +232,62 @@ export function overlayNotes<T extends { rkey: string; note?: string }>(
 
 // --- writes ---------------------------------------------------------------------
 
+/**
+ * A failed space write, as the route should see it: the account's server
+ * limiting writes stays a RateLimitedError (the route answers 429 with when
+ * to try again); anything else is SPACE_WRITE_FAILED. Either way nothing was
+ * written.
+ */
+function spaceWriteFailure(err: unknown): Error {
+  return isRateLimitedError(err) ? err : new PrivateNoteError(SPACE_WRITE_FAILED);
+}
+
+// Retries of an undo that failed (the server limiting writes, usually): after
+// the reset when known, else after a minute; a few times, in the background.
+export const UNDO_RETRIES = 3;
+const UNDO_RETRY_FALLBACK_MS = 60_000;
+
+/**
+ * Undo a space-note write whose public write then failed: `undo` deletes the
+ * new note or puts the previous one back. Tried now; if that fails too, the
+ * note index is still told the outcome (`onUndone`, so nothing stale is
+ * shown from it) and the undo is retried in the background (UNDO_RETRIES).
+ * A note left behind belongs to a log that doesn't exist (create) or keeps the
+ * edit's text (edit); the former is never shown. Resolves once the first try
+ * is done; never throws.
+ */
+async function undoSpaceNote(
+  what: string,
+  undo: () => Promise<void>,
+  onUndone: () => void,
+): Promise<boolean> {
+  const attempt = async (): Promise<unknown> => {
+    try {
+      await undo();
+      return null;
+    } catch (err) {
+      // Already gone is undone.
+      if ((err as { error?: unknown })?.error === "RecordNotFound") return null;
+      return err ?? new Error("undo failed");
+    }
+  };
+  const first = await attempt();
+  onUndone();
+  if (first === null) return true;
+  logFailure(`${what}: undo failed, retrying later`, first);
+  void (async () => {
+    let last: unknown = first;
+    for (let i = 0; i < UNDO_RETRIES; i++) {
+      const resetAt = isRateLimitedError(last) ? last.resetAt : null;
+      await budgetSleep(resetAt !== null ? Math.max(1000, resetAt - budgetNow() + 2000) : UNDO_RETRY_FALLBACK_MS);
+      last = await attempt();
+      if (last === null) return;
+    }
+    logFailure(`${what}: undo gave up; note left in the space`, last);
+  })();
+  return false;
+}
+
 export type NoteHook = (rkey: string, text: string | null) => void;
 
 /**
@@ -259,23 +316,24 @@ export async function createWithPrivateNote<T>(opts: {
     });
   } catch (err) {
     logFailure("space note write failed; nothing saved", err);
-    throw new PrivateNoteError(SPACE_WRITE_FAILED);
+    throw spaceWriteFailure(err);
   }
   opts.onNote?.(rkey, text);
   try {
     return await opts.writePublic();
   } catch (err) {
-    // Take the orphan back out (best effort; an orphan is never shown).
-    try {
-      await deleteRecord(agent, space(spaceUri), {
-        repo: did,
-        collection: NOTE_COLLECTION,
-        rkey,
-      });
-      opts.onNote?.(rkey, null);
-    } catch (cleanup) {
-      logFailure("orphan note cleanup failed", cleanup);
-    }
+    // Take the orphan back out. Its log was never written, so an orphan is
+    // never shown; a failed delete (the server limiting writes) is retried.
+    await undoSpaceNote(
+      "orphan note cleanup",
+      () =>
+        deleteRecord(agent, space(spaceUri), {
+          repo: did,
+          collection: NOTE_COLLECTION,
+          rkey,
+        }),
+      () => opts.onNote?.(rkey, null),
+    );
     throw err;
   }
 }
@@ -323,6 +381,8 @@ export async function editLog(opts: {
   const record: Record<string, unknown> = { ...existing.value };
   edit.apply?.(record);
   let changed = edit.apply !== undefined;
+  // Set once the space note was changed, to undo it if the public write fails.
+  let wroteSpace: { spaceUri: string; prior: Record<string, unknown> | null } | null = null;
 
   // Where the note is kept now (for the answer when it isn't being changed).
   let current: { text: string | null; private: boolean } = {
@@ -342,7 +402,7 @@ export async function editLog(opts: {
         prior = await getPrivateNote(agent, did, spaceUri, rkey);
       } catch (err) {
         logFailure("space note read failed; nothing saved", err);
-        throw new PrivateNoteError(SPACE_WRITE_FAILED);
+        throw spaceWriteFailure(err);
       }
       toSpace = notes.write === "private" || prior !== null;
     }
@@ -365,9 +425,10 @@ export async function editLog(opts: {
         }
       } catch (err) {
         logFailure("space note write failed; nothing saved", err);
-        throw new PrivateNoteError(SPACE_WRITE_FAILED);
+        throw spaceWriteFailure(err);
       }
       opts.onNote?.(rkey, edit.note || null);
+      if (edit.note || prior) wroteSpace = { spaceUri, prior };
       // The public log keeps no copy (an older public note goes now).
       if ("note" in record) {
         delete record.note;
@@ -392,13 +453,40 @@ export async function editLog(opts: {
   }
 
   if (changed) {
-    await putRecord(agent, diary, {
-      repo: did,
-      collection: LOG_COLLECTION,
-      rkey,
-      record,
-      validate: false,
-    });
+    try {
+      await putRecord(agent, diary, {
+        repo: did,
+        collection: LOG_COLLECTION,
+        rkey,
+        record,
+        validate: false,
+      });
+    } catch (err) {
+      // The public log didn't change: put the space note back as it was, so
+      // the edit is all or nothing.
+      const w = wroteSpace;
+      if (w) {
+        await undoSpaceNote(
+          "space note restore",
+          () =>
+            w.prior
+              ? putRecord(agent, space(w.spaceUri), {
+                  repo: did,
+                  collection: NOTE_COLLECTION,
+                  rkey,
+                  record: w.prior,
+                  validate: false,
+                }).then(() => undefined)
+              : deleteRecord(agent, space(w.spaceUri), {
+                  repo: did,
+                  collection: NOTE_COLLECTION,
+                  rkey,
+                }),
+          () => opts.onNote?.(rkey, w.prior ? noteText(w.prior) : null),
+        );
+      }
+      throw err;
+    }
   }
   return { record, note: current.text, notePrivate: current.private };
 }

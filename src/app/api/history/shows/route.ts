@@ -5,6 +5,7 @@ import { resolveRouting } from "@/lib/atproto/routing";
 import { errFields } from "@/lib/atproto/spaces";
 import { isValidShowsCursor } from "@/lib/historyShows";
 import { historyShowsPage } from "@/lib/appview/readers";
+import { upstreamError } from "@/lib/apiErrors";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -36,7 +37,6 @@ export async function GET(request: NextRequest) {
     });
   } catch (err) {
     console.error("[history] shows page failed", { did: agent.did, ...errFields(err) });
-    const message = err instanceof Error ? err.message : "Failed to load shows";
-    return NextResponse.json({ error: message }, { status: 502 });
+    return upstreamError(err);
   }
 }

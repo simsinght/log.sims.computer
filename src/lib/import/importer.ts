@@ -53,6 +53,12 @@ import {
   type RepoRecord,
   type StrongRef,
 } from "./records.ts";
+import {
+  POINTS,
+  now as budgetNow,
+  waitForBulkBudget,
+  type WaitReason,
+} from "../atproto/writeBudget.ts";
 
 export interface ImportCounts {
   events: number;
@@ -204,6 +210,21 @@ export async function computePlan(
   };
 }
 
+/**
+ * The plan's cost against the account's write budget, in points
+ * (src/lib/atproto/writeBudget): a create per play and per watchlist item, a
+ * create or an update per show's shelf item (one per show, however many
+ * plays), and up to one create per shelf list not there yet.
+ */
+export function planPoints(plan: Pick<ImportPlan, "counts" | "existingLists">): number {
+  const c = plan.counts;
+  const listsMissing = Math.max(0, 5 - new Set(plan.existingLists.map((l) => l.value.listType)).size);
+  return (
+    (c.watchesToWrite + c.listItemsToCreate + c.watchlistToCreate + listsMissing) * POINTS.create +
+    c.listItemsToUpdate * POINTS.update
+  );
+}
+
 export interface ImportProgress {
   phase: "listItems" | "watches" | "watchlist" | "done";
   listItemsDone: number;
@@ -212,7 +233,10 @@ export interface ImportProgress {
   watchesTotal: number;
   watchlistWritten: number;
   watchlistTotal: number;
+  // While waiting for the account's write budget (src/lib/atproto/writeBudget):
+  // when writing resumes (epoch ms) and which limit it waits on.
   rateLimitedUntil: number | null;
+  pausedReason: WaitReason | null;
 }
 
 export interface ImportResult {
@@ -271,19 +295,36 @@ export async function executeImport(
     watchlistWritten: 0,
     watchlistTotal: watchlistToCreate.length,
     rateLimitedUntil: null,
+    pausedReason: null,
   };
   const emit = () => opts.onProgress?.({ ...progress });
+  // The server refused a write (429): withRateLimit sleeps out its reset.
   const onWait = (waitMs: number) => {
-    progress.rateLimitedUntil = Date.now() + waitMs;
+    progress.rateLimitedUntil = budgetNow() + waitMs;
+    progress.pausedReason = "server";
     log(`  rate-limited; waiting ${Math.ceil(waitMs / 1000)}s...`);
     emit();
   };
   const clearWait = () => {
     if (progress.rateLimitedUntil !== null) {
       progress.rateLimitedUntil = null;
+      progress.pausedReason = null;
       emit();
     }
   };
+  // Before each write: wait while writing would eat into the reserve left for
+  // interactive logging (src/lib/atproto/writeBudget), then say how many
+  // points may go now.
+  const budget = (minPoints: number) =>
+    waitForBulkBudget(did, minPoints, {
+      onWait: (until, reason) => {
+        progress.rateLimitedUntil = until;
+        progress.pausedReason = reason;
+        log(`  write budget low (${reason}); waiting ${Math.ceil((until - budgetNow()) / 1000)}s...`);
+        emit();
+      },
+      onResume: clearWait,
+    });
 
   const started = Date.now();
   let failures = 0;
@@ -327,6 +368,7 @@ export async function executeImport(
           new Date().toISOString(),
           newEps,
         );
+        await budget(POINTS.create);
         const created = await withRateLimit(
           () =>
             writeCreate(agent, PUBLIC_REPO, {
@@ -359,6 +401,7 @@ export async function executeImport(
               : new Date().toISOString(),
             merged,
           );
+          await budget(POINTS.update);
           const put = await withRateLimit(
             () =>
               writePut(agent, PUBLIC_REPO, {
@@ -408,9 +451,14 @@ export async function executeImport(
     });
   }
 
+  // Batches sized to the budget: never more than the points the reserve
+  // leaves (src/lib/atproto/writeBudget), never more than WRITE_BATCH.
   let written = 0;
-  for (let i = 0; i < writes.length; i += WRITE_BATCH) {
-    const batch = writes.slice(i, i + WRITE_BATCH);
+  for (let i = 0; i < writes.length; ) {
+    const allowed = await budget(POINTS.create);
+    const n = Math.max(1, Math.min(WRITE_BATCH, Math.floor(allowed / POINTS.create)));
+    const batch = writes.slice(i, i + n);
+    i += batch.length;
     try {
       await withRateLimit(
         () =>
@@ -469,6 +517,7 @@ export async function executeImport(
           entry.listedAt,
           [],
         );
+        await budget(POINTS.create);
         await withRateLimit(
           () =>
             writeCreate(agent, PUBLIC_REPO, {

@@ -140,10 +140,10 @@ async function fetchTmdbJson(path: string, timeoutMs: number): Promise<unknown> 
   } catch (err) {
     // Not rethrown as-is: an undici error can carry the URL (and the key).
     const timedOut = (err as { name?: string })?.name === "TimeoutError";
-    throw new TmdbError(`TMDB request failed (${timedOut ? "timeout" : "network"})`, 502);
+    throw new TmdbError(`TMDB request failed (${timedOut ? "timeout" : "network"})`, 503);
   }
   if (!res.ok) {
-    throw new TmdbError(`TMDB request failed (${res.status})`, 502, res.status);
+    throw new TmdbError(`TMDB request failed (${res.status})`, 503, res.status);
   }
   return await res.json();
 }
@@ -228,7 +228,7 @@ async function tmdbFetch(
 
   const res = await fetch(url, { headers: { Accept: "application/json" } });
   if (!res.ok) {
-    throw new TmdbError(`TMDB request failed (${res.status})`, 502);
+    throw new TmdbError(`TMDB request failed (${res.status})`, 503);
   }
 
   const body = (await res.json()) as { results?: TmdbRawResult[] };

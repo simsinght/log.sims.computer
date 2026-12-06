@@ -22,6 +22,7 @@ import {
   formatSpaceRecordUri,
 } from "./space-uri.ts";
 import { notifyWrite, rkeyFromUri } from "./writeObserver.ts";
+import { POINTS, observeRateLimited, observeWrite, rateLimitResetAt } from "./writeBudget.ts";
 
 export type WriteDestination =
   | { kind: "publicRepo" }
@@ -57,24 +58,24 @@ export async function createRecord(
   dest: WriteDestination,
   params: WriteParams,
 ): Promise<WriteResult> {
-  if (dest.kind === "space") {
-    const res = await agent.com.atproto.space.createRecord({
-      space: normalizeSpaceUri(dest.spaceUri),
-      repo: params.repo,
-      collection: params.collection,
-      rkey: params.rkey,
-      record: params.record,
-      validate: params.validate,
-    });
-    return observed(dest, params, reshape(res.data));
-  }
-  const res = await agent.com.atproto.repo.createRecord({
-    repo: params.repo,
-    collection: params.collection,
-    rkey: params.rkey,
-    record: params.record,
-    validate: params.validate,
-  });
+  const res = await budgeted(agent, params.repo, POINTS.create, () =>
+    dest.kind === "space"
+      ? agent.com.atproto.space.createRecord({
+          space: normalizeSpaceUri(dest.spaceUri),
+          repo: params.repo,
+          collection: params.collection,
+          rkey: params.rkey,
+          record: params.record,
+          validate: params.validate,
+        })
+      : agent.com.atproto.repo.createRecord({
+          repo: params.repo,
+          collection: params.collection,
+          rkey: params.rkey,
+          record: params.record,
+          validate: params.validate,
+        }),
+  );
   return observed(dest, params, reshape(res.data));
 }
 
@@ -83,24 +84,26 @@ export async function putRecord(
   dest: WriteDestination,
   params: WriteParams & { rkey: string },
 ): Promise<WriteResult> {
-  if (dest.kind === "space") {
-    const res = await agent.com.atproto.space.putRecord({
-      space: normalizeSpaceUri(dest.spaceUri),
-      repo: params.repo,
-      collection: params.collection,
-      rkey: params.rkey,
-      record: params.record,
-      validate: params.validate,
-    });
-    return observed(dest, params, reshape(res.data));
-  }
-  const res = await agent.com.atproto.repo.putRecord({
-    repo: params.repo,
-    collection: params.collection,
-    rkey: params.rkey,
-    record: params.record,
-    validate: params.validate,
-  });
+  // Counted as an update (2 points); a put that creates costs 3, so the
+  // local count errs low by 1 there and the next response corrects it.
+  const res = await budgeted(agent, params.repo, POINTS.update, () =>
+    dest.kind === "space"
+      ? agent.com.atproto.space.putRecord({
+          space: normalizeSpaceUri(dest.spaceUri),
+          repo: params.repo,
+          collection: params.collection,
+          rkey: params.rkey,
+          record: params.record,
+          validate: params.validate,
+        })
+      : agent.com.atproto.repo.putRecord({
+          repo: params.repo,
+          collection: params.collection,
+          rkey: params.rkey,
+          record: params.record,
+          validate: params.validate,
+        }),
+  );
   return observed(dest, params, reshape(res.data));
 }
 
@@ -109,21 +112,20 @@ export async function deleteRecord(
   dest: WriteDestination,
   params: { repo: string; collection: string; rkey: string },
 ): Promise<void> {
-  if (dest.kind === "space") {
-    await agent.com.atproto.space.deleteRecord({
-      space: normalizeSpaceUri(dest.spaceUri),
-      repo: params.repo,
-      collection: params.collection,
-      rkey: params.rkey,
-    });
-    notifyWrite({ op: "delete", did: params.repo, dest, ...pick(params) });
-    return;
-  }
-  await agent.com.atproto.repo.deleteRecord({
-    repo: params.repo,
-    collection: params.collection,
-    rkey: params.rkey,
-  });
+  await budgeted(agent, params.repo, POINTS.delete, () =>
+    dest.kind === "space"
+      ? agent.com.atproto.space.deleteRecord({
+          space: normalizeSpaceUri(dest.spaceUri),
+          repo: params.repo,
+          collection: params.collection,
+          rkey: params.rkey,
+        })
+      : agent.com.atproto.repo.deleteRecord({
+          repo: params.repo,
+          collection: params.collection,
+          rkey: params.rkey,
+        }),
+  );
   notifyWrite({ op: "delete", did: params.repo, dest, ...pick(params) });
 }
 
@@ -132,31 +134,37 @@ export async function applyWritesCreate(
   dest: WriteDestination,
   params: { repo: string; creates: BatchCreate[]; validate?: boolean },
 ): Promise<void> {
+  // A batch costs the sum of its writes (batching saves requests, not points).
+  const points = params.creates.length * POINTS.create;
   if (dest.kind === "space") {
-    const res = await agent.com.atproto.space.applyWrites({
-      space: normalizeSpaceUri(dest.spaceUri),
+    const res = await budgeted(agent, params.repo, points, () =>
+      agent.com.atproto.space.applyWrites({
+        space: normalizeSpaceUri(dest.spaceUri),
+        repo: params.repo,
+        validate: params.validate,
+        writes: params.creates.map((c) => ({
+          $type: "com.atproto.space.applyWrites#create",
+          collection: c.collection,
+          rkey: c.rkey,
+          value: c.value,
+        })) as never,
+      }),
+    );
+    observedBatch(dest, params, res.data.results);
+    return;
+  }
+  const res = await budgeted(agent, params.repo, points, () =>
+    agent.com.atproto.repo.applyWrites({
       repo: params.repo,
       validate: params.validate,
       writes: params.creates.map((c) => ({
-        $type: "com.atproto.space.applyWrites#create",
+        $type: "com.atproto.repo.applyWrites#create",
         collection: c.collection,
         rkey: c.rkey,
         value: c.value,
       })) as never,
-    });
-    observedBatch(dest, params, res.data.results);
-    return;
-  }
-  const res = await agent.com.atproto.repo.applyWrites({
-    repo: params.repo,
-    validate: params.validate,
-    writes: params.creates.map((c) => ({
-      $type: "com.atproto.repo.applyWrites#create",
-      collection: c.collection,
-      rkey: c.rkey,
-      value: c.value,
-    })) as never,
-  });
+    }),
+  );
   observedBatch(dest, params, res.data.results);
 }
 
@@ -178,7 +186,8 @@ export async function applyWrites(
       ? { $type: `${ns}.applyWrites#create`, collection: w.collection, rkey: w.rkey, value: w.value }
       : { $type: `${ns}.applyWrites#delete`, collection: w.collection, rkey: w.rkey },
   ) as never;
-  const res =
+  const points = params.writes.reduce((n, w) => n + (w.op === "create" ? POINTS.create : POINTS.delete), 0);
+  const res = await budgeted(agent, params.repo, points, async () =>
     dest.kind === "space"
       ? await agent.com.atproto.space.applyWrites({
           space: normalizeSpaceUri(dest.spaceUri),
@@ -190,7 +199,8 @@ export async function applyWrites(
           repo: params.repo,
           validate: params.validate,
           writes,
-        });
+        }),
+  );
   for (const w of params.writes) {
     if (w.op === "delete") {
       notifyWrite({ op: "delete", did: params.repo, dest, collection: w.collection, rkey: w.rkey });
@@ -306,6 +316,59 @@ export async function getRecord(
   } catch (err) {
     if ((err as { error?: unknown })?.error === "RecordNotFound") return null;
     throw err;
+  }
+}
+
+/**
+ * Runs one write against `did`'s budget (./writeBudget): a success hands its
+ * cost and the response headers (@atproto/xrpc's XRPCResponse.headers, a
+ * plain object with lower-cased names) to observeWrite; a rate-limit refusal
+ * (429 / RateLimitExceeded) is recorded and rethrown as RateLimitedError,
+ * carrying the reset time. Any other error passes through unchanged.
+ */
+async function budgeted<T>(
+  agent: Agent,
+  did: string,
+  points: number,
+  fn: () => Promise<T>,
+): Promise<T> {
+  let res: T;
+  try {
+    res = await fn();
+  } catch (err) {
+    if (rateLimitResetAt(err) !== undefined) throw observeRateLimited(did, agentHost(agent), err);
+    throw err;
+  }
+  try {
+    const headers = (res as { headers?: Record<string, string> } | null)?.headers;
+    observeWrite(did, agentHost(agent), headers, points);
+  } catch {
+    // Bookkeeping never fails a write that happened.
+  }
+  return res;
+}
+
+/**
+ * The PDS host this agent writes to, for telling Bluesky's own hosts (where
+ * the documented limits apply) from others: an app-password AtpAgent knows
+ * its PDS; an OAuth session's issuer is bsky.social for Bluesky-hosted
+ * accounts and the PDS itself for most self-hosted ones.
+ */
+export function agentHost(agent: Agent): string | null {
+  const a = agent as unknown as {
+    pdsUrl?: URL;
+    serviceUrl?: URL;
+    sessionManager?: { serverMetadata?: { issuer?: string }; serviceUrl?: URL };
+  };
+  try {
+    const url =
+      a.pdsUrl ??
+      a.sessionManager?.serviceUrl ??
+      a.serviceUrl ??
+      (a.sessionManager?.serverMetadata?.issuer ? new URL(a.sessionManager.serverMetadata.issuer) : undefined);
+    return url ? new URL(String(url)).host : null;
+  } catch {
+    return null;
   }
 }
 

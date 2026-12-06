@@ -13,11 +13,28 @@
  * in memory too, holding the parsed export; a restart drops them like a
  * running job, and the guest re-uploads.
  *
+ * The account's PDS write budget (src/lib/atproto/writeBudget) paces every
+ * import on top of the tier's pace: the importer waits, sometimes for hours,
+ * rather than run the budget below the reserve kept for interactive logging.
+ * The job says so (progress.rateLimitedUntil / pausedReason) and carries an
+ * up-front estimate of how long the plan takes.
+ *
+ * Restarts: a multi-day import can't survive one, because resuming would mean
+ * keeping the user's export, which tvlog deliberately holds in memory only.
+ * So nothing of the export is stored. Only a marker is (the "import-jobs"
+ * store in the data dir, src/lib/durableStore): that an import was running and
+ * how many plays of how many were written. After a restart the status
+ * endpoint reports the import as interrupted at that count, and re-uploading
+ * the same file continues it (the plan skips what is written).
+ *
  * Web-only (never strip-typed by the CLI), so ordinary TS is fine here.
  */
 import type { Agent } from "@atproto/api";
 import type { ImportCounts, ImportPlan, ImportProgress, ImportResult } from "./importer.ts";
-import { executeImport, type ImportPace } from "./importer.ts";
+import { executeImport, planPoints, type ImportPace } from "./importer.ts";
+import { agentHost } from "@/lib/atproto/write";
+import { importEstimateMessage, isBlueskyHost, reportsLimits } from "@/lib/atproto/writeBudget";
+import { openKeyValueMap, type KeyValueMap } from "@/lib/durableStore";
 import { createImportQueue } from "@/lib/tiers/importQueue";
 import {
   GUEST_IMPORT_BATCH_PAUSE_MS,
@@ -44,6 +61,8 @@ export interface ImportJobState {
   did: string;
   phase: JobPhase;
   summary: ImportCounts | null;
+  // "About 6,800 plays. On a Bluesky-hosted account this takes roughly ..."
+  estimate: string | null;
   progress: ImportProgress | null;
   result: ImportResult | null;
   error: string | null;
@@ -51,11 +70,43 @@ export interface ImportJobState {
   finishedAt: number | null;
 }
 
+/** What survives a restart of a running import: counts only. */
+export interface ImportMarker {
+  startedAt: number;
+  updatedAt: number;
+  written: number;
+  total: number;
+}
+
 const store = globalThis as unknown as {
   __importJobs?: Map<string, ImportJobState>;
   __importQueue?: ReturnType<typeof createImportQueue>;
+  __importMarkers?: KeyValueMap<ImportMarker>;
 };
 const jobs = store.__importJobs ?? (store.__importJobs = new Map());
+const markers =
+  store.__importMarkers ?? (store.__importMarkers = openKeyValueMap<ImportMarker>("import-jobs"));
+
+// Rewriting the marker file on every progress tick would be wasteful.
+const MARKER_EVERY_MS = 15_000;
+
+/**
+ * An import that was running when tvlog last stopped and has no job in this
+ * process: where it got to. Null otherwise.
+ */
+export function interruptedImport(did: string): ImportMarker | null {
+  if (jobs.has(did)) return null;
+  const m = markers.get(did);
+  return m && typeof m.written === "number" && typeof m.total === "number" ? m : null;
+}
+
+function dropMarker(did: string): void {
+  try {
+    if (markers.get(did)) markers.delete(did);
+  } catch {
+    // the marker is a courtesy; never fail an import over it
+  }
+}
 const queue =
   store.__importQueue ??
   (store.__importQueue = createImportQueue({ guestSlots: GUEST_IMPORT_SLOTS }));
@@ -90,6 +141,7 @@ export function beginJob(did: string): ImportJobState {
     did,
     phase: "parsing",
     summary: null,
+    estimate: null,
     progress: null,
     result: null,
     error: null,
@@ -97,6 +149,8 @@ export function beginJob(did: string): ImportJobState {
     finishedAt: null,
   };
   jobs.set(did, job);
+  // A new upload supersedes an interrupted one.
+  dropMarker(did);
   return job;
 }
 
@@ -125,12 +179,23 @@ export function runJobInBackground(
   tier: JobTier,
 ): void {
   job.summary = plan.counts;
+  job.estimate = estimateFor(agent, did, plan);
   job.phase = "queued";
   queue.submit({
     id: did,
     tier,
     run: () => runJob(job, agent, did, plan, tier === "guest" ? GUEST_PACE : undefined),
   });
+}
+
+/**
+ * The up-front duration estimate. Bluesky-hosted accounts, and servers seen
+ * reporting limits, get the limited estimate; other servers, unknown.
+ */
+export function estimateFor(agent: Agent, did: string, plan: ImportPlan): string {
+  const bluesky = isBlueskyHost(agentHost(agent));
+  const limited = bluesky || reportsLimits(did) ? true : null;
+  return importEstimateMessage(plan.counts.watchesToWrite, planPoints(plan), limited, bluesky);
 }
 
 function runJob(
@@ -150,12 +215,33 @@ function runJob(
     watchlistWritten: 0,
     watchlistTotal: plan.counts.watchlistToCreate,
     rateLimitedUntil: null,
+    pausedReason: null,
   };
+
+  let markedAt = 0;
+  const mark = (force = false) => {
+    const t = Date.now();
+    if (!force && t - markedAt < MARKER_EVERY_MS) return;
+    markedAt = t;
+    try {
+      markers.set(did, {
+        startedAt: job.startedAt,
+        updatedAt: t,
+        written: job.progress?.watchesWritten ?? 0,
+        total: plan.counts.watchesToWrite,
+      });
+    } catch {
+      // never fail an import over the marker
+    }
+  };
+  mark(true);
 
   return executeImport(agent, did, plan, {
     pace,
     onProgress: (p: ImportProgress) => {
+      const pausing = p.rateLimitedUntil !== null && job.progress?.rateLimitedUntil === null;
       job.progress = p;
+      mark(pausing);
     },
   })
     .then((result: ImportResult) => {
@@ -170,6 +256,7 @@ function runJob(
     // and the listItem cache's backs (even a failed run may have written
     // some); drop both so the next read rebuilds.
     .finally(() => {
+      dropMarker(did);
       invalidateWatchIndex(did);
       invalidateListItems(did);
     });
