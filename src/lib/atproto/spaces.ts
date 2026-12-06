@@ -22,6 +22,13 @@ import type { AppSession } from "@/lib/session";
 import { spacesExpectedFor } from "@/lib/atproto/spaces-hosts";
 import { noteSignIn } from "@/lib/appview/service";
 
+// The unauthenticated "does this PDS support spaces" check (Settings).
+export {
+  classifySpacesProbe,
+  spacesSupportFor,
+  type SpacesSupport,
+} from "@/lib/atproto/spaces-support";
+
 // A space's `type` is an NSID describing its modality; `skey` differentiates
 // multiple spaces of the same type under one owner. tvlog fixes both so the
 // same account always resolves to the same space URIs across logins.
@@ -114,7 +121,7 @@ function isMethodUnsupported(err: unknown): boolean {
 // its scope — i.e. it *does* support spaces, this token just isn't authorized
 // for them (a transition:generic token on a spaces PDS). Distinguished from
 // method-unsupported so the UI can prompt a re-login rather than hiding spaces.
-function isScopeError(err: unknown): boolean {
+export function isScopeError(err: unknown): boolean {
   const { status, text } = errText(err);
   if (status === 403) return true;
   // "Bad token scope" (400 InvalidToken) is what the spaces PDS answers a
@@ -434,12 +441,15 @@ export function isOwnedBy(spaceUri: string, ownerDid: string): boolean {
 }
 
 /**
- * Best-effort sign-in hook: for an account on an allowlisted spaces host,
- * caches spaces capability on the session and ensures the diary space exists.
- * Any other account (bsky.social included) is cached not-capable without a
- * probe: since the spaces public beta its PDS may well implement spaces, but
- * tvlog keeps its diary in the public repo (see ./spaces-hosts). Never throws —
- * capability probing must not be able to break sign-in.
+ * Best-effort sign-in hook. Probes and caches spaces capability on the
+ * session for an account that uses its diary space — the whole diary there
+ * (diary mode "space"), private notes, or a token from the spaces client
+ * (which can read notes kept private before the setting was turned off) —
+ * and ensures the diary space exists for the first two. Any other account
+ * (bsky.social included) is cached not-capable without a probe: since the
+ * spaces public beta its PDS may well implement spaces, but nothing of its
+ * diary is in one. Never throws — capability probing must not be able to
+ * break sign-in. Expects session.diaryMode to be resolved already.
  */
 export async function initSpacesForSession(
   agent: Agent,
@@ -448,7 +458,9 @@ export async function initSpacesForSession(
   const did = agent.did;
   // Both sign-in paths come through here: tell the appview (never throws).
   noteSignIn(did);
-  if (!spacesExpectedFor(session)) {
+  const usesSpace =
+    spacesExpectedFor(session) || session.diaryMode?.noteVisibility === "private";
+  if (!usesSpace && session.oauthClient !== "spaces") {
     session.spacesCapable = false;
     session.spacesUnauthorized = false;
     return;
@@ -473,7 +485,7 @@ export async function initSpacesForSession(
     }
     // Only ensure the diary space when the token can actually reach spaces. An
     // unauthorized (scope-missing) token would just 403 here.
-    if (capable && !unauthorized) {
+    if (capable && !unauthorized && usesSpace) {
       try {
         await ensureDiarySpace(agent, did);
       } catch (err) {

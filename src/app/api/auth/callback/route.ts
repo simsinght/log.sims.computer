@@ -3,12 +3,19 @@ import { Agent } from "@atproto/api";
 import { getOAuthClient, resolveClientTagFromState } from "@/lib/atproto/oauth";
 import { resolveIdentity } from "@/lib/atproto/identity";
 import { initSpacesForSession } from "@/lib/atproto/spaces";
-import { isSpacesPdsUrl } from "@/lib/atproto/spaces-hosts";
+import { refreshSessionMode } from "@/lib/atproto/diaryMode";
 import { fetchPublicProfile } from "@/lib/atproto/publicProfile";
 import { getSession } from "@/lib/session";
 import { BASE_URL } from "@/config/baseUrl";
-import { NEXT_COOKIE, safeNextPath } from "@/lib/authGate";
+import { NEXT_COOKIE, UPGRADE_COOKIE, safeNextPath } from "@/lib/authGate";
 import { tiers } from "@/lib/tiers/server";
+import { enablePrivateNotes } from "@/lib/privateNotesSettings";
+
+function clearFlowCookies(res: NextResponse): NextResponse {
+  res.cookies.delete({ name: NEXT_COOKIE, path: "/api/auth/" });
+  res.cookies.delete({ name: UPGRADE_COOKIE, path: "/api/auth/" });
+  return res;
+}
 
 export const runtime = "nodejs";
 
@@ -18,6 +25,9 @@ export async function GET(request: NextRequest) {
   // started this flow so the code is exchanged — and the session later restored
   // — with that same client_id.
   const tag = resolveClientTagFromState(params.get("state"));
+  // Set by /api/auth/upgrade (to the DID being upgraded): this callback ends
+  // a "turn private notes on" re-authorization, not a sign-in.
+  const upgradeDid = request.cookies.get(UPGRADE_COOKIE)?.value || null;
 
   try {
     const client = await getOAuthClient(tag);
@@ -49,31 +59,55 @@ export async function GET(request: NextRequest) {
     }
 
     const session = await getSession();
+    const sameAccount = session.did === did;
     session.did = did;
     session.handle = handle ?? did;
     session.method = "oauth";
     session.oauthClient = tag;
+    if (pdsUrl) session.pdsUrl = pdsUrl;
+    else if (!sameAccount) session.pdsUrl = undefined;
     // Drop any capability cached under a previous identity on this cookie before
     // re-probing, so a stale flag (or a stale "needs re-auth") can never cross
     // accounts or survive a re-login through the spaces client.
     session.spacesCapable = undefined;
     session.spacesUnauthorized = undefined;
-    // Allowlisted spaces host (by the resolved PDS, or by the login route having
-    // picked the spaces client for it): routing fails closed for this account.
-    session.spacesExpected = tag === "spaces" || isSpacesPdsUrl(pdsUrl);
+    // Where the diary and notes live: the account's settings record, read
+    // now. A previous mode of the SAME account stays as the fallback if the
+    // read fails (never downgraded); another account's never carries over.
+    if (!sameAccount) session.diaryMode = undefined;
+    const mode = await refreshSessionMode(session, { force: true });
+    // Whole diary in a space: routing fails closed for this account.
+    session.spacesExpected = mode.diaryLocation === "space";
+    const agent = new Agent(oauthSession);
     const [profile] = await Promise.all([
       fetchPublicProfile(did),
-      initSpacesForSession(new Agent(oauthSession), session),
+      initSpacesForSession(agent, session),
     ]);
     session.displayName = profile.displayName;
     session.avatar = profile.avatar;
+
+    if (upgradeDid) {
+      // Finishing "turn private notes on": only for the account that asked,
+      // and only with a token from the spaces client.
+      const result =
+        upgradeDid === did && tag === "spaces"
+          ? await enablePrivateNotes(agent, session)
+          : "error";
+      await session.save();
+      console.info("[callback] private notes upgrade", { result });
+      return clearFlowCookies(
+        NextResponse.redirect(new URL(`/settings?notes=${result}`, BASE_URL), {
+          status: 302,
+        }),
+      );
+    }
     await session.save();
 
     // Back to where the auth gate sent us from (same-origin path only).
     const next = safeNextPath(request.cookies.get(NEXT_COOKIE)?.value) ?? "/";
-    const res = NextResponse.redirect(new URL(next, BASE_URL), { status: 302 });
-    res.cookies.delete({ name: NEXT_COOKIE, path: "/api/auth/" });
-    return res;
+    return clearFlowCookies(
+      NextResponse.redirect(new URL(next, BASE_URL), { status: 302 }),
+    );
   } catch (err) {
     const e = err as { status?: number; error?: string; message?: string };
     console.error("[callback] oauth callback failed", {
@@ -81,6 +115,18 @@ export async function GET(request: NextRequest) {
       error: e?.error,
       message: e?.message,
     });
+    if (upgradeDid) {
+      // Consent declined (or the flow failed) while turning private notes
+      // on: the existing session and its token are untouched, notes stay
+      // public. Back to Settings with one calm line.
+      const declined = params.has("error");
+      return clearFlowCookies(
+        NextResponse.redirect(
+          new URL(`/settings?notes=${declined ? "declined" : "error"}`, BASE_URL),
+          { status: 302 },
+        ),
+      );
+    }
     return NextResponse.redirect(new URL("/login?error=oauth", BASE_URL), {
       status: 302,
     });
