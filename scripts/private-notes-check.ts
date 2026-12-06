@@ -1,0 +1,536 @@
+/**
+ * Standalone checks for private notes: diary-mode resolution
+ * (src/lib/atproto/diaryMode.ts), the notes routing rule and the write
+ * ordering (src/lib/atproto/privateNotes.ts), the read overlay, the
+ * appview's private_notes table (store.ts), the unauthenticated spaces check
+ * (spaces-support.ts), the lexicon files and the OAuth scope. No test
+ * framework and NO network: every PDS call goes to an in-memory fake agent,
+ * every fetch to a stub. Run with `node scripts/private-notes-check.ts`
+ * (Node >= 22.18). Exits non-zero on any failed check.
+ */
+import fs from "node:fs";
+import { ensureValidTid } from "@atproto/syntax";
+import {
+  MODE_TTL_MS,
+  classifySettingsResponse,
+  currentDiaryMode,
+  defaultMode,
+  modeFromRecord,
+  needsSpacesClient,
+  refreshSessionMode,
+  type CachedMode,
+} from "../src/lib/atproto/diaryMode.ts";
+import {
+  LOG_COLLECTION,
+  NOTE_COLLECTION,
+  NOTES_UNAVAILABLE_MESSAGE,
+  PrivateNoteError,
+  SPACE_WRITE_FAILED,
+  createWithPrivateNote,
+  deleteNoteAfterLog,
+  editLog,
+  nextTid,
+  noteRecord,
+  overlayNotes,
+  repoNotesRoute,
+} from "../src/lib/atproto/privateNotes.ts";
+import { classifySpacesProbe, probeSpacesSupport } from "../src/lib/atproto/spaces-support.ts";
+import { PUBLIC_REPO, createRecord, deleteRecord, type WriteDestination } from "../src/lib/atproto/write.ts";
+import { formatSpaceUri } from "../src/lib/atproto/space-uri.ts";
+import { OLD_WATCH, migrateAccount } from "../src/lib/atproto/lexiconMigration.ts";
+import { SCHEMA_VERSION, openStore } from "../src/lib/appview/store.ts";
+import type { NotesRoute } from "../src/lib/atproto/routing.ts";
+
+let failures = 0;
+function check(name: string, cond: boolean, detail?: unknown): void {
+  if (cond) console.log(`  ok   ${name}`);
+  else {
+    failures++;
+    console.log(`  FAIL ${name}${detail === undefined ? "" : ` :: ${JSON.stringify(detail)}`}`);
+  }
+}
+async function throws(fn: () => Promise<unknown>): Promise<unknown> {
+  try {
+    await fn();
+    return null;
+  } catch (err) {
+    return err ?? new Error("thrown undefined");
+  }
+}
+const src = (p: string) => fs.readFileSync(new URL(p, import.meta.url), "utf8");
+
+// Silence the modules' own error logs (they're expected here); keep ours.
+const realError = console.error;
+console.error = () => {};
+
+// --- stub fetch ---------------------------------------------------------------
+
+type Reply = { status: number; body: unknown } | "throw";
+function stubFetch(byUrl: (url: string) => Reply) {
+  const calls: string[] = [];
+  const f = async (url: string) => {
+    calls.push(url);
+    const r = byUrl(url);
+    if (r === "throw") throw Object.assign(new Error("network down"), { name: "TypeError" });
+    return { status: r.status, json: async () => r.body };
+  };
+  return { f, calls };
+}
+const record = (value: Record<string, unknown>): Reply => ({ status: 200, body: { uri: "at://x", value } });
+const notFound: Reply = { status: 400, body: { error: "RecordNotFound", message: "Could not locate record" } };
+const BSKY = "https://morel.us-east.host.bsky.network";
+const LISTED = "https://pds.sims.computer";
+
+console.log("settings record classifier");
+check("200 + value = record", classifySettingsResponse(200, { value: { noteVisibility: "private" } }).kind === "record");
+check("400 RecordNotFound = none", classifySettingsResponse(400, { error: "RecordNotFound" }).kind === "none");
+check("400 InvalidRequest (unknown repo) = error", classifySettingsResponse(400, { error: "InvalidRequest", message: "Could not locate record" }).kind === "error");
+check("500 = error", classifySettingsResponse(500, { error: "InternalServerError" }).kind === "error");
+check("200 without value = error", classifySettingsResponse(200, {}).kind === "error");
+
+console.log("mode from a record / without one");
+check("no record, unlisted host: repo + public", JSON.stringify(defaultMode(false)) === JSON.stringify({ diaryLocation: "repo", noteVisibility: "public" }));
+check("no record, listed host: space", defaultMode(true).diaryLocation === "space");
+check("repo + public", JSON.stringify(modeFromRecord({ diaryLocation: "repo", noteVisibility: "public" }, true)) === JSON.stringify({ diaryLocation: "repo", noteVisibility: "public" }));
+check("repo + private", modeFromRecord({ diaryLocation: "repo", noteVisibility: "private" }, false).noteVisibility === "private");
+check("space", modeFromRecord({ diaryLocation: "space" }, false).diaryLocation === "space");
+check("unknown diaryLocation reads as space", modeFromRecord({ diaryLocation: "mutuals" }, false).diaryLocation === "space");
+check("unknown noteVisibility reads as private", modeFromRecord({ diaryLocation: "repo", noteVisibility: "friends" }, false).noteVisibility === "private");
+check("missing diaryLocation falls back to the host list", modeFromRecord({ noteVisibility: "public" }, true).diaryLocation === "space");
+check("spaces client for space / private, default otherwise",
+  needsSpacesClient({ diaryLocation: "space", noteVisibility: "public" }) &&
+    needsSpacesClient({ diaryLocation: "repo", noteVisibility: "private" }) &&
+    !needsSpacesClient({ diaryLocation: "repo", noteVisibility: "public" }));
+
+console.log("mode resolution matrix (currentDiaryMode, stubbed fetch)");
+{
+  let n = 0;
+  const did = () => `did:plc:mode${n++}`;
+  const run = (pds: string, reply: Reply, sessionMode?: CachedMode, now = 1_000_000_000) => {
+    const s = stubFetch(() => reply);
+    return currentDiaryMode({ did: did(), pdsUrl: pds, sessionMode, force: false }, { fetchImpl: s.f as never, now: () => now }).then((r) => ({ ...r, calls: s.calls }));
+  };
+  let r = await run(BSKY, notFound);
+  check("no record, unlisted: repo/public, verified", r.mode.diaryLocation === "repo" && r.mode.noteVisibility === "public" && r.mode.verified && r.mode.source === "default", r.mode);
+  check("unauthenticated getRecord of at.stim.tv.settings/self", r.calls.length === 1 && r.calls[0].includes("/xrpc/com.atproto.repo.getRecord") && r.calls[0].includes("collection=at.stim.tv.settings") && r.calls[0].includes("rkey=self"), r.calls);
+  r = await run(LISTED, notFound);
+  check("no record, listed host: space (host-list fallback)", r.mode.diaryLocation === "space" && r.mode.verified, r.mode);
+  r = await run(BSKY, record({ diaryLocation: "repo", noteVisibility: "public" }));
+  check("repo + public record", r.mode.diaryLocation === "repo" && r.mode.noteVisibility === "public" && r.mode.source === "record");
+  r = await run(BSKY, record({ diaryLocation: "repo", noteVisibility: "private" }));
+  check("repo + private record", r.mode.noteVisibility === "private" && r.cache?.noteVisibility === "private");
+  r = await run(LISTED, record({ diaryLocation: "repo", noteVisibility: "public" }));
+  check("a record beats the host list", r.mode.diaryLocation === "repo");
+  r = await run(BSKY, record({ diaryLocation: "space" }));
+  check("space record", r.mode.diaryLocation === "space");
+
+  r = await run(BSKY, "throw");
+  check("fetch failure, no cache, unlisted: public but UNVERIFIED", r.mode.diaryLocation === "repo" && !r.mode.verified && r.mode.source === "fallback" && !r.cache, r.mode);
+  r = await run(LISTED, "throw");
+  check("fetch failure, no cache, listed: space (fails closed in routing)", r.mode.diaryLocation === "space" && !r.mode.verified);
+  r = await run(BSKY, { status: 503, body: { error: "Unavailable" } });
+  check("5xx counts as a failed read, not as no record", r.mode.source === "fallback" && !r.mode.verified);
+
+  const oldPrivate: CachedMode = { diaryLocation: "repo", noteVisibility: "private", source: "record", checkedAt: 1 };
+  r = await run(BSKY, "throw", oldPrivate);
+  check("fetch failure with a cached private mode (however old): stays private", r.mode.noteVisibility === "private" && r.mode.verified && r.mode.source === "cached" && !r.cache, r.mode);
+  r = await run(BSKY, { status: 500, body: {} }, { ...oldPrivate, diaryLocation: "space" });
+  check("fetch failure with a cached space mode: stays space", r.mode.diaryLocation === "space");
+  r = await run(BSKY, "throw", { ...oldPrivate, noteVisibility: "public" });
+  check("fetch failure with a cached public mode: public", r.mode.noteVisibility === "public" && r.mode.verified);
+  r = await run(BSKY, notFound, oldPrivate);
+  check("a successful read DOES replace a cached private mode", r.mode.noteVisibility === "public" && r.cache?.noteVisibility === "public");
+
+  const fresh: CachedMode = { ...oldPrivate, checkedAt: 1_000_000_000 - 1000 };
+  r = await run(BSKY, "throw", fresh);
+  check("within the TTL: no fetch at all", r.calls.length === 0 && r.mode.noteVisibility === "private");
+  r = await run(BSKY, notFound, { ...fresh, checkedAt: 1_000_000_000 - MODE_TTL_MS - 1 });
+  check("past the TTL: read again", r.calls.length === 1);
+
+  // Session glue: a failed read never touches the session's mode.
+  const session: { did: string; pdsUrl: string; diaryMode?: CachedMode; spacesExpected?: boolean; saved: number; save: () => Promise<void> } = {
+    did: did(),
+    pdsUrl: BSKY,
+    diaryMode: oldPrivate,
+    saved: 0,
+    save: async () => void session.saved++,
+  };
+  const down = stubFetch(() => "throw");
+  const m = await refreshSessionMode(session, { force: true }, { fetchImpl: down.f as never });
+  check("refreshSessionMode on failure: session keeps private, nothing saved", m.noteVisibility === "private" && session.diaryMode === oldPrivate && session.saved === 0);
+  const up = stubFetch(() => record({ diaryLocation: "space" }));
+  await refreshSessionMode(session, { force: true }, { fetchImpl: up.f as never });
+  check("refreshSessionMode on success: diaryMode + spacesExpected written, saved", session.diaryMode?.diaryLocation === "space" && session.spacesExpected === true && session.saved === 1);
+}
+
+console.log("notes routing (repoNotesRoute)");
+{
+  const SPACE = "at:space/did:plc:x/at.stim.tv.diary/diary";
+  const v = (noteVisibility: "public" | "private", verified = true) => ({ noteVisibility, verified });
+  const spacesTok = { method: "oauth", oauthClient: "spaces", spacesCapable: true, spacesUnauthorized: false };
+  const defaultTok = { method: "oauth", oauthClient: "default", spacesCapable: false };
+  let n = repoNotesRoute(v("private"), defaultTok, SPACE);
+  check("private: notes to the space whatever the token (a missing grant fails the write)", n?.write === "private" && n.spaceUri === SPACE);
+  n = repoNotesRoute(v("public"), defaultTok, SPACE);
+  check("public, default token: inline, no space read", n?.write === "inline" && n.spaceUri === null);
+  n = repoNotesRoute(v("public"), spacesTok, SPACE);
+  check("public, spaces token: inline, but earlier private notes still readable", n?.write === "inline" && n.spaceUri === SPACE);
+  n = repoNotesRoute(v("public", false), defaultTok, SPACE);
+  check("unverified, default token: note writes refused", n?.write === "unavailable" && n.message === NOTES_UNAVAILABLE_MESSAGE);
+  n = repoNotesRoute(v("public", false), spacesTok, SPACE);
+  check("unverified, spaces token: refuse the whole diary (null)", n === null);
+  n = repoNotesRoute(v("private"), { method: "app_password" }, SPACE);
+  check("private + app password: refused with a pointer to OAuth", n?.write === "unavailable" && n.spaceUri === null);
+}
+
+// --- fake PDS -------------------------------------------------------------------
+
+type Rec = Record<string, unknown>;
+interface FakeOpts {
+  failSpace?: "put" | "delete" | "get" | "all";
+  failRepo?: "put" | "create" | "delete";
+  scopeErrorOnNote?: boolean;
+}
+function fakePds(opts: FakeOpts = {}) {
+  const data = new Map<string, Map<string, Rec>>();
+  const coll = (scope: string, c: string) => {
+    const k = `${scope}|${c}`;
+    if (!data.has(k)) data.set(k, new Map());
+    return data.get(k)!;
+  };
+  const ops: string[] = [];
+  const spaceFail = (op: string) => {
+    if (opts.failSpace === "all" || opts.failSpace === op) {
+      throw Object.assign(new Error("space down"), { status: 502, error: "UpstreamFailure" });
+    }
+  };
+  const repoFail = (op: string) => {
+    if (opts.failRepo === op) throw Object.assign(new Error("repo down"), { status: 500, error: "InternalServerError" });
+  };
+  let tid = 0;
+  const agent = {
+    did: "did:plc:owner",
+    com: {
+      atproto: {
+        repo: {
+          getRecord: async (p: { repo: string; collection: string; rkey: string }) => {
+            ops.push(`repo.get ${p.collection}/${p.rkey}`);
+            const v = coll("repo", p.collection).get(p.rkey);
+            if (!v) throw Object.assign(new Error("not found"), { status: 400, error: "RecordNotFound" });
+            return { data: { uri: `at://${p.repo}/${p.collection}/${p.rkey}`, cid: "c", value: v } };
+          },
+          putRecord: async (p: { repo: string; collection: string; rkey: string; record: Rec }) => {
+            ops.push(`repo.put ${p.collection}/${p.rkey}`);
+            repoFail("put");
+            coll("repo", p.collection).set(p.rkey, p.record);
+            return { data: { uri: `at://${p.repo}/${p.collection}/${p.rkey}`, cid: "c" } };
+          },
+          createRecord: async (p: { repo: string; collection: string; rkey?: string; record: Rec }) => {
+            const rkey = p.rkey ?? `pdstid${tid++}`;
+            ops.push(`repo.create ${p.collection}/${rkey}`);
+            repoFail("create");
+            coll("repo", p.collection).set(rkey, p.record);
+            return { data: { uri: `at://${p.repo}/${p.collection}/${rkey}`, cid: "c" } };
+          },
+          deleteRecord: async (p: { collection: string; rkey: string }) => {
+            ops.push(`repo.delete ${p.collection}/${p.rkey}`);
+            repoFail("delete");
+            coll("repo", p.collection).delete(p.rkey);
+            return { data: {} };
+          },
+          listRecords: async (p: { repo: string; collection: string }) => ({
+            data: { records: [...coll("repo", p.collection).entries()].map(([rkey, value]) => ({ uri: `at://${p.repo}/${p.collection}/${rkey}`, cid: "c", value })) },
+          }),
+          applyWrites: async () => {
+            ops.push("repo.applyWrites");
+            throw Object.assign(new Error("scope"), { status: 403, error: "ScopeMissing" });
+          },
+        },
+        space: {
+          getRecord: async (p: { space: string; collection: string; rkey: string }) => {
+            ops.push(`space.get ${p.collection}/${p.rkey}`);
+            spaceFail("get");
+            const v = coll(p.space, p.collection).get(p.rkey);
+            if (!v) throw Object.assign(new Error("not found"), { status: 400, error: "RecordNotFound" });
+            return { data: { cid: "c", value: v } };
+          },
+          putRecord: async (p: { space: string; repo: string; collection: string; rkey: string; record: Rec }) => {
+            ops.push(`space.put ${p.collection}/${p.rkey}`);
+            spaceFail("put");
+            if (opts.scopeErrorOnNote && p.collection === NOTE_COLLECTION) {
+              throw Object.assign(new Error("Missing required scope"), { status: 403, error: "ScopeMissing" });
+            }
+            coll(p.space, p.collection).set(p.rkey, p.record);
+            return { data: { uri: `${p.space}/${p.repo}/${p.collection}/${p.rkey}`, cid: "c" } };
+          },
+          deleteRecord: async (p: { space: string; collection: string; rkey: string }) => {
+            ops.push(`space.delete ${p.collection}/${p.rkey}`);
+            spaceFail("delete");
+            coll(p.space, p.collection).delete(p.rkey);
+            return { data: {} };
+          },
+        },
+      },
+    },
+  };
+  return { agent: agent as never, coll, ops };
+}
+
+const DID = "did:plc:owner";
+const SPACE = formatSpaceUri({ authority: DID, type: "at.stim.tv.diary", skey: "diary" });
+const PRIVATE: NotesRoute = { write: "private", spaceUri: SPACE };
+const INLINE: NotesRoute = { write: "inline", spaceUri: null };
+const INLINE_READABLE: NotesRoute = { write: "inline", spaceUri: SPACE };
+const UNAVAILABLE: NotesRoute = { write: "unavailable", spaceUri: null, message: NOTES_UNAVAILABLE_MESSAGE };
+const logValue = (extra: Rec = {}): Rec => ({ $type: LOG_COLLECTION, tmdbId: "1396", mediaType: "tv", season: 2, episode: 4, watchedAt: "2026-12-01T20:00:00Z", createdAt: "2026-12-01T21:00:00Z", ...extra });
+
+// The route's writePublic, as far as the log goes: a log record that carries
+// the note only when notes are inline.
+const writeLog = (pds: ReturnType<typeof fakePds>, rkey: string | undefined, note?: string) => () =>
+  createRecord(pds.agent, PUBLIC_REPO, {
+    repo: DID,
+    collection: LOG_COLLECTION,
+    rkey,
+    record: note ? logValue({ note }) : logValue(),
+    validate: false,
+  });
+
+console.log("TIDs");
+{
+  const a = nextTid(1_765_000_000_000);
+  const b = nextTid(1_765_000_000_000);
+  let valid = true;
+  try {
+    ensureValidTid(a);
+    ensureValidTid(b);
+  } catch {
+    valid = false;
+  }
+  check("nextTid is a valid TID", valid, [a, b]);
+  check("monotonic within one ms", b > a && a.length === 13);
+}
+
+console.log("create with a private note: order and failure");
+{
+  const pds = fakePds();
+  const rkey = nextTid();
+  const hook: [string, string | null][] = [];
+  await createWithPrivateNote({
+    agent: pds.agent, did: DID, spaceUri: SPACE, rkey, text: "loved it",
+    log: { tmdbId: "1396", mediaType: "tv", season: 2, episode: 4 },
+    writePublic: writeLog(pds, rkey),
+    onNote: (k, t) => hook.push([k, t]),
+  });
+  check("space note written FIRST, then the public log", pds.ops.join(",") === `space.put ${NOTE_COLLECTION}/${rkey},repo.create ${LOG_COLLECTION}/${rkey}`, pds.ops);
+  const pub = pds.coll("repo", LOG_COLLECTION).get(rkey);
+  const note = pds.coll(SPACE, NOTE_COLLECTION).get(rkey);
+  check("public log has no note", !!pub && !("note" in pub), pub);
+  check("note shares the log's rkey and points at it", note?.text === "loved it" && note.log === `at://${DID}/${LOG_COLLECTION}/${rkey}` && note.season === 2 && note.episode === 4 && typeof note.createdAt === "string" && !("updatedAt" in note), note);
+  check("write-through hook told", hook.length === 1 && hook[0][0] === rkey && hook[0][1] === "loved it");
+}
+{
+  const pds = fakePds({ failSpace: "put" });
+  const rkey = nextTid();
+  let publicCalled = false;
+  const err = await throws(() =>
+    createWithPrivateNote({
+      agent: pds.agent, did: DID, spaceUri: SPACE, rkey, text: "secret",
+      log: {}, writePublic: async () => { publicCalled = true; return writeLog(pds, rkey)(); },
+    }),
+  );
+  check("space write fails: PrivateNoteError with the calm message", err instanceof PrivateNoteError && (err as Error).message === SPACE_WRITE_FAILED);
+  check("space write fails: no public write happened", !publicCalled && !pds.ops.some((o) => o.startsWith("repo.")), pds.ops);
+  check("space write fails: the note text is nowhere public", JSON.stringify([...pds.coll("repo", LOG_COLLECTION).values()]).indexOf("secret") < 0);
+}
+{
+  const pds = fakePds({ failRepo: "create" });
+  const rkey = nextTid();
+  const err = await throws(() =>
+    createWithPrivateNote({ agent: pds.agent, did: DID, spaceUri: SPACE, rkey, text: "x", log: {}, writePublic: writeLog(pds, rkey) }),
+  );
+  check("public write fails after the note: error reaches the caller", !!err && !(err instanceof PrivateNoteError));
+  check("...and the orphan note is removed again", pds.coll(SPACE, NOTE_COLLECTION).size === 0 && pds.ops.at(-1) === `space.delete ${NOTE_COLLECTION}/${rkey}`, pds.ops);
+}
+
+console.log("edit / clear (editLog)");
+{
+  // A log whose note is public, edited while notes are private.
+  const pds = fakePds();
+  pds.coll("repo", LOG_COLLECTION).set("3k1", logValue({ note: "old public note" }));
+  const r = await editLog({ agent: pds.agent, did: DID, diary: PUBLIC_REPO, notes: PRIVATE, rkey: "3k1", edit: { note: "new private" } });
+  const writes = pds.ops.filter((o) => !o.includes(".get "));
+  check("edit (public note, private mode): space put, THEN public rewrite", writes.join(",") === `space.put ${NOTE_COLLECTION}/3k1,repo.put ${LOG_COLLECTION}/3k1`, pds.ops);
+  check("...the public log loses its note", !("note" in pds.coll("repo", LOG_COLLECTION).get("3k1")!));
+  check("...answer: the private text", r.note === "new private" && r.notePrivate);
+  // Edit again: updatedAt, createdAt kept.
+  const before = pds.coll(SPACE, NOTE_COLLECTION).get("3k1")!;
+  pds.ops.length = 0;
+  await editLog({ agent: pds.agent, did: DID, diary: PUBLIC_REPO, notes: PRIVATE, rkey: "3k1", edit: { note: "edited" } });
+  const after = pds.coll(SPACE, NOTE_COLLECTION).get("3k1")!;
+  check("re-edit: createdAt kept, updatedAt set", after.createdAt === before.createdAt && typeof after.updatedAt === "string" && after.text === "edited");
+  check("re-edit: no needless public rewrite", !pds.ops.some((o) => o.startsWith("repo.put")), pds.ops);
+  // Clear.
+  pds.ops.length = 0;
+  const c = await editLog({ agent: pds.agent, did: DID, diary: PUBLIC_REPO, notes: PRIVATE, rkey: "3k1", edit: { note: "" } });
+  check("clear: space note deleted, nothing public written", pds.coll(SPACE, NOTE_COLLECTION).size === 0 && pds.ops.includes(`space.delete ${NOTE_COLLECTION}/3k1`) && !pds.ops.some((o) => o.startsWith("repo.put")), pds.ops);
+  check("clear: answer null", c.note === null && !c.notePrivate);
+}
+{
+  const pds = fakePds({ failSpace: "put" });
+  pds.coll("repo", LOG_COLLECTION).set("3k2", logValue({ note: "public" }));
+  const err = await throws(() => editLog({ agent: pds.agent, did: DID, diary: PUBLIC_REPO, notes: PRIVATE, rkey: "3k2", edit: { note: "secret" } }));
+  check("edit, space write fails: error, nothing public written", err instanceof PrivateNoteError && !pds.ops.some((o) => o.startsWith("repo.put")), pds.ops);
+  check("...the public record is as it was", pds.coll("repo", LOG_COLLECTION).get("3k2")?.note === "public");
+}
+{
+  const pds = fakePds({ failSpace: "get" });
+  pds.coll("repo", LOG_COLLECTION).set("3k3", logValue());
+  const err = await throws(() => editLog({ agent: pds.agent, did: DID, diary: PUBLIC_REPO, notes: PRIVATE, rkey: "3k3", edit: { note: "secret" } }));
+  check("edit, space read fails: error, nothing written anywhere", err instanceof PrivateNoteError && !pds.ops.some((o) => o.includes(".put ")), pds.ops);
+}
+{
+  const pds = fakePds();
+  pds.coll("repo", LOG_COLLECTION).set("3k4", logValue());
+  const err = await throws(() => editLog({ agent: pds.agent, did: DID, diary: PUBLIC_REPO, notes: UNAVAILABLE, rkey: "3k4", edit: { note: "x" } }));
+  check("mode unknown: note edit refused (503), nothing written", err instanceof PrivateNoteError && (err as PrivateNoteError).status === 503 && !pds.ops.some((o) => o.includes(".put ")));
+  const ok = await editLog({ agent: pds.agent, did: DID, diary: PUBLIC_REPO, notes: UNAVAILABLE, rkey: "3k4", edit: { apply: (r) => { r.tags = ["a"]; } } });
+  check("mode unknown: a tags-only edit still works", Array.isArray(ok.record.tags) && pds.ops.includes(`repo.put ${LOG_COLLECTION}/3k4`));
+}
+{
+  // Notes turned back to public, session still reaches the space: a note
+  // kept private stays private when edited; a log without one goes public.
+  const pds = fakePds();
+  pds.coll("repo", LOG_COLLECTION).set("3k5", logValue());
+  pds.coll(SPACE, NOTE_COLLECTION).set("3k5", noteRecord(DID, "3k5", "kept private", logValue(), null));
+  pds.coll("repo", LOG_COLLECTION).set("3k6", logValue());
+  await editLog({ agent: pds.agent, did: DID, diary: PUBLIC_REPO, notes: INLINE_READABLE, rkey: "3k5", edit: { note: "still private" } });
+  check("public mode, note already private: edit stays in the space", pds.coll(SPACE, NOTE_COLLECTION).get("3k5")?.text === "still private" && !("note" in pds.coll("repo", LOG_COLLECTION).get("3k5")!));
+  await editLog({ agent: pds.agent, did: DID, diary: PUBLIC_REPO, notes: INLINE_READABLE, rkey: "3k6", edit: { note: "public now" } });
+  check("public mode, no private note: inline in the log", pds.coll("repo", LOG_COLLECTION).get("3k6")?.note === "public now" && !pds.coll(SPACE, NOTE_COLLECTION).has("3k6"));
+  const tagsOnly = await editLog({ agent: pds.agent, did: DID, diary: PUBLIC_REPO, notes: INLINE_READABLE, rkey: "3k5", edit: { apply: (r) => { r.tags = ["x"]; } } });
+  check("tags-only edit reports the private note", tagsOnly.note === "still private" && tagsOnly.notePrivate);
+}
+{
+  const pds = fakePds();
+  pds.coll("repo", LOG_COLLECTION).set("3k7", logValue());
+  await editLog({ agent: pds.agent, did: DID, diary: PUBLIC_REPO, notes: INLINE, rkey: "3k7", edit: { note: "hello" } });
+  check("public notes, no space: note inside the public log, no space call", pds.coll("repo", LOG_COLLECTION).get("3k7")?.note === "hello" && !pds.ops.some((o) => o.startsWith("space.")));
+  const spaceDiary: WriteDestination = { kind: "space", spaceUri: SPACE };
+  pds.coll(SPACE, LOG_COLLECTION).set("3k8", logValue());
+  await editLog({ agent: pds.agent, did: DID, diary: spaceDiary, notes: INLINE, rkey: "3k8", edit: { note: "in the space log" } });
+  check("whole diary in a space: note inside the space log, as before", pds.coll(SPACE, LOG_COLLECTION).get("3k8")?.note === "in the space log" && !pds.coll(SPACE, NOTE_COLLECTION).has("3k8"));
+  const missing = await throws(() => editLog({ agent: pds.agent, did: DID, diary: PUBLIC_REPO, notes: PRIVATE, rkey: "nope", edit: { note: "x" } }));
+  check("missing log: 404, nothing written", missing instanceof PrivateNoteError && (missing as PrivateNoteError).status === 404 && !pds.ops.some((o) => o.includes("nope") && o.includes(".put")));
+}
+
+console.log("delete");
+{
+  const pds = fakePds();
+  pds.coll("repo", LOG_COLLECTION).set("3d1", logValue());
+  pds.coll(SPACE, NOTE_COLLECTION).set("3d1", { text: "bye", createdAt: "x" });
+  // The route: public log first, then its note.
+  await deleteRecord(pds.agent, PUBLIC_REPO, { repo: DID, collection: LOG_COLLECTION, rkey: "3d1" });
+  await deleteNoteAfterLog({ agent: pds.agent, did: DID, notes: PRIVATE, diary: PUBLIC_REPO, rkey: "3d1" });
+  check("delete: public log, then the note", pds.ops.join(",") === `repo.delete ${LOG_COLLECTION}/3d1,space.delete ${NOTE_COLLECTION}/3d1` && pds.coll(SPACE, NOTE_COLLECTION).size === 0, pds.ops);
+  const down = fakePds({ failSpace: "delete" });
+  const err = await throws(() => deleteNoteAfterLog({ agent: down.agent, did: DID, notes: PRIVATE, diary: PUBLIC_REPO, rkey: "3d2" }));
+  check("note delete failing is best effort (no throw)", err === null);
+  const none = fakePds();
+  await deleteNoteAfterLog({ agent: none.agent, did: DID, notes: INLINE, diary: PUBLIC_REPO, rkey: "3d3" });
+  check("no readable space: no space call", none.ops.length === 0);
+}
+
+console.log("overlay by rkey");
+{
+  const logs = [
+    { rkey: "a", note: "public a" },
+    { rkey: "b" },
+    { rkey: "c", note: "public c" },
+  ];
+  const frozen = JSON.stringify(logs);
+  const out = overlayNotes(logs, new Map([["b", "private b"], ["c", "private c"], ["orphan", "never shown"]]));
+  check("private note shown on its log, marked", out[1].note === "private b" && out[1].notePrivate === true);
+  check("private beats public on the same rkey", out[2].note === "private c" && out[2].notePrivate === true);
+  check("log without a private note unchanged", out[0].note === "public a" && !out[0].notePrivate);
+  check("orphan notes never appear", out.length === 3 && !JSON.stringify(out).includes("never shown"));
+  check("input not mutated", JSON.stringify(logs) === frozen);
+}
+
+console.log("appview store: private_notes apart from watches.note");
+{
+  const s = openStore(":memory:");
+  check("schema v3", SCHEMA_VERSION === 3 && s.schemaVersion() === 3);
+  s.upsertAccount({ did: DID, handle: null, pds: null, routing: "public", diarySpace: null, watchlistSpace: null });
+  s.applyUpsert(DID, LOG_COLLECTION, "3s1", "c1", "repo", logValue());
+  check("not synced yet", s.privateNoteSyncedAt(DID, SPACE) === null);
+  s.replacePrivateNotes(DID, SPACE, new Map([["3s1", "p1"], ["3s2", "p2"]]), new Set(), 1000);
+  check("full read stored + sync time", s.privateNotes(DID).get("3s1") === "p1" && s.privateNoteSyncedAt(DID, SPACE) === 1000);
+  check("sync time is per space", s.privateNoteSyncedAt(DID, "at:space/other/at.stim.tv.diary/diary") === null);
+  s.setPrivateNote(DID, "3s3", "p3", 1100);
+  s.replacePrivateNotes(DID, SPACE, new Map([["3s1", "p1b"]]), new Set(["3s3"]), 1200);
+  const m = s.privateNotes(DID);
+  check("re-read: replaced, deletions applied, live write kept", m.get("3s1") === "p1b" && !m.has("3s2") && m.get("3s3") === "p3");
+  s.setPrivateNote(DID, "3s3", null, 1300);
+  check("write-through delete", !s.privateNotes(DID).has("3s3"));
+  const counts = s.derivedCounts(DID);
+  check("watches.note untouched by private notes", counts.notes === 0 && counts.watches === 1);
+  check("another account sees none", s.privateNotes("did:plc:someone").size === 0);
+  s.close();
+}
+
+console.log("lexicon migration under the spaces client");
+{
+  const pds = fakePds();
+  pds.coll("repo", OLD_WATCH).set("3m1", { $type: OLD_WATCH, tmdbId: "1", mediaType: "tv" });
+  // listRecords of the fake ignores space; movePublicDiary only lists repo.
+  const r = await migrateAccount(pds.agent, DID, PUBLIC_REPO, { canWriteOld: false });
+  check("old records + no grant: skipped cleanly, nothing written", r.status === "skipped" && !pds.ops.includes("repo.applyWrites"), r);
+  const empty = fakePds();
+  const r2 = await migrateAccount(empty.agent, DID, PUBLIC_REPO, { canWriteOld: false });
+  check("no old records: done, as before", r2.status === "done");
+}
+
+console.log("unauthenticated spaces check (classifier)");
+{
+  check("beta server: InvalidRequest space-ref = supported",
+    classifySpacesProbe(400, { error: "InvalidRequest", message: 'Invalid com.atproto.space.getSpace params: Invalid space-ref (got "x")' }) === "supported");
+  check("no such method: No service configured = unsupported",
+    classifySpacesProbe(400, { error: "InvalidRequest", message: "No service configured for com.atproto.space.getSpace" }) === "unsupported");
+  check("auth-gated before routing: 401 AuthMissing = unknown",
+    classifySpacesProbe(401, { error: "AuthMissing", message: "Authentication Required" }) === "unknown");
+  check("404 / MethodNotImplemented = unsupported", classifySpacesProbe(404, null) === "unsupported" && classifySpacesProbe(400, { error: "MethodNotImplemented" }) === "unsupported");
+  check("other 400 = unknown", classifySpacesProbe(400, { error: "InvalidRequest", message: "something else" }) === "unknown");
+  check("5xx = unknown", classifySpacesProbe(502, {}) === "unknown");
+  const net = stubFetch(() => "throw");
+  check("network error = unknown", (await probeSpacesSupport(BSKY, net.f as never)) === "unknown");
+  const ok = stubFetch(() => ({ status: 400, body: { error: "InvalidRequest", message: 'Invalid com.atproto.space.getSpace params: Invalid space-ref (got "x")' } }));
+  check("probe URL: getSpace?space=x, no auth", (await probeSpacesSupport(BSKY, ok.f as never)) === "supported" && ok.calls[0] === `${BSKY}/xrpc/com.atproto.space.getSpace?space=x`, ok.calls);
+}
+
+console.log("lexicons, scope, names");
+{
+  const lex = (n: string) => JSON.parse(src(`../lexicons/${n}.json`));
+  const note = lex("at.stim.tv.note");
+  const settings = lex("at.stim.tv.settings");
+  const perms = lex("at.stim.tv.permissions");
+  const diary = lex("at.stim.tv.diary");
+  check("note lexicon: key any, text capped 3000 graphemes", note.id === NOTE_COLLECTION && note.defs.main.key === "any" && note.defs.main.record.properties.text.maxGraphemes === 3000 && note.defs.main.record.properties.text.maxLength === 30000);
+  check("settings lexicon: literal:self", settings.id === "at.stim.tv.settings" && settings.defs.main.key === "literal:self");
+  const diaryPerm = perms.defs.main.permissions.find((p: { spaceType: string }) => p.spaceType === "at.stim.tv.diary");
+  check("permission set: diary grant names at.stim.tv.note", diaryPerm.collection.includes(NOTE_COLLECTION) && diaryPerm.collection.includes(LOG_COLLECTION));
+  check("diary space type: collections log + note, no mood", diary.defs.main.collections.includes(NOTE_COLLECTION) && !/mood/i.test(diary.defs.main.description));
+  const oauth = src("../src/lib/atproto/oauth.ts");
+  const scope = /SPACES_OAUTH_SCOPE =\s*"([^"]+)"/.exec(oauth)?.[1] ?? "";
+  for (const g of ["include:at.stim.tv.permissions", "repo:at.stim.tv.log", "repo:at.stim.tv.settings", "repo:social.popfeed.feed.list", "repo:social.popfeed.feed.listItem", "blob?accept=image/jpeg&accept=image/png&accept=image/webp"]) {
+    check(`spaces scope carries ${g}`, scope.split(" ").includes(g), scope);
+  }
+  check("LOG_COLLECTION = records.ts WATCH_COLLECTION", src("../src/lib/atproto/records.ts").includes(`WATCH_COLLECTION = "${LOG_COLLECTION}"`));
+  check("catch-up and import write no notes", !/\bnote\b/.test(src("../src/app/api/log/catch-up/route.ts")) && !/\bnote\b/.test(src("../src/lib/import/importer.ts")));
+}
+
+console.error = realError;
+if (failures > 0) {
+  console.log(`\n${failures} check(s) FAILED`);
+  process.exit(1);
+}
+console.log("\nall private-notes checks passed");

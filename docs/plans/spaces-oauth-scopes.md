@@ -447,6 +447,14 @@ collection actually written into that space).
 (`key: "literal:<skey>"` matches Bulletin's `my.bulletin.board`
 (`key: "literal:self"`) and tvlog's fixed skeys.)
 
+> **Update (December 2026, private notes).** A public-repo account now also
+> holds a spaces-client token once it turns private notes on (the new token
+> replaces its default-client one), so the spaces client's scope carries every
+> public write the app makes: `repo:at.stim.tv.log repo:at.stim.tv.settings`
+> on top of the shelf grants below, and the diary permission names
+> `at.stim.tv.note`. Current string: `SPACES_OAUTH_SCOPE` in
+> `src/lib/atproto/oauth.ts`. See [Lexicons §8](../lexicons.md#8-private-notes-and-the-settings-record-december-2026).
+
 ### Non-space permissions, if spike accounts also write the public shelf
 
 The permission set only grants space access. If a `pds.sims.computer` account
