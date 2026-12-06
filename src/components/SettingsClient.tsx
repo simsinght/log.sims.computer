@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import SpacesSection from "@/components/SpacesSection";
 import { aboutDuration } from "@/lib/atproto/writeBudget";
@@ -10,10 +9,17 @@ interface Summary {
   eventsFound: number;
   alreadyPresent: number;
   toImport: number;
+  // Shows and movies together.
   works: number;
   watchlistToImport: number;
   // How long the import takes against the account's write limits.
   estimate?: string | null;
+  // TODO(tv-only-import): sent once the import is TV-only by default. With
+  // `shows` present the counts line names shows (and movies) instead of
+  // titles; `moviesSkipped` adds the "N movie plays skipped." line.
+  shows?: number;
+  movies?: number;
+  moviesSkipped?: { plays: number; titles: number; watchlist: number } | null;
 }
 
 interface Progress {
@@ -48,25 +54,67 @@ interface Status {
   error: string | null;
 }
 
+// House style (History, show pages): small grey caps headings, sections
+// separated by space and a hairline, plain text controls.
+const headingClass =
+  "text-sm font-semibold uppercase tracking-wide text-gray-500";
+const sectionClass = "py-6 first:pt-0";
+// Plain text button, at least 44px tall.
+const textButtonClass =
+  "inline-flex min-h-11 items-center text-sm text-gray-400 transition-colors hover:text-white disabled:opacity-50";
+// The one primary action of a section: a quiet white rectangle.
+const primaryClass =
+  "inline-flex min-h-11 items-center rounded-md bg-white px-5 text-sm font-semibold text-black transition-colors hover:bg-gray-200 disabled:cursor-not-allowed disabled:opacity-50";
+const errorClass = "text-sm text-red-300";
+// Said only where it matters: after a stop, never up front.
+const RESUME_HINT = "Upload the same file again to continue; nothing is duplicated.";
+
+// Poll every second while the import is moving; slower while it waits for
+// the server's write limit or its turn in the queue.
+const ACTIVE_POLL_MS = 1000;
+const WAITING_POLL_MS = 15_000;
+
 function fmt(n: number): string {
   return n.toLocaleString("en-US");
 }
 
+function count(n: number, one: string, many: string = `${one}s`): string {
+  return `${fmt(n)} ${n === 1 ? one : many}`;
+}
+
+function isPaused(p: Progress | null | undefined): boolean {
+  return Boolean(p?.rateLimitedUntil && p.rateLimitedUntil > Date.now());
+}
+
+function countsLine(s: Summary): string {
+  const parts = [count(s.toImport, "play")];
+  if (typeof s.shows === "number") {
+    parts.push(count(s.shows, "show"));
+    if (s.movies) parts.push(count(s.movies, "movie"));
+  } else {
+    // `works` counts shows and movies alike.
+    parts.push(count(s.works, "title"));
+  }
+  if (s.watchlistToImport > 0) parts.push(`${fmt(s.watchlistToImport)} watchlist`);
+  if (s.alreadyPresent > 0) parts.push(`${fmt(s.alreadyPresent)} already imported`);
+  return parts.join(" · ");
+}
+
 function phaseLabel(p: Progress): string {
-  if (p.rateLimitedUntil && p.rateLimitedUntil > Date.now()) {
-    const resumes = `Resumes in ${aboutDuration(p.rateLimitedUntil - Date.now())}.`;
-    const count = `${fmt(p.watchesWritten)} of ${fmt(p.watchesTotal)} imported.`;
+  if (isPaused(p)) {
+    const at = `${fmt(p.watchesWritten)} of ${fmt(p.watchesTotal)}`;
+    const resumes = `Resumes in ${aboutDuration((p.rateLimitedUntil ?? 0) - Date.now())}.`;
     return p.pausedReason === "day"
-      ? `Paused for today: your server limits writes per day. ${resumes} ${count}`
-      : `Paused: your server limits writes. ${resumes} ${count}`;
+      ? `Paused for today at ${at}. ${resumes}`
+      : `Paused at ${at}. ${resumes}`;
   }
   if (p.subPhase === "listItems")
-    return `Preparing shows… ${fmt(p.listItemsDone)}/${fmt(p.listItemsTotal)}`;
+    return `Preparing ${fmt(p.listItemsDone)} of ${fmt(p.listItemsTotal)}`;
   if (p.subPhase === "watches")
-    return `Importing… ${fmt(p.watchesWritten)}/${fmt(p.watchesTotal)}`;
+    return `Importing ${fmt(p.watchesWritten)} of ${fmt(p.watchesTotal)}`;
   if (p.subPhase === "watchlist")
-    return `Adding watchlist… ${fmt(p.watchlistWritten)}/${fmt(p.watchlistTotal)}`;
-  return "Finishing up…";
+    return `Adding watchlist ${fmt(p.watchlistWritten)} of ${fmt(p.watchlistTotal)}`;
+  return "Finishing…";
 }
 
 function progressFraction(p: Progress): number {
@@ -79,10 +127,20 @@ function progressFraction(p: Progress): number {
   return 1;
 }
 
+function doneLine(r: Result): string {
+  if (r.watchesWritten === 0 && r.watchlistWritten === 0) return "Nothing new to import.";
+  const parts = [];
+  if (r.watchesWritten > 0) parts.push(count(r.watchesWritten, "play"));
+  if (r.watchlistWritten > 0)
+    parts.push(count(r.watchlistWritten, "watchlist item"));
+  return `Imported ${parts.join(" and ")}.`;
+}
+
 export interface NotesSetting {
   visibility: "public" | "private";
-  // Whether the PDS answered the unauthenticated spaces check: "unknown"
-  // offers "Try private notes" and lets the consent screen decide.
+  // Whether the PDS answered the unauthenticated spaces check. "unknown"
+  // still offers Private: the consent screen and the authenticated probe
+  // decide, and the result line says how it went.
   support: "supported" | "unsupported" | "unknown";
   // False when the account's settings record couldn't be read just now.
   verified: boolean;
@@ -102,8 +160,10 @@ function startUpgrade() {
 /**
  * The Notes default: public (inside each log) or private (only the text, in
  * a private space on the user's PDS). No picker when logging; this is it.
+ * What else changes (logs and earlier notes stay public) is said in the
+ * result line right after switching, not up front.
  */
-function NotesRow({
+function NotesSection({
   initial,
   initialMessage,
 }: {
@@ -115,9 +175,7 @@ function NotesRow({
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState(
     initialMessage ??
-      (initial.verified
-        ? null
-        : "Couldn't read your current setting from your PDS just now."),
+      (initial.verified ? null : "Couldn't read your setting just now."),
   );
 
   async function choose(next: "public" | "private") {
@@ -142,22 +200,18 @@ function NotesRow({
         return;
       }
       if (!res.ok) {
-        setMessage(data.error ?? "Couldn't save the setting. Try again in a moment.");
+        setMessage(data.error ?? "Couldn't save. Try again in a moment.");
       } else {
         if (data.noteVisibility) setVisibility(data.noteVisibility);
         setMessage(data.message ?? null);
         router.refresh();
       }
     } catch {
-      setMessage("Couldn't save the setting. Check your connection and try again.");
+      setMessage("Couldn't save. Check your connection and try again.");
     }
     setBusy(false);
   }
 
-  const privateLabel =
-    initial.support === "unknown" && visibility === "public"
-      ? "Try private notes"
-      : "Private (only you)";
   const option = (value: "public" | "private", label: string) => (
     <button
       type="button"
@@ -176,31 +230,29 @@ function NotesRow({
   );
 
   return (
-    <div className="mt-4 border-t border-gray-800 pt-3">
-      <div className="flex items-center justify-between gap-4">
-        <span id="notes-setting-label" className="text-sm text-gray-500">
-          Notes
-        </span>
+    <section className={sectionClass}>
+      <h2 id="notes-setting-label" className={headingClass}>
+        Notes
+      </h2>
+      {/* The 44px row's slack below the text, taken back so the section
+          ends as tightly as the others. */}
+      <div className="-mb-3 mt-1 flex items-center justify-between gap-4">
+        <p className="text-sm text-gray-400">Default for new notes.</p>
         <div
           role="radiogroup"
           aria-labelledby="notes-setting-label"
-          className="-mr-2 flex items-center"
+          className="-mr-2 flex shrink-0 items-center"
         >
           {option("public", "Public")}
-          {option("private", privateLabel)}
+          {option("private", "Private")}
         </div>
       </div>
-      <p className="mt-1 text-xs text-gray-500">
-        Your logs stay public. Private keeps the text of new notes in a space
-        on your PDS that only you can read; notes already published stay
-        public.
-      </p>
       {message && (
-        <p role="status" className="mt-2 text-xs text-gray-300">
+        <p role="status" className="mt-3 text-sm text-gray-300">
           {message}
         </p>
       )}
-    </div>
+    </section>
   );
 }
 
@@ -208,14 +260,12 @@ function AccountSection({
   handle,
   did,
   publicDiary,
-  notes,
-  notesMessage,
+  notesPrivate,
 }: {
   handle: string;
   did: string;
   publicDiary: boolean;
-  notes: NotesSetting | null;
-  notesMessage: string | null;
+  notesPrivate: boolean;
 }) {
   const [signingOut, setSigningOut] = useState(false);
   async function onSignOut() {
@@ -224,83 +274,165 @@ function AccountSection({
     window.location.href = "/";
   }
   return (
-    <section className="rounded-lg border border-gray-800 bg-[#141414] p-5">
-      <h2 className="text-sm font-semibold uppercase tracking-wide text-gray-500">
-        Account
-      </h2>
-      <dl className="mt-4 space-y-3 text-sm">
-        <div className="flex items-baseline justify-between gap-4">
-          <dt className="text-gray-500">Handle</dt>
-          <dd className="font-medium">{handle}</dd>
-        </div>
-        <div className="flex items-baseline justify-between gap-4">
-          <dt className="text-gray-500">DID</dt>
-          <dd className="min-w-0 truncate font-mono text-xs text-gray-300">
-            {did}
-          </dd>
-        </div>
-      </dl>
-      {publicDiary && (
-        <p className="mt-4 text-xs text-gray-500">
-          {notes?.visibility === "private"
-            ? "Your diary is in your public repo: anyone can see what you logged and when. New notes are private."
-            : "Your diary is in your public repo: anyone can see what you logged, when, and your notes."}
-        </p>
-      )}
-      {publicDiary && notes && (
-        <NotesRow initial={notes} initialMessage={notesMessage} />
-      )}
-      <button
-        onClick={onSignOut}
-        disabled={signingOut}
-        className="mt-5 rounded-full border border-gray-700 px-4 py-2 text-sm font-medium text-gray-300 transition-colors hover:border-gray-500 hover:text-white disabled:opacity-50"
-      >
-        {signingOut ? "Signing out…" : "Sign out"}
-      </button>
+    <section className={sectionClass}>
+      <h2 className={headingClass}>Account</h2>
+      <div className="mt-1 flex items-center justify-between gap-4">
+        <p className="min-w-0 truncate text-sm font-medium">{handle}</p>
+        <button
+          onClick={onSignOut}
+          disabled={signingOut}
+          className={`${textButtonClass} -mr-2 shrink-0 px-2`}
+        >
+          {signingOut ? "Signing out…" : "Sign out"}
+        </button>
+      </div>
+      <p className="truncate font-mono text-xs text-gray-600">{did}</p>
+      <p className="mt-3 text-sm text-gray-500">
+        {publicDiary
+          ? notesPrivate
+            ? "Your diary is public. Notes are private."
+            : "Your diary is public."
+          : "Your diary is private."}
+      </p>
     </section>
   );
 }
 
-function ImportSection({ sampleEnabled }: { sampleEnabled: boolean }) {
+/**
+ * "Remove N movies": a plain text action with a two-tap confirm, like
+ * "Delete log" in the edit sheet.
+ * TODO(tv-only-import): the count comes from GET /api/import/movies;
+ * SettingsClient passes none yet, so this stays hidden until it does.
+ */
+function RemoveMovies({ total }: { total: number }) {
+  const router = useRouter();
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [removed, setRemoved] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!confirming) return;
+    const timer = window.setTimeout(() => setConfirming(false), 4000);
+    return () => window.clearTimeout(timer);
+  }, [confirming]);
+
+  async function onClick() {
+    if (!confirming) {
+      setConfirming(true);
+      return;
+    }
+    setConfirming(false);
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/import/movies/remove", { method: "POST" });
+      const data = (await res.json().catch(() => ({}))) as {
+        removed?: number;
+        error?: string;
+      };
+      if (!res.ok) {
+        setError(data.error ?? "Couldn't remove movies. Try again in a moment.");
+      } else {
+        setRemoved(data.removed ?? 0);
+        router.refresh();
+      }
+    } catch {
+      setError("Couldn't remove movies. Check your connection and try again.");
+    }
+    setBusy(false);
+  }
+
+  if (removed !== null)
+    return (
+      <p role="status" className="mt-3 text-sm text-gray-400">
+        Removed {count(removed, "movie")}.
+      </p>
+    );
+  // Sits with the result lines above it; the button's 44px slack is taken
+  // back so its text lines up with them.
+  return (
+    <div className="-mb-3 -mt-1">
+      <button
+        onClick={() => void onClick()}
+        disabled={busy}
+        className={`${textButtonClass} ${confirming ? "!text-red-300" : ""}`}
+      >
+        {busy
+          ? "Removing…"
+          : confirming
+            ? "Tap again to remove"
+            : `Remove ${count(total, "movie")}`}
+      </button>
+      {error && <p className={errorClass}>{error}</p>}
+    </div>
+  );
+}
+
+function ImportSection({
+  sampleEnabled,
+  movieCount,
+}: {
+  sampleEnabled: boolean;
+  movieCount: number | null;
+}) {
   const router = useRouter();
   const [file, setFile] = useState<File | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // Started from this page (not picked up on load): say it can be left.
+  const [startedHere, setStartedHere] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Bumped by stopPolling so a poll already in flight doesn't reschedule.
+  const pollGen = useRef(0);
 
   const stopPolling = useCallback(() => {
-    if (pollRef.current) {
-      clearInterval(pollRef.current);
-      pollRef.current = null;
+    pollGen.current++;
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
     }
   }, []);
 
-  const poll = useCallback(async () => {
+  // One status read; answers how long to wait for the next, or null to stop.
+  const poll = useCallback(async (): Promise<number | null> => {
     try {
       const res = await fetch("/api/import/status");
-      if (!res.ok) return;
+      if (!res.ok) return ACTIVE_POLL_MS;
       const data = (await res.json()) as Status;
       setStatus(data);
+      // Imported history (even a partial one that errored) changes every
+      // page: drop the client router cache. Only reached while polling.
+      if (data.phase === "done" || data.phase === "error") router.refresh();
       if (
         data.phase === "done" ||
         data.phase === "error" ||
         data.phase === "idle" ||
         data.phase === "interrupted"
       )
-        stopPolling();
-      // Imported history (even a partial one that errored) changes every
-      // page: drop the client router cache. Only reached while polling.
-      if (data.phase === "done" || data.phase === "error") router.refresh();
+        return null;
+      if (data.phase === "queued") return WAITING_POLL_MS;
+      if (isPaused(data.progress)) {
+        // Wake about when the pause ends, at most WAITING_POLL_MS from now.
+        const left = (data.progress?.rateLimitedUntil ?? 0) - Date.now() + 500;
+        return Math.min(WAITING_POLL_MS, Math.max(ACTIVE_POLL_MS, left));
+      }
+      return ACTIVE_POLL_MS;
     } catch {
-      /* transient; keep polling */
+      return ACTIVE_POLL_MS; // transient; keep polling
     }
-  }, [stopPolling, router]);
+  }, [router]);
 
   const startPolling = useCallback(() => {
     stopPolling();
-    void poll();
-    pollRef.current = setInterval(poll, 1000);
+    const gen = pollGen.current;
+    const tick = async () => {
+      const delay = await poll();
+      if (gen !== pollGen.current || delay === null) return;
+      timerRef.current = setTimeout(() => void tick(), delay);
+    };
+    void tick();
   }, [poll, stopPolling]);
 
   // Resume view if an import is already running when the page loads.
@@ -347,6 +479,7 @@ function ImportSection({ sampleEnabled }: { sampleEnabled: boolean }) {
         setError(data.error ?? "Import failed to start.");
         return;
       }
+      setStartedHere(true);
       startPolling();
     } catch {
       setError("Upload failed. Check your connection and try again.");
@@ -382,164 +515,141 @@ function ImportSection({ sampleEnabled }: { sampleEnabled: boolean }) {
     });
   }
 
-  const queued = status?.phase === "queued";
-  const running =
-    status?.phase === "importing" || status?.phase === "parsing" || queued;
-  const done = status?.phase === "done";
+  const phase = status?.phase;
+  const summary = status?.summary ?? null;
+  const queued = phase === "queued";
+  const running = phase === "importing" || phase === "parsing" || queued;
+  const skipped = summary?.moviesSkipped?.plays ?? 0;
+
+  let phaseLine: string | null = null;
+  if (queued) {
+    const ahead = status?.queuePosition;
+    phaseLine =
+      typeof ahead === "number"
+        ? ahead > 0
+          ? `Queued. ${fmt(ahead)} ahead.`
+          : "Queued. Yours is next."
+        : "Queued.";
+  } else if (running) {
+    phaseLine = status?.progress ? phaseLabel(status.progress) : "Reading the export…";
+  }
 
   return (
-    <section className="rounded-lg border border-gray-800 bg-[#141414] p-5">
-      <h2 className="text-sm font-semibold uppercase tracking-wide text-gray-500">
-        Import from Trakt
-      </h2>
-      <p className="mt-3 text-sm text-gray-400">
-        Upload your Trakt data export (the <code>.zip</code> you download from
-        Trakt&nbsp;→ Settings&nbsp;→ Data). Your watch history and watchlist are
-        written to your own PDS.
-      </p>
-      <p className="mt-2 text-sm text-gray-500">
-        Large libraries take a while — the import keeps running in the background
-        and is safe to re-upload. Already-imported history is skipped, so nothing
-        is duplicated.
-      </p>
+    <section className={sectionClass}>
+      <h2 className={headingClass}>Import from Trakt</h2>
 
-      <div className="mt-5 flex flex-wrap items-center gap-3">
-        <label className="cursor-pointer rounded-full border border-gray-700 px-4 py-2 text-sm font-medium text-gray-300 transition-colors hover:border-gray-500 hover:text-white">
-          <input
-            type="file"
-            accept=".zip,application/zip"
-            className="hidden"
-            onChange={(e) => {
-              setFile(e.target.files?.[0] ?? null);
-              setError(null);
-            }}
-          />
-          {file ? "Choose a different file" : "Choose export .zip"}
-        </label>
-        {file && (
-          <span className="min-w-0 truncate text-sm text-gray-400">
-            {file.name}
-          </span>
-        )}
-      </div>
-
-      <div className="mt-4 flex flex-wrap items-center gap-3">
-        <button
-          onClick={onImport}
-          disabled={!file || uploading || running}
-          className="rounded-full bg-white px-5 py-2 text-sm font-semibold text-black transition-colors hover:bg-gray-200 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          {uploading
-            ? "Reading export…"
-            : queued
-              ? "Queued…"
-              : running
-                ? "Importing…"
-                : "Import history"}
-        </button>
-        {sampleEnabled && (
-          <button
-            onClick={onLoadSample}
-            disabled={uploading || running}
-            className="rounded-full border border-gray-700 px-5 py-2 text-sm font-medium text-gray-300 transition-colors hover:border-gray-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+      {running && (
+        <div className="mt-3">
+          {summary && (
+            <p className="text-sm tabular-nums text-gray-300">{countsLine(summary)}</p>
+          )}
+          {skipped > 0 && (
+            <p className="text-sm text-gray-500">{count(skipped, "movie play")} skipped.</p>
+          )}
+          {summary?.estimate && (
+            <p className="text-sm text-gray-500">{summary.estimate}</p>
+          )}
+          {!queued && status?.progress && (
+            <div className="mt-4 h-1 w-full overflow-hidden bg-gray-800">
+              <div
+                className={`h-full transition-all ${
+                  isPaused(status.progress) ? "bg-gray-500" : "bg-white"
+                }`}
+                style={{
+                  width: `${Math.round(progressFraction(status.progress) * 100)}%`,
+                }}
+              />
+            </div>
+          )}
+          <p
+            role="status"
+            className={`text-sm tabular-nums text-gray-400 ${
+              !queued && status?.progress ? "mt-2" : summary ? "mt-3" : ""
+            }`}
           >
-            Load sample export
-          </button>
-        )}
-      </div>
-
-      {error && (
-        <p className="mt-4 rounded-md border border-red-900/60 bg-red-950/40 px-3 py-2 text-sm text-red-300">
-          {error}
-        </p>
-      )}
-
-      {status?.phase === "interrupted" && status.interrupted && (
-        <p className="mt-5 rounded-md border border-gray-800 bg-[#0f0f0f] p-4 text-sm text-gray-300">
-          Import stopped at {fmt(status.interrupted.written)} of{" "}
-          {fmt(status.interrupted.total)} when tvlog restarted. Upload the same
-          file again to continue; nothing is duplicated.
-        </p>
-      )}
-
-      {status?.summary && (
-        <div className="mt-5 rounded-md border border-gray-800 bg-[#0f0f0f] p-4 text-sm">
-          <p className="text-gray-300">
-            Found <strong>{fmt(status.summary.eventsFound)}</strong> watch events
-            across <strong>{fmt(status.summary.works)}</strong> shows ·{" "}
-            <strong>{fmt(status.summary.alreadyPresent)}</strong> already imported
-            · <strong>{fmt(status.summary.toImport)}</strong> to import
-            {status.summary.watchlistToImport > 0 && (
-              <>
-                {" "}
-                · <strong>{fmt(status.summary.watchlistToImport)}</strong>{" "}
-                watchlist
-              </>
-            )}
-            .
+            {phaseLine}
           </p>
-          {status.summary.estimate && (
-            <p className="mt-2 text-gray-400">{status.summary.estimate}</p>
-          )}
-
-          {queued && (
-            <p className="mt-4 text-gray-400">
-              Queued. Another import is running; yours starts when it
-              finishes
-              {typeof status.queuePosition === "number" &&
-              status.queuePosition > 0
-                ? ` (${fmt(status.queuePosition)} ahead of yours)`
-                : ""}
-              . You can leave this page.
-            </p>
-          )}
-
-          {running && !queued && status.progress && (
-            <div className="mt-4">
-              <div className="h-2 w-full overflow-hidden rounded-full bg-gray-800">
-                <div
-                  className="h-full rounded-full bg-white transition-all"
-                  style={{
-                    width: `${Math.round(progressFraction(status.progress) * 100)}%`,
-                  }}
-                />
-              </div>
-              <p className="mt-2 text-gray-400">{phaseLabel(status.progress)}</p>
-            </div>
-          )}
-
-          {done && status.result && (
-            <div className="mt-4">
-              <div className="h-2 w-full overflow-hidden rounded-full bg-gray-800">
-                <div className="h-full w-full rounded-full bg-emerald-500" />
-              </div>
-              <p className="mt-2 font-medium text-emerald-400">
-                Import complete — {fmt(status.result.watchesWritten)} watches
-                {status.result.watchlistWritten > 0 &&
-                  ` and ${fmt(status.result.watchlistWritten)} watchlist items`}{" "}
-                added.
-              </p>
-              <p className="mt-1 text-gray-500">
-                Safe to re-upload the same export any time — already-imported
-                history is skipped.
-              </p>
-              <Link
-                href="/"
-                className="mt-3 inline-block text-sm text-gray-300 underline-offset-2 hover:underline"
-              >
-                Back to home
-              </Link>
-            </div>
-          )}
-
-          {status.phase === "error" && (
-            <p className="mt-3 text-sm text-red-300">
-              Import stopped: {status.error ?? "unknown error"}. Re-upload the
-              same export to resume — nothing already written is duplicated.
-            </p>
+          {startedHere && (
+            <p className="text-sm text-gray-600">You can leave this page.</p>
           )}
         </div>
       )}
+
+      {!running && (
+        <>
+          {phase === "done" && status?.result && (
+            <div className="mt-3">
+              <p role="status" className="text-sm text-emerald-400">
+                {doneLine(status.result)}
+              </p>
+              {skipped > 0 && (
+                <p className="text-sm text-gray-500">
+                  {count(skipped, "movie play")} skipped.
+                </p>
+              )}
+            </div>
+          )}
+          {phase === "interrupted" && status?.interrupted && (
+            <p role="status" className={`mt-3 ${errorClass}`}>
+              Stopped at {fmt(status.interrupted.written)} of{" "}
+              {fmt(status.interrupted.total)} when tvlog restarted. {RESUME_HINT}
+            </p>
+          )}
+          {phase === "error" && (
+            <p role="status" className={`mt-3 ${errorClass}`}>
+              Import stopped: {status?.error ?? "unknown error"}. {RESUME_HINT}
+            </p>
+          )}
+          {movieCount !== null && movieCount > 0 && <RemoveMovies total={movieCount} />}
+
+          <p className={`${phase && phase !== "idle" ? "mt-5" : "mt-3"} text-sm text-gray-400`}>
+            Upload the .zip from Trakt&nbsp;→ Settings&nbsp;→ Data.
+          </p>
+          <div className="mt-1 flex items-center justify-between gap-4">
+            <label className={`${textButtonClass} min-w-0 cursor-pointer`}>
+              <input
+                type="file"
+                accept=".zip,application/zip"
+                className="hidden"
+                onChange={(e) => {
+                  setFile(e.target.files?.[0] ?? null);
+                  setError(null);
+                }}
+              />
+              {file ? (
+                <>
+                  <span className="min-w-0 truncate text-gray-200">{file.name}</span>
+                  <span className="ml-2 shrink-0 text-gray-500">Change</span>
+                </>
+              ) : (
+                <span className="text-gray-200 underline decoration-gray-600 underline-offset-4">
+                  Choose file
+                </span>
+              )}
+            </label>
+            {file && (
+              <button
+                onClick={() => void onImport()}
+                disabled={uploading}
+                className={`${primaryClass} shrink-0`}
+              >
+                {uploading ? "Uploading…" : "Import"}
+              </button>
+            )}
+          </div>
+          {sampleEnabled && (
+            <button
+              onClick={onLoadSample}
+              disabled={uploading}
+              className={textButtonClass}
+            >
+              Load sample export
+            </button>
+          )}
+        </>
+      )}
+
+      {error && <p className={`mt-2 ${errorClass}`}>{error}</p>}
     </section>
   );
 }
@@ -552,6 +662,7 @@ export default function SettingsClient({
   publicDiary,
   notes,
   notesMessage,
+  movieCount = null,
 }: {
   handle: string;
   did: string;
@@ -566,18 +677,23 @@ export default function SettingsClient({
   // The Notes row, or null when it isn't offered (see the settings page).
   notes: NotesSetting | null;
   notesMessage: string | null;
+  // TODO(tv-only-import): movie records on the account (GET
+  // /api/import/movies); offers "Remove N movies" when no import runs.
+  movieCount?: number | null;
 }) {
   return (
-    <div className="mt-8 space-y-6">
+    <div className="mt-6 divide-y divide-gray-900">
       <AccountSection
         handle={handle}
         did={did}
         publicDiary={publicDiary}
-        notes={notes}
-        notesMessage={notesMessage}
+        notesPrivate={notes?.visibility === "private"}
       />
+      {publicDiary && notes && (
+        <NotesSection initial={notes} initialMessage={notesMessage} />
+      )}
       {spacesCapable !== false && <SpacesSection />}
-      <ImportSection sampleEnabled={sampleImportEnabled} />
+      <ImportSection sampleEnabled={sampleImportEnabled} movieCount={movieCount} />
     </div>
   );
 }

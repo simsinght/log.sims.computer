@@ -10,8 +10,8 @@ import SettingsClient, { type NotesSetting } from "@/components/SettingsClient";
 export const dynamic = "force-dynamic";
 
 // The Notes row: shown for a public-repo diary whose PDS supports spaces, or
-// might ("unknown": the row offers "Try private notes" and the consent plus
-// the authenticated probe decide), and always while notes are private (so
+// might ("unknown": the row still offers Private, and the consent plus the
+// authenticated probe decide), and always while notes are private (so
 // they can be made public again). Absent when the PDS clearly can't, or the
 // whole diary is in a space already.
 async function notesSetting(session: Awaited<ReturnType<typeof getSession>>): Promise<NotesSetting | null> {
