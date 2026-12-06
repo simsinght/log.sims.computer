@@ -91,12 +91,23 @@ export async function POST(request: NextRequest) {
         );
       }
     } else {
-      const form = await request.formData();
-      const file = form.get("file");
+      // An upload can arrive with a multipart header and no body (a Safari
+      // bug the client works around); formData() then throws. Say what
+      // happened and log only the two headers that prove it.
+      let file: FormDataEntryValue | null = null;
+      try {
+        file = (await request.formData()).get("file");
+      } catch {
+        file = null;
+      }
       if (!(file instanceof Blob) || file.size === 0) {
+        console.warn("[import] upload arrived empty or unreadable", {
+          contentType: request.headers.get("content-type")?.split(";")[0],
+          contentLength: request.headers.get("content-length"),
+        });
         removeJob(did);
         return NextResponse.json(
-          { error: "No export file uploaded." },
+          { error: "The upload arrived empty. Choose the file again and retry." },
           { status: 400 },
         );
       }

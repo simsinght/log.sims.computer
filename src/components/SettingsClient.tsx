@@ -349,10 +349,23 @@ function ImportSection({ sampleEnabled }: { sampleEnabled: boolean }) {
     }
   }
 
-  function onImport() {
+  async function onImport() {
     if (!file) return;
+    // Upload an in-memory copy, not the picked file itself: some iOS/Safari
+    // versions send a disk-backed File from a page with a service worker as
+    // an EMPTY multipart body (WebKit bug 319985), which the server can only
+    // report as an unreadable upload. Exports are small (well under 100 MB).
+    let copy: File;
+    try {
+      copy = new File([await file.arrayBuffer()], file.name, {
+        type: file.type || "application/zip",
+      });
+    } catch {
+      setError("Couldn't read that file. Choose it again and retry.");
+      return;
+    }
     const body = new FormData();
-    body.append("file", file);
+    body.append("file", copy);
     void submit({ body });
   }
 
