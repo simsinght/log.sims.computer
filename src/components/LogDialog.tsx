@@ -87,11 +87,13 @@ function parseTags(raw: string): string[] {
   return out;
 }
 
-type When = "now" | "other";
+// "unknown": watched, date unknown — the log is written without watchedAt.
+type When = "now" | "other" | "unknown";
 
 // One diary log of the episode, as GET /api/log/watches returns it.
 interface ExistingWatch {
   rkey: string;
+  // "" when the log has no date.
   watchedAt: string;
   tags: string[];
   note: string | null;
@@ -112,7 +114,7 @@ function sameTags(a: string[], b: string[]): boolean {
 // "Mon, Nov 30, 2026 · 9:41 PM" in the viewer's timezone.
 function watchLabel(iso: string): string {
   const t = Date.parse(iso);
-  if (Number.isNaN(t)) return "Unknown date";
+  if (Number.isNaN(t)) return "Date unknown";
   const d = new Date(t);
   const date = d.toLocaleDateString("en-US", {
     weekday: "short",
@@ -189,7 +191,8 @@ export default function LogDialog({
 }: {
   target: LogTarget;
   onClose: () => void;
-  // Called with the watch's watchedAt (ISO) once the log succeeded.
+  // Called with the watch's watchedAt (ISO; "" for "Date unknown") once the
+  // log succeeded.
   onLogged?: (watchedAt: string) => void;
   // Called after an existing log was saved or deleted; `unwatched` when that
   // delete took the episode off the shelf.
@@ -199,6 +202,8 @@ export default function LogDialog({
   const headingId = useId();
   const [view, setView] = useState<View>({ kind: "log" });
   const [editDate, setEditDate] = useState<Date>(() => new Date());
+  // The edited log has (or is being given) no date.
+  const [editUndated, setEditUndated] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const watchesSeq = useRef(0);
   const [when, setWhen] = useState<When>("now");
@@ -266,7 +271,9 @@ export default function LogDialog({
   const catchUpEligible = (knownGap ?? probedGap) === true;
   const episodeLabel = `S${target.season}E${target.episode}`;
 
-  function currentWatchedAt(): string {
+  // undefined for "Date unknown": the request leaves watchedAt out.
+  function currentWatchedAt(): string | undefined {
+    if (when === "unknown") return undefined;
     return when === "now" ? new Date().toISOString() : pickedDate.toISOString();
   }
 
@@ -611,6 +618,7 @@ export default function LogDialog({
   function openEdit(watch: ExistingWatch, siblings: ExistingWatch[]) {
     const t = Date.parse(watch.watchedAt);
     setEditDate(Number.isNaN(t) ? new Date() : new Date(t));
+    setEditUndated(Number.isNaN(t));
     resetFields(watch);
     setDetailsOpen(true);
     setView({ kind: "edit", watch, siblings });
@@ -665,7 +673,11 @@ export default function LogDialog({
   // loaded, so an untouched field is never rewritten from a stale copy.
   function editChanges(watch: ExistingWatch): Record<string, unknown> {
     const changes: Record<string, unknown> = {};
-    if (editDate.getTime() !== Date.parse(watch.watchedAt)) {
+    const was = Date.parse(watch.watchedAt);
+    if (editUndated) {
+      // null clears the date (the route drops the field).
+      if (!Number.isNaN(was)) changes.watchedAt = null;
+    } else if (editDate.getTime() !== was) {
       changes.watchedAt = editDate.toISOString();
     }
     if (!sameTags(tags, watch.tags)) changes.tags = tags;
@@ -842,7 +854,7 @@ export default function LogDialog({
             : `Logged ${target.title}.`,
         );
       }
-      onLogged?.(watchedAt);
+      onLogged?.(watchedAt ?? "");
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to log");
@@ -971,9 +983,9 @@ export default function LogDialog({
         <div
           role="radiogroup"
           aria-label="When did you watch this?"
-          className="grid grid-cols-2 gap-1 rounded-xl bg-white/[0.06] p-1"
+          className="grid grid-cols-3 gap-1 rounded-xl bg-white/[0.06] p-1"
         >
-          {(["now", "other"] as const).map((option) => (
+          {(["now", "other", "unknown"] as const).map((option) => (
             <button
               key={option}
               type="button"
@@ -986,7 +998,7 @@ export default function LogDialog({
                   : "text-gray-400 hover:text-gray-200"
               }`}
             >
-              {option === "now" ? "Now" : "Earlier"}
+              {option === "now" ? "Now" : option === "other" ? "Earlier" : "Date unknown"}
             </button>
           ))}
         </div>
@@ -1171,19 +1183,40 @@ export default function LogDialog({
     const { watch, siblings } = view;
     body = (
       <>
-        <div>
-          <WheelDatePicker value={editDate} onChange={setEditDate} showTime />
-          {airDate && (
+        {editUndated ? (
+          // No date on this log: say so, with a way back to the picker.
+          <div className="pt-2 text-center">
+            <p className="text-sm text-gray-200">Date unknown</p>
             <button
               type="button"
-              onClick={() => setEditDate(onDayAt(airDate, editDate))}
-              aria-label="Use air date"
+              onClick={() => setEditUndated(false)}
               className={`${textButtonClass} mx-auto -mb-2`}
             >
-              Aired {airDateLabel} · use this date
+              Set a date
             </button>
-          )}
-        </div>
+          </div>
+        ) : (
+          <div>
+            <WheelDatePicker value={editDate} onChange={setEditDate} showTime />
+            {airDate && (
+              <button
+                type="button"
+                onClick={() => setEditDate(onDayAt(airDate, editDate))}
+                aria-label="Use air date"
+                className={`${textButtonClass} mx-auto`}
+              >
+                Aired {airDateLabel} · use this date
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setEditUndated(true)}
+              className={`${textButtonClass} mx-auto -mb-2`}
+            >
+              Date unknown
+            </button>
+          </div>
+        )}
         <div className="border-t border-white/[0.07] pt-2">{tagsAndNote}</div>
         {errorLine}
       </>

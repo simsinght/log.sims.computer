@@ -9,6 +9,7 @@ export interface DiaryEntry {
   mediaType: "movie" | "tv";
   title: string;
   year: string | null;
+  // "" when the log has no date (watched, date unknown).
   watchedAt: string;
   rewatch: boolean;
   season?: number;
@@ -18,16 +19,17 @@ export interface DiaryEntry {
 }
 
 export interface DiaryDay {
+  // UTC "YYYY-MM-DD", or "" for the logs with no date (always last).
   date: string;
   entries: DiaryEntry[];
 }
 
-// UTC calendar date of an ISO timestamp. Server-side grouping can only be UTC
+// UTC calendar date of an ISO timestamp ("" for an undated log). Server-side grouping can only be UTC
 // (the server never knows the viewer's timezone), so a 9:15 PM Pacific watch
 // (stored as 04:15Z) lands on the next day here. UI that shows days to a
 // person should regroup in the browser, in the viewer's timezone.
 function utcDayKey(iso: string): string {
-  return iso.slice(0, 10);
+  return Number.isNaN(Date.parse(iso)) ? "" : iso.slice(0, 10);
 }
 
 async function resolveTitles(
@@ -55,7 +57,7 @@ async function resolveTitles(
 }
 
 // Flat diary entries, newest watchedAt first, with titles resolved. Entries
-// with no watchedAt are dropped.
+// with no watchedAt (watched, date unknown) come last.
 export async function listDiaryEntries(
   agent: Agent,
   did: string,
@@ -82,7 +84,7 @@ export async function listDiaryEntries(
     };
   });
 
-  return entries.filter((e) => e.watchedAt);
+  return entries;
 }
 
 // Diary grouped by **UTC** day (newest first) — what GET /api/diary returns.

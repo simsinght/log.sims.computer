@@ -5,12 +5,12 @@ import Link from "next/link";
 import EpisodeArt from "@/components/EpisodeArt";
 import type { HistoryEntry, HistoryPage } from "@/lib/history";
 import { episodeHref } from "@/lib/routes";
-import { groupByTimeBucket } from "@/lib/timeBuckets";
+import { UNDATED_LABEL, groupByTimeBucket } from "@/lib/timeBuckets";
 
 const dayHeading =
   "text-xs font-semibold uppercase tracking-wide text-gray-500";
 
-// Newest watchedAt first. PDS pages arrive in rkey (creation-time) order, so a
+// Newest watchedAt first; undated logs ("" — date unknown) sort last. PDS pages arrive in rkey (creation-time) order, so a
 // backdated log or an imported watch on a later page can belong above rows
 // already shown; re-sorting everything loaded puts it under its own day.
 // Pages from the appview (`ordered`) are already in true watched order across
@@ -124,7 +124,8 @@ export default function HistoryList({ initial }: { initial: HistoryPage }) {
 
   // Viewer-timezone buckets (days, then months, a range, years): only ever
   // after mount, as the server can't know the timezone (see WatchedAgo).
-  const groups = groupByTimeBucket(entries, (e) => e.watchedAt, new Date());
+  // Logs marked "date unknown" come last, in a group of their own.
+  const groups = groupByTimeBucket(entries, (e) => e.watchedAt, new Date(), UNDATED_LABEL);
   return (
     <div className={listTop}>
       {groups.map(({ bucket, rows }) => (

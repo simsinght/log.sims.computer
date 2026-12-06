@@ -52,11 +52,13 @@ export interface RecentWatch {
   posterUrl: string | null;
 }
 
-/** A diary record that can be drawn as an episode card or row. */
-export function isEpisodeWatch(w: WatchRecord): boolean {
+/**
+ * A diary record that can be drawn as an episode row (/history), dated or
+ * not: a log without watchedAt ("date unknown") still has a row.
+ */
+export function isEpisodeRow(w: WatchRecord): boolean {
   return (
     w.mediaType === "tv" &&
-    Boolean(w.watchedAt) &&
     Number.isInteger(Number(w.tmdbId)) &&
     Number(w.tmdbId) > 0 &&
     typeof w.season === "number" &&
@@ -65,12 +67,20 @@ export function isEpisodeWatch(w: WatchRecord): boolean {
 }
 
 /**
+ * A dated episode row: what the "Recently watched" cards take. An undated
+ * log is never "recent".
+ */
+export function isEpisodeWatch(w: WatchRecord): boolean {
+  return isEpisodeRow(w) && Boolean(w.watchedAt);
+}
+
+/**
  * Show title + art and the episode's name + still for each episode watch:
  * one TMDB show lookup per distinct show and one season lookup per distinct
  * season among `watches` (both cached per process, so a repeat is ~free). A
  * show or season TMDB can't return still yields an entry (title falls back to
  * the id, art to the placeholder) rather than dropping the watch. Callers pass
- * only records that satisfy isEpisodeWatch.
+ * only records that satisfy isEpisodeRow.
  */
 export async function enrichEpisodeWatches(
   watches: WatchRecord[],

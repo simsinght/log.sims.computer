@@ -43,9 +43,12 @@ function LocalDate({ iso }: { iso: string | undefined }) {
   return <>{text}</>;
 }
 
+// "" is a watch with no date ("date unknown"), earlier than any dated one;
+// undefined is no watch known.
 function earliest(a: string | undefined, b: string | undefined) {
-  if (!a) return b;
-  if (!b) return a;
+  if (a === undefined) return b;
+  if (b === undefined) return a;
+  if (a === "" || b === "") return "";
   return Date.parse(b) < Date.parse(a) ? b : a;
 }
 
@@ -101,7 +104,8 @@ export default function EpisodeList({
   signedIn: boolean;
   today: string;
   // Earliest watchedAt per "<season>-<episode>", streamed from the diary
-  // index; until it lands (or without it) the date line stays blank.
+  // index ("" when first watched on an unknown date); until it lands (or
+  // without it, or undated) the date line stays blank.
   firstWatched?: Promise<Record<string, string>>;
 }) {
   const router = useRouter();

@@ -3,7 +3,7 @@ import { listWatchPage, type WatchRecord } from "@/lib/atproto/records";
 import type { WriteDestination } from "@/lib/atproto/write";
 import {
   enrichEpisodeWatches,
-  isEpisodeWatch,
+  isEpisodeRow,
   type RecentWatch,
 } from "@/lib/recentWatches";
 import { getWorkDetail } from "@/lib/tmdb";
@@ -22,6 +22,7 @@ export type HistoryEntry =
       tmdbId: number;
       title: string;
       year: string | null;
+      // "" when the log has no date ("Date unknown").
       watchedAt: string;
       posterUrl: string | null;
     };
@@ -35,11 +36,10 @@ export interface HistoryPage {
   ordered?: boolean;
 }
 
+// Dated or not: an undated log ("" watchedAt) is a row too, sorted last.
 function isMovieWatch(w: WatchRecord): boolean {
   const id = Number(w.tmdbId);
-  return (
-    w.mediaType === "movie" && Boolean(w.watchedAt) && Number.isInteger(id) && id > 0
-  );
+  return w.mediaType === "movie" && Number.isInteger(id) && id > 0;
 }
 
 async function enrichMovies(watches: WatchRecord[]): Promise<HistoryEntry[]> {
@@ -89,7 +89,8 @@ export async function getHistoryPage(
 /**
  * A page's rows from its diary records: episode and movie rows with their
  * TMDB enrichment. `order`:
- *  - "watchedAt" (the PDS path, unchanged): re-sorted newest watchedAt first;
+ *  - "watchedAt" (the PDS path, unchanged): re-sorted newest watchedAt first,
+ *    undated ("") last;
  *  - "as-given": records already in true watched order (the appview's
  *    keyset pages) keep that order exactly, ties included.
  */
@@ -98,7 +99,7 @@ export async function historyEntries(
   order: "watchedAt" | "as-given" = "watchedAt",
 ): Promise<HistoryEntry[]> {
   const [episodes, movies] = await Promise.all([
-    enrichEpisodeWatches(watches.filter(isEpisodeWatch), ROW_IMAGE_SIZE),
+    enrichEpisodeWatches(watches.filter(isEpisodeRow), ROW_IMAGE_SIZE),
     enrichMovies(watches.filter(isMovieWatch)),
   ]);
   const entries: HistoryEntry[] = [

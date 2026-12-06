@@ -187,6 +187,60 @@ check("notes by episode", s.notes(DID, 1396, { season: 1, episode: 2 }).length =
 const shows = s.showsByLastWatched(DID, { limit: 10 });
 check("shows by last watched", shows.map((x) => x.tmdbId).join() === "1396,603", shows);
 
+console.log("store: undated logs (no watchedAt: watched, date unknown)");
+{
+  const U = "did:plc:undatedcheck";
+  const dw = deriveWatch("3x", { tmdbId: "1", mediaType: "tv", season: 1, episode: 1, createdAt: "2026-01-01T00:00:00Z" });
+  check("derive: absent watchedAt -> \"\" / 0", dw?.watchedAt === "" && dw.watchedMs === 0, dw);
+  const put = (rkey: string, tmdbId: string, season: number, episode: number, at?: string) =>
+    s.applyUpsert(U, WATCH, rkey, `c-${rkey}`, "repo", {
+      tmdbId, mediaType: "tv", season, episode, createdAt: "2026-01-01T00:00:00Z", ...(at ? { watchedAt: at } : {}),
+    });
+  put("3u10", "500", 1, 1); // undated, first watch of 1x1
+  put("3u11", "500", 1, 1, "2026-05-01T00:00:00Z"); // dated rewatch of 1x1
+  put("3u12", "500", 1, 2, "2026-05-02T00:00:00Z");
+  put("3u13", "501", 1, 1); // a show watched only undated
+  put("3u14", "501", 1, 2);
+  // Paged one at a time: dated newest first, then every undated one, no repeats.
+  const seen: string[] = [];
+  let c: string | null = null;
+  for (let i = 0; i < 10; i++) {
+    const pg = s.watchesPage(U, { limit: 1, cursor: c });
+    seen.push(...pg.watches.map((x) => x.rkey));
+    c = pg.cursor;
+    if (!c) break;
+  }
+  check("undated: paging puts them last, all of them, once", seen.join() === "3u12,3u11,3u14,3u13,3u10", seen);
+  const raw: string[] = [];
+  let rc: string | null = null;
+  for (let i = 0; i < 10; i++) {
+    const pg = s.watchRecordsPage(U, { limit: 2, cursor: rc });
+    raw.push(...pg.records.map((x) => x.rkey));
+    rc = pg.cursor;
+    if (!rc) break;
+  }
+  check("undated: record pages too", raw.join() === "3u12,3u11,3u14,3u13,3u10", raw);
+  const fwU = s.firstWatchPerEpisode(U, 500);
+  check("undated: first watch is the undated one (\"\")", fwU["1-1"] === "" && fwU["1-2"] === "2026-05-02T00:00:00Z", fwU);
+  const fe = s.firstEpisodeWatches(U, [500, 501]);
+  const firstOf = (id: string, ep: number) => fe.find((x) => x.tmdbId === id && x.episode === ep)?.firstMs;
+  check(
+    "undated: firstEpisodeWatches null for an undated first watch",
+    fe.length === 4 && firstOf("500", 1) === null && firstOf("500", 2) === Date.parse("2026-05-02T00:00:00Z") && firstOf("501", 1) === null,
+    fe,
+  );
+  const sh = s.showsByLastEpisodeWatch(U, { limit: 10 });
+  check(
+    "undated: a show watched only undated is listed last, no time",
+    sh.map((x) => `${x.tmdbId}:${x.lastMs === null ? "-" : "t"}:${x.lastAt}`).join() === "500:t:2026-05-02T00:00:00Z,501:-:",
+    sh,
+  );
+  const sp = s.showsByLastEpisodeWatch(U, { limit: 1, after: sh[0] });
+  check("undated: shows keyset reaches it", sp.length === 1 && sp[0].tmdbId === 501, sp);
+  const se = s.seasonsByLastEpisodeWatch(U, { limit: 10 });
+  check("undated: seasons too", se.map((x) => `${x.tmdbId}:${x.lastMs === null ? "-" : "t"}`).join() === "500:t,501:-", se);
+}
+
 s.applyUpsert(DID, LIST_ITEM, "3li", "c-li", "repo", {
   identifiers: { tmdbId: "1396" }, creativeWorkType: "tv_show", listType: "currently_watching_tv_shows",
   addedAt: "2026-01-01T00:00:00Z", watchedEpisodes: [{ seasonNumber: 1, episodeNumber: 1 }, { seasonNumber: 1, episodeNumber: 2 }],

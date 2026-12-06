@@ -10,8 +10,11 @@ with cases.
 
 **What counts.** Only each episode's *first* watch; rewatches never count.
 Regular seasons only (season 1 and up); specials count only for a show where
-nothing but specials was watched. A watch with no usable time counts toward
-"8 of 10 episodes" but never toward timing.
+nothing but specials was watched. A watch with no usable time (a log marked
+"Date unknown", which has no `watchedAt`) counts toward "8 of 10 episodes"
+and completion but never toward timing, and it is that episode's first watch
+(earlier than any dated one), so a later dated watch of it is a rewatch. A
+show or season watched only undated has no date range, pace or badge.
 
 **Bulk marks are left out.** A season is dropped from pace and binge (not from
 the count) when it looks bulk-marked, i.e. imported or "mark season watched":

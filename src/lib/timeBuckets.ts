@@ -13,7 +13,7 @@
  * the server can't know the viewer's timezone.
  */
 
-export type BucketKind = "day" | "month" | "range" | "year";
+export type BucketKind = "day" | "month" | "range" | "year" | "undated";
 
 export interface TimeBucket {
   /** Stable while `now` is the same day: safe as a React key and for grouping. */
@@ -128,20 +128,33 @@ export interface Bucketed<T> {
   rows: { item: T; stamp: string }[];
 }
 
+// The last group, when the caller asks for one: items with no date.
+export const UNDATED_LABEL = "Date unknown";
+
 /**
  * Groups items into buckets, newest bucket first; items keep their given
- * order inside a bucket. Items with no valid date are dropped.
+ * order inside a bucket. Items with no valid date (a log marked "date
+ * unknown") are dropped, or, with `undated`, gathered into one last group
+ * under that label ("Date unknown") whose rows have no stamp.
  */
 export function groupByTimeBucket<T>(
   items: T[],
   dateOf: (item: T) => string,
   now: Date,
+  undated?: string,
 ): Bucketed<T>[] {
   const groups = new Map<string, Bucketed<T>>();
+  const rest: Bucketed<T> = {
+    bucket: { key: "undated", kind: "undated", label: undated ?? "", order: -Infinity },
+    rows: [],
+  };
   for (const item of items) {
     const iso = dateOf(item);
     const d = new Date(iso);
-    if (!iso || Number.isNaN(d.getTime())) continue;
+    if (!iso || Number.isNaN(d.getTime())) {
+      if (undated !== undefined) rest.rows.push({ item, stamp: "" });
+      continue;
+    }
     const bucket = timeBucket(d, now);
     let g = groups.get(bucket.key);
     if (!g) {
@@ -150,5 +163,7 @@ export function groupByTimeBucket<T>(
     }
     g.rows.push({ item, stamp: rowStamp(d, bucket, now) });
   }
-  return [...groups.values()].sort((a, b) => b.bucket.order - a.bucket.order);
+  const out = [...groups.values()].sort((a, b) => b.bucket.order - a.bucket.order);
+  if (rest.rows.length > 0) out.push(rest);
+  return out;
 }

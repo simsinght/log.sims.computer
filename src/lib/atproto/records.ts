@@ -368,7 +368,8 @@ export interface UpsertWorkInput {
   tmdbId: number;
   mediaType: MediaType;
   title: string;
-  watchedAt: string;
+  // Absent: watched, date unknown. (The shelf holds no dates; unused here.)
+  watchedAt?: string;
   season?: number;
   episode?: number;
   // Extra episodes to merge into watchedEpisodes in the same putRecord, on top
@@ -497,7 +498,9 @@ export interface CreateWatchInput {
   subject: StrongRef;
   tmdbId: number;
   mediaType: MediaType;
-  watchedAt: string;
+  // Absent: "watched, date unknown" — the record is written without the
+  // field (the lexicon makes it optional), never null or "".
+  watchedAt?: string;
   rewatch?: boolean;
   season?: number;
   episode?: number;
@@ -517,9 +520,9 @@ export async function createWatch(
     subject: input.subject,
     tmdbId: String(input.tmdbId),
     mediaType: input.mediaType,
-    watchedAt: input.watchedAt,
     createdAt: new Date().toISOString(),
   };
+  if (input.watchedAt) record.watchedAt = input.watchedAt;
   if (input.rewatch) record.rewatch = true;
   if (input.season !== undefined) record.season = input.season;
   if (input.episode !== undefined) record.episode = input.episode;
@@ -553,9 +556,9 @@ export async function createWatches(
       subject: input.subject,
       tmdbId: String(input.tmdbId),
       mediaType: input.mediaType,
-      watchedAt: input.watchedAt,
       createdAt,
     };
+    if (input.watchedAt) value.watchedAt = input.watchedAt;
     if (input.rewatch) value.rewatch = true;
     if (input.season !== undefined) value.season = input.season;
     if (input.episode !== undefined) value.episode = input.episode;
@@ -884,6 +887,8 @@ export interface WatchRecord {
   uri: string;
   tmdbId: string;
   mediaType: MediaType;
+  // "" when the record has none: watched, date unknown. Sorts last
+  // (newest-first string order), counts as watched, times nothing.
   watchedAt: string;
   rewatch: boolean;
   season?: number;

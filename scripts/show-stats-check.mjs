@@ -4,6 +4,7 @@
 // watches. Run: node scripts/show-stats-check.mjs
 import { countLabel, paceLabel, showStats } from "../src/lib/showStats.ts";
 import { watchRangeLines } from "../src/lib/watchRange.ts";
+import { UNDATED_LABEL, groupByTimeBucket } from "../src/lib/timeBuckets.ts";
 
 // Date ranges are formatted in the viewer's zone: pin one for the check.
 process.env.TZ = "America/Los_Angeles";
@@ -281,6 +282,36 @@ function eq(name, got, want) {
   const none = showStats([{ season: 1, episode: 1, watchedAt: "" }], tenEps);
   eq("range: no times", [none.firstWatchedAt, none.lastWatchedAt], [null, null]);
 }
+// Undated logs ("Date unknown": no watchedAt): they count toward the episode
+// count and completion, never toward a span, pace, binge or "as it aired";
+// and an undated watch is an episode's FIRST watch, so a dated one is a rewatch.
+{
+  const u = (season, episode) => ({ season, episode, watchedAt: "" });
+  const only = showStats([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((e) => u(1, e)), tenEps);
+  eq("undated only: complete, no pace/badge/range",
+    { count: countLabel(only), complete: only.complete, pace: only.paceMs, level: only.bingeLevel, asAired: only.asAired, range: [only.firstWatchedAt, only.lastWatchedAt] },
+    { count: "All 10 episodes", complete: true, pace: null, level: 0, asAired: false, range: [null, null] });
+  eq("undated only: no range lines", watchRangeLines(only.firstWatchedAt, only.lastWatchedAt, new Date()), null);
+  const some = showStats([u(1, 1), u(1, 2), ...eps(1, [0, 1, 2, 3], 3)], tenEps);
+  eq("undated + dated: counted, only dated timed",
+    { count: countLabel(some), pace: some.paceMs === null ? null : paceLabel(some.paceMs), level: some.bingeLevel, range: [some.firstWatchedAt, some.lastWatchedAt] },
+    { count: "6 of 10 episodes", pace: "in a day", level: 3, range: [at(0), at(3)] });
+  // E1-E4 first watched undated, rewatched in one night: no pace from the
+  // rewatches (they are not first watches).
+  const re = showStats([u(1, 1), u(1, 2), u(1, 3), u(1, 4), ...eps(1, [0, 1, 2, 3])], tenEps);
+  eq("undated first, dated rewatch ignored",
+    { count: countLabel(re), pace: re.paceMs, level: re.bingeLevel, range: [re.firstWatchedAt, re.lastWatchedAt] },
+    { count: "4 of 10 episodes", pace: null, level: 0, range: [null, null] });
+  // Order doesn't matter: the dated watch listed first still loses to the undated one.
+  const re2 = showStats([...eps(1, [0, 1, 2, 3]), u(1, 1), u(1, 2), u(1, 3), u(1, 4)], tenEps);
+  eq("undated first regardless of order", [re2.paceMs, re2.firstWatchedAt], [null, null]);
+  // As it aired: weekly episodes with undated first watches are not judged.
+  const weeklyU = { 1: "2026-01-05", 2: "2026-01-12", 3: "2026-01-19", 4: "2026-01-26" };
+  const aired4 = { seasons: [{ seasonNumber: 1, episodeCount: 4 }], lastAired: { season: 1, episode: 4 }, airDatesBySeason: { 1: weeklyU } };
+  const au = showStats([u(1, 1), u(1, 2), u(1, 3), u(1, 4)], aired4);
+  eq("undated: not judged as it aired", [au.asAired, au.complete], [false, true]);
+}
+
 // Formatting, in America/Los_Angeles, "now" = Dec 3 2026.
 const NOW = new Date("2026-12-03T20:00:00Z");
 const wr = (a, b) => watchRangeLines(a, b, NOW);
@@ -297,6 +328,26 @@ eq("fmt: local new year", wr("2026-01-01T05:00:00Z", "2026-01-01T06:00:00Z"), ["
 eq("fmt: missing", wr(null, "2026-11-27T18:00:00Z"), null);
 eq("fmt: invalid", wr("nope", "2026-11-27T18:00:00Z"), null);
 eq("fmt: reversed", wr("2026-11-27T18:00:00Z", "2026-11-16T18:00:00Z"), ["Nov 16 –", "Nov 27"]);
+
+// /history grouping: undated rows (Episodes, or a Shows row with only undated
+// logs) form one last group, "Date unknown", with no stamp; without the
+// label they are dropped (the old behaviour, still the default).
+{
+  const rows = [
+    { id: "u1", at: "" },
+    { id: "d1", at: "2026-12-03T18:00:00Z" },
+    { id: "u2", at: "nope" },
+    { id: "d2", at: "2025-06-01T18:00:00Z" },
+  ];
+  const g = groupByTimeBucket(rows, (r) => r.at, NOW, UNDATED_LABEL);
+  const last = g[g.length - 1];
+  eq("groups: undated last, labelled, unstamped",
+    { n: g.length, label: last.bucket.label, ids: last.rows.map((r) => r.item.id), stamps: last.rows.map((r) => r.stamp) },
+    { n: 3, label: "Date unknown", ids: ["u1", "u2"], stamps: ["", ""] });
+  eq("groups: dated ones keep their buckets", g.slice(0, 2).map((x) => x.rows.map((r) => r.item.id)), [["d1"], ["d2"]]);
+  eq("groups: without a label undated rows are dropped", groupByTimeBucket(rows, (r) => r.at, NOW).flatMap((x) => x.rows.map((r) => r.item.id)), ["d1", "d2"]);
+  eq("groups: only undated", groupByTimeBucket([{ at: "" }], (r) => r.at, NOW, UNDATED_LABEL).map((x) => x.bucket.label), ["Date unknown"]);
+}
 
 console.log(failed ? `\n${failed} FAILED` : "\nall passed");
 process.exit(failed ? 1 : 0);

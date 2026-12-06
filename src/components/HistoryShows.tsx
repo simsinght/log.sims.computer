@@ -8,7 +8,7 @@ import type { HistorySeasonsPage } from "@/lib/historySeasons";
 import { countLabel, paceLabel, type ShowStats } from "@/lib/showStats";
 import BingeBadge, { AsAiredBadge, drawsOutside } from "@/components/BingeBadge";
 import { seasonHref, showHref } from "@/lib/routes";
-import { groupByTimeBucket } from "@/lib/timeBuckets";
+import { UNDATED_LABEL, groupByTimeBucket } from "@/lib/timeBuckets";
 import { watchRangeLines } from "@/lib/watchRange";
 
 // After this long without a first page, say why (a cold watch index reads the
@@ -95,7 +95,8 @@ function RollupItem({
             single day, which shows like the Episodes view: its time under a
             day heading, else its date). */}
         <span className="flex shrink-0 flex-col items-end self-start pt-0.5 text-xs tabular-nums text-gray-500">
-          {(range && range.length > 1 ? range : [stamp]).map((l) => (
+          {/* A show with only undated logs has no stamp: nothing here. */}
+          {(range && range.length > 1 ? range : [stamp]).filter(Boolean).map((l) => (
             <span key={l} className="whitespace-nowrap">
               {l}
             </span>
@@ -265,9 +266,10 @@ function HistoryRollup({ kind }: { kind: keyof typeof KINDS }) {
   }
 
   // Viewer-timezone buckets by each show's latest watch (this view only
-  // renders in the browser: its data is fetched after mount).
+  // renders in the browser: its data is fetched after mount). Shows whose
+  // logs are all undated come last, under "Date unknown".
   const now = new Date();
-  const groups = groupByTimeBucket(shows, (s) => s.lastWatchedAt, now);
+  const groups = groupByTimeBucket(shows, (s) => s.lastWatchedAt, now, UNDATED_LABEL);
   return (
     <div className={listTop}>
       {groups.map(({ bucket, rows }) => (

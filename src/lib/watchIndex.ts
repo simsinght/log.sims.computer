@@ -34,6 +34,7 @@ export interface EpisodeWatch {
   tmdbId: string;
   season: number;
   episode: number;
+  // "" when the record has none: watched, date unknown.
   watchedAt: string;
   note?: string;
   tags?: string[];
@@ -208,7 +209,10 @@ export async function getShowWatches(
   return watches.filter((w) => w.tmdbId === id).sort(byEpisodeThenWatched);
 }
 
-/** getShowWatches' order: episode order, then watchedAt (stable for ties). */
+/**
+ * getShowWatches' order: episode order, then watchedAt (stable for ties); an
+ * undated watch ("") comes first, as the earliest.
+ */
 export function byEpisodeThenWatched(a: EpisodeWatch, b: EpisodeWatch): number {
   return (
     a.season - b.season ||
@@ -220,19 +224,20 @@ export function byEpisodeThenWatched(a: EpisodeWatch, b: EpisodeWatch): number {
 /**
  * The earliest watchedAt per episode, keyed "<season>-<episode>" (the same key
  * as WatchedMarkers' episodeKey): when each episode was first watched. Pure,
- * over watches already read (e.g. getShowWatches' result); watches without a
- * parseable watchedAt are skipped.
+ * over watches already read (e.g. getShowWatches' result). A watch without a
+ * parseable watchedAt ("date unknown") counts as earlier than any dated one:
+ * its episode maps to "" (first watched, date unknown — no date shown).
  */
 export function firstWatchedAt(watches: EpisodeWatch[]): Record<string, string> {
   const out: Record<string, string> = {};
   const times: Record<string, number> = {};
   for (const w of watches) {
-    const t = Date.parse(w.watchedAt);
-    if (Number.isNaN(t)) continue;
+    const parsed = Date.parse(w.watchedAt);
+    const t = Number.isNaN(parsed) ? -Infinity : parsed;
     const key = `${w.season}-${w.episode}`;
     if (!(key in times) || t < times[key]) {
       times[key] = t;
-      out[key] = w.watchedAt;
+      out[key] = t === -Infinity ? "" : w.watchedAt;
     }
   }
   return out;

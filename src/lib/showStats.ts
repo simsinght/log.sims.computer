@@ -5,7 +5,11 @@
  * scripts/show-stats-check.mjs. The binge rules and why they are what they
  * are: docs/badges.md (keep it in step with the constants below).
  *
- * Definitions (all over each episode's FIRST watch; rewatches never count):
+ * Definitions (all over each episode's FIRST watch; rewatches never count).
+ * An undated watch ("date unknown") is that episode's first watch, before
+ * any dated one: it counts toward the count and completion, but takes no part
+ * in the date range, pace, binge or "as it aired" — so a show watched only
+ * undated has no dates and no pace line or badge:
  *  - Count: distinct regular episodes watched (season >= 1). Specials
  *    (season 0) count only when nothing else of the show was watched.
  *  - Aired: aired regular episodes, from the seasons' episode counts up to
@@ -144,7 +148,12 @@ export function airedBySeason(
   return out.size ? out : null;
 }
 
-/** Each episode's earliest parseable watch time, grouped by season. */
+/**
+ * Each episode's first watch time, grouped by season. An undated watch
+ * ("watched, date unknown") is earlier than any dated one, so an episode with
+ * one has NaN: it counts, but never times anything (a later dated watch of it
+ * is a rewatch).
+ */
 function firstWatches(watches: StatWatch[]): Map<number, Map<number, number>> {
   const bySeason = new Map<number, Map<number, number>>();
   for (const w of watches) {
@@ -152,8 +161,7 @@ function firstWatches(watches: StatWatch[]): Map<number, Map<number, number>> {
     if (!eps) bySeason.set(w.season, (eps = new Map()));
     const t = Date.parse(w.watchedAt);
     const have = eps.get(w.episode);
-    // NaN marks "watched, time unknown": it counts, but never times anything.
-    if (have === undefined || (!Number.isNaN(t) && (Number.isNaN(have) || t < have))) {
+    if (have === undefined || Number.isNaN(t) || (!Number.isNaN(have) && t < have)) {
       eps.set(w.episode, t);
     }
   }

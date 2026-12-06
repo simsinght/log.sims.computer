@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { parseNewWatchedAt } from "@/lib/watchEdit";
 import { getAuthedAgent } from "@/lib/atproto/agent";
 import { getSession } from "@/lib/session";
 import { resolveRouting } from "@/lib/atproto/routing";
@@ -34,16 +35,6 @@ function normalizeTags(raw: unknown): string[] {
     out.push(tag);
   }
   return out;
-}
-
-function normalizeWatchedAt(raw: unknown): string | null {
-  if (raw === undefined || raw === null || raw === "") {
-    return new Date().toISOString();
-  }
-  if (typeof raw !== "string") return null;
-  const parsed = new Date(raw);
-  if (Number.isNaN(parsed.getTime())) return null;
-  return parsed.toISOString();
 }
 
 function optionalInt(raw: unknown): number | undefined {
@@ -83,10 +74,12 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Missing title" }, { status: 400 });
   }
 
-  const watchedAt = normalizeWatchedAt(body.watchedAt);
-  if (!watchedAt) {
-    return NextResponse.json({ error: "Invalid watchedAt" }, { status: 400 });
+  // Absent (or null / ""): watched, date unknown — written without the field.
+  const when = parseNewWatchedAt(body.watchedAt);
+  if (!when.ok) {
+    return NextResponse.json({ error: when.error }, { status: 400 });
   }
+  const watchedAt = when.value;
 
   const tags = normalizeTags(body.tags);
   const note =
@@ -117,7 +110,9 @@ export async function POST(request: NextRequest) {
         episode,
       },
     );
-    const rewatch = rewatchRequested || alreadyWatched;
+    // An undated log ("watched, date unknown") is never flagged a rewatch:
+    // readers place it before every dated watch, so it is the first watch.
+    const rewatch = rewatchRequested || (alreadyWatched && watchedAt !== undefined);
 
     const watch = await createWatch(
       agent,
@@ -140,7 +135,7 @@ export async function POST(request: NextRequest) {
     recordWatchWrite(did, routing.diary, watch.uri.split("/").pop() ?? "", {
       tmdbId: String(tmdbId),
       mediaType,
-      watchedAt,
+      ...(watchedAt ? { watchedAt } : {}),
       season,
       episode,
       tags,

@@ -818,20 +818,21 @@ function makeStore(db: DatabaseSync, file: string) {
 
     /**
      * When each episode of a show was first watched, keyed "<season>-<episode>"
-     * (watchIndex.firstWatchedAt's key). Undated watches are skipped.
+     * (watchIndex.firstWatchedAt's key and rule): an undated watch
+     * (watched_ms 0) is earlier than any dated one, so such an episode maps
+     * to "" (first watched, date unknown).
      */
     firstWatchPerEpisode(did: string, tmdbId: number | string): Record<string, string> {
+      // SQLite: the bare watched_at comes from the MIN(watched_ms) row.
       const rows = q(
-        `SELECT season, episode, watched_at FROM watches w
+        `SELECT season, episode, MIN(watched_ms) AS first_ms, watched_at,
+           SUM(watched_ms = 0) AS undated
+         FROM watches
          WHERE did = ? AND tmdb_id = ? AND season IS NOT NULL AND episode IS NOT NULL
-           AND watched_ms > 0
-           AND watched_ms = (SELECT MIN(watched_ms) FROM watches x
-             WHERE x.did = w.did AND x.tmdb_id = w.tmdb_id AND x.season = w.season
-               AND x.episode = w.episode AND x.watched_ms > 0)
-         ORDER BY season, episode`,
-      ).all(did, String(tmdbId)) as { season: number; episode: number; watched_at: string }[];
+         GROUP BY season, episode ORDER BY season, episode`,
+      ).all(did, String(tmdbId)) as { season: number; episode: number; watched_at: string; undated: number }[];
       const out: Record<string, string> = {};
-      for (const r of rows) out[`${r.season}-${r.episode}`] ??= r.watched_at;
+      for (const r of rows) out[`${r.season}-${r.episode}`] = r.undated > 0 ? "" : r.watched_at;
       return out;
     },
 
@@ -1065,9 +1066,10 @@ function makeStore(db: DatabaseSync, file: string) {
     },
 
     /**
-     * Each watched episode's first dated watch for a set of shows (TV episode
+     * Each watched episode's first watch for a set of shows (TV episode
      * watches only), one row per (show, season, episode); firstMs null when
-     * none of its watches has a time.
+     * that first watch has no time — an undated watch (watched_ms 0) counts
+     * as earlier than any dated one (showStats' firstWatches rule).
      */
     firstEpisodeWatches(
       did: string,
@@ -1076,7 +1078,8 @@ function makeStore(db: DatabaseSync, file: string) {
       if (tmdbIds.length === 0) return [];
       return (
         q(
-          `SELECT tmdb_id, season, episode, MIN(NULLIF(watched_ms, 0)) AS first_ms
+          `SELECT tmdb_id, season, episode,
+             CASE WHEN SUM(watched_ms = 0) > 0 THEN NULL ELSE MIN(watched_ms) END AS first_ms
            FROM watches
            WHERE did = ? AND tmdb_id IN (SELECT value FROM json_each(?))
              AND media_type = 'tv' AND season IS NOT NULL AND episode IS NOT NULL

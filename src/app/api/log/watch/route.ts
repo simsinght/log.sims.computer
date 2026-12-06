@@ -54,7 +54,8 @@ function intField(raw: unknown, min: number): number | null {
  * PUT /api/log/note. Only the fields sent change; every other field is kept.
  *
  * Body: { rkey, watchedAt?, tags?, note? } — `tags: []` / `note: ""` remove
- * them. The shelf (Popfeed listItem) holds no dates, so it is not touched.
+ * them, and `watchedAt: null` makes the log undated ("date unknown": the
+ * field is removed from the record). The shelf (Popfeed listItem) holds no dates, so it is not touched.
  */
 export async function PUT(request: NextRequest) {
   const agent = await getAuthedAgent();
@@ -66,10 +67,13 @@ export async function PUT(request: NextRequest) {
   const rkey = parseRkey(body.rkey);
   if (!rkey) return bad("Invalid rkey");
 
-  let watchedAt: string | undefined;
+  // null: clear it (watched, date unknown).
+  let watchedAt: string | null | undefined;
   let tags: string[] | undefined;
   let note: string | undefined;
-  if (body.watchedAt !== undefined) {
+  if (body.watchedAt === null) {
+    watchedAt = null;
+  } else if (body.watchedAt !== undefined) {
     const r = checkWatchedAt(body.watchedAt);
     if (!r.ok) return bad(r.error);
     watchedAt = r.value;
@@ -98,7 +102,8 @@ export async function PUT(request: NextRequest) {
     if (!existing) return bad("Watch not found", 404);
 
     const record: Record<string, unknown> = { ...existing.value };
-    if (watchedAt !== undefined) record.watchedAt = watchedAt;
+    if (watchedAt === null) delete record.watchedAt;
+    else if (watchedAt !== undefined) record.watchedAt = watchedAt;
     if (tags !== undefined) {
       if (tags.length > 0) record.tags = tags;
       else delete record.tags;
@@ -120,7 +125,7 @@ export async function PUT(request: NextRequest) {
     return NextResponse.json({
       watch: {
         rkey,
-        watchedAt: record.watchedAt,
+        watchedAt: typeof record.watchedAt === "string" ? record.watchedAt : "",
         tags: Array.isArray(record.tags) ? record.tags : [],
         note: typeof record.note === "string" ? record.note : null,
       },

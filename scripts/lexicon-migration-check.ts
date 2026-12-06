@@ -91,6 +91,8 @@ console.log("planPublicMove (pure)");
         records: [
           { rkey: "3c0", value: { $type: OLD_WATCH, tmdbId: "1396", mediaType: "tv", season: 1, episode: 2, watchedAt: "2026-01-01T00:00:00Z" } },
           { rkey: "3c1", value: { $type: OLD_WATCH, tmdbId: "7", mediaType: "anime", watchedAt: "2026-01-02T00:00:00Z" } },
+          // watchedAt optional (lexicon 2026-12-06): an undated log moves as-is.
+          { rkey: "3c2", value: { $type: OLD_WATCH, tmdbId: "1396", mediaType: "tv", season: 1, episode: 3, createdAt: "2026-01-03T00:00:00Z" } },
         ],
       },
     ],
@@ -104,6 +106,12 @@ console.log("planPublicMove (pure)");
   );
   const c4 = odd.find((w) => w.op === "create" && w.rkey === "3c1");
   check("unknown mediaType moves unchanged", c4?.op === "create" && c4.value.mediaType === "anime");
+  const c5 = odd.find((w) => w.op === "create" && w.rkey === "3c2");
+  check(
+    "undated log (no watchedAt) moves unchanged (no watchedAt added)",
+    c5?.op === "create" && !("watchedAt" in c5.value) && c5.value.episode === 3 && c5.value.$type === NEW_WATCH,
+    c5,
+  );
 }
 
 // --- fake PDS ---------------------------------------------------------------

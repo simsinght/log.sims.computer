@@ -213,7 +213,8 @@ export async function showsPageFromIndex(
     list.push({
       season: e.season,
       episode: e.episode,
-      // The first dated watch, or "" — showStats counts it but times nothing.
+      // The first watch, or "" when it is undated — showStats counts it but
+      // times nothing.
       watchedAt: e.firstMs === null ? "" : new Date(e.firstMs).toISOString(),
     });
   }
@@ -278,7 +279,8 @@ export async function seasonsPageFromIndex(
     list.push({
       season: e.season,
       episode: e.episode,
-      // The first dated watch, or "" — showStats counts it but times nothing.
+      // The first watch, or "" when it is undated — showStats counts it but
+      // times nothing.
       watchedAt: e.firstMs === null ? "" : new Date(e.firstMs).toISOString(),
     });
   }
