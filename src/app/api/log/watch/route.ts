@@ -8,6 +8,8 @@ import {
   PrivateNoteError,
   deleteNoteAfterLog,
   editLog,
+  parseNoteVisibility,
+  type NoteVisibilityChoice,
 } from "@/lib/atproto/privateNotes";
 import { recordPrivateNoteWrite } from "@/lib/privateNotesIndex";
 import { unwatchEpisode } from "@/lib/atproto/unwatchEpisode";
@@ -63,7 +65,10 @@ function intField(raw: unknown, min: number): number | null {
  * (resolveRouting — the diary space for spaces accounts, failing closed), like
  * PUT /api/log/note. Only the fields sent change; every other field is kept.
  *
- * Body: { rkey, watchedAt?, watchedAtPrecision?, tags?, note? } — `tags: []`
+ * Body: { rkey, watchedAt?, watchedAtPrecision?, tags?, note?, noteVisibility? }
+ * — `noteVisibility` ("public" / "private", only with `note`) is the owner's
+ * choice of home for the note, moving it when it differs (editLog); absent,
+ * the account's routing decides, as before. `tags: []`
  * / `note: ""` remove them, and `watchedAt: null` makes the log undated
  * ("date unknown": the field is removed from the record, with any
  * watchedAtPrecision). A new watchedAt comes with its watchedAtPrecision
@@ -112,6 +117,13 @@ export async function PUT(request: NextRequest) {
     if (!r.ok) return bad(r.error);
     note = r.value;
   }
+  let visibility: NoteVisibilityChoice | undefined;
+  if (body.noteVisibility !== undefined) {
+    const v = parseNoteVisibility(body.noteVisibility);
+    if (!v.ok) return bad("Invalid noteVisibility");
+    if (note === undefined) return bad("noteVisibility is sent with note");
+    visibility = v.value;
+  }
   if (watchedAt === undefined && tags === undefined && note === undefined) {
     return bad("Nothing to change");
   }
@@ -130,6 +142,7 @@ export async function PUT(request: NextRequest) {
       rkey,
       edit: {
         note,
+        visibility,
         apply: changesOther
           ? (record) => {
               // watchedAt and watchedAtPrecision are one value: null drops

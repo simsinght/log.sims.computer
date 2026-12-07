@@ -14,6 +14,12 @@
  *    is the public log rewritten, and a public `note` it still carried from
  *    before is dropped from it (copies already served can't be recalled).
  *  - delete: the public log goes first, then its note (best effort).
+ *  - a note the owner moves (Public / Private on the note itself, LogEdit
+ *    visibility): to private, the space note is written first and only then
+ *    is the public `note` dropped; to public, the space note is deleted
+ *    first and then the text goes on the public log, which, if it fails,
+ *    puts the space note back. Either way a failure leaves both homes as
+ *    they were.
  *
  * The note never falls back to the public record. A note the account wrote
  * while notes were private stays private when the setting is turned off:
@@ -90,12 +96,13 @@ export function repoNotesRoute(
     session.oauthClient === "spaces" &&
     session.spacesCapable === true &&
     !session.spacesUnauthorized;
+  const choice = canChooseNoteVisibility(mode, session);
   if (mode.noteVisibility === "private") {
     // The spaces beta refuses app passwords on every space route.
     if (session.method === "app_password") {
       return { write: "unavailable", spaceUri: null, message: NOTES_APP_PASSWORD_MESSAGE };
     }
-    return { write: "private", spaceUri: space };
+    return { write: "private", spaceUri: space, choice };
   }
   if (!mode.verified) {
     return {
@@ -104,7 +111,76 @@ export function repoNotesRoute(
       message: NOTES_UNAVAILABLE_MESSAGE,
     };
   }
-  return { write: "inline", spaceUri: readable ? space : null };
+  return { write: "inline", spaceUri: readable ? space : null, choice };
+}
+
+/**
+ * Whether this session can keep a note in either home, so the note editors
+ * offer Public / Private on each note: the account's mode was read, and this
+ * sign-in's token came from the spaces client (only Settings' "Private",
+ * or a sign-in while notes were private, gets one), on a PDS that answered
+ * the authenticated spaces probe with an authorized yes. Nothing here starts
+ * an upgrade: without such a token the editors show no choice and notes go
+ * where the Settings default says. Only for a public-repo diary (the caller
+ * never asks for a whole diary in a space, which has nothing to choose).
+ */
+export function canChooseNoteVisibility(
+  mode: { verified: boolean },
+  session: {
+    method?: string;
+    oauthClient?: string;
+    spacesCapable?: boolean;
+    spacesUnauthorized?: boolean;
+  },
+): boolean {
+  return (
+    mode.verified &&
+    session.method === "oauth" &&
+    session.oauthClient === "spaces" &&
+    session.spacesCapable === true &&
+    !session.spacesUnauthorized
+  );
+}
+
+export type NoteVisibilityChoice = "public" | "private";
+
+/** `noteVisibility` from a request body: absent, a choice, or invalid. */
+export function parseNoteVisibility(
+  raw: unknown,
+): { ok: true; value: NoteVisibilityChoice | undefined } | { ok: false } {
+  if (raw === undefined || raw === null) return { ok: true, value: undefined };
+  if (raw === "public" || raw === "private") return { ok: true, value: raw };
+  return { ok: false };
+}
+
+export const PRIVATE_NOT_AVAILABLE =
+  "Couldn't keep this note private: tvlog can't reach your private space " +
+  "with this sign-in, so nothing was saved. Turn private notes on in " +
+  "Settings, or save the note as public.";
+
+export const MOVE_TO_PUBLIC_FAILED =
+  "Couldn't take your note out of your private space, so nothing changed. " +
+  "Try again in a moment.";
+
+/**
+ * For a new log: the space to keep its note in, or null for inside the log.
+ * `visibility` is the owner's choice for this note (absent: the account's
+ * routing decides, as before). Private never falls back to public: a choice
+ * of private this session can't write throws PrivateNoteError (409). A whole
+ * diary in a space keeps notes inside its (private) logs whatever is asked.
+ */
+export function newNoteSpace(
+  notes: NotesRoute,
+  diary: WriteDestination,
+  visibility: NoteVisibilityChoice | undefined,
+): string | null {
+  if (notes.write === "unavailable") throw new PrivateNoteError(notes.message, 503);
+  if (diary.kind !== "publicRepo") return null;
+  if (visibility === undefined) return notes.write === "private" ? notes.spaceUri : null;
+  if (visibility === "public") return null;
+  if (notes.write === "private") return notes.spaceUri;
+  if (notes.choice && notes.spaceUri) return notes.spaceUri;
+  throw new PrivateNoteError(PRIVATE_NOT_AVAILABLE, 409);
 }
 
 // --- TIDs -----------------------------------------------------------------------
@@ -341,6 +417,9 @@ export async function createWithPrivateNote<T>(opts: {
 export interface LogEdit {
   // Absent: the note is not being changed. "" clears it.
   note?: string;
+  // The owner's choice of home for this note (with `note` only). Absent:
+  // the routing decides, as before. Ignored for a whole diary in a space.
+  visibility?: NoteVisibilityChoice;
   // Other field changes to the log record (watchedAt, tags), applied in place.
   apply?: (record: Record<string, unknown>) => void;
 }
@@ -359,8 +438,15 @@ export interface LogEditResult {
  *    the space for this log: the space (it stays private);
  *  - "inline" otherwise: the log record;
  *  - "unavailable": refused (PrivateNoteError 503), nothing written.
+ * With `edit.visibility` (a public-repo diary), the owner's choice wins:
+ *  - "private": the space (refused with PrivateNoteError 409 when this
+ *    session can't write there; never public instead);
+ *  - "public": the log record, and a note this log had in the space is
+ *    deleted first (moved).
  * Space first, then the public log; a failed space write or read aborts with
- * nothing written. Throws PrivateNoteError(404) when the log doesn't exist.
+ * nothing written, and a failed public write puts the space note back as it
+ * was. An empty note clears both homes. Throws PrivateNoteError(404) when the
+ * log doesn't exist.
  */
 export async function editLog(opts: {
   agent: Agent;
@@ -395,16 +481,23 @@ export async function editLog(opts: {
       throw new PrivateNoteError(notes.message, 503);
     }
     const spaceUri = notes.spaceUri;
+    const repoDiary = diary.kind === "publicRepo";
+    const want = repoDiary ? edit.visibility : undefined;
+    if (want === "private" && !(notes.write === "private" || (notes.choice && spaceUri))) {
+      throw new PrivateNoteError(PRIVATE_NOT_AVAILABLE, 409);
+    }
     let prior: Record<string, unknown> | null = null;
     let toSpace = false;
-    if (spaceUri && diary.kind === "publicRepo") {
+    if (spaceUri && repoDiary) {
       try {
         prior = await getPrivateNote(agent, did, spaceUri, rkey);
       } catch (err) {
         logFailure("space note read failed; nothing saved", err);
         throw spaceWriteFailure(err);
       }
-      toSpace = notes.write === "private" || prior !== null;
+      toSpace =
+        want === "private" ||
+        (want === undefined && (notes.write === "private" || prior !== null));
     }
     if (toSpace && spaceUri) {
       try {
@@ -436,6 +529,27 @@ export async function editLog(opts: {
       }
       current = { text: edit.note || null, private: !!edit.note };
     } else {
+      if (prior && spaceUri) {
+        // Moving the note public (or clearing it under a public choice): the
+        // space copy goes first; the public write below puts it back if it
+        // fails.
+        try {
+          await deleteRecord(agent, space(spaceUri), {
+            repo: did,
+            collection: NOTE_COLLECTION,
+            rkey,
+          });
+        } catch (err) {
+          if ((err as { error?: unknown })?.error !== "RecordNotFound") {
+            logFailure("space note delete failed; nothing changed", err);
+            throw isRateLimitedError(err)
+              ? err
+              : new PrivateNoteError(MOVE_TO_PUBLIC_FAILED);
+          }
+        }
+        opts.onNote?.(rkey, null);
+        wroteSpace = { spaceUri, prior };
+      }
       if (edit.note) record.note = edit.note;
       else delete record.note;
       changed = true;

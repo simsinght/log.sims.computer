@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import SpacesSection from "@/components/SpacesSection";
+import { forgetNoteChoice } from "@/components/NoteVisibility";
 import { aboutDuration } from "@/lib/atproto/writeBudget";
 
 interface Summary {
@@ -147,7 +148,9 @@ function startUpgrade() {
 
 /**
  * The Notes default: public (inside each log) or private (only the text, in
- * a private space on the user's PDS). No picker when logging; this is it.
+ * a private space on the user's PDS). Once private notes are on with this
+ * sign-in, each note also offers Public / Private where it is written
+ * (NoteVisibility), starting from this default.
  * What else changes (logs and earlier notes stay public) is said in the
  * result line right after switching, not up front.
  */
@@ -191,6 +194,8 @@ function NotesSection({
         setMessage(data.error ?? "Couldn't save. Try again in a moment.");
       } else {
         if (data.noteVisibility) setVisibility(data.noteVisibility);
+        // The note editors' default (and whether they offer the choice).
+        forgetNoteChoice();
         setMessage(data.message ?? null);
         router.refresh();
       }

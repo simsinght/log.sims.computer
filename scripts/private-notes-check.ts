@@ -22,11 +22,16 @@ import {
 } from "../src/lib/atproto/diaryMode.ts";
 import {
   LOG_COLLECTION,
+  MOVE_TO_PUBLIC_FAILED,
   NOTE_COLLECTION,
   NOTES_UNAVAILABLE_MESSAGE,
+  PRIVATE_NOT_AVAILABLE,
   PrivateNoteError,
   SPACE_WRITE_FAILED,
+  canChooseNoteVisibility,
   createWithPrivateNote,
+  newNoteSpace,
+  parseNoteVisibility,
   deleteNoteAfterLog,
   editLog,
   nextTid,
@@ -182,6 +187,20 @@ console.log("notes routing (repoNotesRoute)");
   check("unverified, spaces token: refuse the whole diary (null)", n === null);
   n = repoNotesRoute(v("private"), { method: "app_password" }, SPACE);
   check("private + app password: refused with a pointer to OAuth", n?.write === "unavailable" && n.spaceUri === null);
+
+  // Per-note Public / Private: offered only when this session can write to
+  // the space right now. Never an upgrade from the editor.
+  check("choice: spaces token, default public", repoNotesRoute(v("public"), spacesTok, SPACE)?.choice === true);
+  check("choice: spaces token, default private", repoNotesRoute(v("private"), spacesTok, SPACE)?.choice === true);
+  check("no choice: default-client token (private notes never turned on with this sign-in)", !repoNotesRoute(v("public"), defaultTok, SPACE)?.choice && !repoNotesRoute(v("private"), defaultTok, SPACE)?.choice);
+  check("no choice: spaces token, PDS not (yet) known capable", !canChooseNoteVisibility(v("public"), { ...spacesTok, spacesCapable: undefined }) && !canChooseNoteVisibility(v("public"), { ...spacesTok, spacesCapable: false }));
+  check("no choice: spaces token without the space grant", !repoNotesRoute(v("public"), { ...spacesTok, spacesUnauthorized: true }, SPACE)?.choice);
+  check("no choice: app password", !canChooseNoteVisibility(v("public"), { method: "app_password", oauthClient: "spaces", spacesCapable: true }) && !repoNotesRoute(v("private"), { method: "app_password" }, SPACE)?.choice);
+  check("no choice: mode unread (unverified)", !canChooseNoteVisibility(v("public", false), spacesTok) && !repoNotesRoute(v("public", false), defaultTok, SPACE)?.choice);
+  check("noteVisibility parsing: absent / public / private / junk", (() => {
+    const a = parseNoteVisibility(undefined), b = parseNoteVisibility("public"), c = parseNoteVisibility("private"), d = parseNoteVisibility("friends");
+    return a.ok && a.value === undefined && b.ok && b.value === "public" && c.ok && c.value === "private" && !d.ok;
+  })());
 }
 
 // --- fake PDS -------------------------------------------------------------------
@@ -424,6 +443,165 @@ console.log("edit / clear (editLog)");
   check("missing log: 404, nothing written", missing instanceof PrivateNoteError && (missing as PrivateNoteError).status === 404 && !pds.ops.some((o) => o.includes("nope") && o.includes(".put")));
 }
 
+console.log("per-note visibility: a new log (newNoteSpace)");
+{
+  const CHOICE_PUBLIC: NotesRoute = { write: "inline", spaceUri: SPACE, choice: true };
+  const CHOICE_PRIVATE: NotesRoute = { write: "private", spaceUri: SPACE, choice: true };
+  const spaceDiary: WriteDestination = { kind: "space", spaceUri: SPACE };
+  check("absent = before: private default -> space", newNoteSpace(PRIVATE, PUBLIC_REPO, undefined) === SPACE);
+  check("absent = before: public default -> inline (even with a readable space)", newNoteSpace(INLINE_READABLE, PUBLIC_REPO, undefined) === null && newNoteSpace(INLINE, PUBLIC_REPO, undefined) === null);
+  check("private chosen against a public default -> space", newNoteSpace(CHOICE_PUBLIC, PUBLIC_REPO, "private") === SPACE);
+  check("public chosen against a private default -> inline", newNoteSpace(CHOICE_PRIVATE, PUBLIC_REPO, "public") === null);
+  const refused = (() => { try { newNoteSpace(INLINE, PUBLIC_REPO, "private"); return null; } catch (e) { return e; } })();
+  check("private chosen, session can't write the space -> refused 409, never inline", refused instanceof PrivateNoteError && (refused as PrivateNoteError).status === 409 && (refused as Error).message === PRIVATE_NOT_AVAILABLE);
+  const refused2 = (() => { try { newNoteSpace(INLINE_READABLE, PUBLIC_REPO, "private"); return null; } catch (e) { return e; } })();
+  check("private chosen, readable space but no choice flag -> refused", refused2 instanceof PrivateNoteError);
+  const unavailable = (() => { try { newNoteSpace(UNAVAILABLE, PUBLIC_REPO, "public"); return null; } catch (e) { return e; } })();
+  check("mode unknown: refused whatever is chosen (503)", unavailable instanceof PrivateNoteError && (unavailable as PrivateNoteError).status === 503);
+  check("whole diary in a space: choice ignored, note inside the space log", newNoteSpace({ write: "inline", spaceUri: null }, spaceDiary, "private") === null && newNoteSpace({ write: "inline", spaceUri: null }, spaceDiary, "public") === null);
+}
+
+console.log("per-note visibility: moving a note (editLog)");
+{
+  const CHOICE: NotesRoute = { write: "inline", spaceUri: SPACE, choice: true };
+  const CHOICE_PRIVATE: NotesRoute = { write: "private", spaceUri: SPACE, choice: true };
+  const writesOf = (pds: ReturnType<typeof fakePds>) => pds.ops.filter((o) => !o.includes(".get "));
+  const publicText = (pds: ReturnType<typeof fakePds>) => JSON.stringify([...pds.coll("repo", LOG_COLLECTION).values()]);
+
+  // public -> private
+  {
+    const pds = fakePds();
+    pds.coll("repo", LOG_COLLECTION).set("m1", logValue({ note: "was public" }));
+    const hook: [string, string | null][] = [];
+    const r = await editLog({ agent: pds.agent, did: DID, diary: PUBLIC_REPO, notes: CHOICE, rkey: "m1", edit: { note: "was public", visibility: "private" }, onNote: (k, t) => hook.push([k, t]) });
+    check("public -> private: space put FIRST, then the public log rewritten", writesOf(pds).join(",") === `space.put ${NOTE_COLLECTION}/m1,repo.put ${LOG_COLLECTION}/m1`, pds.ops);
+    check("public -> private: the public log has no note", !("note" in pds.coll("repo", LOG_COLLECTION).get("m1")!));
+    check("public -> private: the space holds the text under the log's rkey", pds.coll(SPACE, NOTE_COLLECTION).get("m1")?.text === "was public");
+    check("public -> private: answer private, index told", r.note === "was public" && r.notePrivate && hook.length === 1 && hook[0][1] === "was public");
+  }
+  {
+    const pds = fakePds();
+    pds.coll("repo", LOG_COLLECTION).set("m1b", logValue({ note: "old" }));
+    await editLog({ agent: pds.agent, did: DID, diary: PUBLIC_REPO, notes: CHOICE_PRIVATE, rkey: "m1b", edit: { note: "new words", visibility: "private" } });
+    check("public -> private with new words (private default): same order", writesOf(pds).join(",") === `space.put ${NOTE_COLLECTION}/m1b,repo.put ${LOG_COLLECTION}/m1b` && pds.coll(SPACE, NOTE_COLLECTION).get("m1b")?.text === "new words" && !publicText(pds).includes("new words"), pds.ops);
+  }
+  {
+    // The private write fails: fail closed.
+    const pds = fakePds({ failSpace: "put" });
+    pds.coll("repo", LOG_COLLECTION).set("m2", logValue({ note: "public words" }));
+    const err = await throws(() => editLog({ agent: pds.agent, did: DID, diary: PUBLIC_REPO, notes: CHOICE, rkey: "m2", edit: { note: "secret words", visibility: "private" } }));
+    check("public -> private, space write fails: plain error (SPACE_WRITE_FAILED)", err instanceof PrivateNoteError && (err as Error).message === SPACE_WRITE_FAILED, String(err));
+    check("...no public write at all", !pds.ops.some((o) => o.startsWith("repo.put") || o.startsWith("repo.create")), pds.ops);
+    check("...the public record is untouched", JSON.stringify(pds.coll("repo", LOG_COLLECTION).get("m2")) === JSON.stringify(logValue({ note: "public words" })));
+    check("...and the new text was made public nowhere", !publicText(pds).includes("secret words"));
+  }
+  {
+    // The space read fails before anything: nothing written.
+    const pds = fakePds({ failSpace: "get" });
+    pds.coll("repo", LOG_COLLECTION).set("m2b", logValue({ note: "public words" }));
+    const err = await throws(() => editLog({ agent: pds.agent, did: DID, diary: PUBLIC_REPO, notes: CHOICE, rkey: "m2b", edit: { note: "secret", visibility: "private" } }));
+    check("public -> private, space read fails: error, nothing written", err instanceof PrivateNoteError && !pds.ops.some((o) => o.includes(".put ") || o.includes(".delete ")) && !publicText(pds).includes("secret"), pds.ops);
+  }
+  {
+    // The public removal fails after the space write: the space note is
+    // taken back out, the log stays as it was.
+    const pds = fakePds({ failRepo: "put" });
+    pds.coll("repo", LOG_COLLECTION).set("m3", logValue({ note: "public words" }));
+    const err = await throws(() => editLog({ agent: pds.agent, did: DID, diary: PUBLIC_REPO, notes: CHOICE, rkey: "m3", edit: { note: "public words", visibility: "private" } }));
+    check("public -> private, public rewrite fails: error reaches the caller", !!err);
+    check("...the space note is undone (deleted), the public log as it was", !pds.coll(SPACE, NOTE_COLLECTION).has("m3") && pds.coll("repo", LOG_COLLECTION).get("m3")?.note === "public words" && pds.ops.at(-1) === `space.delete ${NOTE_COLLECTION}/m3`, pds.ops);
+  }
+  {
+    // Private chosen where this session can't write the space: refused.
+    const pds = fakePds();
+    pds.coll("repo", LOG_COLLECTION).set("m4", logValue({ note: "public words" }));
+    const err = await throws(() => editLog({ agent: pds.agent, did: DID, diary: PUBLIC_REPO, notes: INLINE, rkey: "m4", edit: { note: "secret", visibility: "private" } }));
+    check("private chosen without a writable space: 409, nothing written, nothing public", err instanceof PrivateNoteError && (err as PrivateNoteError).status === 409 && !pds.ops.some((o) => o.includes(".put ")) && !publicText(pds).includes("secret"), pds.ops);
+    const err2 = await throws(() => editLog({ agent: pds.agent, did: DID, diary: PUBLIC_REPO, notes: INLINE_READABLE, rkey: "m4", edit: { note: "secret", visibility: "private" } }));
+    check("...also with a readable space but no choice flag", err2 instanceof PrivateNoteError && (err2 as PrivateNoteError).status === 409 && !publicText(pds).includes("secret"));
+  }
+  {
+    // Private default, no choice flag (as today): private still goes to the space.
+    const pds = fakePds();
+    pds.coll("repo", LOG_COLLECTION).set("m4b", logValue());
+    await editLog({ agent: pds.agent, did: DID, diary: PUBLIC_REPO, notes: PRIVATE, rkey: "m4b", edit: { note: "secret", visibility: "private" } });
+    check("private chosen on a private-default route without the flag: the space, as before", pds.coll(SPACE, NOTE_COLLECTION).get("m4b")?.text === "secret" && !publicText(pds).includes("secret"));
+  }
+
+  // private -> public
+  {
+    const pds = fakePds();
+    pds.coll("repo", LOG_COLLECTION).set("m5", logValue());
+    pds.coll(SPACE, NOTE_COLLECTION).set("m5", noteRecord(DID, "m5", "was private", logValue(), null));
+    const hook: [string, string | null][] = [];
+    const r = await editLog({ agent: pds.agent, did: DID, diary: PUBLIC_REPO, notes: CHOICE_PRIVATE, rkey: "m5", edit: { note: "was private", visibility: "public" }, onNote: (k, t) => hook.push([k, t]) });
+    check("private -> public: space note deleted, then the text on the public log", writesOf(pds).join(",") === `space.delete ${NOTE_COLLECTION}/m5,repo.put ${LOG_COLLECTION}/m5`, pds.ops);
+    check("private -> public: public log carries it, space empty", pds.coll("repo", LOG_COLLECTION).get("m5")?.note === "was private" && !pds.coll(SPACE, NOTE_COLLECTION).has("m5"));
+    check("private -> public: answer public, index told the private copy is gone", r.note === "was private" && !r.notePrivate && hook.length === 1 && hook[0][1] === null);
+  }
+  {
+    // The space delete fails: nothing changes, nothing public.
+    const pds = fakePds({ failSpace: "delete" });
+    pds.coll("repo", LOG_COLLECTION).set("m6", logValue());
+    pds.coll(SPACE, NOTE_COLLECTION).set("m6", noteRecord(DID, "m6", "still private", logValue(), null));
+    const err = await throws(() => editLog({ agent: pds.agent, did: DID, diary: PUBLIC_REPO, notes: CHOICE, rkey: "m6", edit: { note: "still private", visibility: "public" } }));
+    check("private -> public, space delete fails: plain error", err instanceof PrivateNoteError && (err as Error).message === MOVE_TO_PUBLIC_FAILED, String(err));
+    check("...no public write, note still private", !pds.ops.some((o) => o.startsWith("repo.put")) && pds.coll(SPACE, NOTE_COLLECTION).get("m6")?.text === "still private" && !("note" in pds.coll("repo", LOG_COLLECTION).get("m6")!), pds.ops);
+  }
+  {
+    // The public write fails after the space delete: the note is put back.
+    const pds = fakePds({ failRepo: "put" });
+    pds.coll("repo", LOG_COLLECTION).set("m7", logValue());
+    const prior = noteRecord(DID, "m7", "keep me", logValue(), null);
+    pds.coll(SPACE, NOTE_COLLECTION).set("m7", prior);
+    const hook: [string, string | null][] = [];
+    const err = await throws(() => editLog({ agent: pds.agent, did: DID, diary: PUBLIC_REPO, notes: CHOICE, rkey: "m7", edit: { note: "keep me", visibility: "public" }, onNote: (k, t) => hook.push([k, t]) }));
+    check("private -> public, public write fails: error reaches the caller", !!err && !(err instanceof PrivateNoteError));
+    check("...the space note is restored as it was", JSON.stringify(pds.coll(SPACE, NOTE_COLLECTION).get("m7")) === JSON.stringify(prior) && pds.ops.at(-1) === `space.put ${NOTE_COLLECTION}/m7`, pds.ops);
+    check("...the public log unchanged, index told the note is back", !("note" in pds.coll("repo", LOG_COLLECTION).get("m7")!) && hook.at(-1)?.[1] === "keep me", hook);
+  }
+
+  // Empty note: nothing anywhere, whichever home held it.
+  {
+    const pds = fakePds();
+    pds.coll("repo", LOG_COLLECTION).set("e1", logValue({ note: "public words" }));
+    const r = await editLog({ agent: pds.agent, did: DID, diary: PUBLIC_REPO, notes: CHOICE, rkey: "e1", edit: { note: "", visibility: "private" } });
+    check("empty + private, note was public: public note removed, no space note written", !("note" in pds.coll("repo", LOG_COLLECTION).get("e1")!) && !pds.coll(SPACE, NOTE_COLLECTION).has("e1") && !pds.ops.some((o) => o.startsWith("space.put")) && r.note === null, pds.ops);
+    pds.coll(SPACE, NOTE_COLLECTION).set("e2", noteRecord(DID, "e2", "private words", logValue(), null));
+    pds.coll("repo", LOG_COLLECTION).set("e2", logValue());
+    const r2 = await editLog({ agent: pds.agent, did: DID, diary: PUBLIC_REPO, notes: CHOICE, rkey: "e2", edit: { note: "", visibility: "public" } });
+    check("empty + public, note was private: space note deleted, nothing public written", !pds.coll(SPACE, NOTE_COLLECTION).has("e2") && !("note" in pds.coll("repo", LOG_COLLECTION).get("e2")!) && r2.note === null);
+    pds.coll(SPACE, NOTE_COLLECTION).set("e3", noteRecord(DID, "e3", "private words", logValue(), null));
+    pds.coll("repo", LOG_COLLECTION).set("e3", logValue());
+    await editLog({ agent: pds.agent, did: DID, diary: PUBLIC_REPO, notes: CHOICE, rkey: "e3", edit: { note: "", visibility: "private" } });
+    check("empty + private, note was private: space note deleted", !pds.coll(SPACE, NOTE_COLLECTION).has("e3") && !("note" in pds.coll("repo", LOG_COLLECTION).get("e3")!));
+    pds.coll("repo", LOG_COLLECTION).set("e4", logValue({ note: "public words" }));
+    await editLog({ agent: pds.agent, did: DID, diary: PUBLIC_REPO, notes: CHOICE, rkey: "e4", edit: { note: "", visibility: "public" } });
+    check("empty + public, note was public: removed", !("note" in pds.coll("repo", LOG_COLLECTION).get("e4")!) && !pds.coll(SPACE, NOTE_COLLECTION).has("e4"));
+  }
+
+  // Absent = before (the earlier editLog checks run without it too).
+  {
+    const pds = fakePds();
+    pds.coll("repo", LOG_COLLECTION).set("a1", logValue());
+    pds.coll(SPACE, NOTE_COLLECTION).set("a1", noteRecord(DID, "a1", "kept", logValue(), null));
+    await editLog({ agent: pds.agent, did: DID, diary: PUBLIC_REPO, notes: CHOICE, rkey: "a1", edit: { note: "kept, edited" } });
+    check("absent on a choice route: a private note stays private (as before)", pds.coll(SPACE, NOTE_COLLECTION).get("a1")?.text === "kept, edited" && !("note" in pds.coll("repo", LOG_COLLECTION).get("a1")!));
+    pds.coll("repo", LOG_COLLECTION).set("a2", logValue());
+    await editLog({ agent: pds.agent, did: DID, diary: PUBLIC_REPO, notes: CHOICE, rkey: "a2", edit: { note: "fresh" } });
+    check("absent on a public-default choice route: inline (as before)", pds.coll("repo", LOG_COLLECTION).get("a2")?.note === "fresh" && !pds.coll(SPACE, NOTE_COLLECTION).has("a2"));
+  }
+  {
+    // A whole diary in a space: the choice is ignored, the note stays inside the space log.
+    const pds = fakePds();
+    const spaceDiary: WriteDestination = { kind: "space", spaceUri: SPACE };
+    pds.coll(SPACE, LOG_COLLECTION).set("w1", logValue());
+    await editLog({ agent: pds.agent, did: DID, diary: spaceDiary, notes: INLINE, rkey: "w1", edit: { note: "diary words", visibility: "public" } });
+    await editLog({ agent: pds.agent, did: DID, diary: spaceDiary, notes: INLINE, rkey: "w1", edit: { note: "diary words 2", visibility: "private" } });
+    check("whole diary in a space: visibility ignored, note in the space log, nothing public", pds.coll(SPACE, LOG_COLLECTION).get("w1")?.note === "diary words 2" && pds.coll("repo", LOG_COLLECTION).size === 0 && !pds.coll(SPACE, NOTE_COLLECTION).has("w1"));
+  }
+}
+
 console.log("private notes with coarse and absent dates");
 {
   // The route's writePublic for a dated / coarse / undated log: the date
@@ -634,6 +812,16 @@ console.log("lexicons, scope, names");
     "POST /api/log: private note never handed to createWatch or the index",
     (post.match(/note: privateSpace \? undefined : note/g) ?? []).length === 2 && /createWithPrivateNote\(/.test(post) && /writePublic\(rkey\)/.test(post),
   );
+  check("POST /api/log: the note's home comes from newNoteSpace (owner's choice or default)", /newNoteSpace\(routing\.notes, routing\.diary, visibility\.value\)/.test(post) && /parseNoteVisibility\(body\.noteVisibility\)/.test(post));
+  const noteRoute = src("../src/app/api/log/note/route.ts");
+  check(
+    "GET /api/log/note: choice only for a public-repo diary with routing.notes.choice; false when routing fails",
+    /choice: routing\.diary\.kind === "publicRepo" && notes\.choice === true/.test(noteRoute) && /choice: false, default: "public"/.test(noteRoute),
+  );
+  check("PUT /api/log/note and /api/log/watch pass the choice to editLog", /edit: \{ note, visibility: visibility\.value \}/.test(noteRoute) && /note,\s+visibility,\s+apply:/.test(src("../src/app/api/log/watch/route.ts")));
+  check("no editor starts an OAuth upgrade", !/auth\/upgrade/.test(src("../src/components/LogDialog.tsx")) && !/auth\/upgrade/.test(src("../src/components/DiaryNotes.tsx")) && !/auth\/upgrade/.test(src("../src/components/NoteVisibility.tsx")));
+  const nv = src("../src/components/NoteVisibility.tsx");
+  check("editors show the control only when the server offered the choice", /return choice\?\.choice \? choice\.default : null;/.test(nv) && /\{shownVisibility && \(/.test(src("../src/components/LogDialog.tsx")) && /\{visibility && \(/.test(src("../src/components/DiaryNotes.tsx")));
   check("catch-up and import write no notes", !/\bnote\b/.test(src("../src/app/api/log/catch-up/route.ts")) && !/\bnote\b/.test(src("../src/lib/import/importer.ts")));
 }
 

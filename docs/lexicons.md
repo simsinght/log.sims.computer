@@ -163,7 +163,7 @@ All five are documentation-only changes in the sense of §4: no re-consent, and 
 
 ## 8. Private notes and the settings record (December 2026)
 
-Logs are public by default on every PDS. An account whose PDS supports spaces can keep just its **notes** private: the note text goes to an `at.stim.tv.note` record in the account's diary space (`at.stim.tv.diary`, skey `diary`) under **the same rkey as the public log**, and the public `at.stim.tv.log` carries no `note`. The choice is a default in Settings, not a per-log picker, and it is stored in the user's own PDS as the public record `at.stim.tv.settings/self`:
+Logs are public by default on every PDS. An account whose PDS supports spaces can keep just its **notes** private: the note text goes to an `at.stim.tv.note` record in the account's diary space (`at.stim.tv.diary`, skey `diary`) under **the same rkey as the public log**, and the public `at.stim.tv.log` carries no `note`. The default is chosen in Settings and stored in the user's own PDS as the public record `at.stim.tv.settings/self`; once private notes are on with the current sign-in, each note can also be made public or private where it is written (see [Architecture → Private notes](./architecture.md#private-notes)), with no lexicon change: a note simply lives in one home or the other:
 
 | `diaryLocation` | `noteVisibility` | Logs | Note text |
 |---|---|---|---|

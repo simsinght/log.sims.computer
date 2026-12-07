@@ -50,11 +50,13 @@ export type WatchlistRoute =
  * (always for "private"; for "inline"/"unavailable" when this session's
  * token reaches the diary space, so notes kept private before the setting was
  * turned off still show). Null for a whole diary in a space.
+ * `choice` is set when this session can write a note to either home, so the
+ * owner may pick Public / Private per note (canChooseNoteVisibility).
  */
 export type NotesRoute =
-  | { write: "inline"; spaceUri: string | null }
-  | { write: "private"; spaceUri: string }
-  | { write: "unavailable"; spaceUri: string | null; message: string };
+  | { write: "inline"; spaceUri: string | null; choice?: boolean }
+  | { write: "private"; spaceUri: string; choice?: boolean }
+  | { write: "unavailable"; spaceUri: string | null; message: string; choice?: undefined };
 
 export interface RecordRouting {
   ownerDid: string;

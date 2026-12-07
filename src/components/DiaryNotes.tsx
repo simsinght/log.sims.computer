@@ -5,6 +5,11 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { sectionHeading } from "@/components/ProfileRows";
 import { formatWatchWhen, type WatchPrecision } from "@/lib/watchDate";
+import {
+  NoteVisibilityPicker,
+  useNoteChoice,
+  type NoteVisibility,
+} from "@/components/NoteVisibility";
 
 // The lexicon's limit on at.stim.tv.log#note (also enforced by
 // PUT /api/log/note).
@@ -85,11 +90,19 @@ interface SavedNote {
   notePrivate: boolean;
 }
 
-async function saveNote(rkey: string, note: string): Promise<SavedNote> {
+async function saveNote(
+  rkey: string,
+  note: string,
+  visibility: NoteVisibility | null,
+): Promise<SavedNote> {
   const res = await fetch("/api/log/note", {
     method: "PUT",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ rkey, note }),
+    body: JSON.stringify({
+      rkey,
+      note,
+      ...(visibility ? { noteVisibility: visibility } : {}),
+    }),
   });
   const data = (await res.json().catch(() => ({}))) as {
     note?: string | null;
@@ -103,17 +116,22 @@ async function saveNote(rkey: string, note: string): Promise<SavedNote> {
 /**
  * The note text field with Save / Cancel (and Delete for an existing note),
  * flat on the page: an underlined field, no panel. Saving an empty field
- * clears the note.
+ * clears the note. When this session may choose (useNoteChoice), a Public /
+ * Private line under the field: the note's own home for an existing note,
+ * the Settings default for a new one; saving with the other moves it.
  */
 function NoteEditor({
   rkey,
   initial,
+  initialPrivate,
   ariaLabel,
   onDone,
   onCancel,
 }: {
   rkey: string;
   initial: string;
+  // Where the existing note is kept (ignored when there is none).
+  initialPrivate?: boolean;
   ariaLabel: string;
   onDone: (saved: SavedNote) => void;
   onCancel: () => void;
@@ -122,15 +140,25 @@ function NoteEditor({
   const [value, setValue] = useState(initial);
   const [saving, setSaving] = useState<"save" | "delete" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const noteDefault = useNoteChoice();
+  const home: NoteVisibility | null = initial.trim()
+    ? initialPrivate
+      ? "private"
+      : "public"
+    : null;
+  const [picked, setPicked] = useState<NoteVisibility | null>(null);
+  const visibility = noteDefault ? (picked ?? home ?? noteDefault) : null;
   const count = graphemes(value.trim());
   const tooLong = count > MAX_NOTE;
-  const unchanged = value.trim() === initial.trim();
+  const unchanged =
+    value.trim() === initial.trim() &&
+    (!visibility || !value.trim() || visibility === home);
 
   async function submit(next: string, kind: "save" | "delete") {
     setSaving(kind);
     setError(null);
     try {
-      onDone(await saveNote(rkey, next));
+      onDone(await saveNote(rkey, next, visibility));
       // The note shows on the episode, season and show pages: drop cached
       // copies of them (the watch index is write-through, so this re-render
       // already carries the new text).
@@ -160,6 +188,21 @@ function NoteEditor({
           {error}
         </p>
       )}
+      {visibility && (
+        <div className="flex items-center justify-between gap-3">
+          <NoteVisibilityPicker
+            value={visibility}
+            onChange={setPicked}
+            disabled={saving !== null}
+            className="-ml-2"
+          />
+          <span
+            className={`text-xs tabular-nums ${tooLong ? "text-red-300" : "text-gray-600"}`}
+          >
+            {count}/{MAX_NOTE}
+          </span>
+        </div>
+      )}
       <div className="flex items-center gap-1">
         {initial && (
           <button
@@ -174,7 +217,8 @@ function NoteEditor({
         <span
           className={`flex-1 text-right text-xs tabular-nums ${tooLong ? "text-red-300" : "text-gray-600"}`}
         >
-          {count}/{MAX_NOTE}
+          {/* With the Public / Private line the count sits on it. */}
+          {!visibility && `${count}/${MAX_NOTE}`}
         </span>
         <button
           type="button"
@@ -206,6 +250,7 @@ function NoteEditor({
 function NoteRow({
   rkey,
   note,
+  notePrivate,
   meta,
   editLabel,
   editable,
@@ -213,6 +258,7 @@ function NoteRow({
 }: {
   rkey: string;
   note: string;
+  notePrivate?: boolean;
   meta: React.ReactNode;
   editLabel: string;
   editable: boolean;
@@ -235,6 +281,7 @@ function NoteRow({
         <NoteEditor
           rkey={rkey}
           initial={note}
+          initialPrivate={notePrivate}
           ariaLabel={editLabel}
           onCancel={() => setEditing(false)}
           onDone={(next) => {
@@ -306,6 +353,8 @@ export function EpisodeNotes({
 }) {
   const [watches, setWatches] = useState(initial);
   const [adding, setAdding] = useState(false);
+  // Asked now so the editor opens with its Public / Private line in place.
+  useNoteChoice();
   const withNotes = watches.filter((w) => w.note);
   const latest = watches.reduce<NoteWatch | null>(
     (best, w) => (!best || w.watchedAt > best.watchedAt ? w : best),
@@ -356,6 +405,7 @@ export function EpisodeNotes({
           key={w.rkey}
           rkey={w.rkey}
           note={w.note as string}
+          notePrivate={w.notePrivate}
           editable
           editLabel={`Edit note for ${label}`}
           meta={
@@ -383,6 +433,8 @@ export function EpisodeNotes({
  */
 export function NotesSection({ items: initial }: { items: NoteListItem[] }) {
   const [items, setItems] = useState(initial);
+  // Asked now so the editor opens with its Public / Private line in place.
+  useNoteChoice();
   if (items.length === 0) return null;
 
   return (
@@ -392,6 +444,7 @@ export function NotesSection({ items: initial }: { items: NoteListItem[] }) {
           key={item.rkey}
           rkey={item.rkey}
           note={item.note}
+          notePrivate={item.notePrivate}
           editable
           editLabel={`Edit note for ${item.label}`}
           meta={

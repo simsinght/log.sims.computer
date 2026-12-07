@@ -3,7 +3,11 @@ import { getAuthedAgent } from "@/lib/atproto/agent";
 import { getSession } from "@/lib/session";
 import { resolveRouting } from "@/lib/atproto/routing";
 import { recordWatchWrite } from "@/lib/watchIndex";
-import { PrivateNoteError, editLog } from "@/lib/atproto/privateNotes";
+import {
+  PrivateNoteError,
+  editLog,
+  parseNoteVisibility,
+} from "@/lib/atproto/privateNotes";
 import { recordPrivateNoteWrite } from "@/lib/privateNotesIndex";
 import { upstreamError } from "@/lib/apiErrors";
 
@@ -22,6 +26,37 @@ function graphemeCount(s: string): number {
 }
 
 /**
+ * What the note editors offer: GET /api/log/note answers
+ * { choice: boolean, default: "public" | "private" }. `choice` is true when
+ * this session can keep a note in either home (routing.notes.choice: a
+ * public-repo diary whose mode was read, with a spaces-client token the PDS
+ * authorized), and the editors then show Public / Private on each note,
+ * preselecting `default` (the Settings choice) for a new one. False for a
+ * whole diary in a space, any other token, or when routing fails: no control,
+ * and notes go where the account's default says.
+ */
+export async function GET() {
+  const agent = await getAuthedAgent();
+  if (!agent || !agent.did) {
+    return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
+  }
+  const headers = { "Cache-Control": "no-store" };
+  try {
+    const routing = await resolveRouting(agent, await getSession());
+    const notes = routing.notes;
+    return NextResponse.json(
+      {
+        choice: routing.diary.kind === "publicRepo" && notes.choice === true,
+        default: notes.write === "private" ? "private" : "public",
+      },
+      { headers },
+    );
+  } catch {
+    return NextResponse.json({ choice: false, default: "public" }, { headers });
+  }
+}
+
+/**
  * Edit (or clear, or add) the note on one of the caller's own diary records:
  * a read-modify-write of the same record, same rkey, in the same place the
  * diary lives (resolveRouting — the diary space for spaces accounts, which
@@ -29,7 +64,10 @@ function graphemeCount(s: string): number {
  * record is kept as it is. With private notes the text goes to the diary
  * space instead and the public log loses any note it had (editLog).
  *
- * Body: { rkey: string, note: string } — an empty/blank note removes it.
+ * Body: { rkey: string, note: string, noteVisibility?: "public" | "private" }
+ * — an empty/blank note removes it (from whichever home held it).
+ * `noteVisibility` is the owner's choice of home for this note: a different
+ * one moves it (editLog). Absent: the account's routing decides, as before.
  */
 export async function PUT(request: NextRequest) {
   const agent = await getAuthedAgent();
@@ -38,7 +76,7 @@ export async function PUT(request: NextRequest) {
   }
   const did = agent.did;
 
-  let body: { rkey?: unknown; note?: unknown };
+  let body: { rkey?: unknown; note?: unknown; noteVisibility?: unknown };
   try {
     body = (await request.json()) as typeof body;
   } catch {
@@ -51,6 +89,10 @@ export async function PUT(request: NextRequest) {
   }
   if (typeof body.note !== "string") {
     return NextResponse.json({ error: "Invalid note" }, { status: 400 });
+  }
+  const visibility = parseNoteVisibility(body.noteVisibility);
+  if (!visibility.ok) {
+    return NextResponse.json({ error: "Invalid noteVisibility" }, { status: 400 });
   }
   const note = body.note.trim();
   if (graphemeCount(note) > MAX_NOTE_GRAPHEMES) {
@@ -71,7 +113,7 @@ export async function PUT(request: NextRequest) {
       diary: routing.diary,
       notes: routing.notes,
       rkey,
-      edit: { note },
+      edit: { note, visibility: visibility.value },
       onNote: space
         ? (k, text) => recordPrivateNoteWrite(did, space, k, text)
         : undefined,

@@ -4,6 +4,11 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { showToast } from "@/components/Toaster";
 import WheelDatePicker, { type PickPrecision } from "@/components/WheelDatePicker";
+import {
+  NoteVisibilityPicker,
+  useNoteChoice,
+  type NoteVisibility,
+} from "@/components/NoteVisibility";
 import { hasEarlierUnwatched, type EpisodeRef } from "@/lib/nextEpisode";
 import { useScrollLock } from "@/lib/useScrollLock";
 import {
@@ -112,6 +117,8 @@ interface ExistingWatch {
   watchedAtPrecision?: WatchPrecision;
   tags: string[];
   note: string | null;
+  // The note is kept in the account's private space.
+  notePrivate?: boolean;
 }
 
 type View =
@@ -248,6 +255,13 @@ export default function LogDialog({
   const [highlight, setHighlight] = useState(-1);
   const [vocab, setVocab] = useState<string[]>([]);
   const [note, setNote] = useState("");
+  // Public / Private for this note, when this session may choose (null: no
+  // control, the account's default applies). `noteVisPicked` is the owner's
+  // pick; until then an existing note keeps its home and a new one takes the
+  // Settings default.
+  const noteChoice = useNoteChoice();
+  const [noteVisPicked, setNoteVisPicked] = useState<NoteVisibility | null>(null);
+  const noteId = useId();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [catchUp, setCatchUp] = useState(false);
@@ -644,6 +658,7 @@ export default function LogDialog({
     setDraft("");
     setHighlight(-1);
     setNote(watch?.note ?? "");
+    setNoteVisPicked(null);
     setError(null);
     setConfirmDelete(false);
     scrollRef.current?.scrollTo({ top: 0 });
@@ -705,6 +720,20 @@ export default function LogDialog({
     }
   }
 
+  // Where an existing log's note is kept now (null: it has none).
+  function homeOf(watch: ExistingWatch): NoteVisibility | null {
+    if (!watch.note) return null;
+    return watch.notePrivate ? "private" : "public";
+  }
+
+  // The visibility the control shows (and a save sends), or null when there
+  // is no control: the owner's pick, else the note's own home, else the
+  // Settings default.
+  function noteVisibilityFor(watch: ExistingWatch | null): NoteVisibility | null {
+    if (!noteChoice) return null;
+    return noteVisPicked ?? (watch ? homeOf(watch) : null) ?? noteChoice;
+  }
+
   // What Save would send: only the fields that differ from the record as
   // loaded, so an untouched field is never rewritten from a stale copy.
   function editChanges(watch: ExistingWatch): Record<string, unknown> {
@@ -732,7 +761,16 @@ export default function LogDialog({
       }
     }
     if (!sameTags(tags, watch.tags)) changes.tags = tags;
-    if (note.trim() !== (watch.note ?? "").trim()) changes.note = note.trim();
+    const text = note.trim();
+    const vis = noteVisibilityFor(watch);
+    if (text !== (watch.note ?? "").trim()) {
+      changes.note = text;
+      if (vis) changes.noteVisibility = vis;
+    } else if (vis && text && vis !== homeOf(watch)) {
+      // Same words, other home: moved by the route.
+      changes.note = text;
+      changes.noteVisibility = vis;
+    }
     return changes;
   }
 
@@ -854,6 +892,8 @@ export default function LogDialog({
           ...picked,
           tags,
           note: note.trim() || undefined,
+          // Only with a note, and only when the sheet offered the choice.
+          ...(note.trim() && shownVisibility ? { noteVisibility: shownVisibility } : {}),
           // No rewatch field: the server sets it when the episode is already
           // in the account's history (a Rewatch control may return later).
           season: target.season,
@@ -918,6 +958,7 @@ export default function LogDialog({
   }
 
   const editing = view.kind === "edit" ? view : null;
+  const shownVisibility = noteVisibilityFor(editing ? editing.watch : null);
   const editDirty = editing
     ? Object.keys(editChanges(editing.watch)).length > 0
     : false;
@@ -1003,16 +1044,32 @@ export default function LogDialog({
         )}
       </div>
 
-      <label className="block">
-        <span className="mb-1.5 block text-sm text-gray-400">Note</span>
+      <div>
+        {/* The Public / Private choice sits on the label's own line, its
+            44px targets' slack taken back (-my-3), so the sheet is no
+            taller with it. */}
+        <div className="mb-1.5 flex items-center justify-between gap-3">
+          <label htmlFor={noteId} className="text-sm text-gray-400">
+            Note
+          </label>
+          {shownVisibility && (
+            <NoteVisibilityPicker
+              value={shownVisibility}
+              onChange={setNoteVisPicked}
+              disabled={submitting}
+              className="-my-3 -mr-2"
+            />
+          )}
+        </div>
         <textarea
+          id={noteId}
           value={note}
           onChange={(e) => setNote(e.target.value)}
           rows={2}
           placeholder="Optional"
           className="block w-full resize-none rounded-xl bg-white/[0.06] px-3 py-2 text-sm placeholder-gray-600 outline-none"
         />
-      </label>
+      </div>
     </div>
   );
 

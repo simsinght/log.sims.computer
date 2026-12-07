@@ -11,7 +11,9 @@ import { recordWatchWrite } from "@/lib/watchIndex";
 import {
   PrivateNoteError,
   createWithPrivateNote,
+  newNoteSpace,
   nextTid,
+  parseNoteVisibility,
 } from "@/lib/atproto/privateNotes";
 import { recordPrivateNoteWrite } from "@/lib/privateNotesIndex";
 import { upstreamError } from "@/lib/apiErrors";
@@ -28,6 +30,7 @@ interface LogBody {
   watchedAtPrecision?: unknown;
   tags?: unknown;
   note?: unknown;
+  noteVisibility?: unknown;
   rewatch?: unknown;
   season?: unknown;
   episode?: unknown;
@@ -103,6 +106,12 @@ export async function POST(request: NextRequest) {
     typeof body.note === "string" && body.note.trim()
       ? body.note.trim()
       : undefined;
+  // The owner's choice for this note ("public" / "private"); absent: the
+  // account's default (routing.notes), as before.
+  const visibility = parseNoteVisibility(body.noteVisibility);
+  if (!visibility.ok) {
+    return NextResponse.json({ error: "Invalid noteVisibility" }, { status: 400 });
+  }
   // The log sheet no longer has a Rewatch checkbox: the flag is derived below
   // from the account's history. An explicit `rewatch: true` is still honoured
   // so a client can expose the choice again without a route change.
@@ -115,14 +124,14 @@ export async function POST(request: NextRequest) {
     // follows the routing (diary space for spike accounts).
     const routing = await resolveRouting(agent, await getSession());
 
-    // Where the note goes (routing.notes): inside the log, or — private
-    // notes — an at.stim.tv.note in the diary space written BEFORE anything
-    // public, under the log's rkey; never the public record.
-    if (note && routing.notes.write === "unavailable") {
-      return NextResponse.json({ error: routing.notes.message }, { status: 503 });
-    }
-    const privateSpace =
-      note && routing.notes.write === "private" ? routing.notes.spaceUri : null;
+    // Where the note goes (routing.notes, or the owner's choice for this
+    // note): inside the log, or — private — an at.stim.tv.note in the diary
+    // space written BEFORE anything public, under the log's rkey; never the
+    // public record. A private choice this session can't write is refused
+    // (newNoteSpace throws), not made public.
+    const privateSpace = note
+      ? newNoteSpace(routing.notes, routing.diary, visibility.value)
+      : null;
 
     // A server known to be refusing this account's writes right now: say so
     // before writing anything, rather than fail halfway (shelf written, log
