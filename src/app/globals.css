@@ -343,3 +343,57 @@ body:has(.hero-under-header) .top-edge-strip {
     transform: scale(1.04, 0.9) skewX(3deg);
   }
 }
+
+/*
+ * The phone's floating corner (FloatingNav): line icons, no filled circles,
+ * over a soft pool of shade and blur out of the bottom-right corner, the
+ * mirror of the wordmark's pool above, so they stay legible over posters and
+ * stills. The pool takes no taps.
+ */
+.floating-nav-pool {
+  --pool: radial-gradient(
+    ellipse 100% 100% at 100% 100%,
+    #000 0%,
+    rgba(0, 0, 0, 0.92) 24%,
+    rgba(0, 0, 0, 0.72) 42%,
+    rgba(0, 0, 0, 0.42) 60%,
+    rgba(0, 0, 0, 0.18) 76%,
+    rgba(0, 0, 0, 0.05) 89%,
+    transparent 100%
+  );
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  z-index: 49;
+  width: 150px;
+  height: calc(140px + env(safe-area-inset-bottom));
+  pointer-events: none;
+  background: rgba(10, 10, 10, 0.6);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  -webkit-mask-image: var(--pool);
+  mask-image: var(--pool);
+}
+[data-floating-nav="home"] .floating-nav-pool,
+[data-floating-nav="profile"] .floating-nav-pool {
+  width: 160px;
+  height: calc(200px + env(safe-area-inset-bottom));
+}
+.floating-nav-icon svg {
+  filter: drop-shadow(0 1px 6px rgb(0 0 0 / 0.8));
+}
+
+/*
+ * Phones: room under every page with the floating corner, so its last row
+ * scrolls clear of it (the home screen's own padding already does). On top
+ * of each page's own bottom padding (at least 3rem): Home alone reaches
+ * 5rem above the safe area, Home with Settings (/profile) 8.25rem.
+ */
+@media (max-width: 639px) {
+  body:has([data-floating-nav="other"]) {
+    padding-bottom: calc(2.5rem + env(safe-area-inset-bottom));
+  }
+  body:has([data-floating-nav="profile"]) {
+    padding-bottom: calc(5.75rem + env(safe-area-inset-bottom));
+  }
+}

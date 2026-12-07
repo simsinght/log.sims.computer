@@ -1,9 +1,9 @@
 import Link from "next/link";
 
 /**
- * The round profile icon, a link to the user page (/profile). On a phone it
- * floats above the search button on the home screen (AppChrome); at desktop
- * widths it sits at the right end of the header instead.
+ * The round profile icon, a link to the user page (/profile), at the right
+ * end of the header at desktop widths. (On a phone the profile link is in the
+ * floating corner on the home screen instead: FloatingNav.)
  *
  * The visible circle is 40px; an invisible ::before ring widens the tap target
  * to 48px without changing the look.
