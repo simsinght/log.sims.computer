@@ -36,6 +36,7 @@ import {
   OVERRIDES_CHECK_MS,
   OVERRIDE_HANDLE_TTL_MS,
   OWNER_DID,
+  TEST_GUEST_DIDS,
 } from "./limits";
 
 export type { Admission, Tier };
@@ -119,6 +120,7 @@ export function tiers(): Tiers {
     resolveHandle,
     seedSeen: () => getStore()?.listAccounts().map((a) => a.did) ?? [],
     guestCeiling: GUEST_CEILING,
+    testGuests: TEST_GUEST_DIDS,
     refreshMs: FOLLOWS_REFRESH_MS,
     signinRefreshGapMs: FOLLOWS_SIGNIN_REFRESH_MIN_GAP_MS,
     signinWaitMs: FOLLOWS_SIGNIN_WAIT_MS,

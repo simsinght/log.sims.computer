@@ -16,7 +16,9 @@
  *
  * Accounts that have signed in are remembered (accounts-seen.json, DIDs and a
  * first-seen time) so the guest ceiling can tell a returning guest from a new
- * one. Guests counted = seen accounts that aren't friends right now.
+ * one. Guests counted = seen accounts that aren't friends right now, minus
+ * test accounts (deps.testGuests): those are guests for everything else, but
+ * hold no place and are let in past the ceiling.
  *
  * Privacy: logs counts and error codes only, never a DID or handle. The only
  * outside calls are the injected fetchers (the owner's follow list, and the
@@ -56,6 +58,8 @@ export interface TierDeps {
   /** Accounts known to have signed in before this feature (first run only). */
   seedSeen?: () => string[];
   guestCeiling: number;
+  /** Test accounts: still guests, but never counted against guestCeiling. */
+  testGuests?: readonly string[];
   refreshMs: number;
   /** Retry delay after a failed refresh (capped at refreshMs). */
   retryMs?: number;
@@ -334,9 +338,19 @@ export function createTiers(deps: TierDeps) {
     flushSeen();
   }
 
+  const testGuests = new Set(deps.testGuests ?? []);
+
+  /** Seen guests that hold a place under the ceiling (test accounts don't). */
   function guestCount(): number {
     let n = 0;
-    for (const d of seen.keys()) if (!friendNow(d)) n++;
+    for (const d of seen.keys()) if (!testGuests.has(d) && !friendNow(d)) n++;
+    return n;
+  }
+
+  /** Seen test accounts that are guests right now (counted apart). */
+  function testGuestCount(): number {
+    let n = 0;
+    for (const d of testGuests) if (seen.has(d) && !friendNow(d)) n++;
     return n;
   }
 
@@ -344,6 +358,7 @@ export function createTiers(deps: TierDeps) {
   function admission(did: string, handle?: string | null): Admission {
     if (tierOf(did, handle) === "friend") return "friend";
     if (seen.has(did)) return "returning";
+    if (testGuests.has(did)) return "new";
     return guestCount() < deps.guestCeiling ? "new" : "refused";
   }
 
@@ -380,6 +395,7 @@ export function createTiers(deps: TierDeps) {
       friendListAgeMin: follows === null ? null : Math.floor((now() - followsFetchedAt) / 60_000),
       guestsSignedIn: guestCount(),
       guestCeiling: deps.guestCeiling,
+      testGuestsSignedIn: testGuestCount(),
     };
   }
 

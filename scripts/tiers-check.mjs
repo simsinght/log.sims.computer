@@ -275,6 +275,51 @@ console.log("guest ceiling");
   check("ceiling 0: guests refused, owner admitted", closed.tiers.admitSignIn(A) === "refused" && closed.tiers.admitSignIn(OWNER) === "friend");
 }
 
+console.log("test accounts hold no guest place");
+{
+  const T1 = "did:plc:test1111";
+  const T2 = "did:plc:test2222";
+  const tf = tempFiles();
+  const follows = stubFollows();
+  follows.pages = [[A]];
+  // Already signed in before the list existed: two guests, two test accounts.
+  tf.write(SEEN_FILE, JSON.stringify({ [D]: 1, [E]: 2, [T1]: 3, [T2]: 4 }));
+  const { tiers } = make({ files: tf.files, follows, guestCeiling: 3, testGuests: [T1, T2] });
+  await tiers.refresh();
+  const s0 = tiers.summary();
+  check("stored test accounts are not counted", s0.guestsSignedIn === 2 && s0.testGuestsSignedIn === 2, s0);
+  check("they are still guests", tiers.tierOf(T1) === "guest" && tiers.tierOf(T2) === "guest");
+  check("and still returning guests", tiers.admitSignIn(T1) === "returning");
+  check("a new guest takes the freed place", tiers.admitSignIn(F) === "new");
+  check("the ceiling then holds for real guests", tiers.admitSignIn(G) === "refused" && tiers.summary().guestsSignedIn === 3, tiers.summary());
+  // A test account never seen before gets in at a full ceiling, and stays uncounted.
+  const fresh = make({ files: tempFiles().files, follows, guestCeiling: 1, testGuests: [T1] });
+  await fresh.tiers.refresh();
+  check("guest fills the only place", fresh.tiers.admitSignIn(D) === "new");
+  check("early check lets a new test account in when full", fresh.tiers.admission(T1) === "new");
+  check("authoritative check too, recorded", fresh.tiers.admitSignIn(T1) === "new" && fresh.tiers.admitSignIn(T1) === "returning");
+  const s1 = fresh.tiers.summary();
+  check("…without taking a place", s1.guestsSignedIn === 1 && s1.testGuestsSignedIn === 1 && fresh.tiers.admitSignIn(E) === "refused", s1);
+  // A test account the owner follows is a friend, counted in neither.
+  follows.pages = [[A, T1]];
+  await fresh.tiers.refresh();
+  check("a followed test account is a friend", fresh.tiers.tierOf(T1) === "friend" && fresh.tiers.summary().testGuestsSignedIn === 0);
+  // Without the list (the default), nothing changes.
+  const plain = make({ files: tempFiles().files, follows, guestCeiling: 1 });
+  await plain.tiers.refresh();
+  check("no test list: summary says 0", plain.tiers.summary().testGuestsSignedIn === 0);
+}
+{
+  const { TEST_GUEST_DIDS } = await import("../src/lib/tiers/limits.ts");
+  check(
+    "limits.ts names the three test accounts",
+    !process.env.TVLOG_TEST_GUEST_DIDS &&
+      TEST_GUEST_DIDS.length === 3 &&
+      ["did:plc:557ayvcmiuoh7atydfgnpkol", "did:plc:vgukuhhpsyf4d4kvhycxfomp", "did:plc:wwvjascsae2ceykkecsgnmeo"].every((d) => TEST_GUEST_DIDS.includes(d)),
+    TEST_GUEST_DIDS,
+  );
+}
+
 console.log("token bucket");
 {
   const clock = { t: 0 };

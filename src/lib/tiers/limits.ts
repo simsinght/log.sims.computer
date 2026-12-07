@@ -65,6 +65,24 @@ export const OVERRIDE_HANDLE_TTL_MS = 60 * MINUTE;
 export const GUEST_CEILING = envInt("TVLOG_GUEST_CEILING", 25, 0);
 
 /**
+ * Test accounts: guests in every way (lookup limits, the import queue, what
+ * they see), so guest behaviour can be tested with them, but they never take
+ * one of the GUEST_CEILING places, and one is let in even when the places are
+ * full. A comma-separated TVLOG_TEST_GUEST_DIDS replaces the list.
+ */
+export const TEST_GUEST_DIDS: readonly string[] = envStr(
+  "TVLOG_TEST_GUEST_DIDS",
+  [
+    "did:plc:557ayvcmiuoh7atydfgnpkol", // simtest.bsky.social
+    "did:plc:vgukuhhpsyf4d4kvhycxfomp", // probe account
+    "did:plc:wwvjascsae2ceykkecsgnmeo", // probe account
+  ].join(","),
+)
+  .split(",")
+  .map((d) => d.trim())
+  .filter(Boolean);
+
+/**
  * Interactive TMDB lookups that miss the cache, per guest: a token bucket of
  * this many tokens, refilled at this many per minute. In memory; a restart
  * refills everyone.

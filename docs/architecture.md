@@ -270,7 +270,7 @@ flowchart LR
 
 | Limit | Default | Where |
 |---|---|---|
-| New guests | 25 guests that have signed in (`accounts-seen.json`, DIDs + first-seen time; seeded from the appview's accounts on first run); past it a new guest sees "tvlog isn't open to new accounts yet". Friends and returning guests are never refused. | Early in `/api/auth/login` (when the identifier resolves to a DID, before the consent screen); authoritatively in `/api/auth/callback` (the fresh grant is revoked) and in app-password sign-in |
+| New guests | 25 guests that have signed in (`accounts-seen.json`, DIDs + first-seen time; seeded from the appview's accounts on first run); past it a new guest sees "tvlog isn't open to new accounts yet". Friends and returning guests are never refused. The test accounts (`TEST_GUEST_DIDS` in `src/lib/tiers/limits.ts`: simtest and the two probe accounts) are guests in every other way, so guest behaviour can be tested with them, but hold no place and are let in when the places are full. | Early in `/api/auth/login` (when the identifier resolves to a DID, before the consent screen); authoritatively in `/api/auth/callback` (the fresh grant is revoked) and in app-password sign-in |
 | TMDB lookups | 30 per minute per guest (token bucket, in memory, refilled on restart). Only requests that would reach TMDB count: cache hits, joining a fetch already in flight and background refreshes are free. Every surface counts (search, show/season/episode/movie/person pages, and the home/history pages' lookups). A refused lookup serves an old cached copy when there is one; otherwise the API answers 429 "Slow down a little, try again in a minute." and pages show that line instead of a 404. A refusal never opens the TMDB circuit for anyone else. | The TMDB cache's `admit` hook (`src/lib/tmdbCache/cache.ts`) and `search()` in `src/lib/tmdb.ts` |
 | Imports | One guest import at a time across the server; the rest wait as "queued" (Settings shows how many are ahead). A guest's import fetches TMDB one at a time with 250 ms pauses, pauses 2 s between diary batches and 100 ms after each show write; uploads over 25 MB are refused. Friends' imports start at once at full pace and never wait behind a guest's. | `src/lib/import/job.ts` + `src/lib/tiers/importQueue.ts` |
 | Logging | No limit. | — |
@@ -293,9 +293,10 @@ Entries are DIDs or handles. Changes are picked up within 15 s, no restart. A ha
 |---|---|
 | `TVLOG_OWNER_DID` | `did:plc:gqorgf2irpe5vy6osekgc3be` |
 | `TVLOG_GUEST_CEILING` | `25` (0 closes sign-in to everyone but friends) |
+| `TVLOG_TEST_GUEST_DIDS` | the three test accounts (comma-separated DIDs; replaces the list) |
 | `TVLOG_GUEST_TMDB_PER_MIN` | `30` |
 | `TVLOG_GUEST_IMPORT_MAX_MB` | `25` |
 | `TVLOG_FOLLOWS_REFRESH_MIN` | `60` |
 | `TVLOG_FOLLOWS_API` | `https://public.api.bsky.app` (tests/rehearsals only) |
 
-**Privacy.** The only outside calls are the owner's public follow list and the resolution of handles the owner typed into `friends.json`; nothing about tvlog's users is sent anywhere. Logs carry counts and error codes, never a DID or handle. `/api/healthz` → `tiers: { friendsCached, friendList: ok|stale|none, friendListAgeMin, guestsSignedIn, guestCeiling, guestImportsRunning, guestImportsQueued }`, counts only. Checks: `node scripts/tiers-check.mjs` (stubbed follow list, fake clock).
+**Privacy.** The only outside calls are the owner's public follow list and the resolution of handles the owner typed into `friends.json`; nothing about tvlog's users is sent anywhere. Logs carry counts and error codes, never a DID or handle. `/api/healthz` → `tiers: { friendsCached, friendList: ok|stale|none, friendListAgeMin, guestsSignedIn, guestCeiling, testGuestsSignedIn, guestImportsRunning, guestImportsQueued }`, counts only (`guestsSignedIn` leaves the test accounts out; `testGuestsSignedIn` counts them). Checks: `node scripts/tiers-check.mjs` (stubbed follow list, fake clock).
