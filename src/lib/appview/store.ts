@@ -924,6 +924,23 @@ function makeStore(db: DatabaseSync, file: string) {
      * i.e. exact, as watchDate.ts reads it). A range scan of watches_by_time over the window, so
      * the cost follows recent activity, not the size of the history.
      */
+    /**
+     * Every TV show the account has logged (any watch, dated or not) or has
+     * on any list, as tmdbIds — what the home's Discover row leaves out. Two
+     * index-only scans (watches_by_show, list_items_by_show).
+     */
+    knownTvIds(did: string): string[] {
+      return (
+        q(
+          `SELECT DISTINCT tmdb_id FROM watches
+             WHERE did = ? AND media_type = 'tv' AND tmdb_id != ''
+           UNION
+           SELECT DISTINCT tmdb_id FROM list_items
+             WHERE did = ? AND creative_work_type = 'tv_show' AND tmdb_id != ''`,
+        ).all(did, did) as { tmdb_id: string }[]
+      ).map((r) => r.tmdb_id);
+    },
+
     lastDatedTvWatchesSince(did: string, sinceMs: number): { tmdbId: string; lastMs: number }[] {
       return (
         q(

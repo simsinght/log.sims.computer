@@ -3,6 +3,7 @@ import { dataDir } from "@/lib/durableStore";
 import { createTmdbCache, type Hot, type TmdbCache } from "@/lib/tmdbCache/cache";
 import { openOrRecreateCacheStore } from "@/lib/tmdbCache/store";
 import { SLOW_DOWN_MESSAGE, takeGuestLookup } from "@/lib/tiers/server";
+import { deriveTrendingTv, type TrendingShow } from "@/lib/discover";
 
 const TMDB_BASE_URL = "https://api.themoviedb.org/3";
 const TMDB_IMAGE_BASE_URL = "https://image.tmdb.org/t/p";
@@ -209,6 +210,21 @@ function cached<K, T>(
   derive: (raw: unknown) => T,
 ): Promise<T> {
   return tmdbCache().memo(map, k, path, derive);
+}
+
+const trendingCache = new Map<string, Hot<TrendingShow[]>>();
+
+/**
+ * This week's trending TV shows (the home's Discover row), TV-only and with
+ * posters (lib/discover). One list for every viewer, cached like any other
+ * TMDB response (6 h fresh, stale-while-revalidate, last copy on failure);
+ * `shared`, so fetching it never spends or is refused by a guest's lookup
+ * allowance.
+ */
+export function getTrendingTv(): Promise<TrendingShow[]> {
+  return tmdbCache().memo(trendingCache, "week", "/trending/tv/week", deriveTrendingTv, {
+    shared: true,
+  });
 }
 
 async function tmdbFetch(

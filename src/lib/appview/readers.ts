@@ -432,6 +432,10 @@ export function showDiaryWatchesFromIndex(store: Store, did: string, tmdbId: num
  * staleness window (store.lastDatedTvWatchesSince, over the whole history —
  * no window a binge could fill). PDS: getWatching (the 60 s listItem cache /
  * a ~7-page scan, plus WATCHING_PDS_PAGES diary pages by rkey).
+ *
+ * Both also return knownTmdbIds for the Discover row, from what they already
+ * read: index, store.knownTvIds (every logged or listed show); PDS, every
+ * shelf in the same listItem scan plus the diary pages above.
  */
 export async function watching(agent: Caller, routing: RecordRouting): Promise<WatchingResult> {
   const did = agent.did;
@@ -442,7 +446,11 @@ export async function watching(agent: Caller, routing: RecordRouting): Promise<W
     (store) => {
       const now = Date.now();
       const { items, lastWatched } = watchingInputsFromIndex(store, did, now);
-      return watchingFrom(items, lastWatched, now);
+      const knownTmdbIds = store
+        .knownTvIds(did)
+        .map(Number)
+        .filter((id) => Number.isInteger(id) && id > 0);
+      return watchingFrom(items, lastWatched, now).then((r) => ({ ...r, knownTmdbIds }));
     },
     () => getWatching(agent, did, routing.diary),
   );

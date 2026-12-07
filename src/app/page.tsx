@@ -7,6 +7,14 @@ import { errFields } from "@/lib/atproto/spaces";
 import type { WatchingResult } from "@/lib/watching";
 import { watching as readWatching } from "@/lib/appview/readers";
 import Watching from "@/components/Watching";
+import DiscoverRow from "@/components/DiscoverRow";
+import { getTrendingTv } from "@/lib/tmdb";
+import {
+  DISCOVER_WAIT_MS,
+  pickDiscover,
+  trendingWithin,
+  type TrendingShow,
+} from "@/lib/discover";
 
 export const dynamic = "force-dynamic";
 
@@ -29,6 +37,12 @@ export default async function Home() {
   const session = await getSession();
   if (!session.did) return <Landing />;
 
+  // Started first, so it runs alongside everything below; bounded, so a slow
+  // or failing TMDB never holds the page up (the row is just left out).
+  const trending = trendingWithin(getTrendingTv(), DISCOVER_WAIT_MS, (err) =>
+    console.warn("[home] trending unavailable; no Discover row", errFields(err)),
+  );
+
   // A cookie the server can no longer back (OAuth store wiped by a restart):
   // clear it and go to sign-in, rather than a landing page under a stale header.
   const agent = await getAuthedAgent().catch(() => null);
@@ -46,11 +60,25 @@ export default async function Home() {
     watching = { shows: [], inProgressCount: 0, recentCount: 0 };
   }
 
+  return <HomeView watching={watching} trending={await trending} />;
+}
+
+function HomeView({
+  watching,
+  trending,
+}: {
+  watching: WatchingResult;
+  trending: TrendingShow[];
+}) {
+  const known = watching.knownTmdbIds ?? [];
+  const discover = pickDiscover(trending, known);
   return (
     <Watching
       shows={watching.shows}
       inProgressCount={watching.inProgressCount}
       recentCount={watching.recentCount}
+      isNew={watching.knownTmdbIds !== undefined && known.length === 0}
+      discover={discover.length > 0 ? <DiscoverRow shows={discover} /> : null}
     />
   );
 }

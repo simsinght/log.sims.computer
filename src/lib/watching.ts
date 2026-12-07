@@ -1,7 +1,7 @@
 import type { Agent } from "@atproto/api";
 import {
   WATCH_COLLECTION,
-  listCurrentlyWatching,
+  listCurrentlyWatchingAndShelved,
   type CurrentlyWatchingItem,
 } from "@/lib/atproto/records";
 import {
@@ -9,6 +9,7 @@ import {
   listRecords,
   type WriteDestination,
 } from "@/lib/atproto/write";
+import { isTvMediaType } from "@/lib/mediaType";
 import {
   getSeasonEpisodes,
   getShowDetail,
@@ -58,6 +59,10 @@ export interface WatchingResult {
   // window; see ./watchingRank) — lets the home tell "all caught up"
   // (recentCount > 0, no cards) from "nothing in progress lately" (0).
   recentCount: number;
+  // Every show this viewer has on a shelf or has logged, as far as the reads
+  // above saw (for the Discover row to leave out; never sent to the client).
+  // Absent when unknown.
+  knownTmdbIds?: number[];
 }
 
 // Card count, lookup bounds and the staleness cutoff live in ./watchingRank.
@@ -146,13 +151,27 @@ export async function getWatching(
   did: string,
   diaryDest: WriteDestination = PUBLIC_REPO,
 ): Promise<WatchingResult> {
-  const [items, values] = await Promise.all([
+  const [{ items, shelvedIds }, values] = await Promise.all([
     // Currently-watching is the public Popfeed shelf — unchanged. Only the
     // diary watch records follow the space routing.
-    listCurrentlyWatching(agent, did),
+    listCurrentlyWatchingAndShelved(agent, did),
     recentDiaryValues(agent, did, diaryDest),
   ]);
-  return watchingFrom(items, lastDatedTvWatches(values));
+  const result = await watchingFrom(items, lastDatedTvWatches(values));
+  // Logged shows beyond the diary window read here are nearly always on a
+  // shelf too (logging files the show on Currently Watching / Watched Shows).
+  return { ...result, knownTmdbIds: [...new Set([...shelvedIds, ...loggedTvIds(values)])] };
+}
+
+/** The tmdbIds of the TV diary records among `values` (dated or not). */
+function loggedTvIds(values: Record<string, unknown>[]): number[] {
+  const out: number[] = [];
+  for (const v of values) {
+    if (!isTvMediaType(v.mediaType)) continue;
+    const id = Number(v.tmdbId);
+    if (Number.isInteger(id) && id > 0) out.push(id);
+  }
+  return out;
 }
 
 /** The newest WATCHING_PDS_PAGES diary pages' record values (by rkey). */

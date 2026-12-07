@@ -74,6 +74,11 @@ export const POLICIES: { pattern: RegExp; name: string; policy: Policy }[] = [
     policy: { freshMs: 3 * DAY, graceMs: 3 * DAY },
   },
   { name: "credit", pattern: /^\/credit\/[A-Za-z0-9]+$/, policy: { freshMs: 3 * DAY, graceMs: 3 * DAY } },
+  // The week's trending shows (the home's Discover row): one list for every
+  // viewer, which TMDB recomputes daily. Refreshed in the background after
+  // 6 h; past a day the next request waits for TMDB, and if TMDB fails the
+  // last copy stands in (up to HARD_MAX_AGE_MS).
+  { name: "trending-tv", pattern: /^\/trending\/tv\/week$/, policy: { freshMs: 6 * HOUR, graceMs: 18 * HOUR } },
 ];
 
 export function policyFor(key: string): Policy | null {
@@ -160,6 +165,15 @@ export interface TmdbCacheOptions {
 }
 
 export type TmdbCache = ReturnType<typeof createTmdbCache>;
+
+export interface MemoOptions {
+  /**
+   * The same response for every viewer (not a lookup this viewer asked for,
+   * e.g. the trending list): its fetch never asks opts.admit, so it neither
+   * spends nor is refused by a guest's lookup allowance.
+   */
+  shared?: boolean;
+}
 
 function errCode(err: unknown): string {
   const e = err as { code?: string; name?: string; upstream?: number; errcode?: number; message?: string };
@@ -286,8 +300,8 @@ export function createTmdbCache(opts: TmdbCacheOptions) {
   }
 
   /** opts.admit for a fetch this request would start (joining one in flight is free). */
-  async function admit(key: string): Promise<void> {
-    if (!opts.admit || inflight.has(key)) return;
+  async function admit(key: string, shared: boolean): Promise<void> {
+    if (shared || !opts.admit || inflight.has(key)) return;
     try {
       await opts.admit();
     } catch (err) {
@@ -297,10 +311,10 @@ export function createTmdbCache(opts: TmdbCacheOptions) {
   }
 
   /** Disk, then TMDB, with stale-on-error. Throws what TMDB threw when there is no copy. */
-  async function load(path: string, key: string): Promise<Loaded> {
+  async function load(path: string, key: string, shared = false): Promise<Loaded> {
     const policy = store ? policyFor(key) : null;
     if (!policy) {
-      await admit(key);
+      await admit(key, shared);
       return fetchNet(path, key, TIMEOUT_MS);
     }
     const row = diskGet(key);
@@ -325,7 +339,7 @@ export function createTmdbCache(opts: TmdbCacheOptions) {
       return { ...fallback, stale: "error" };
     }
     try {
-      await admit(key);
+      await admit(key, shared);
     } catch (err) {
       // Not a TMDB failure: no circuit, no error count; an old copy will do.
       if (fallback) {
@@ -372,6 +386,7 @@ export function createTmdbCache(opts: TmdbCacheOptions) {
     k: K,
     path: string,
     derive: (raw: unknown) => T,
+    memoOpts: MemoOptions = {},
   ): Promise<T> {
     const key = cacheKey(path);
     const hot = map.get(k);
@@ -390,7 +405,7 @@ export function createTmdbCache(opts: TmdbCacheOptions) {
     }
     let loaded: Loaded;
     try {
-      loaded = await load(path, key);
+      loaded = await load(path, key, memoOpts.shared === true);
     } catch (err) {
       // The hot copy can stand in too (e.g. the disk tier failed to write it).
       if (hot && isStaleable(err) && t - hot.fetchedAt < HARD_MAX_AGE_MS) {
