@@ -153,6 +153,36 @@ export interface JetstreamStatus {
   dids: number;
 }
 
+/**
+ * The stream's part of /api/healthz: counts and durations only. Telling a
+ * quiet period from a stall: `cursorAgeSeconds` is the time since the last
+ * event from a tracked account in a tracked collection (it grows while those
+ * accounts are quiet); `lastMessageAgeSeconds` the time since the last event
+ * this process handled (null: none since start); `openForSeconds` how long
+ * the current socket has been open (null: not open).
+ */
+export function jetstreamHealth(
+  status: Pick<JetstreamStatus, "state" | "connectedSince" | "lastEventAt"> | null | undefined,
+  cursorUs: number,
+  now: number = Date.now(),
+): {
+  state: string;
+  connected: boolean;
+  cursorAgeSeconds: number | null;
+  lastMessageAgeSeconds: number | null;
+  openForSeconds: number | null;
+} {
+  const open = status?.state === "open";
+  const secs = (ms: number) => Math.max(0, Math.round(ms / 1000));
+  return {
+    state: status?.state ?? "not-started",
+    connected: open,
+    cursorAgeSeconds: cursorUs ? Math.round((now * 1000 - cursorUs) / 1e6) : null,
+    lastMessageAgeSeconds: status?.lastEventAt ? secs(now - status.lastEventAt) : null,
+    openForSeconds: open && status?.connectedSince ? secs(now - status.connectedSince) : null,
+  };
+}
+
 export function createJetstream(opts: JetstreamOptions) {
   const hosts = opts.hosts?.length ? opts.hosts : JETSTREAM_HOSTS;
   const log = opts.log ?? (() => {});

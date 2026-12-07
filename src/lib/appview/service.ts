@@ -24,7 +24,7 @@ import type { RecordRouting } from "@/lib/atproto/routing";
 import { DRIVER, openStore, type AccountRow, type Store } from "./store";
 import { PUBLIC_COLLECTIONS, WATCH, isIndexedCollection } from "./derive";
 import { runBackfill } from "./backfill";
-import { createJetstream, type JetEvent, type Jetstream } from "./jetstream";
+import { createJetstream, jetstreamHealth, type JetEvent, type Jetstream } from "./jetstream";
 import {
   LEXICON_MIGRATION,
   RENAMED_COLLECTIONS,
@@ -683,23 +683,18 @@ export function appviewHealth(): {
   disabledReason?: string;
   schemaVersion?: number;
   accounts?: number;
-  jetstream?: { state: string; connected: boolean; cursorAgeSeconds: number | null };
+  jetstream?: ReturnType<typeof jetstreamHealth>;
 } {
   try {
     const store = getStore();
     if (!store) return { enabled: false, driver: DRIVER, disabledReason: S.disabledReason ?? "disabled" };
     const cursor = Number(store.getState(CURSOR_KEY) ?? 0);
-    const js = S.jet?.status();
     return {
       enabled: true,
       driver: DRIVER,
       schemaVersion: store.schemaVersion(),
       accounts: store.countAccounts(),
-      jetstream: {
-        state: js?.state ?? "not-started",
-        connected: js?.state === "open",
-        cursorAgeSeconds: cursor ? Math.round((Date.now() * 1000 - cursor) / 1e6) : null,
-      },
+      jetstream: jetstreamHealth(S.jet?.status(), cursor),
     };
   } catch (err) {
     logError("health failed", err);

@@ -19,7 +19,7 @@ import {
   deriveWatchlistItem,
 } from "../src/lib/appview/derive.ts";
 import { SCHEMA_VERSION, openStore } from "../src/lib/appview/store.ts";
-import { buildUrl, isoToMicros, parseMessage } from "../src/lib/appview/jetstream.ts";
+import { buildUrl, isoToMicros, jetstreamHealth, parseMessage } from "../src/lib/appview/jetstream.ts";
 import {
   PUBLIC_REPO,
   applyWritesCreate,
@@ -332,6 +332,20 @@ check("swap result rows", s.recordKeys(DID, WATCH).map((x) => x.rkey).join() ===
 check("other collections untouched", s.recordKeys(DID, LIST_ITEM).length === 2);
 check("account complete", s.getAccount(DID)?.backfillState === "complete" && s.getAccount(DID)?.backfillPages === 2);
 check("edited note gone after swap", s.notes(DID, 1396).length === 0);
+
+console.log("jetstream: health shape (counts and durations only)");
+{
+  const now = 1_800_000_000_000;
+  const h = jetstreamHealth({ state: "open", connectedSince: now - 600_000, lastEventAt: now - 42_000 }, (now - 90_000) * 1000, now);
+  check("health keys: exactly state, connected, cursorAgeSeconds, lastMessageAgeSeconds, openForSeconds", Object.keys(h).join() === "state,connected,cursorAgeSeconds,lastMessageAgeSeconds,openForSeconds");
+  check("open: ages in seconds", h.connected && h.cursorAgeSeconds === 90 && h.lastMessageAgeSeconds === 42 && h.openForSeconds === 600);
+  const quiet = jetstreamHealth({ state: "open", connectedSince: now - 5_000, lastEventAt: null }, 0, now);
+  check("no event since start, no cursor: nulls; open time still shown", quiet.lastMessageAgeSeconds === null && quiet.cursorAgeSeconds === null && quiet.openForSeconds === 5);
+  const down = jetstreamHealth({ state: "backoff", connectedSince: null, lastEventAt: now - 1000 }, 0, now);
+  check("not open: openForSeconds null, connected false", down.openForSeconds === null && !down.connected && down.lastMessageAgeSeconds === 1);
+  const none = jetstreamHealth(undefined, 0, now);
+  check("not started", none.state === "not-started" && none.openForSeconds === null && none.lastMessageAgeSeconds === null);
+}
 
 console.log("jetstream: v2 message parsing (shapes captured live 2026-12-01)");
 check("iso -> micros keeps µs", isoToMicros("2026-12-01T09:15:00.233344Z") === Date.parse("2026-12-01T09:15:00Z") * 1000 + 233344);
