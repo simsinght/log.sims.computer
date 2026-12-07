@@ -12,6 +12,7 @@ import {
 import SlowDown from "@/components/SlowDown";
 import { SLOW_DOWN_MESSAGE } from "@/lib/tiers/messages";
 import ClampedText from "@/components/ClampedText";
+import ShareButton from "@/components/ShareButton";
 import { errFields } from "@/lib/atproto/spaces";
 import EpisodeList from "@/components/EpisodeList";
 import FavoriteButton from "@/components/FavoriteButton";
@@ -172,6 +173,13 @@ export default async function SeasonPage({
                 </div>
               )}
             </div>
+            {/* Level with the season's title (under the show's name), at the
+                column's right edge; the 44px tap target is pulled back in. */}
+            <ShareButton
+              title={`${show.title} — ${season.name}`}
+              path={seasonHref(show.tmdbId, seasonNumber)}
+              className="-mx-[11px] -mb-[11px] ml-auto mt-[17px] shrink-0 self-start p-[11px]"
+            />
           </div>
 
           {season.overview && (
