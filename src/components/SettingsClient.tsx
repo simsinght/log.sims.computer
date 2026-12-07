@@ -280,123 +280,6 @@ function AccountSection({
   );
 }
 
-// GET /api/import/movies: movie records an earlier import left in the account.
-interface MovieCounts {
-  logs: number;
-  shelfItems: number;
-  watchlistItems: number;
-  lists: number;
-}
-
-// What "Remove N movies" counts: the lists go with their items.
-function movieTotal(c: MovieCounts | null | undefined): number {
-  return c ? c.logs + c.shelfItems + c.watchlistItems : 0;
-}
-
-/**
- * "Remove N movies": a plain text action with a two-tap confirm, like
- * "Delete log" in the edit sheet. Reads its count from GET
- * /api/import/movies when it mounts, which is on page load and again when an
- * import finishes (the Import section hides it while one runs), and after
- * every removal.
- */
-function RemoveMovies() {
-  const router = useRouter();
-  const [counts, setCounts] = useState<MovieCounts | null>(null);
-  const [confirming, setConfirming] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [removed, setRemoved] = useState<number | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    try {
-      const res = await fetch("/api/import/movies");
-      if (res.ok) setCounts((await res.json()) as MovieCounts);
-    } catch {
-      /* the action just stays hidden */
-    }
-  }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  useEffect(() => {
-    if (!confirming) return;
-    const timer = window.setTimeout(() => setConfirming(false), 4000);
-    return () => window.clearTimeout(timer);
-  }, [confirming]);
-
-  async function onClick() {
-    if (!confirming) {
-      setConfirming(true);
-      return;
-    }
-    setConfirming(false);
-    setBusy(true);
-    setError(null);
-    setRemoved(null);
-    try {
-      const res = await fetch("/api/import/movies/remove", { method: "POST" });
-      // 200 {removed, remaining}; 429/503 {error, removed, remaining} when it
-      // stopped part way; 409 {error} while an import runs.
-      const data = (await res.json().catch(() => ({}))) as {
-        error?: string;
-        removed?: MovieCounts;
-        remaining?: MovieCounts;
-      };
-      const gone = movieTotal(data.removed);
-      if (data.remaining) setCounts(data.remaining);
-      if (res.ok) {
-        setRemoved(gone);
-      } else if (data.removed && data.remaining) {
-        const reason = data.error ?? "Try again in a moment.";
-        setError(
-          `Removed ${count(gone, "movie")}. ${fmt(movieTotal(data.remaining))} left: ${reason}`,
-        );
-      } else {
-        setError(data.error ?? `Couldn't remove movies (HTTP ${res.status}).`);
-      }
-      if (gone > 0) router.refresh();
-    } catch {
-      setError("Couldn't remove movies. Check your connection and try again.");
-    } finally {
-      setBusy(false);
-      void load();
-    }
-  }
-
-  const total = movieTotal(counts);
-  const showButton = total > 0 || busy;
-  return (
-    <>
-      {removed !== null && (
-        <p role="status" className="mt-3 text-sm text-gray-400">
-          Removed {count(removed, "movie")}.
-        </p>
-      )}
-      {showButton && (
-        // A 44px row like the Notes toggle, its slack below taken back so
-        // the next line sits as close as after plain text.
-        <div className="-mb-3 mt-1">
-          <button
-            onClick={() => void onClick()}
-            disabled={busy}
-            className={`${textButtonClass} ${confirming ? "!text-red-300" : ""}`}
-          >
-            {busy
-              ? "Removing…"
-              : confirming
-                ? "Tap again to remove"
-                : `Remove ${count(total, "movie")}`}
-          </button>
-        </div>
-      )}
-      {error && <p className={`mt-3 ${errorClass}`}>{error}</p>}
-    </>
-  );
-}
-
 function ImportSection({ sampleEnabled }: { sampleEnabled: boolean }) {
   const router = useRouter();
   const [file, setFile] = useState<File | null>(null);
@@ -654,7 +537,6 @@ function ImportSection({ sampleEnabled }: { sampleEnabled: boolean }) {
               Import stopped: {status?.error ?? "unknown error"}. {RESUME_HINT}
             </p>
           )}
-          {!uploading && <RemoveMovies />}
 
           <p className={`${phase && phase !== "idle" ? "mt-5" : "mt-3"} text-sm text-gray-400`}>
             Upload the .zip from Trakt&nbsp;→ Settings&nbsp;→ Data.

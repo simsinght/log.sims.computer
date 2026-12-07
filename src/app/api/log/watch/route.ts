@@ -254,8 +254,7 @@ async function deleteWatch(
       rkey,
     });
     // A record that isn't a TV log (a movie an earlier import wrote) is not
-    // one the app shows, so it isn't one it deletes either: only the explicit
-    // movie removal (POST /api/import/movies/remove) takes those out.
+    // one the app shows, so it isn't one it deletes either.
     if (!existing || !isTvMediaType(existing.value.mediaType)) {
       return bad("Watch not found", 404);
     }

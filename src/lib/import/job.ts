@@ -45,9 +45,6 @@ import {
 } from "@/lib/tiers/limits";
 import { invalidateWatchIndex } from "@/lib/watchIndex";
 import { invalidateListItems } from "@/lib/atproto/listItemCache";
-import { isRemovingMovies } from "./movieRemoval.ts";
-
-export { isRemovingMovies };
 
 export type JobPhase = "parsing" | "queued" | "importing" | "done" | "error";
 export type JobTier = "friend" | "guest";

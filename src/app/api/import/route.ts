@@ -13,7 +13,6 @@ import { computePlan } from "@/lib/import/importer";
 import {
   beginJob,
   isActive,
-  isRemovingMovies,
   removeJob,
   runJobInBackground,
   summaryFields,
@@ -60,15 +59,8 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  // Single-flight: one import per session, and none while movie records are
-  // being removed (POST /api/import/movies/remove). No await between this
-  // check and beginJob, so a concurrent upload can't slip through.
-  if (isRemovingMovies(did)) {
-    return NextResponse.json(
-      { error: "Movies are being removed from this account. Try again when that finishes." },
-      { status: 409 },
-    );
-  }
+  // Single-flight: one import per session. No await between this check and
+  // beginJob, so a concurrent upload can't slip through.
   if (isActive(did)) {
     return NextResponse.json(
       { error: "An import is already running for this account." },

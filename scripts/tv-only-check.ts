@@ -1,14 +1,12 @@
 /**
  * Offline checks that tvlog writes TV only and reads TV only
- * (src/lib/mediaType.ts), while the movie removal (src/lib/import/
- * movieRemoval.ts) still finds an account's leftover movie records:
+ * (src/lib/mediaType.ts), leaving an account's movie records alone:
  *  - POST /api/log refuses mediaType "movie" (400) before writing anything;
  *  - search asks TMDB for TV shows only (/search/tv);
  *  - the readers skip movie logs and movie shelf items: diary records
  *    (toWatchRecord / newestWatches), /history pages (PDS and index paths),
  *    the home's recency input, the watchlist, currently-watching and the
- *    show's listItem pick — while the removal snapshot of the same records
- *    still selects every movie record.
+ *    show's listItem pick.
  *
  * App modules load through scripts/app-loader.ts ("@/" alias, inert stubs
  * for the server-only modules). No network: fetch answers like TMDB, and the
@@ -133,7 +131,6 @@ const records = await import("../src/lib/atproto/records.ts");
 const { getHistoryPage } = await import("../src/lib/history.ts");
 const { lastDatedTvWatches } = await import("../src/lib/watchingRank.ts");
 const { toEpisodeWatch } = await import("../src/lib/watchIndex.ts");
-const { selectMovieRecords, countSelection } = await import("../src/lib/import/movieRemoval.ts");
 const { openStore } = await import("../src/lib/appview/store.ts");
 const { WATCH } = await import("../src/lib/appview/derive.ts");
 const { PUBLIC_REPO } = await import("../src/lib/atproto/write.ts");
@@ -199,7 +196,7 @@ console.log("History (index path): pages hold no movie logs");
   const p3 = p2.cursor ? s.watchRecordsPage(DID, { limit: 1, cursor: p2.cursor }) : null;
   const seen = [...p1.records, ...p2.records, ...(p3?.records ?? [])].map((r) => r.rkey);
   check("pages: the two TV logs, newest first, then the end", seen.join() === "3t2,3t1" && (p3 === null || p3.records.length === 0), seen);
-  check("the raw movie records stay in the index (removal counts them)", s.watchRecordsByRkey(DID, 100).length === 6);
+  check("the raw movie records stay in the index", s.watchRecordsByRkey(DID, 100).length === 6);
 }
 
 console.log("readers skip movie shelf items");
@@ -215,23 +212,6 @@ console.log("readers skip movie shelf items");
   check("getShowListItem: the show's own item and ticks", state?.uri.endsWith("/i5") === true && state.watchedEpisodes.length === 2, state);
   const none = await records.getShowListItem(fakeAgent as never, DID, 680);
   check("a movie-only id has no show item", none === null, none);
-}
-
-console.log("the movie removal still finds them all");
-{
-  const snap = {
-    logs: Object.entries(logs).map(([rkey, value]) => ({ rkey, value })),
-    lists: Object.entries(lists).map(([rkey, value]) => ({ rkey, value })),
-    items: Object.entries(items).map(([rkey, value]) => ({ rkey, value })),
-    notes: null,
-  };
-  const sel = selectMovieRecords(DID, snap);
-  check(
-    "selects the 3 movie logs, 1 shelf item, 1 watchlist item, 2 lists",
-    JSON.stringify(countSelection(sel)) === JSON.stringify({ logs: 3, shelfItems: 1, watchlistItems: 1, lists: 2, notes: 0 }),
-    countSelection(sel),
-  );
-  check("never a TV log or show item", !sel.logs.some((r) => r.startsWith("3t")) && !sel.shelfItems.includes("i5"), sel);
 }
 
 console.log(failures ? `\n${failures} FAILED` : "\nall ok");
