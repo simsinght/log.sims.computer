@@ -553,6 +553,7 @@ interface TmdbEpisodeRaw {
   air_date?: string | null;
   still_path?: string | null;
   runtime?: number | null;
+  guest_stars?: TmdbCastRaw[];
 }
 
 function normalizeEpisode(e: TmdbEpisodeRaw): TmdbEpisode {
@@ -569,6 +570,9 @@ function normalizeEpisode(e: TmdbEpisodeRaw): TmdbEpisode {
 
 const seasonEpisodesCache = new Map<string, Hot<TmdbEpisode[]>>();
 const episodeIdCache = new Map<string, string | null>();
+// A season's guest stars, seeded from the same season response as its
+// episodes (no request of their own).
+const seasonGuestsCache = new Map<string, TmdbPerson[]>();
 
 /**
  * A season's mean episode runtime in minutes, ONLY from the season cache: no
@@ -616,6 +620,8 @@ function deriveSeasonEpisodes(
     .filter((e) => typeof e.episode_number === "number")
     .map(normalizeEpisode);
 
+  seasonGuestsCache.set(`${showId}:${seasonNumber}`, mergeGuestStars(raw.episodes));
+
   // The season payload already carries every episode id, so seed the
   // per-episode cache and spare later getEpisodeTmdbId calls a round-trip each.
   for (const ep of episodes) {
@@ -649,6 +655,83 @@ export async function getEpisodeTmdbId(
   }
   episodeIdCache.set(cacheKey, result);
   return result;
+}
+
+export const SEASON_GUEST_LIMIT = 20;
+
+/**
+ * Every episode's guest_stars merged by person: the episodes each is in, the
+ * character they play in most of them (ties: the first seen), ordered by
+ * episode count, then first appearance (episode order, then TMDB's billing).
+ * Kept long enough to survive dropping the season's shown cast
+ * (seasonGuestRow), which on a small-cast season is partly guests.
+ */
+function mergeGuestStars(episodes: TmdbEpisodeRaw[] | undefined): TmdbPerson[] {
+  const byId = new Map<
+    number,
+    { first: number; p: TmdbCastRaw; episodes: number; roles: Map<string, number> }
+  >();
+  let seen = 0;
+  const sorted = [...(episodes ?? [])].sort(
+    (a, b) => (a.episode_number ?? 0) - (b.episode_number ?? 0),
+  );
+  for (const e of sorted) {
+    const guests = [...(e.guest_stars ?? [])].sort(
+      (a, b) => (a.order ?? 0) - (b.order ?? 0),
+    );
+    const inEpisode = new Set<number>();
+    for (const g of guests) {
+      if (typeof g.id !== "number" || !g.name) continue;
+      let entry = byId.get(g.id);
+      if (!entry) {
+        entry = { first: seen++, p: g, episodes: 0, roles: new Map() };
+        byId.set(g.id, entry);
+      }
+      if (!inEpisode.has(g.id)) {
+        inEpisode.add(g.id);
+        entry.episodes++;
+      }
+      if (g.character) {
+        entry.roles.set(g.character, (entry.roles.get(g.character) ?? 0) + 1);
+      }
+    }
+  }
+  return [...byId.values()]
+    .sort((a, b) => b.episodes - a.episodes || a.first - b.first)
+    .slice(0, SEASON_GUEST_LIMIT + SHOW_CAST_LIMIT)
+    .map(({ p, episodes, roles }) => {
+      let role = "";
+      let most = 0;
+      for (const [character, n] of roles) {
+        if (n > most) {
+          role = character;
+          most = n;
+        }
+      }
+      return {
+        id: p.id as number,
+        name: p.name as string,
+        role,
+        profileUrl: tmdbImageUrl(p.profile_path, PROFILE_SIZE),
+        episodeCount: episodes,
+      };
+    });
+}
+
+/**
+ * The season page's Guests group: the season's guest stars (from the season
+ * response getSeasonEpisodes already fetched; empty when it hasn't been)
+ * minus anyone in the Cast group as shown, capped at SEASON_GUEST_LIMIT.
+ */
+export function seasonGuestRow(
+  showId: number,
+  seasonNumber: number,
+  cast: TmdbPerson[],
+): TmdbPerson[] {
+  const inCast = new Set(cast.map((p) => p.id));
+  return (seasonGuestsCache.get(`${showId}:${seasonNumber}`) ?? [])
+    .filter((p) => !inCast.has(p.id))
+    .slice(0, SEASON_GUEST_LIMIT);
 }
 
 export interface TmdbPerson {
