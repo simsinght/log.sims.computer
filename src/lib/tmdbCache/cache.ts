@@ -66,7 +66,12 @@ export const POLICIES: { pattern: RegExp; name: string; policy: Policy }[] = [
     pattern: /^\/tv\/\d+\/season\/\d+\/episode\/\d+(\?append_to_response=credits)?$/,
     policy: { freshMs: 24 * HOUR, graceMs: 24 * HOUR },
   },
-  { name: "tv-credits", pattern: /^\/tv\/\d+\/aggregate_credits$/, policy: { freshMs: 3 * DAY, graceMs: 3 * DAY } },
+  // A show's (or one season's) cast and crew.
+  {
+    name: "tv-credits",
+    pattern: /^\/tv\/\d+(\/season\/\d+)?\/aggregate_credits$/,
+    policy: { freshMs: 3 * DAY, graceMs: 3 * DAY },
+  },
   { name: "movie", pattern: /^\/movie\/\d+(\?append_to_response=credits)?$/, policy: { freshMs: 3 * DAY, graceMs: 3 * DAY } },
   {
     name: "person",

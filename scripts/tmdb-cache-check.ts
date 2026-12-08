@@ -99,6 +99,9 @@ check("policies: show 12h, season 12h, episode 24h, person 3d", policyFor("/tv/1
   policyFor("/tv/1/season/2")?.freshMs === 12 * HOUR &&
   policyFor("/tv/1/season/2/episode/3?append_to_response=credits")?.freshMs === DAY &&
   policyFor("/person/1?append_to_response=combined_credits")?.freshMs === 3 * DAY);
+check("season cast shares the show credits' 3d policy",
+  policyFor("/tv/1/season/2/aggregate_credits")?.freshMs === 3 * DAY &&
+  policyFor("/tv/1/aggregate_credits")?.freshMs === 3 * DAY);
 check("search is never persisted", policyFor("/search/multi?query=x") === null);
 check("hard max ≤ 6 months (TMDB terms)", HARD_MAX_AGE_MS <= 182 * DAY);
 

@@ -3,12 +3,15 @@ import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
+  getSeasonCast,
   getSeasonEpisodes,
   getShowDetail,
   isConfigured,
   isSlowDown,
   tmdbImageUrl,
+  type TmdbPerson,
 } from "@/lib/tmdb";
+import PeopleRow from "@/components/PeopleRow";
 import SlowDown from "@/components/SlowDown";
 import { SLOW_DOWN_MESSAGE } from "@/lib/tiers/messages";
 import ClampedText from "@/components/ClampedText";
@@ -64,6 +67,20 @@ export default async function SeasonPage({
   const firstWatched = diary.then((ws) =>
     firstWatchedAt(ws.filter((w) => w.season === seasonNumber)),
   );
+
+  // The season's cast, started alongside the episodes and not awaited: it
+  // streams into its own Suspense boundary, so it never holds up the list.
+  // Never rejects; nothing (no section) when TMDB has no cast or fails.
+  const cast = getSeasonCast(tmdbId, seasonNumber).catch((err): TmdbPerson[] => {
+    if (!isSlowDown(err)) {
+      console.error("[season] cast failed; rendering without it", {
+        tmdbId,
+        season: seasonNumber,
+        ...errFields(err),
+      });
+    }
+    return [];
+  });
 
   let slowedDown = false;
   const [state, episodes] = await Promise.all([
@@ -179,6 +196,11 @@ export default async function SeasonPage({
           )}
         </div>
 
+        {/* Above the episodes, below the header; the show page's row. */}
+        <Suspense fallback={null}>
+          <SeasonCast cast={cast} />
+        </Suspense>
+
         <div className="mt-6">
           {episodes === null && slowedDown ? (
             <p className="text-sm text-gray-500">{SLOW_DOWN_MESSAGE}</p>
@@ -238,5 +260,14 @@ export default async function SeasonPage({
         )}
       </div>
     </div>
+  );
+}
+
+async function SeasonCast({ cast }: { cast: Promise<TmdbPerson[]> }) {
+  return (
+    <PeopleRow
+      idPrefix="season-people"
+      groups={[{ id: "cast", label: "Cast", people: await cast }]}
+    />
   );
 }

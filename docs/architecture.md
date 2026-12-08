@@ -310,7 +310,7 @@ flowchart LR
   DISK -->|"miss / expired"| TMDB[("TMDB API")]
 ```
 
-**One choke point.** Every cached call goes through `cached()` → `memo` in `src/lib/tmdbCache/cache.ts`: the call's in-memory `Map` (derived objects, synchronous-fast), then the disk tier (raw TMDB JSON, gzipped, keyed by path + sorted query with no credentials — `/tv/1396/season/2`), then one TMDB request shared by concurrent identical callers. Through it: title, work detail, show detail, season episodes, episode detail + credits, episode id, show `aggregate_credits`, movie + credits, person + `combined_credits`, `/credit/<id>`, the week's trending TV. **Not** through it: `search()` (uncached, as before) and poster downloads (`fetchPosterJpeg`). All SQL is in `src/lib/tmdbCache/store.ts` (same conventions as the appview store: `node:sqlite`, 0600, WAL, 250 ms busy timeout, `user_version` ladder); the file is separate from `appview.sqlite` because it holds no user data and can be deleted at any time.
+**One choke point.** Every cached call goes through `cached()` → `memo` in `src/lib/tmdbCache/cache.ts`: the call's in-memory `Map` (derived objects, synchronous-fast), then the disk tier (raw TMDB JSON, gzipped, keyed by path + sorted query with no credentials — `/tv/1396/season/2`), then one TMDB request shared by concurrent identical callers. Through it: title, work detail, show detail, season episodes, episode detail + credits, episode id, show and season `aggregate_credits`, movie + credits, person + `combined_credits`, `/credit/<id>`, the week's trending TV. **Not** through it: `search()` (uncached, as before) and poster downloads (`fetchPosterJpeg`). All SQL is in `src/lib/tmdbCache/store.ts` (same conventions as the appview store: `node:sqlite`, 0600, WAL, 250 ms busy timeout, `user_version` ladder); the file is separate from `appview.sqlite` because it holds no user data and can be deleted at any time.
 
 **Freshness.** Per request shape; a response is served as-is while fresh, then — within an equal grace window — served at once and refreshed in the background (de-duplicated per key, run in the server's root async context like the appview's re-reads); past that the request waits for TMDB.
 
@@ -319,7 +319,7 @@ flowchart LR
 | `/tv/<id>` (show detail: seasons, last aired) | 12 h | 24 h |
 | `/tv/<id>/season/<n>` | 12 h | 24 h |
 | `/tv/<id>/season/<n>/episode/<e>` (± credits) | 24 h | 48 h |
-| `/tv/<id>/aggregate_credits`, `/movie/<id>`, `/person/<id>`, `/credit/<id>` | 3 days | 6 days |
+| `/tv/<id>/aggregate_credits`, `/tv/<id>/season/<n>/aggregate_credits`, `/movie/<id>`, `/person/<id>`, `/credit/<id>` | 3 days | 6 days |
 | `/trending/tv/week` (the home's Discover row; one list for all viewers, fetched `shared`: never counts against a guest's allowance) | 6 h | 24 h |
 | `/search/*` | never stored | — |
 
