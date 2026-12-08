@@ -362,27 +362,22 @@ body:has(.hero-under-header) .top-edge-strip {
 
 /*
  * /history's bottom bar (phones; HistoryControls), iOS Notes style: the
- * search field and the round Filters button in one row with FloatingNav's
- * Home button, 48px tall and centred on Home's 56px (whose bottom edge is
- * 1.5rem up), ending 12px left of it. While the field has focus Home tucks
- * away and the bar takes the whole row, riding `--kb` (how much of the
- * layout viewport the keyboard covers) 8px above the keyboard.
+ * search field and the round Filters button, 48px tall, across the page's
+ * gutters 1.5rem up (FloatingNav shows no button here). While the field has
+ * focus it rides `--kb` (how much of the layout viewport the keyboard
+ * covers) 8px above the keyboard.
  */
 .history-bar {
   position: fixed;
   z-index: 50;
   left: calc(1rem + env(safe-area-inset-left));
-  right: calc(1.5rem + 3.5rem + 12px + env(safe-area-inset-right));
-  bottom: calc(1.75rem + env(safe-area-inset-bottom));
-  transition: right 0.2s ease;
-}
-.history-bar[data-focused] {
   right: calc(1rem + env(safe-area-inset-right));
+  bottom: calc(1.5rem + env(safe-area-inset-bottom));
 }
 .history-bar[data-keyboard] {
   bottom: calc(var(--kb, 0px) + 8px);
 }
-/* Under the bar and Home: the page darkens toward the bottom edge (as
+/* Under the bar: the page darkens toward the bottom edge (as
    /search's .search-fade), so rows passing beneath don't fight the field. */
 .history-fade {
   position: fixed;
@@ -391,7 +386,7 @@ body:has(.hero-under-header) .top-edge-strip {
   right: 0;
   bottom: 0;
   pointer-events: none;
-  height: calc(1.75rem + 48px + 28px + env(safe-area-inset-bottom));
+  height: calc(1.5rem + 48px + 28px + env(safe-area-inset-bottom));
   background: linear-gradient(
     to top,
     rgb(10 10 10 / 0.85) 0%,
@@ -402,27 +397,22 @@ body:has(.hero-under-header) .top-edge-strip {
 .history-bar[data-keyboard] + .history-fade {
   display: none;
 }
-@media (prefers-reduced-motion: reduce) {
-  .history-bar {
-    transition: none;
-  }
-}
 
 /*
  * Phones: room under every page with the floating corner, so its last row
  * scrolls clear of it (the home screen's own padding already does). On top
- * of each page's own bottom padding (at least 3rem): Home alone (and
- * /history's bar beside it) reaches 5rem above the safe area, Home with
- * Settings (/profile) 8.25rem.
+ * of each page's own bottom padding (at least 3rem): Home alone reaches
+ * 5rem above the safe area, /history's bar 4.5rem, Home with Settings
+ * (/profile) 8.25rem.
  */
 @media (max-width: 639px) {
   body:has([data-floating-nav="other"]) {
     padding-bottom: calc(2.5rem + env(safe-area-inset-bottom));
   }
   /* The bar stays put while the page scrolls (Home tucks away elsewhere):
-     a little more air under the last row. */
+     1.5rem of air between the last row and the bar. */
   body:has([data-floating-nav="history"]) {
-    padding-bottom: calc(3.5rem + env(safe-area-inset-bottom));
+    padding-bottom: calc(3rem + env(safe-area-inset-bottom));
   }
   body:has([data-floating-nav="profile"]) {
     padding-bottom: calc(5.75rem + env(safe-area-inset-bottom));

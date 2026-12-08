@@ -13,9 +13,9 @@ import { useOpenSearch } from "@/components/SearchOverlay";
  *   same corner spot is "profile" on home and "settings" on the profile;
  * - every other signed-in page (but /search, which has its own Close button
  *   in that spot): Home alone;
- * - /history: Home alone too, at the right end of the page's bottom bar
- *   (search field + Filters, HistoryControls), so it stays put while the
- *   page scrolls (the bar does) and tucks away only for the keyboard.
+ * - /history: no button; the page's own bottom bar (search field +
+ *   Filters, HistoryControls) has the bottom row, and the header wordmark
+ *   goes home. Only the marker stays, for the body padding.
  *
  * The look: frosted glass (a light tint over a blur of what passes beneath,
  * a hairline rim, a soft shadow; .glass-float in globals.css, shared with
@@ -29,9 +29,10 @@ import { useOpenSearch } from "@/components/SearchOverlay";
 
 export type FloatingNavPage = "home" | "profile" | "history" | "other";
 
-/** How far above the bottom safe area the stack's top edge sits (on /history, Home's and the bar's). */
+/** How far above the bottom safe area the stack's top edge sits (on /history, the bar's: 48px at 1.5rem). */
 export function stackClearance(page: FloatingNavPage): string {
-  return page === "other" || page === "history" ? "5rem" : "8.5rem";
+  if (page === "history") return "4.5rem";
+  return page === "other" ? "5rem" : "8.5rem";
 }
 
 const iconProps = {
@@ -170,8 +171,10 @@ const cornerClass = `${buttonClass} h-10 w-10 before:absolute before:-inset-1 be
 
 export default function FloatingNav({ page }: { page: FloatingNavPage }) {
   const openSearch = useSearchButton(page === "home");
-  const tucked = useTucked(page !== "home" && page !== "history");
+  const tucked = useTucked(page !== "home");
   const fade = tucked ? "pointer-events-none opacity-0" : "opacity-100";
+
+  if (page === "history") return <div data-floating-nav={page} />;
 
   return (
     <div data-floating-nav={page} aria-hidden={tucked || undefined}>

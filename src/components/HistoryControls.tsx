@@ -79,6 +79,7 @@ const STAGE_LEVEL: Record<Exclude<BingeFilter, "any">, BingeLevel> = {
   fire: 3,
 };
 
+// A funnel, drawn like FloatingNav's glass-button icons (24 grid, 2px stroke).
 function FiltersIcon({ className = "" }: { className?: string }) {
   return (
     <svg
@@ -89,8 +90,9 @@ function FiltersIcon({ className = "" }: { className?: string }) {
       stroke="currentColor"
       strokeWidth={2}
       strokeLinecap="round"
+      strokeLinejoin="round"
     >
-      <path d="M4 7h16M7 12h10M10 17h4" />
+      <path d="M4 5h16l-6.25 7.5V19l-3.5 1.75V12.5L4 5z" />
     </svg>
   );
 }
@@ -184,11 +186,12 @@ function useKeyboardLift(
 /**
  * /history's search and filters. Phones: a bar floating at the bottom, iOS
  * Notes style (HistoryBar): a wide glass search field and a round Filters
- * button, in one row with FloatingNav's Home. Desktop widths: under the title
- * row, a small search glyph that opens into a field (it stays open while it
- * holds text), and "Filter". Both open a bottom sheet of binge stages and the
- * account's tags. Active sheet filters read back as one plain line with
- * "Clear" (and a dot on the phone's Filters button). Everything is matched on
+ * button (a funnel) at the right edge; no Home button here, the header
+ * wordmark goes home. Desktop widths: under the title row, a small search
+ * glyph that opens into a field (it stays open while it holds text), and the
+ * funnel. Both open a bottom sheet of binge stages and the account's tags.
+ * Active sheet filters read back as one plain line with "Clear" (and a dot on
+ * the funnel). Everything is matched on
  * the server over the whole history (src/lib/historySearch.ts); the URL
  * carries it (HistoryView).
  */
@@ -285,11 +288,19 @@ export default function HistoryControls() {
           type="button"
           onClick={() => setSheet(true)}
           aria-haspopup="dialog"
-          className={`${quietButton} shrink-0 ${open ? "pl-4" : "pl-1"} ${
+          aria-label={sheetActive ? "Filters (on)" : "Filters"}
+          title="Filters"
+          className={`${quietButton} relative w-11 shrink-0 justify-center ${
             sheetActive ? "text-[#ededed]" : "text-gray-400 hover:text-gray-200"
           }`}
         >
-          Filter
+          <FiltersIcon className="h-[18px] w-[18px]" />
+          {sheetActive && (
+            <span
+              aria-hidden
+              className="absolute right-2 top-[11px] h-1.5 w-1.5 rounded-full bg-[#ededed]"
+            />
+          )}
         </button>
       </div>
       {sheetActive && (
@@ -378,11 +389,7 @@ function HistoryBar({
 
   return (
     <>
-      <div
-        ref={barRef}
-        data-focused={focused || undefined}
-        className="history-bar flex gap-2 sm:hidden"
-      >
+      <div ref={barRef} className="history-bar flex gap-2 sm:hidden">
         <label className={fieldClass}>
           <SearchIcon className="shrink-0 text-gray-400" />
           <input
