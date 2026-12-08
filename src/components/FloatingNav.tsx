@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useOpenSearch } from "@/components/SearchOverlay";
@@ -12,11 +12,14 @@ import { useOpenSearch } from "@/components/SearchOverlay";
  * - /profile: Home, with Settings where home has the profile icon, so the
  *   same corner spot is "profile" on home and "settings" on the profile;
  * - every other signed-in page (but /search, which has its own Close button
- *   in that spot): Home alone.
+ *   in that spot): Home alone;
+ * - /history: Home alone too, at the right end of the page's bottom bar
+ *   (search field + Filters, HistoryControls), so it stays put while the
+ *   page scrolls (the bar does) and tucks away only for the keyboard.
  *
  * The look: frosted glass (a light tint over a blur of what passes beneath,
- * a hairline rim, a soft shadow), the same on both buttons, so they read
- * over posters. Sizes and spots are the old pair's: a 56px main button
+ * a hairline rim, a soft shadow; .glass-float in globals.css, shared with
+ * /history's bar), the same on both buttons, so they read over posters. Sizes and spots are the old pair's: a 56px main button
  * 1.5rem in from the edges, and a 40px corner one (48px tap ring) centred
  * 14px right of and 58px above it. Pages clear the stack with body padding
  * (globals.css, keyed on data-floating-nav), the install banner sits above
@@ -24,11 +27,11 @@ import { useOpenSearch } from "@/components/SearchOverlay";
  * scrolls down and while a text field has focus (the keyboard is up).
  */
 
-export type FloatingNavPage = "home" | "profile" | "other";
+export type FloatingNavPage = "home" | "profile" | "history" | "other";
 
-/** How far above the bottom safe area the stack's top edge sits. */
+/** How far above the bottom safe area the stack's top edge sits (on /history, Home's and the bar's). */
 export function stackClearance(page: FloatingNavPage): string {
-  return page === "other" ? "5rem" : "8.5rem";
+  return page === "other" || page === "history" ? "5rem" : "8.5rem";
 }
 
 const iconProps = {
@@ -158,26 +161,16 @@ const CORNER_POSITION = {
   bottom: "calc(90px + env(safe-area-inset-bottom))",
 };
 
-const GLASS: CSSProperties = {
-  background: "rgba(255, 255, 255, 0.14)",
-  backdropFilter: "blur(20px) saturate(180%)",
-  WebkitBackdropFilter: "blur(20px) saturate(180%)",
-  border: "0.5px solid rgba(255, 255, 255, 0.28)",
-  boxShadow:
-    "0 4px 16px rgba(0, 0, 0, 0.35), inset 0 0.5px 0 rgba(255, 255, 255, 0.25)",
-  color: "#f5f5f7",
-};
-
 // The fade sits on each button, not on a wrapper: iOS skips a
 // backdrop-filter under a translucent ancestor until its fade ends.
 const buttonClass =
-  "fixed z-50 flex items-center justify-center rounded-full transition-[opacity,transform] duration-200 motion-reduce:transition-none";
+  "glass-float fixed z-50 flex items-center justify-center rounded-full transition-[opacity,transform] duration-200 motion-reduce:transition-none";
 const mainClass = `${buttonClass} h-14 w-14 hover:scale-105 active:scale-95`;
 const cornerClass = `${buttonClass} h-10 w-10 before:absolute before:-inset-1 before:content-[''] active:scale-95`;
 
 export default function FloatingNav({ page }: { page: FloatingNavPage }) {
   const openSearch = useSearchButton(page === "home");
-  const tucked = useTucked(page !== "home");
+  const tucked = useTucked(page !== "home" && page !== "history");
   const fade = tucked ? "pointer-events-none opacity-0" : "opacity-100";
 
   return (
@@ -188,7 +181,7 @@ export default function FloatingNav({ page }: { page: FloatingNavPage }) {
           onClick={openSearch}
           aria-label="Search"
           className={`${mainClass} ${fade}`}
-          style={{ ...MAIN_POSITION, ...GLASS }}
+          style={MAIN_POSITION}
         >
           <SearchIcon className="h-6 w-6" />
         </button>
@@ -198,7 +191,7 @@ export default function FloatingNav({ page }: { page: FloatingNavPage }) {
           aria-label="Home"
           tabIndex={tucked ? -1 : undefined}
           className={`${mainClass} ${fade}`}
-          style={{ ...MAIN_POSITION, ...GLASS }}
+          style={MAIN_POSITION}
         >
           <HomeIcon className="h-6 w-6" />
         </Link>
@@ -209,7 +202,7 @@ export default function FloatingNav({ page }: { page: FloatingNavPage }) {
           prefetch={false}
           aria-label="Profile"
           className={`${cornerClass} ${fade}`}
-          style={{ ...CORNER_POSITION, ...GLASS }}
+          style={CORNER_POSITION}
         >
           <ProfileIcon className="h-5 w-5" />
         </Link>
@@ -221,7 +214,7 @@ export default function FloatingNav({ page }: { page: FloatingNavPage }) {
           aria-label="Settings"
           tabIndex={tucked ? -1 : undefined}
           className={`${cornerClass} ${fade}`}
-          style={{ ...CORNER_POSITION, ...GLASS }}
+          style={CORNER_POSITION}
         >
           <SettingsIcon className="h-5 w-5" />
         </Link>
