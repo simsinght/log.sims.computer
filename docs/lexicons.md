@@ -26,7 +26,7 @@ This is the single reference for every record and space type tvlog touches: the 
 
 The public-repo vs space decision is made in exactly one place — `src/lib/atproto/routing.ts` — and the record helpers take the resolved routing without re-deriving it. Since the private-notes change (§8) it keys off the account's **diary mode** (`src/lib/atproto/diaryMode.ts`): its public `at.stim.tv.settings/self` record, read without auth and cached in the session for 5 minutes, or with no record the host list in `spaces-hosts.ts`. A capable PDS alone routes nothing into a space.
 
-- **Shelf** (`social.popfeed.feed.list` + `listItem`) → **always the public repo.** The write helpers hardcode `PUBLIC_REPO` for these collections; there is no space route for the shelf.
+- **Shelf** (`social.popfeed.feed.list` + `listItem`) → **always the public repo.** The write helpers hardcode `PUBLIC_REPO` for these collections; there is no space route for the shelf. The same goes for custom lists (§10), which are the same two collections.
 - **Diary** (`at.stim.tv.log`) → the **diary space** iff the mode's `diaryLocation` is `space` (today: accounts on `pds.sims.computer`, by the host-list fallback), failing closed (`SpacesUnavailableError`) when spaces can't be confirmed; otherwise the public repo. A space-diary account's diary space is auto-ensured at sign-in (`initSpacesForSession` → `ensureDiarySpace`).
 - **Notes** (`routing.notes`) → inside the log (`inline`), or, with `noteVisibility: private` on a public-repo diary, an `at.stim.tv.note` in the diary space (`private`); `unavailable` (note writes refused) when the mode couldn't be read and nothing was known before. See §8.
 - **Favorites** (`at.stim.tv.favorite`) → **always the public repo**, whatever the diary mode (`src/lib/atproto/favorites.ts` hardcodes `PUBLIC_REPO`, like the shelf).
@@ -232,3 +232,29 @@ Logs are public by default on every PDS. An account whose PDS supports spaces ca
 - **Always public.** Favorites go to the user's public repo even when the diary lives in a private space. Anyone can list them (`com.atproto.repo.listRecords` on the collection), and they reveal what the user favorited and when, nothing about their logs or notes.
 - **Permission set.** Unchanged: `at.stim.tv.permissions` only lists *space* collections, and favorites never live in a space. Writing them needs `repo:at.stim.tv.favorite` in an OAuth scope. The default client's `transition:generic` covers it; the spaces client's granular scope does **not** yet (it lists `repo:at.stim.tv.log`, `.settings` and the Popfeed collections), so until that scope gains `repo:at.stim.tv.favorite` a favorite write from a spaces-client session fails with the PDS's scope error, shown as a toast with the heart rolled back. That scope change is separate from this lexicon.
 - **Deploy.** Publish the new lexicon with `scripts/publish-lexicons.mjs` (documentation only, in §4's sense: nothing validates against it and no re-consent follows from the file itself).
+
+## 10. Custom lists (December 2026)
+
+Users group shows into their own named lists ("Comfort rewatch", a separate TV watchlist they kept on Trakt). **No new lexicon:** a custom list is another `social.popfeed.feed.list` and each show on it another `social.popfeed.feed.listItem`, shaped the way Popfeed writes a user-made list (seen in live repos, 2026-12: `listType: "default"`, items without a `listType`), so popfeed.social and any other reader of those collections sees an ordinary list.
+
+```json
+// social.popfeed.feed.list
+{ "$type": "social.popfeed.feed.list", "name": "Comfort rewatch", "listType": "default",
+  "authorDid": "did:plc:…", "description": "", "tags": [], "ordered": false,
+  "createdAt": "2026-12-07T…" }
+// social.popfeed.feed.listItem — one per (list, show)
+{ "$type": "social.popfeed.feed.listItem", "creativeWorkType": "tv_show",
+  "identifiers": { "tmdbId": "1396", "imdbId": "tt0903747" },
+  "listUri": "at://did:plc:…/social.popfeed.feed.list/3n…", "title": "Breaking Bad",
+  "posterUrl": "https://image.tmdb.org/t/p/w500/…", "releaseDate": "…", "genres": [ … ],
+  "mainCredit": "AMC", "mainCreditRole": "network", "addedAt": "…" }
+```
+
+- **Telling them apart** (`src/lib/lists.ts`, the one rule every reader applies). A list is a **shelf** when its `listType` is one of the three TV shelf types, **custom** when its `listType` is `"default"` or absent; anything else (Popfeed's book, game and movie shelves, `"favorites"`, …) is neither, and tvlog leaves it alone. A listItem is a **shelf item** only when its `listType` is a shelf type (`isShelfItem`); a custom-list item has none and belongs to the list its `listUri` names.
+- **The shelf machinery never sees a custom item.** `records.ts` `matchesWork` (logging, watchlist add/remove, the show's watched episodes, unwatch, the show page's state) and the importer's shelf index match shelf items only. Before this, "one listItem per work, matched on tmdbId across every list" would have picked a show's custom-list item and moved it onto a shelf at its next log. So the "one listItem per work" rule ([records](./records.md)) is about shelf items; a show can additionally be on any number of custom lists, one item each, with no `watchedEpisodes` (episodes live on the shelf item).
+- **A Popfeed TV item with no shelf `listType`** that an account already held (another client's) used to count as the show's shelf item, in state "watching". It now counts only as a member of the list its `listUri` names. No tvlog code ever wrote such an item.
+- **Posters** are TMDB URLs (`posterUrl`, w500), not uploaded blobs, as on Popfeed's own list items and the importer's shelf items: adding a show to a list is one record write.
+- **No `itemOrder`.** `ordered: false`; tvlog orders a list newest-added first by `addedAt` (the import keeps Trakt's `listed_at`). Nothing rewrites the list record when items change, so adding/removing a show is one write.
+- **Names**: whitespace collapsed, 1–100 characters (the lexicon's `maxLength`), unique per account ignoring case (so the import can match by name). **Limits**: 50 custom lists per account, 500 shows per list (`MAX_CUSTOM_LISTS`, `MAX_LIST_ITEMS`).
+- **Always public**, like the shelves: there is no space route for lists. A list that was private on Trakt becomes public here; the import preview says so.
+- **Scopes**: unchanged. `repo:social.popfeed.feed.list` and `repo:social.popfeed.feed.listItem` are already in both OAuth clients' scopes.
