@@ -73,6 +73,20 @@ import { privateNotesFor } from "@/lib/privateNotesIndex";
 import type { RawRecord, Store } from "./store";
 import { listFavorites } from "@/lib/atproto/favorites";
 import type { Favorite } from "@/lib/favorites";
+import { isFilterActive, type HistoryFilter } from "@/lib/historyFilter";
+import {
+  asWatchRecord,
+  bingeLevelsFor,
+  cachedWatches,
+  filteredEpisodesPage,
+  isFilterableWatch,
+  loadTitles,
+  matchWatches,
+  tagCounts,
+  watchesOfMatchedSeasons,
+  watchesOfMatchedShows,
+  type FilterView,
+} from "@/lib/historySearch";
 
 type Caller = Agent & { did: string };
 
@@ -140,8 +154,18 @@ export async function historyPage(
   agent: Caller,
   routing: RecordRouting,
   cursor?: string,
+  filter?: HistoryFilter,
 ): Promise<HistoryPage> {
   const did = agent.did;
+  if (filter && isFilterActive(filter)) {
+    const { matched } = await filteredWatches(agent, routing, filter, "episodes");
+    const page = filteredEpisodesPage(matched, HISTORY_PAGE_SIZE, cursor);
+    return {
+      entries: await historyEntries(page.watches.map((w) => asWatchRecord(did, w)), "as-given"),
+      ...(page.cursor ? { cursor: page.cursor } : {}),
+      ordered: true,
+    };
+  }
   const fromIndex = cursor?.startsWith(INDEX_CURSOR);
   const store = fromIndex ? pagingStore(did) : cursor ? null : readyStore(did, routing);
   if (fromIndex && !store) {
@@ -185,8 +209,13 @@ export async function historyShowsPage(
   agent: Caller,
   routing: RecordRouting,
   cursor?: string,
+  filter?: HistoryFilter,
 ): Promise<HistoryShowsPage> {
   const did = agent.did;
+  if (filter && isFilterActive(filter)) {
+    const { all, matched } = await filteredWatches(agent, routing, filter, "shows");
+    return getHistoryShowsPage(watchesOfMatchedShows(all, matched), cursor);
+  }
   const store = readyStore(did, routing);
   return indexOrPds(
     "shows",
@@ -248,8 +277,13 @@ export async function historySeasonsPage(
   agent: Caller,
   routing: RecordRouting,
   cursor?: string,
+  filter?: HistoryFilter,
 ): Promise<HistorySeasonsPage> {
   const did = agent.did;
+  if (filter && isFilterActive(filter)) {
+    const { all, matched } = await filteredWatches(agent, routing, filter, "seasons");
+    return getHistorySeasonsPage(watchesOfMatchedSeasons(all, matched), cursor);
+  }
   const store = readyStore(did, routing);
   return indexOrPds(
     "seasons",
@@ -312,6 +346,67 @@ export async function seasonsPageFromIndex(
         }
       : {}),
   };
+}
+
+/**
+ * Every TV episode watch of the caller, for /history's search and filters
+ * (src/lib/historySearch.ts), with private notes laid over. Index: the
+ * watches table's light rows (store.episodeWatchFacts), kept in memory until
+ * the account's next write (`key`: the store's change generation). PDS: the
+ * in-memory watch index (a full diary scan when cold; key null, not cached
+ * here as that array changes in place).
+ */
+export async function historyFilterWatches(
+  agent: Caller,
+  routing: RecordRouting,
+): Promise<{ watches: EpisodeWatch[]; key: string | null }> {
+  const did = agent.did;
+  const store = readyStore(did, routing);
+  const base = await indexOrPds<{ watches: EpisodeWatch[]; key: string | null }>(
+    "history-filter",
+    store,
+    (store) => {
+      const key = `g${store.changeGeneration(did)}`;
+      const watches = cachedWatches(did, key, () =>
+        store.episodeWatchFacts(did).map((r) => ({
+          rkey: r.rkey,
+          tmdbId: r.tmdbId,
+          season: r.season,
+          episode: r.episode,
+          watchedAt: r.watchedAt,
+          ...(r.watchedAtPrecision ? { watchedAtPrecision: r.watchedAtPrecision } : {}),
+          ...(r.note && r.note.trim() ? { note: r.note } : {}),
+          ...(r.tags.length > 0 ? { tags: r.tags.filter((t) => t !== "") } : {}),
+        })),
+      );
+      return { watches, key };
+    },
+    async () => ({ watches: [...(await getAllWatches(agent, did, routing.diary))], key: null }),
+  );
+  return { watches: await withPrivateNotes(agent, routing, base.watches.filter(isFilterableWatch)), key: base.key };
+}
+
+/** The caller's logs that pass `filter` on `view` (see matchWatches). */
+async function filteredWatches(
+  agent: Caller,
+  routing: RecordRouting,
+  filter: HistoryFilter,
+  view: FilterView,
+): Promise<{ all: EpisodeWatch[]; matched: EpisodeWatch[] }> {
+  const { watches, key } = await historyFilterWatches(agent, routing);
+  const [titles, binge] = await Promise.all([
+    filter.q ? loadTitles(watches) : undefined,
+    filter.binge ? bingeLevelsFor(agent.did, key, watches) : undefined,
+  ]);
+  return { all: watches, matched: matchWatches(watches, filter, { titles, binge }, view) };
+}
+
+/** /history's tag filter choices: the caller's tags, most used first. */
+export async function historyTags(
+  agent: Caller,
+  routing: RecordRouting,
+): Promise<{ tag: string; count: number }[]> {
+  return tagCounts((await historyFilterWatches(agent, routing)).watches);
 }
 
 /**
