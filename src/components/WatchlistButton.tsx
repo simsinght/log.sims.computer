@@ -104,7 +104,7 @@ export default function WatchlistButton({
         >
           {onWatchlist ? <path d="M20 6 9 17l-5-5" /> : <path d="M12 5v14M5 12h14" />}
         </svg>
-        {onWatchlist ? "On Watchlist" : "Add to Watchlist"}
+        {onWatchlist ? "On Watchlist" : "Watchlist"}
       </button>
       {extra}
       {state === "watching" && <span className="text-sm text-gray-400">Watching</span>}
