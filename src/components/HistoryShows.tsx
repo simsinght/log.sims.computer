@@ -5,7 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import type { HistoryShowsPage } from "@/lib/historyShows";
 import type { HistorySeasonsPage } from "@/lib/historySeasons";
-import { countLabel, paceLabel, type ShowStats } from "@/lib/showStats";
+import { bingeStage, countLabel, paceLabel, type ShowStats } from "@/lib/showStats";
 import BingeBadge, { AsAiredBadge, drawsOutside } from "@/components/BingeBadge";
 import { seasonHref, showHref } from "@/lib/routes";
 import { UNDATED_LABEL, groupByTimeBucket } from "@/lib/timeBuckets";
@@ -58,7 +58,7 @@ function RollupItem({
   const fire = drawsOutside(level);
   // "As it aired" shares the pace line with the smaller stages; the full
   // fire takes the room for itself.
-  const aired = Boolean(s.asAired) && level < 3;
+  const aired = Boolean(s.asAired) && bingeStage(level) !== "fire";
   return (
     <li>
       <Link href={row.href} prefetch={false} className={rowClass}>

@@ -115,6 +115,10 @@ body {
 .search-bar .glass {
   background-color: rgb(28 28 30 / 0.55);
 }
+/* The scope menu over the results: denser, so its labels read over posters. */
+.search-bar .search-menu {
+  background-color: rgb(28 28 30 / 0.88);
+}
 .search-fade {
   height: calc(var(--bar-height) + var(--bar-gap) + 28px);
   background: linear-gradient(

@@ -12,10 +12,8 @@ import {
   type HistoryFilter,
 } from "@/lib/historyFilter";
 import {
-  BINGE_L1_PER_DAY,
-  BINGE_L2_PER_DAY,
-  BINGE_L3_HOURS_PER_DAY,
-  BINGE_L3_PER_DAY,
+  BINGE_LEVEL_MIN,
+  BINGE_STANDARD_EPISODE_MINUTES,
   type BingeLevel,
 } from "@/lib/showStats";
 
@@ -75,8 +73,9 @@ function activeLabel(f: HistoryFilter): string {
 
 const STAGE_LEVEL: Record<Exclude<BingeFilter, "any">, BingeLevel> = {
   smoldering: 1,
-  kindling: 2,
-  fire: 3,
+  flickering: 2,
+  kindling: 3,
+  fire: 4,
 };
 
 // A funnel, drawn like FloatingNav's glass-button icons (24 grid, 2px stroke).
@@ -468,21 +467,28 @@ const STAGES: {
 }[] = [
   { b: null, label: "Any", level: null },
   { b: "smoldering", label: "Smoldering", level: 1 },
-  { b: "kindling", label: "Kindling", level: 2 },
-  { b: "fire", label: "Fire", level: 3 },
+  { b: "flickering", label: "Flickering", level: 2 },
+  { b: "kindling", label: "Kindling", level: 3 },
+  { b: "fire", label: "Fire", level: 4 },
 ];
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-// What each stage means, from the thresholds themselves (showStats).
-const STAGE_RULES: { level: BingeLevel; text: string }[] = [
-  { level: 1, text: `More than ${plural(BINGE_L1_PER_DAY, "episode")} a day` },
-  { level: 2, text: `${BINGE_L2_PER_DAY}+ episodes a day` },
-  {
-    level: 3,
-    text: `${BINGE_L3_PER_DAY}+ episodes or ${BINGE_L3_HOURS_PER_DAY}+ hours a day`,
-  },
-];
+// What each stage means, from the thresholds themselves (showStats): level 1
+// is strictly more than its figure, the others from theirs on.
+const STAGE_RULES: { level: BingeLevel; text: string }[] = BINGE_LEVEL_MIN.map(
+  (n, i) => ({
+    level: (i + 1) as BingeLevel,
+    text:
+      i === 0
+        ? `More than ${plural(n, "episode")} a day`
+        : i === 1
+          ? `${n}+ episodes a day`
+          : `${n}+`,
+  })
+);
+// Under them, the unit those counts are in.
+const STAGE_UNIT = `An episode counts as ${BINGE_STANDARD_EPISODE_MINUTES} minutes.`;
 
 type Tags = { tag: string; count: number }[];
 // The account's tags, kept for the page's life (the sheet opens often).
@@ -639,11 +645,12 @@ function FilterSheet({ onClose }: { onClose: () => void }) {
                   <span>{text}</span>
                 </li>
               ))}
+              <li className="pt-0.5 text-xs text-gray-500">{STAGE_UNIT}</li>
             </ul>
           )}
           {/* One segmented control (the episode page's Guest stars / Cast /
               Crew track): "Any" (no binge filter, selected by default), then
-              the three stages as their own artwork, level 1-2-3. Tapping the
+              the four stages as their own artwork, level 1-2-3-4. Tapping the
               selected stage goes back to "Any". The selected
               segment is a lighter fill, not the white one there: the badges
               are drawn for a dark ground. A compact track: the smoke and flames

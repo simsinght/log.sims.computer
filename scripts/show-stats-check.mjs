@@ -2,7 +2,16 @@
 // accounts. Imports the EXACT pure functions the view uses (src/lib/showStats.ts,
 // loaded via Node's native type-stripping) and runs them against hand-built
 // watches. Run: node scripts/show-stats-check.mjs
-import { BINGE_STAGES, bingeLevel, bingeStage, countLabel, paceLabel, showStats } from "../src/lib/showStats.ts";
+import {
+  BINGE_LEVEL_MIN,
+  BINGE_STAGES,
+  BINGE_STANDARD_EPISODE_MINUTES,
+  bingeLevel,
+  bingeStage,
+  countLabel,
+  paceLabel,
+  showStats,
+} from "../src/lib/showStats.ts";
 import { watchRangeLines } from "../src/lib/watchRange.ts";
 import { UNDATED_LABEL, groupByTimeBucket } from "../src/lib/timeBuckets.ts";
 
@@ -42,19 +51,19 @@ function check(name, watches, info, want) {
 
 // A whole season in one night, an episode an hour: complete, binged.
 check("one-night binge", eps(1, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]), tenEps, {
-  count: "All 10 episodes", pace: "in a day", level: 3,
+  count: "All 10 episodes", pace: "in a day", level: 4,
 });
 // Weekly viewing: 10 episodes over 63 days. Not binged.
 check("weekly", eps(1, [0, 168, 336, 504, 672, 840, 1008, 1176, 1344, 1512]), tenEps, {
   count: "All 10 episodes", pace: "in 63 days", level: 0,
 });
-// Partial: 4 of 10 over ~2 days (4 eps / 2 days = 2/day): level 1.
+// Partial: 4 of 10 over 2 days (no runtime: 45 min each, 2 a day): level 2.
 check("partial, 2/day", eps(1, [0, 1, 47, 48]), tenEps, {
-  count: "4 of 10 episodes", pace: "in 2 days", level: 1, progress: 0.4,
+  count: "4 of 10 episodes", pace: "in 2 days", level: 2, progress: 0.4,
 });
 // Gaps between seasons don't count: S1 in 1 day, S2 in 1 day, a year apart.
 check("seasons a year apart", [...eps(1, [0, 1, 2, 3, 4, 5, 6, 7]), ...eps(2, [8760, 8761, 8762, 8763, 8764, 8765, 8766, 8767])], twoSeasons, {
-  count: "All 16 episodes", pace: "in a day", level: 3,
+  count: "All 16 episodes", pace: "in a day", level: 4,
 });
 // Specials don't count toward the totals when regular episodes were watched.
 check("specials ignored", [...eps(0, [0, 1]), ...eps(1, [10, 11, 12])], twoSeasons, {
@@ -66,7 +75,7 @@ check("specials only", eps(0, [0, 30]), twoSeasons, { count: "2 specials", pace:
 check("single episode", eps(1, [0]), tenEps, { count: "1 of 10 episodes", pace: null, level: 0 });
 // Rewatches never count: the first watch times the season.
 check("rewatch ignored", [...eps(1, [0, 1, 2, 3]), { season: 1, episode: 1, watchedAt: at(2000) }], tenEps, {
-  count: "4 of 10 episodes", pace: "in a day", level: 3,
+  count: "4 of 10 episodes", pace: "in a day", level: 4,
 });
 // Bulk-marked: a whole season stamped in the same minute → count only.
 check("bulk same minute", eps(1, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), tenEps, {
@@ -76,13 +85,14 @@ check("bulk same minute", eps(1, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), tenEps, {
 check("implausibly fast", eps(1, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => i / 30)), tenEps, {
   pace: null, level: 0,
 });
-// Same, but with a known 3-minute runtime it is plausible.
+// Same, but with a known 3-minute runtime it is plausible; 30 minutes in a
+// day is no binge.
 check("short runtime ok", eps(1, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => i * 3 / 60)), { ...tenEps, runtime: 3 }, {
-  pace: "in a day", level: 3,
+  pace: "in a day", level: 0,
 });
 // Imported S1 (bulk) + a real S2 binge: pace and binge from S2 only.
 check("bulk S1, real S2", [...eps(1, [0, 0, 0, 0, 0, 0, 0, 0]), ...eps(2, [100, 101, 102, 103, 124, 125, 126, 127])], twoSeasons, {
-  count: "All 16 episodes", pace: "in a day", level: 3,
+  count: "All 16 episodes", pace: "in a day", level: 4,
 });
 // Unknown aired count (no last aired episode): plain count.
 check("aired unknown", eps(1, [0, 30]), { seasons: [], lastAired: null }, { count: "2 episodes", pace: "in a day" });
@@ -90,28 +100,37 @@ check("aired unknown", eps(1, [0, 30]), { seasons: [], lastAired: null }, { coun
 check("airing season", eps(1, [0, 24, 48]), { seasons: [{ seasonNumber: 1, episodeCount: 10 }], lastAired: { season: 1, episode: 3 } }, {
   count: "All 3 episodes", pace: "in 2 days", level: 0,
 });
-// Level thresholds: >1/day binged, >=3/day red, >=4/day (or >=3 h/day) fiery.
-// 6 episodes over exactly 2 days = 3/day: level 2 (inclusive).
-check("level 2 threshold", eps(1, [0, 1, 2, 46, 47, 48]), tenEps, { pace: "in 2 days", level: 2 });
-check("just under 3/day", eps(1, [0, 1, 2, 47, 48, 49]), tenEps, { pace: "in 2 days", level: 1 });
-// 8 over exactly 2 days = 4/day: fiery.
-check("level 3 threshold", eps(1, [0, 1, 2, 3, 45, 46, 47, 48]), tenEps, { pace: "in 2 days", level: 3 });
-// 4 over 4 days = exactly 1/day: no badge (level 1 is strictly more).
+// Level thresholds, in standard (45-minute) episodes a day: > 1 level 1,
+// >= 2 level 2, >= 3 level 3, >= 4 level 4. No runtime known: each episode
+// counts as one.
 check("1/day is no binge", eps(1, [0, 24, 48, 96]), tenEps, { pace: "in 4 days", level: 0 });
-// Reference: 8 one-hour episodes in 2 days → fiery (4/day and 4 h/day).
-check("8 hour-long in 2 days", eps(1, [0, 1, 2, 3, 45, 46, 47, 48]), { ...tenEps, runtime: 60 }, { pace: "in 2 days", level: 3 });
-// Hours alone: 6 one-hour episodes in 2 days = 3/day but 3 h/day → fiery;
-// the same with no runtime known stays red.
-check("3 h/day fiery", eps(1, [0, 1, 2, 46, 47, 48]), { ...tenEps, runtime: 60 }, { pace: "in 2 days", level: 3 });
-check("3/day, runtime unknown", eps(1, [0, 1, 2, 46, 47, 48]), tenEps, { pace: "in 2 days", level: 2 });
-// Reference: 5 episodes in 1.57 days → red, with no runtime or 45 minutes
-// (3.2/day; 2.4 h/day).
+check("just over 1/day", eps(1, [0, 24, 48, 95]), tenEps, { level: 1 });
+check("level 2 threshold", eps(1, [0, 1, 47, 48]), tenEps, { pace: "in 2 days", level: 2 });
+check("just under 2/day", eps(1, [0, 1, 48, 49]), tenEps, { level: 1 });
+check("level 3 threshold", eps(1, [0, 1, 2, 46, 47, 48]), tenEps, { pace: "in 2 days", level: 3 });
+check("just under 3/day", eps(1, [0, 1, 2, 47, 48, 49]), tenEps, { level: 2 });
+check("level 4 threshold", eps(1, [0, 1, 2, 3, 45, 46, 47, 48]), tenEps, { pace: "in 2 days", level: 4 });
+check("just under 4/day", eps(1, [0, 1, 2, 3, 46, 47, 48, 49]), tenEps, { level: 3 });
+// Runtime counts: an hour-long episode is 1.33 standard ones. 8 one-hour
+// episodes in 2 days (5.3 a day) is the top; 6 (4 a day, 3 h) too; the same
+// 6 with no runtime known is 3 a day.
+check("8 hour-long in 2 days", eps(1, [0, 1, 2, 3, 45, 46, 47, 48]), { ...tenEps, runtime: 60 }, { pace: "in 2 days", level: 4 });
+check("3 h/day is the top", eps(1, [0, 1, 2, 46, 47, 48]), { ...tenEps, runtime: 60 }, { pace: "in 2 days", level: 4 });
+check("3/day, runtime unknown", eps(1, [0, 1, 2, 46, 47, 48]), tenEps, { pace: "in 2 days", level: 3 });
+// The middle levels are reachable for hour-long shows (the old rule's gap):
+// 4 one-hour episodes in 2 days is 2.7 a day.
+check("hour-long, 2/day", eps(1, [0, 1, 47, 48]), { ...tenEps, runtime: 60 }, { level: 2 });
+// One hour-long episode a day earns level 1 (1.33 a day): intended.
+check("one hour-long a day", eps(1, [0, 24, 48, 72]), { ...tenEps, runtime: 60 }, { pace: "in 3 days", level: 1 });
+check("one 45-min a day", eps(1, [0, 24, 48, 72]), { ...tenEps, runtime: 45 }, { level: 1 });
+check("one 22-min a day", eps(1, [0, 24, 48, 72]), { ...tenEps, runtime: 22 }, { level: 0 });
+// Reference: 5 episodes in 1.57 days, with no runtime or 45 minutes: 3.2 a day.
 const body = eps(1, [0, 1, 2, 36.68, 37.68]);
 check("5 in 1.57 days", body, { seasons: [{ seasonNumber: 1, episodeCount: 8 }], lastAired: { season: 1, episode: 8 } }, {
-  count: "5 of 8 episodes", pace: "in 2 days", level: 2,
+  count: "5 of 8 episodes", pace: "in 2 days", level: 3,
 });
 check("5 in 1.57 days, 45 min", body, { seasons: [{ seasonNumber: 1, episodeCount: 8 }], lastAired: { season: 1, episode: 8 }, runtime: 45 }, {
-  pace: "in 2 days", level: 2,
+  pace: "in 2 days", level: 3,
 });
 
 // Real data: a 22-minute sitcom whose nights were logged together (3-5
@@ -135,28 +154,29 @@ const adultsInfo = {
   lastAired: { season: 2, episode: 8 },
 };
 // Pooled: 17 episodes over the seasons' spans summed (~5.0 + ~2.1 days) is
-// ~2.4/day, and the 22-minute runtime halves that to ~1.2/day: still > 1,
-// level 1. (Per season, S1 alone would be ~0.9/day weighted: no binge; the
-// Seasons view shows that.)
+// ~2.4/day; at 22 minutes that is ~1.2 standard episodes a day: level 1.
+// (Per season, S1 alone would be ~0.9: no binge; the Seasons view shows
+// that.) With no runtime known they count 45 minutes each: 2.4, level 2.
 check("night logged together (22 min)", adults, { ...adultsInfo, runtime: 22 }, {
   count: "All 17 episodes", pace: "in 7 days", level: 1,
 });
 check("night logged together (no runtime)", adults, adultsInfo, {
-  count: "All 17 episodes", pace: "in 7 days", level: 1,
+  count: "All 17 episodes", pace: "in 7 days", level: 2,
 });
-// Short episodes (known average runtime under 30 min) weigh half toward the
-// rate: > 2/day binged, 6 red, 8 fiery; the 3 h/day rule still applies.
+// Short episodes count for less: a 22-minute one is ~0.49 of a standard
+// episode, so a sitcom needs > ~2 a day for level 1, ~4.1 for 2, ~6.2 for
+// 3, ~8.2 for 4.
 const sitcomDays = (perDay, days) =>
   eps(1, Array.from({ length: Math.round(perDay * days) }, (_, i) => (i * days * 24) / (perDay * days - 1)));
 const sitcom = { seasons: [{ seasonNumber: 1, episodeCount: 30 }], lastAired: { season: 1, episode: 30 }, runtime: 22 };
 check("22 min, 1.5/day", sitcomDays(1.5, 4), sitcom, { pace: "in 4 days", level: 0 });
-check("22 min, 5/day", sitcomDays(5, 2), sitcom, { pace: "in 2 days", level: 1 });
-check("22 min, 6/day", sitcomDays(6, 2), sitcom, { pace: "in 2 days", level: 2 });
-check("22 min, 9 in one day", eps(1, [0, 1, 2, 3, 4, 5, 6, 7, 8]), sitcom, { pace: "in a day", level: 3 });
-// (9 in a day: fiery by both rules, 9 x 0.5 = 4.5/day and 3.3 h.)
-// 30 minutes is not short: 4 a day stays fiery; at 22 minutes it is level 1.
-check("30 min, 4/day", eps(1, [0, 1, 2, 3]), { ...sitcom, runtime: 30 }, { level: 3 });
-check("22 min, 4/day", eps(1, [0, 1, 2, 3]), sitcom, { level: 1 });
+check("22 min, 3/day", sitcomDays(3, 2), sitcom, { pace: "in 2 days", level: 1 });
+check("22 min, 5/day", sitcomDays(5, 2), sitcom, { pace: "in 2 days", level: 2 });
+check("22 min, 7/day", sitcomDays(7, 2), sitcom, { pace: "in 2 days", level: 3 });
+check("22 min, 9 in one day", eps(1, [0, 1, 2, 3, 4, 5, 6, 7, 8]), sitcom, { pace: "in a day", level: 4 });
+// Four in an evening: 30 minutes each is 2.7 a day, 22 minutes 1.96.
+check("30 min, 4 in a day", eps(1, [0, 1, 2, 3]), { ...sitcom, runtime: 30 }, { level: 2 });
+check("22 min, 4 in a day", eps(1, [0, 1, 2, 3]), sitcom, { level: 1 });
 // Multi-season: the show's rate pools the qualifying seasons (their spans
 // summed, gaps between seasons ignored), so a fast season and a slow one
 // average out. The per-season truth is in the Seasons view.
@@ -167,11 +187,11 @@ const fiveSeasons = {
   lastAired: { season: 5, episode: 10 },
 };
 // Same shape, synthetic: 22-minute episodes, S1 9 over 5 days and S2 8 over
-// 2 days: 17 / 7 = 2.4/day raw, 1.2 weighted: level 1.
+// 2 days: 17 / 7 = 2.4/day, 1.2 standard episodes a day: level 1.
 check("22 min, 9 in 5 days + 8 in 2 days", [...spread(1, 9, 0, 5), ...spread(2, 8, 500, 2)], { ...twoSeasons, runtime: 22 }, {
   pace: "in 7 days", level: 1,
 });
-// Four seasons binged to catch up (10 in 3 days each, 3.3/day), then the
+// Four seasons binged to catch up (10 in 3 days each, 3.3/day: level 3), then the
 // fifth weekly over 70 days: pooled, 50 in 82 days (0.6/day): no badge. The
 // slow season drags the binged ones down; that is the price of pooling.
 check("catch-up binge, then weekly", [
@@ -179,21 +199,21 @@ check("catch-up binge, then weekly", [
   ...spread(5, 10, 400, 70),
 ], fiveSeasons, { pace: "in 82 days", level: 0 });
 // And the reverse: a fast season carries a slow one. S1 10 in a day, S2 10
-// over 9 days (1.1/day alone, barely a binge): 20 in 10 days, 2/day: level 1.
-check("fast season carries a slow one", [...spread(1, 10, 0, 0.5), ...spread(2, 10, 500, 9)], twoSeasons, { level: 1 });
+// over 9 days (1.1/day alone, barely a binge): 20 in 10 days, 2/day: level 2.
+check("fast season carries a slow one", [...spread(1, 10, 0, 0.5), ...spread(2, 10, 500, 9)], twoSeasons, { level: 2 });
 // One binged season (10 in a day) and three weekly ones: 40 in 190 days.
 check("one binged season of four", [
   ...spread(1, 10, 0, 0.5), ...spread(2, 10, 1000, 63), ...spread(3, 10, 3000, 63), ...spread(4, 10, 5000, 63),
 ], fiveSeasons, { level: 0 });
-// A season a year as it aired, each 8 one-hour episodes in two days: fiery.
+// A season a year as it aired, each 8 one-hour episodes in two days: the top.
 check("a season a year, each in a weekend", [...spread(1, 8, 0, 2), ...spread(2, 8, 8760, 2)], { ...twoSeasons, runtime: 60 }, {
-  count: "All 16 episodes", pace: "in 4 days", level: 3,
+  count: "All 16 episodes", pace: "in 4 days", level: 4,
 });
 // Bulk-imported S1 is ignored on both sides: S2 alone (6 in 2 days: 3/day).
-check("bulk S1, red S2", [...eps(1, [0, 0, 0, 0, 0, 0, 0, 0]), ...spread(2, 6, 100, 2)], twoSeasons, { level: 2 });
-// S1 fiery on its own (8 in a day), S2 level 1 (8 over 5 days): pooled,
-// 16 in 6 days (2.7/day): level 1, not fiery.
-check("fiery season + binged season", [...spread(1, 8, 0, 0.3), ...spread(2, 8, 200, 5)], twoSeasons, { level: 1 });
+check("bulk S1, kindling S2", [...eps(1, [0, 0, 0, 0, 0, 0, 0, 0]), ...spread(2, 6, 100, 2)], twoSeasons, { level: 3 });
+// S1 on fire on its own (8 in a day), S2 level 1 (8 over 5 days): pooled,
+// 16 in 6 days (2.7/day): level 2, not the fire.
+check("fire season + binged season", [...spread(1, 8, 0, 0.3), ...spread(2, 8, 200, 5)], twoSeasons, { level: 2 });
 // A 10-episode season marked in one minute is still a bulk mark (22 min too:
 // it also fails the back-to-back rule).
 const tenInAMinute = eps(1, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => i / 3600));
@@ -241,7 +261,7 @@ check("no runtime, 7 in one minute", eps(1, [...[0, 1, 2, 3, 4, 5, 6].map((i) =>
   const drop = airs(8, 0);
   aa("aired: all-at-once drop", watchedAfter(1, drop, (i) => 20 + i * 24), { ...one, airDatesBySeason: { 1: drop } }, { asAired: false, level: 1 });
   // Caught up months later in two days: binged, not as it aired.
-  aa("aired: caught up later", watchedAfter(1, weekly, (i) => 4000 - i * 168 + i * 6), { ...one, airDatesBySeason: { 1: weekly } }, { asAired: false, level: 3 });
+  aa("aired: caught up later", watchedAfter(1, weekly, (i) => 4000 - i * 168 + i * 6), { ...one, airDatesBySeason: { 1: weekly } }, { asAired: false, level: 4 });
   // 6 of 8 in window (75%) qualifies; 5 of 8 doesn't.
   aa("aired: 6 of 8 on time", watchedAfter(1, weekly, (i) => (i < 6 ? 30 : 400)), { ...one, airDatesBySeason: { 1: weekly } }, { asAired: true, level: 0 });
   aa("aired: 5 of 8 on time", watchedAfter(1, weekly, (i) => (i < 5 ? 30 : 400)), { ...one, airDatesBySeason: { 1: weekly } }, { asAired: false, level: 0 });
@@ -295,7 +315,7 @@ function eq(name, got, want) {
   const some = showStats([u(1, 1), u(1, 2), ...eps(1, [0, 1, 2, 3], 3)], tenEps);
   eq("undated + dated: counted, only dated timed",
     { count: countLabel(some), pace: some.paceMs === null ? null : paceLabel(some.paceMs), level: some.bingeLevel, range: [some.firstWatchedAt, some.lastWatchedAt] },
-    { count: "6 of 10 episodes", pace: "in a day", level: 3, range: [at(0), at(3)] });
+    { count: "6 of 10 episodes", pace: "in a day", level: 4, range: [at(0), at(3)] });
   // E1-E4 first watched undated, rewatched in one night: no pace from the
   // rewatches (they are not first watches).
   const re = showStats([u(1, 1), u(1, 2), u(1, 3), u(1, 4), ...eps(1, [0, 1, 2, 3])], tenEps);
@@ -335,7 +355,7 @@ const wrLines = (st) => watchRangeLines(
   const part = showStats([...[1, 2, 3, 4, 5, 6].map((e) => mo(1, e, 2021, 2)), ...eps(1, [0, 1, 2, 3], 7)], tenEps);
   eq("month + exact: counted, only exact timed",
     { count: countLabel(part), pace: part.paceMs === null ? null : paceLabel(part.paceMs), level: part.bingeLevel, range: wrLines(part), firstP: part.firstWatchedPrecision, lastP: part.lastWatchedPrecision ?? null },
-    { count: "All 10 episodes", pace: "in a day", level: 3, range: ["Mar 2021 –", "Jan 5"], firstP: "month", lastP: null });
+    { count: "All 10 episodes", pace: "in a day", level: 4, range: ["Mar 2021 –", "Jan 5"], firstP: "month", lastP: null });
   // Two coarse watches only: no span at all (a fake Jan 1 to Mar 1 would read
   // as "in 59 days").
   const two = showStats([yr(1, 1, 2019), mo(1, 2, 2019, 2)], tenEps);
@@ -406,30 +426,37 @@ eq("fmt coarse: day precision is a day", wr(Dy(2026, 10, 16), Dy(2026, 10, 27)),
 }
 
 // Binge stages: the picture each level gets, one fire growing (BingeBadge).
-eq("stages: one per level", [0, 1, 2, 3].map(bingeStage), [null, "smoldering", "kindling", "fire"]);
+eq("stages: one per level", [0, 1, 2, 3, 4].map(bingeStage), [null, "smoldering", "flickering", "kindling", "fire"]);
 eq("stages: no level, no stage", [undefined, null, NaN, -1, 0.5].map(bingeStage), [null, null, null, null, null]);
 eq("stages: past the top is still the fire", bingeStage(7), "fire");
 eq("stages: the fire is the top stage", BINGE_STAGES[BINGE_STAGES.length - 1], "fire");
-// The docs' worked examples, as stages (episodes, days, hours).
+// Old ?binge= values keep their pictures: kindling is the lopsided small
+// fire (now level 3), fire the big one (now level 4).
+eq("stages: old names keep their pictures", [bingeStage(3), bingeStage(4)], ["kindling", "fire"]);
+eq("constants: 45-minute episodes, levels from 1/2/3/4 a day",
+  [BINGE_STANDARD_EPISODE_MINUTES, [...BINGE_LEVEL_MIN]], [45, [1, 2, 3, 4]]);
+// The docs' worked examples, as stages (minutes watched, days).
 eq("stages: worked examples",
   [
-    bingeLevel(10, 20, 10), // 0.5 a day
-    bingeLevel(10, 5, 10), // 2 a day, hour-long
-    bingeLevel(10, 3, 7.5), // 3.3 a day, 2.5 h a day
-    bingeLevel(8, 2, 8), // 4 a day
-    bingeLevel(10, 2, (10 * 22) / 60), // sitcom, 5 a day weighted to 2.5
-    bingeLevel(12, 2, (12 * 22) / 60), // sitcom, 6 a day weighted to 3
-    bingeLevel(6, 2, 6), // 3 a day but 3 h a day: the hours rule
+    bingeLevel(10 * 60, 20), // 10 hour-long over 20 days: 0.7 a day
+    bingeLevel(4 * 60, 4), // one hour-long a day: 1.3
+    bingeLevel(10 * 60, 5), // 10 hour-long over 5 days: 2.7
+    bingeLevel(10 * 45, 3), // 10 of 45 min over 3 days: 3.3
+    bingeLevel(8 * 60, 2), // 8 hour-long over 2 days: 5.3
+    bingeLevel(10 * 22, 2), // sitcom, 5 a day: 2.4
+    bingeLevel(4 * 22, 4), // one sitcom episode a day: 0.5
   ].map(bingeStage),
-  [null, "smoldering", "kindling", "fire", "smoldering", "kindling", "fire"]);
-// The stage never shrinks as the rate grows, with or without runtimes.
+  [null, "smoldering", "flickering", "kindling", "fire", "flickering", null]);
+eq("level: exact edges", [45, 46, 90, 135, 180].map((m) => bingeLevel(m, 1)), [0, 1, 2, 3, 4]);
+eq("level: nothing timed", [bingeLevel(0, 3), bingeLevel(100, 0)], [0, 0]);
+// The stage never shrinks as the rate grows, whatever the runtime.
 {
   const order = (st) => (st === null ? 0 : BINGE_STAGES.indexOf(st) + 1);
   let bad = [];
-  for (const minutes of [null, 22, 45, 60]) {
+  for (const minutes of [11, 22, 45, 60]) {
     let prev = 0;
     for (let eps = 4; eps <= 40; eps++) {
-      const st = order(bingeStage(bingeLevel(eps, 4, minutes === null ? null : (eps * minutes) / 60)));
+      const st = order(bingeStage(bingeLevel(eps * minutes, 4)));
       if (st < prev) bad.push([minutes, eps]);
       prev = st;
     }

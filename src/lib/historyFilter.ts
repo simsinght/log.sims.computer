@@ -1,7 +1,9 @@
 /**
  * /history's search and filters, as the URL carries them and both sides read
  * them: `?q=` (text), `?tag=` (repeatable: any of them), `?binge=` (any /
- * smoldering / kindling / fire). Pure, no I/O: the page, the API routes and
+ * smoldering / flickering / kindling / fire: BINGE_STAGES, each value named
+ * for its picture, so links from before the fourth level still pick the same
+ * drawing). Pure, no I/O: the page, the API routes and
  * the client share it, and scripts/history-filters-check.ts tests it. The
  * matching itself is src/lib/historySearch.ts (server only).
  *
@@ -90,7 +92,7 @@ export function queryTokens(q: string): string[] {
   return [...new Set(normalizeText(q).split(" ").filter(Boolean))];
 }
 
-/** Whether a binge level (0-3) passes the binge filter. */
+/** Whether a binge level (0-4) passes the binge filter. */
 export function bingeMatches(
   level: number,
   binge: BingeFilter | null

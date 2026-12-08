@@ -2,6 +2,7 @@
 
 import {
   useCallback,
+  useId,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -11,6 +12,20 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { SLOW_DOWN_MESSAGE } from "@/lib/tiers/messages";
+import { personHref, profileHref } from "@/lib/routes";
+import type { TmdbPersonSearchResult } from "@/lib/personSearch";
+import { thumbnail, useActorTypeahead } from "@/lib/useActorTypeahead";
+import {
+  SCOPE_LABEL,
+  SCOPE_PLACEHOLDER,
+  SEARCH_SCOPES,
+  memberQuery,
+  parseSearchScope,
+  rankMembers,
+  searchHref,
+  type MemberResult,
+  type SearchScope,
+} from "@/lib/searchScope";
 
 interface SearchResult {
   tmdbId: number;
@@ -68,10 +83,6 @@ function SignInPrompt() {
       </Link>
     </div>
   );
-}
-
-function searchHref(query: string): string {
-  return query ? `/search?q=${encodeURIComponent(query)}` : "/search";
 }
 
 /** Above this many px of viewport loss we treat the on-screen keyboard as up. */
@@ -237,6 +248,115 @@ function CloseIcon({ className }: { className?: string }) {
   );
 }
 
+// Three horizontal lines, shortening (History's Filters icon before it became
+// a funnel): the scope switch. 24 grid, 2px stroke like the bar's icons.
+function ScopeIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      className={className}
+      aria-hidden="true"
+    >
+      <path d="M4 7h16M7 12h10M10 17h4" />
+    </svg>
+  );
+}
+
+function CheckIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      <path d="m5 12.5 4.5 4.5L19 7.5" />
+    </svg>
+  );
+}
+
+const rowLink =
+  "flex min-h-14 items-center gap-3 rounded-lg py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-white/70";
+const avatarBox =
+  "relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#1c1c1c] text-sm font-semibold uppercase text-gray-400";
+
+/** A Cast & crew row: photo, name, the TV titles they're known for. */
+function PersonRow({ person }: { person: TmdbPersonSearchResult }) {
+  const line = person.knownForTv.length
+    ? person.knownForTv.join(", ")
+    : person.department;
+  return (
+    <li>
+      <Link href={personHref(person.tmdbId)} prefetch={false} className={rowLink}>
+        <span className={avatarBox}>
+          {person.profileUrl ? (
+            <Image src={person.profileUrl} alt="" fill sizes="40px" className="object-cover" />
+          ) : (
+            <span aria-hidden="true">{person.name.charAt(0)}</span>
+          )}
+        </span>
+        <span className="min-w-0 flex-1 leading-tight">
+          <span className="block truncate text-[15px] text-gray-100">{person.name}</span>
+          {line && <span className="block truncate text-sm text-gray-500">{line}</span>}
+        </span>
+      </Link>
+    </li>
+  );
+}
+
+/** A Members row: avatar, name, @handle, and a quiet "on tvlog". */
+function MemberRow({ member }: { member: MemberResult }) {
+  const name = member.displayName || member.handle;
+  return (
+    <li>
+      <Link href={profileHref(member.handle)} prefetch={false} className={rowLink}>
+        <span className={avatarBox}>
+          {member.avatar ? (
+            // eslint-disable-next-line @next/next/no-img-element -- a small third-party avatar; no optimizer round trip
+            <img
+              src={member.avatar}
+              alt=""
+              width={40}
+              height={40}
+              referrerPolicy="no-referrer"
+              className="h-10 w-10 object-cover"
+            />
+          ) : (
+            <span aria-hidden="true">{name.charAt(0)}</span>
+          )}
+        </span>
+        <span className="min-w-0 flex-1 leading-tight">
+          <span className="block truncate text-[15px] text-gray-100">{name}</span>
+          <span className="block truncate text-sm text-gray-500">
+            @{member.handle}
+            {member.onTvlog && " · on tvlog"}
+          </span>
+        </span>
+      </Link>
+    </li>
+  );
+}
+
+type Results =
+  | { scope: "shows"; query: string; items: SearchResult[] }
+  | { scope: "cast"; query: string; items: TmdbPersonSearchResult[] }
+  | { scope: "members"; query: string; items: MemberResult[] };
+
+// Keep the field focused (and the iOS keyboard up) through a tap on a
+// control: no focus move on press, the click still lands.
+const keepFocus = {
+  onPointerDown: (e: React.PointerEvent) => e.preventDefault(),
+  onMouseDown: (e: React.MouseEvent) => e.preventDefault(),
+};
+
 /**
  * The full-screen search view. It is rendered by SearchOverlay in the root
  * layout, not by the /search page, so the floating search button can mount it
@@ -246,6 +366,13 @@ function CloseIcon({ className }: { className?: string }) {
  * /search: the view is already on screen but the URL is still the page it was
  * opened from, so `?q=` must not be written yet (a replace then would overwrite
  * the opener's history entry). The pending query is committed on arrival.
+ *
+ * Scopes (src/lib/searchScope.ts): Shows (the default), Cast & crew (TMDB
+ * people) and Members (Bluesky's typeahead from the browser, ranked by who
+ * the server knows is on tvlog: /api/members/known). The round button beside
+ * the field opens a small menu above the bar; picking a scope keeps the
+ * field focused and the text, and re-runs the same query. `?scope=` rides in
+ * the URL beside `?q=` (Shows is never written), so a fresh open is Shows.
  */
 export default function SearchView({
   onUrl,
@@ -257,17 +384,30 @@ export default function SearchView({
   const router = useRouter();
   const searchParams = useSearchParams();
   const query = onUrl ? (searchParams.get("q") ?? "").trim() : "";
+  const urlScope: SearchScope = onUrl
+    ? parseSearchScope(searchParams.get("scope"))
+    : "shows";
 
   const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const menuId = useId();
   const [input, setInput] = useState(() => searchParams.get("q") ?? "");
+  // The scope in effect now; the URL follows it (like `input` and `?q=`).
+  const [scope, setScope] = useState<SearchScope>(() =>
+    parseSearchScope(searchParams.get("scope"))
+  );
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuOpenRef = useRef(false);
+  useEffect(() => {
+    menuOpenRef.current = menuOpen;
+  }, [menuOpen]);
 
-  const [results, setResults] = useState<SearchResult[]>([]);
-  const [loading, setLoading] = useState(false);
+  // The latest answer (of any scope); shown only while it is this scope's.
+  const [results, setResults] = useState<Results | null>(null);
   const [error, setError] = useState<string | null>(null);
   // A guest out of lookups for the minute (429): a calm line, not an error.
   const [slowDown, setSlowDown] = useState(false);
-  const [hasSearched, setHasSearched] = useState(false);
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
 
   useScrollLock();
@@ -295,38 +435,32 @@ export default function SearchView({
       .catch(() => setSignedIn(false));
   }, []);
 
-  // The URL (`?q=`) is the committed query: typing rewrites it (debounced,
-  // replace — no history entry per keystroke) and results follow the URL, so
-  // Back from a show page lands on the same results.
+  // The URL (`?q=`, `?scope=`) is the committed query: typing rewrites it
+  // (debounced, replace — no history entry per keystroke) and results follow
+  // the URL's query, so Back from a result lands on the same results.
   const commit = useCallback(
-    (next: string) => {
-      if (!onUrl || next === query) return;
-      router.replace(searchHref(next), { scroll: false });
+    (next: string, nextScope: SearchScope) => {
+      if (!onUrl || (next === query && nextScope === urlScope)) return;
+      router.replace(searchHref(next, nextScope), { scroll: false });
     },
-    [onUrl, query, router]
+    [onUrl, query, urlScope, router]
   );
 
   useEffect(() => {
     const trimmed = input.trim();
-    const id = setTimeout(() => commit(trimmed), 300);
+    const id = setTimeout(() => commit(trimmed, scope), 300);
     return () => clearTimeout(id);
-  }, [input, commit]);
+  }, [input, scope, commit]);
 
+  // Shows and Cast & crew: the TMDB search endpoint.
   useEffect(() => {
-    if (!signedIn || !query) {
-      setResults([]);
-      setHasSearched(false);
-      setError(null);
-      setSlowDown(false);
-      return;
-    }
-
-    const controller = new AbortController();
-    setLoading(true);
     setError(null);
     setSlowDown(false);
+    if (!signedIn || !query || scope === "members") return;
 
+    const controller = new AbortController();
     const params = new URLSearchParams({ q: query });
+    if (scope === "cast") params.set("type", "person");
     fetch(`/api/tmdb/search?${params.toString()}`, {
       signal: controller.signal,
     })
@@ -341,20 +475,77 @@ export default function SearchView({
         }
         return res.json();
       })
-      .then((data: { results: SearchResult[] }) => {
-        setResults(data.results);
-        setHasSearched(true);
+      .then((data: { results: never[] }) => {
+        setResults({ scope, query, items: data.results } as Results);
       })
       .catch((err: unknown) => {
         if (err instanceof DOMException && err.name === "AbortError") return;
         setError(err instanceof Error ? err.message : "Search failed");
-        setResults([]);
-        setHasSearched(true);
-      })
-      .finally(() => setLoading(false));
+        setResults({ scope, query, items: [] } as Results);
+      });
 
     return () => controller.abort();
-  }, [query, signedIn]);
+  }, [query, scope, signedIn]);
+
+  // Members: Bluesky's typeahead from the browser (no viewer identity),
+  // then one local call for who is on tvlog and the viewer's own tvlog
+  // people who match. That call failing (or refused) still shows the
+  // typeahead's accounts, unmarked.
+  const memberQ =
+    signedIn && scope === "members" && query ? memberQuery(query) : null;
+  const typeahead = useActorTypeahead(memberQ, { limit: 10, debounceMs: 0 });
+  useEffect(() => {
+    if (scope !== "members" || !query) return;
+    if (!memberQ) {
+      setResults({ scope: "members", query, items: [] });
+      return;
+    }
+    if (!typeahead.settled) return;
+    const controller = new AbortController();
+    const list = typeahead.list;
+    fetch("/api/members/known", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dids: list.map((s) => s.did), q: memberQ }),
+      signal: controller.signal,
+    })
+      .then((res) => (res.ok ? res.json() : { known: [], local: [] }))
+      .catch((err: unknown) => {
+        if (err instanceof DOMException && err.name === "AbortError") throw err;
+        return { known: [], local: [] };
+      })
+      .then(
+        (data: {
+          known?: string[];
+          local?: {
+            did: string;
+            handle: string | null;
+            displayName: string | null;
+            avatar: string | null;
+          }[];
+        }) => {
+          const local = (data.local ?? []).flatMap((p) =>
+            p.handle
+              ? [
+                  {
+                    did: p.did,
+                    handle: p.handle,
+                    displayName: p.displayName ?? undefined,
+                    avatar: thumbnail(p.avatar ?? undefined),
+                  },
+                ]
+              : []
+          );
+          setResults({
+            scope: "members",
+            query,
+            items: rankMembers(local, list, new Set(data.known ?? [])),
+          });
+        }
+      )
+      .catch(() => {});
+    return () => controller.abort();
+  }, [scope, query, memberQ, typeahead.settled, typeahead.list]);
 
   const close = useCallback(() => {
     inputRef.current?.blur();
@@ -362,11 +553,16 @@ export default function SearchView({
     restoreTriggerFocus(rootRef.current);
   }, [onClose]);
 
-  // Escape closes; Tab stays inside the view.
+  // Escape closes the scope menu, else search; Tab stays inside the view.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (e.key === "Escape") {
         e.preventDefault();
+        if (menuOpenRef.current) {
+          setMenuOpen(false);
+          inputRef.current?.focus({ preventScroll: true });
+          return;
+        }
         close();
         return;
       }
@@ -394,15 +590,52 @@ export default function SearchView({
 
   function onSubmit(e: React.FormEvent) {
     e.preventDefault();
-    commit(input.trim());
+    commit(input.trim(), scope);
+    setMenuOpen(false);
     // The keyboard's Search key: dismiss the keyboard, keep the results.
     inputRef.current?.blur();
   }
 
   function onClear() {
     setInput("");
-    commit("");
+    commit("", scope);
     inputRef.current?.focus();
+  }
+
+  // Inside the tap: the field keeps (or takes back) focus, so the iOS
+  // keyboard stays up, and the same text runs in the new scope at once.
+  function pickScope(next: SearchScope) {
+    setMenuOpen(false);
+    if (next !== scope) {
+      setScope(next);
+      commit(input.trim(), next);
+    }
+    inputRef.current?.focus({ preventScroll: true });
+  }
+
+  function onScopeButton(e: React.MouseEvent) {
+    const opening = !menuOpen;
+    setMenuOpen(opening);
+    // Opened from the keyboard (Enter/Space: no pointer, detail 0): move
+    // focus into the menu. A tap leaves it in the field.
+    if (opening && e.detail === 0) {
+      requestAnimationFrame(() =>
+        menuRef.current
+          ?.querySelector<HTMLElement>('[aria-checked="true"]')
+          ?.focus()
+      );
+    }
+  }
+
+  function onMenuKey(e: React.KeyboardEvent) {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    const items = Array.from(
+      menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]') ?? []
+    );
+    const i = items.indexOf(document.activeElement as HTMLElement);
+    const next = e.key === "ArrowDown" ? (i + 1) % items.length : (i <= 0 ? items.length - 1 : i - 1);
+    items[next]?.focus();
   }
 
   // Dragging the results dismisses the keyboard, like iOS lists.
@@ -414,17 +647,29 @@ export default function SearchView({
     return <SignInPrompt />;
   }
 
+  // This scope's answer (possibly for an earlier query, dimmed while the new
+  // one loads); another scope's is never shown.
+  const shown = results && results.scope === scope && query ? results : null;
+  const loading =
+    Boolean(signedIn && query) && !error && !slowDown && shown?.query !== query;
+  const count = shown?.items.length ?? 0;
   const noResults =
-    !loading && !error && !slowDown && hasSearched && results.length === 0;
+    !loading && !error && !slowDown && shown !== null && count === 0;
   const status = loading
     ? ""
     : slowDown
       ? SLOW_DOWN_MESSAGE
       : noResults
       ? `No results for “${query}”`
-      : hasSearched && results.length > 0
-        ? `${results.length} result${results.length === 1 ? "" : "s"}`
+      : count > 0
+        ? `${count} result${count === 1 ? "" : "s"}`
         : "";
+  const idleLabel = scope === "shows" ? "Search TV shows" : SCOPE_PLACEHOLDER[scope];
+  // The no-results line's other scopes, people first: a name typed into
+  // Shows is the usual dead end.
+  const otherScopes = (["members", "cast", "shows"] as const).filter(
+    (s) => s !== scope
+  );
 
   return (
     <div
@@ -451,14 +696,14 @@ export default function SearchView({
             </div>
           )}
 
-          {loading && results.length === 0 && (
+          {loading && count === 0 && (
             <p className="text-sm text-gray-500">Searching…</p>
           )}
 
           {!query && !error && (
             <div className="flex flex-1 flex-col items-center justify-center pb-16 text-center">
               <SearchIcon className="h-9 w-9 text-gray-700" />
-              <p className="mt-3 text-sm text-gray-500">Search TV shows</p>
+              <p className="mt-3 text-sm text-gray-500">{idleLabel}</p>
             </div>
           )}
 
@@ -468,16 +713,33 @@ export default function SearchView({
               <p className="mt-1 max-w-full break-words text-sm text-gray-500">
                 Nothing matches &ldquo;{query}&rdquo;.
               </p>
+              {/* The dead end a name typed into Shows hits: the other scopes,
+                  one tap away, with the same text. */}
+              <p className="mt-3 text-sm text-gray-500">
+                {otherScopes.map((s, i) => (
+                  <span key={s}>
+                    {i > 0 && <span aria-hidden="true"> · </span>}
+                    <button
+                      type="button"
+                      {...keepFocus}
+                      onClick={() => pickScope(s)}
+                      className="rounded text-gray-400 underline decoration-gray-700 underline-offset-4 outline-none hover:text-gray-200 focus-visible:ring-2 focus-visible:ring-white/70"
+                    >
+                      {SCOPE_PLACEHOLDER[s]}
+                    </button>
+                  </span>
+                ))}
+              </p>
             </div>
           )}
 
-          {results.length > 0 && (
+          {shown?.scope === "shows" && count > 0 && (
             <div
               className={`grid grid-cols-3 gap-4 transition-opacity sm:grid-cols-4 md:grid-cols-5 ${
                 loading ? "opacity-60" : ""
               }`}
             >
-              {results.map((result) => (
+              {shown.items.map((result) => (
                 <PosterCard
                   key={`${result.mediaType}-${result.tmdbId}`}
                   result={result}
@@ -485,18 +747,70 @@ export default function SearchView({
               ))}
             </div>
           )}
+
+          {shown?.scope === "cast" && count > 0 && (
+            <ul className={`flex flex-col transition-opacity ${loading ? "opacity-60" : ""}`}>
+              {shown.items.map((p) => (
+                <PersonRow key={p.tmdbId} person={p} />
+              ))}
+            </ul>
+          )}
+
+          {shown?.scope === "members" && count > 0 && (
+            <ul className={`flex flex-col transition-opacity ${loading ? "opacity-60" : ""}`}>
+              {shown.items.map((m) => (
+                <MemberRow key={m.did} member={m} />
+              ))}
+            </ul>
+          )}
         </div>
       </div>
 
       {/* Darken whatever scrolls under the bar so the glass stays legible. */}
       <div aria-hidden="true" className="search-fade pointer-events-none absolute inset-x-0 bottom-0" />
 
+      {/* While the scope menu is open, a tap anywhere else just closes it
+          (on click, so the tap can't fall through to a result). */}
+      {menuOpen && (
+        <div
+          aria-hidden="true"
+          className="absolute inset-0"
+          {...keepFocus}
+          onClick={() => setMenuOpen(false)}
+        />
+      )}
+
       <p role="status" aria-live="polite" className="sr-only">
         {status}
       </p>
 
       <div className="search-bar absolute inset-x-0 px-4">
-        <div className="mx-auto flex max-w-3xl items-center gap-2.5">
+        <div className="relative mx-auto flex max-w-3xl items-center gap-2.5">
+          {menuOpen && (
+            <div
+              ref={menuRef}
+              id={menuId}
+              role="menu"
+              aria-label="Search in"
+              onKeyDown={onMenuKey}
+              className="search-menu glass absolute bottom-full right-[62px] mb-2.5 w-52 rounded-2xl py-1.5"
+            >
+              {SEARCH_SCOPES.map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={s === scope}
+                  {...keepFocus}
+                  onClick={() => pickScope(s)}
+                  className="flex h-11 w-full items-center justify-between px-4 text-left text-[15px] text-gray-100 outline-none active:bg-white/[0.12] focus-visible:bg-white/[0.08]"
+                >
+                  {SCOPE_LABEL[s]}
+                  {s === scope && <CheckIcon className="h-4 w-4 text-gray-200" />}
+                </button>
+              ))}
+            </div>
+          )}
           <form
             role="search"
             onSubmit={onSubmit}
@@ -514,15 +828,14 @@ export default function SearchView({
               spellCheck={false}
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              aria-label="Search shows"
-              placeholder="Search shows"
+              aria-label={SCOPE_PLACEHOLDER[scope]}
+              placeholder={SCOPE_PLACEHOLDER[scope]}
               className="search-input h-full min-w-0 flex-1 bg-transparent pl-2.5 pr-1 text-base text-[#ededed] placeholder-gray-500 outline-none"
             />
             {input && (
               <button
                 type="button"
-                onPointerDown={(e) => e.preventDefault()}
-                onMouseDown={(e) => e.preventDefault()}
+                {...keepFocus}
                 onClick={onClear}
                 aria-label="Clear search"
                 className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-white/70"
@@ -533,6 +846,27 @@ export default function SearchView({
               </button>
             )}
           </form>
+          <button
+            type="button"
+            {...keepFocus}
+            onClick={onScopeButton}
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            aria-controls={menuOpen ? menuId : undefined}
+            aria-label={`Search in: ${SCOPE_LABEL[scope]}`}
+            title="Search in"
+            className={`glass relative flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-full outline-none transition-colors focus-visible:ring-2 focus-visible:ring-white/70 ${
+              menuOpen || scope !== "shows" ? "text-white" : "text-gray-200 hover:text-white"
+            }`}
+          >
+            <ScopeIcon className="h-5 w-5" />
+            {scope !== "shows" && (
+              <span
+                aria-hidden="true"
+                className="absolute right-[10px] top-[10px] h-2 w-2 rounded-full bg-[#f5f5f7]"
+              />
+            )}
+          </button>
           <button
             type="button"
             onClick={close}
