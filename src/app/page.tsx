@@ -77,7 +77,9 @@ function HomeView({
       shows={watching.shows}
       inProgressCount={watching.inProgressCount}
       recentCount={watching.recentCount}
-      isNew={watching.knownTmdbIds !== undefined && known.length === 0}
+      // Unknown (the read failed): no Trakt pointer, no watchlist pointer.
+      hasLogs={watching.hasLogs ?? true}
+      hasWatchlist={watching.hasWatchlist ?? false}
       discover={discover.length > 0 ? <DiscoverRow shows={discover} /> : null}
     />
   );

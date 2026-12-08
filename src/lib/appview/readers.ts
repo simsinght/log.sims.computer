@@ -435,7 +435,8 @@ export function showDiaryWatchesFromIndex(store: Store, did: string, tmdbId: num
  *
  * Both also return knownTmdbIds for the Discover row, from what they already
  * read: index, store.knownTvIds (every logged or listed show); PDS, every
- * shelf in the same listItem scan plus the diary pages above.
+ * shelf in the same listItem scan plus the diary pages above. And the
+ * empty Next up line's hasLogs / hasWatchlist, from the same reads.
  */
 export async function watching(agent: Caller, routing: RecordRouting): Promise<WatchingResult> {
   const did = agent.did;
@@ -450,7 +451,8 @@ export async function watching(agent: Caller, routing: RecordRouting): Promise<W
         .knownTvIds(did)
         .map(Number)
         .filter((id) => Number.isInteger(id) && id > 0);
-      return watchingFrom(items, lastWatched, now).then((r) => ({ ...r, knownTmdbIds }));
+      const flags = store.homeFlags(did);
+      return watchingFrom(items, lastWatched, now).then((r) => ({ ...r, knownTmdbIds, ...flags }));
     },
     () => getWatching(agent, did, routing.diary),
   );

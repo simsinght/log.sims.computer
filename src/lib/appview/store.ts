@@ -929,6 +929,23 @@ function makeStore(db: DatabaseSync, file: string) {
      * on any list, as tmdbIds — what the home's Discover row leaves out. Two
      * index-only scans (watches_by_show, list_items_by_show).
      */
+    /**
+     * For the home's empty Next up line: whether the account has any TV log,
+     * and any TV show on its watchlist (the Popfeed TV Watchlist, or its own
+     * entries in a shared one). Index-only lookups, LIMIT 1 each.
+     */
+    homeFlags(did: string): { hasLogs: boolean; hasWatchlist: boolean } {
+      const hasLogs = !!q(
+        `SELECT 1 FROM watches WHERE did = ? AND media_type = 'tv' AND tmdb_id != '' LIMIT 1`,
+      ).get(did);
+      const hasWatchlist = !!q(
+        `SELECT 1 FROM list_items
+           WHERE did = ? AND list_type IN ('tv_show_watchlist', 'shared_watchlist')
+             AND creative_work_type = 'tv_show' LIMIT 1`,
+      ).get(did);
+      return { hasLogs, hasWatchlist };
+    },
+
     knownTvIds(did: string): string[] {
       return (
         q(

@@ -24,6 +24,7 @@ import { createTokenBuckets } from "../src/lib/tiers/bucket.ts";
 import { LIST_ITEM, WATCH } from "../src/lib/appview/derive.ts";
 import { openStore } from "../src/lib/appview/store.ts";
 import { readListItemsCached } from "../src/lib/atproto/listItemCache.ts";
+import { emptyKind, emptyLine, type EmptyKind, type EmptyPart } from "../src/lib/homeEmpty.ts";
 
 let failures = 0;
 function check(name: string, cond: boolean, detail?: unknown): void {
@@ -244,6 +245,66 @@ console.log("what the viewer already has: index and the PDS listItem scan");
   );
   const ws = scanned[2].value;
   check("…slim: only which show it is", Object.keys(ws).sort().join() === "creativeWorkType,identifiers,listType", Object.keys(ws));
+}
+
+console.log("empty Next up line: watchlist pointer, Trakt only with no logs");
+{
+  const plain = (parts: EmptyPart[]) => parts.map((p) => p.text).join("");
+  const links = (parts: EmptyPart[]) => parts.filter((p) => "link" in p).map((p) => (p as { link: string }).link);
+  check("kinds", emptyKind(0, 0) === "none" && emptyKind(3, 0) === "stale" && emptyKind(2, 2) === "caughtUp");
+  const kinds: EmptyKind[] = ["none", "stale", "caughtUp"];
+  for (const kind of kinds) {
+    for (const hasWatchlist of [false, true]) {
+      for (const hasLogs of [false, true]) {
+        const parts = emptyLine({ kind, hasWatchlist, hasLogs });
+        const l = links(parts);
+        const tag = `${kind}, ${hasWatchlist ? "watchlist" : "no watchlist"}, ${hasLogs ? "logs" : "no logs"}`;
+        check(`${tag}: watchlist link iff a watchlist`, l.includes("watchlist") === hasWatchlist, plain(parts));
+        check(`${tag}: Trakt link iff no logs`, l.includes("trakt") === !hasLogs, plain(parts));
+        // ~56 characters of text-sm fit one line in 370px (402pt phone
+        // minus the gutters); the harness screenshots confirm the longest.
+        check(`${tag}: one short line (${plain(parts).length} chars)`, plain(parts).length <= 56, plain(parts));
+      }
+    }
+  }
+  check(
+    "logs, nothing in progress, watchlist: status kept, then the pointer",
+    plain(emptyLine({ kind: "none", hasWatchlist: true, hasLogs: true })) === "Nothing in progress. Pick from your watchlist",
+  );
+  check(
+    "no logs + watchlist: both ways in, one sentence",
+    plain(emptyLine({ kind: "none", hasWatchlist: true, hasLogs: false })) === "Start from your watchlist, or import from Trakt.",
+  );
+  check(
+    "logs, no watchlist: just the status",
+    plain(emptyLine({ kind: "caughtUp", hasWatchlist: false, hasLogs: true })) === "You're all caught up.",
+  );
+
+  const s = openStore(":memory:");
+  const A = "did:plc:withlogs";
+  const B = "did:plc:watchlistonly";
+  const C = "did:plc:movieonly";
+  const wl = (tmdbId: string, creativeWorkType = "tv_show", listType = "tv_show_watchlist") => ({
+    identifiers: { tmdbId },
+    creativeWorkType,
+    listType,
+    listUri: `at://x/social.popfeed.feed.list/${listType}`,
+    title: "T",
+    addedAt: "2026-01-01T00:00:00Z",
+  });
+  s.applyUpsert(A, WATCH, "3a", "c1", "repo", { tmdbId: "1", mediaType: "tv", watchedAt: "" });
+  s.applyUpsert(B, LIST_ITEM, "3b", "c2", "repo", wl("2"));
+  s.applyUpsert(B, LIST_ITEM, "3c", "c3", "repo", wl("3", "tv_show", "watched_tv_shows"));
+  s.applyUpsert(C, WATCH, "3d", "c4", "repo", { tmdbId: "550", mediaType: "movie", watchedAt: "2020-01-01T00:00:00Z" });
+  s.applyUpsert(C, LIST_ITEM, "3e", "c5", "repo", wl("603", "movie"));
+  const fa = s.homeFlags(A);
+  const fb = s.homeFlags(B);
+  const fc = s.homeFlags(C);
+  check("index: an undated TV log counts as a log", fa.hasLogs && !fa.hasWatchlist, fa);
+  check("index: shelves alone are not logs; a TV watchlist item is a watchlist", !fb.hasLogs && fb.hasWatchlist, fb);
+  check("index: movie logs and movie watchlist items count for neither", !fc.hasLogs && !fc.hasWatchlist, fc);
+  check("index: a new account has neither", JSON.stringify(s.homeFlags("did:plc:none")) === '{"hasLogs":false,"hasWatchlist":false}');
+  s.close();
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });

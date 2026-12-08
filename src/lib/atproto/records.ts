@@ -594,9 +594,13 @@ export async function listCurrentlyWatching(
 export async function listCurrentlyWatchingAndShelved(
   agent: Agent,
   did: string,
-): Promise<{ items: CurrentlyWatchingItem[]; shelvedIds: number[] }> {
+): Promise<{ items: CurrentlyWatchingItem[]; shelvedIds: number[]; hasWatchlist: boolean }> {
   const all = await readListItemsCached(agent, did);
-  return { items: toCurrentlyWatching(all), shelvedIds: shelvedTvIds(all) };
+  return {
+    items: toCurrentlyWatching(all),
+    shelvedIds: shelvedTvIds(all),
+    hasWatchlist: all.some((i) => i.value.listType === "tv_show_watchlist" && isTvShowItem(i.value)),
+  };
 }
 
 /** The tmdbIds of the TV shows among listItem values, on any list (pure). */

@@ -63,6 +63,10 @@ export interface WatchingResult {
   // above saw (for the Discover row to leave out; never sent to the client).
   // Absent when unknown.
   knownTmdbIds?: number[];
+  // For the empty Next up line (lib/homeEmpty): any TV log at all, and any TV
+  // show on the watchlist. Absent when unknown.
+  hasLogs?: boolean;
+  hasWatchlist?: boolean;
 }
 
 // Card count, lookup bounds and the staleness cutoff live in ./watchingRank.
@@ -151,7 +155,7 @@ export async function getWatching(
   did: string,
   diaryDest: WriteDestination = PUBLIC_REPO,
 ): Promise<WatchingResult> {
-  const [{ items, shelvedIds }, values] = await Promise.all([
+  const [{ items, shelvedIds, hasWatchlist }, values] = await Promise.all([
     // Currently-watching is the public Popfeed shelf — unchanged. Only the
     // diary watch records follow the space routing.
     listCurrentlyWatchingAndShelved(agent, did),
@@ -160,7 +164,15 @@ export async function getWatching(
   const result = await watchingFrom(items, lastDatedTvWatches(values));
   // Logged shows beyond the diary window read here are nearly always on a
   // shelf too (logging files the show on Currently Watching / Watched Shows).
-  return { ...result, knownTmdbIds: [...new Set([...shelvedIds, ...loggedTvIds(values)])] };
+  const logged = loggedTvIds(values);
+  return {
+    ...result,
+    knownTmdbIds: [...new Set([...shelvedIds, ...logged])],
+    // The newest diary pages hold a TV log whenever the account has any.
+    hasLogs: logged.length > 0,
+    // The public TV Watchlist only: a shared (space) one isn't read here.
+    hasWatchlist,
+  };
 }
 
 /** The tmdbIds of the TV diary records among `values` (dated or not). */

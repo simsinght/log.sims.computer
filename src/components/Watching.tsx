@@ -11,6 +11,7 @@ import {
 } from "@/components/watchingGrid";
 import { episodeHref } from "@/lib/routes";
 import { sectionHeading } from "@/components/ProfileRows";
+import { emptyKind, emptyLine, type EmptyPart } from "@/lib/homeEmpty";
 import type { WatchingShow } from "@/lib/watching";
 
 function WatchingCard({
@@ -97,50 +98,45 @@ function WatchingCard({
   );
 }
 
-// "none": nothing in progress at all; "stale": shows in progress, but none
-// watched lately (see lib/watchingRank); "caughtUp": recent shows, all caught up.
-type Empty = "none" | "stale" | "caughtUp";
+const EMPTY_LINKS = { watchlist: "/watchlist", trakt: "/settings" } as const;
 
-// One quiet line under the Next up heading: the Discover row above is where
-// to find something, and search is the floating button (header on desktop).
-const EMPTY_COPY: Record<Empty, string> = {
-  none: "Nothing in progress.",
-  // Six months: WATCHING_STALE_DAYS (180) in lib/watchingRank.
-  stale: "Nothing watched in the last six months.",
-  caughtUp: "You're all caught up.",
-};
-
-function EmptyState({ kind, isNew }: { kind: Empty; isNew: boolean }) {
-  // A brand-new account (nothing logged or shelved): what this space is for,
-  // and the way in from Trakt.
-  if (isNew) {
-    return (
-      <p className="text-sm text-gray-500">
-        Episodes you log show up here.{" "}
-        <Link
-          href="/settings"
-          className="text-gray-300 underline underline-offset-2 transition-colors hover:text-white"
-        >
-          Import from Trakt
-        </Link>
-      </p>
-    );
-  }
-  return <p className="text-sm text-gray-500">{EMPTY_COPY[kind]}</p>;
+// One quiet line under the Next up heading (wording and rules in
+// lib/homeEmpty): the Discover row above is where to find something, and
+// search is the floating button (header on desktop).
+function EmptyState({ parts }: { parts: EmptyPart[] }) {
+  return (
+    <p className="text-sm text-gray-500">
+      {parts.map((p, i) =>
+        "link" in p ? (
+          <Link
+            key={i}
+            href={EMPTY_LINKS[p.link]}
+            className="text-gray-300 underline underline-offset-2 transition-colors hover:text-white"
+          >
+            {p.text}
+          </Link>
+        ) : (
+          <span key={i}>{p.text}</span>
+        ),
+      )}
+    </p>
+  );
 }
 
 export default function Watching({
   shows,
   inProgressCount,
   recentCount,
-  isNew,
+  hasLogs,
+  hasWatchlist,
   discover,
 }: {
   shows: WatchingShow[];
   inProgressCount: number;
   recentCount: number;
-  // Nothing logged or shelved at all (a brand-new account).
-  isNew: boolean;
+  // Any TV log at all / any TV show on the watchlist (lib/homeEmpty).
+  hasLogs: boolean;
+  hasWatchlist: boolean;
   // The Discover row (server-rendered; null when there is nothing to show).
   discover?: ReactNode;
 }) {
@@ -167,14 +163,11 @@ export default function Watching({
           )}
           {shows.length === 0 ? (
             <EmptyState
-              isNew={isNew}
-              kind={
-                inProgressCount === 0
-                  ? "none"
-                  : recentCount === 0
-                    ? "stale"
-                    : "caughtUp"
-              }
+              parts={emptyLine({
+                kind: emptyKind(inProgressCount, recentCount),
+                hasLogs,
+                hasWatchlist,
+              })}
             />
           ) : (
             <div className={WATCHING_GRID_CLASS}>
