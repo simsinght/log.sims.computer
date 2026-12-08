@@ -5,7 +5,7 @@
     "main": {
       "type": "record",
       "key": "any",
-      "description": "A note kept in the author's diary space. For a note on one diary entry the rkey equals that at.stim.tv.log's rkey.",
+      "description": "A note kept in one of the author's spaces: the diary space (private) or the friends space (friends-only). For a note on one diary entry the rkey equals that at.stim.tv.log's rkey.",
       "record": {
         "type": "object",
         "required": ["text", "createdAt"],

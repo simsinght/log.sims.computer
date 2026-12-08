@@ -1,0 +1,13 @@
+{
+  "lexicon": 1,
+  "id": "at.stim.tv.friends",
+  "defs": {
+    "main": {
+      "type": "space",
+      "key": "literal:friends",
+      "title": "tvlog friends",
+      "description": "Notes only your tvlog friends (people you follow who follow you back) can read. tvlog keeps the member list in step with your mutual follows.",
+      "collections": ["at.stim.tv.note"]
+    }
+  }
+}

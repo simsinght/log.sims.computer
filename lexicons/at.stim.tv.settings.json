@@ -15,7 +15,7 @@
           },
           "noteVisibility": {
             "type": "string",
-            "knownValues": ["public", "private"]
+            "knownValues": ["public", "friends", "private"]
           }
         }
       }

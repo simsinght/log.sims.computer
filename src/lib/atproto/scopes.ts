@@ -201,6 +201,97 @@ export function scopeCanFollow(scope: string | undefined | null): boolean {
   return (["create", "update", "delete"] as const).every((a) => scopeAllowsRepo(scope, FOLLOW_SCOPE_COLLECTION, a));
 }
 
+// --- friends-only notes (December 2026) ---------------------------------------
+//
+// A per-author space of type at.stim.tv.friends (skey "friends") whose
+// members are the author's tvlog mutuals, holding at.stim.tv.note records
+// keyed by the log's rkey (src/lib/friendsNotes). Its grant is one more
+// entry in the SAME permission set (include:at.stim.tv.permissions), so no
+// client metadata string changes: a token consented before the set gained
+// the entry simply lacks it, and scopeHasFriendsGrant says so. Such a
+// session is asked to sign in again only where it matters (choosing
+// Friends, or the quiet line on a show page), never with a global card.
+export const FRIENDS_SPACE_TYPE = "at.stim.tv.friends";
+export const FRIENDS_SPACE_KEY = "friends";
+export const NOTE_COLLECTION_NSID = "at.stim.tv.note";
+
+export type SpaceAction = "read" | "create" | "update" | "delete";
+export type SpaceManageOp = "create" | "update" | "delete";
+
+/**
+ * Whether a granted scope allows one space operation, mirroring
+ * @atproto/oauth-scopes SpacePermission.matches for the forms a token
+ * carries (an include: is expanded before the token is issued):
+ * `space:<type|*>?authority=<did|*>&skey=<key|*>&collection=..&action=..&manage=..`.
+ * Defaults as the library's parser: authority "self" (matches no concrete
+ * DID once unresolved), skey "*", actions read/create/update/delete, no
+ * collections (no write targets), no manage ops. Reads are
+ * collection-independent. `transition:generic` allows everything.
+ * scripts/friends-notes-check.ts compares this with the library.
+ */
+export function scopeAllowsSpace(
+  scope: string | undefined | null,
+  target: {
+    spaceType: string;
+    authority: string;
+    skey: string;
+  } & ({ action: SpaceAction; collection?: string; manage?: undefined } | { manage: SpaceManageOp; action?: undefined }),
+): boolean {
+  if (!scope) return false;
+  for (const token of scope.split(" ")) {
+    if (token === "transition:generic") return true;
+    const m = /^space(?::([^?]*))?(?:\?(.*))?$/.exec(token);
+    if (!m) continue;
+    const params = new URLSearchParams(m[2] ?? "");
+    const type = m[1] ? decodeURIComponent(m[1]) : params.get("spaceType");
+    if (!type) continue;
+    if (type !== "*" && type !== target.spaceType) continue;
+    const authority = params.get("authority") ?? "self";
+    if (authority !== "*" && authority !== target.authority) continue;
+    const skey = params.get("skey") ?? "*";
+    if (skey !== "*" && skey !== target.skey) continue;
+    const actions = params.getAll("action");
+    const effective = actions.length ? actions : ["read", "create", "update", "delete"];
+    if (target.manage !== undefined) {
+      if (params.getAll("manage").includes(target.manage)) return true;
+      continue;
+    }
+    if (target.action === "read") {
+      if (effective.includes("read")) return true;
+      continue;
+    }
+    const collections = params.getAll("collection");
+    if (
+      effective.includes(target.action) &&
+      (collections.includes("*") || (target.collection !== undefined && collections.includes(target.collection)))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Whether a granted scope carries everything friends-only notes need from
+ * this account: reading any author's friends space (a friend's notes), and
+ * in its own (authority = `did`) creating the space, keeping its member
+ * list, and writing at.stim.tv.note. False for every token issued before
+ * the permission set gained the friends entry, and for a default-client
+ * token; true for transition:generic.
+ */
+export function scopeHasFriendsGrant(scope: string | undefined | null, did: string): boolean {
+  const own = { spaceType: FRIENDS_SPACE_TYPE, authority: did, skey: FRIENDS_SPACE_KEY };
+  const other = { spaceType: FRIENDS_SPACE_TYPE, authority: "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa", skey: FRIENDS_SPACE_KEY };
+  return (
+    scopeAllowsSpace(scope, { ...other, action: "read" }) &&
+    (["create", "update", "delete"] as const).every(
+      (a) =>
+        scopeAllowsSpace(scope, { ...own, action: a, collection: NOTE_COLLECTION_NSID }) &&
+        scopeAllowsSpace(scope, { ...own, manage: a }),
+    )
+  );
+}
+
 /**
  * A write this session's token can't make: it was granted before tvlog's
  * lists moved to at.stim.tv.list / .listItem. API routes answer it with 403
