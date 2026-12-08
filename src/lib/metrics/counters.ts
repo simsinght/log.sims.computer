@@ -1,0 +1,159 @@
+/**
+ * The resource-metrics counters: plain in-memory numbers that the app's hot
+ * paths bump (Jetstream, the appview store, TMDB, PDS calls, imports, HTTP).
+ * Cheap enough to leave on always: one property increment per call.
+ *
+ * Privacy by construction: a counter's NAME comes from the fixed list below
+ * (the type allows nothing else, and an unknown name is dropped at runtime)
+ * and its value is a number. Nothing here can hold a DID, handle, title, URL
+ * or note text; callers pass classes ("bsky" / "other", a route group, a TMDB
+ * request kind), never the thing itself.
+ *
+ * No imports, and the numbers live on globalThis: this file is loaded by the
+ * importer CLI and the scripts/*-check files under Node's strip-types, and in
+ * the server it can be bundled more than once (instrumentation vs route
+ * chunks), but there must be one set of counters per process.
+ *
+ * Sampling, storage and reading: ./server.ts, ./store.ts, ./core.ts.
+ */
+
+export const HTTP_GROUPS = ["pages", "api_log", "api_import", "api_auth", "api_other", "static"] as const;
+export type HttpGroup = (typeof HTTP_GROUPS)[number];
+
+export const TMDB_KINDS = ["show", "season", "episode", "credits", "person", "movie", "search", "trending", "import", "other"] as const;
+export type TmdbKind = (typeof TMDB_KINDS)[number];
+
+export type HostClass = "bsky" | "other";
+
+export const COUNTERS = [
+  // Jetstream (src/lib/appview/jetstream.ts, service.ts)
+  "jetstream.messages",
+  "jetstream.bytes",
+  "jetstream.handleMs",
+  "jetstream.unparseable",
+  "jetstream.handlerErrors",
+  "jetstream.applied", // inserted, updated or deleted a row
+  "jetstream.duplicate", // same cid already indexed (at-least-once delivery)
+  "jetstream.ignored", // not a tracked account/collection, or not a commit
+  "jetstream.resyncs", // #sync for a tracked account
+  "jetstream.connects",
+  "jetstream.reconnects",
+  "jetstream.gapRepairs",
+  // Appview store (src/lib/appview/store.ts, service.ts)
+  "appview.writeTx",
+  "appview.writeTxMs",
+  "appview.writeTxFailed",
+  "appview.writeThrough",
+  "appview.backfills",
+  "appview.backfillFailures",
+  "appview.backfillPages",
+  "appview.backfillRecords",
+  "appview.backfillMs",
+  "appview.reconciles", // backfills started by the reconcile timer
+  // TMDB upstream (src/lib/tmdb.ts). Cache hits come from the cache's own
+  // counters (src/lib/tmdbCache), folded in by ./server.ts.
+  ...TMDB_KINDS.map((k) => `tmdb.upstream.${k}` as const),
+  "tmdb.upstreamFailures",
+  "tmdb.upstreamMs",
+  "tmdb.guestRefused",
+  "tmdb.posterFetches",
+  // PDS record traffic (src/lib/atproto/write.ts, writeBudget.ts)
+  "pds.read.bsky",
+  "pds.read.other",
+  "pds.write.bsky",
+  "pds.write.other",
+  "pds.readFailures",
+  "pds.writeFailures",
+  "pds.rateLimited",
+  "pds.writePoints",
+  "pds.bulkPausedMs", // importer + lexicon migration waiting out the write budget
+  // Imports (src/lib/import/job.ts)
+  "import.started",
+  "import.finished",
+  "import.failed",
+  "import.recordsWritten",
+  // HTTP (./server.ts, node:diagnostics_channel)
+  ...HTTP_GROUPS.map((g) => `http.${g}.requests` as const),
+  ...HTTP_GROUPS.map((g) => `http.${g}.errors` as const),
+  ...HTTP_GROUPS.map((g) => `http.${g}.ms` as const),
+  // The sampler itself (./server.ts)
+  "metrics.samples",
+  "metrics.sampleMs",
+  "metrics.sampleFailures",
+] as const;
+export type CounterName = (typeof COUNTERS)[number];
+
+type Bag = Record<string, number>;
+const g = globalThis as unknown as { __tvlogMetricCounters?: Bag };
+
+function bag(): Bag {
+  if (g.__tvlogMetricCounters) return g.__tvlogMetricCounters;
+  const b: Bag = {};
+  for (const n of COUNTERS) b[n] = 0;
+  g.__tvlogMetricCounters = b;
+  return b;
+}
+
+/** Adds `n` (default 1) to a counter. Never throws. */
+export function count(name: CounterName, n = 1): void {
+  const b = bag();
+  const v = b[name];
+  if (v === undefined || !Number.isFinite(n)) return;
+  b[name] = v + n;
+}
+
+/** Adds the milliseconds since `startMs` (a performance.now() value). */
+export function addMsSince(name: CounterName, startMs: number): void {
+  count(name, performance.now() - startMs);
+}
+
+/** A copy of every counter's total since the process started. */
+export function counterTotals(): Record<string, number> {
+  return { ...bag() };
+}
+
+/** Tests only: back to zero. */
+export function resetCounters(): void {
+  const b = bag();
+  for (const k of Object.keys(b)) b[k] = 0;
+}
+
+// --- classifiers: turn an identifying value into a fixed class -------------
+
+/** Bluesky's own PDS hosts (the documented write limits apply) vs the rest. */
+export function hostClass(host: string | null | undefined): HostClass {
+  if (!host) return "other";
+  const h = host.toLowerCase();
+  return h === "bsky.social" || h.endsWith(".bsky.network") ? "bsky" : "other";
+}
+
+/** A TMDB API path ("/tv/1396/season/2") as a broad request kind. */
+export function tmdbKind(path: string): TmdbKind {
+  const p = path.replace(/\?.*$/, "");
+  if (p.startsWith("/search/")) return "search";
+  if (p.startsWith("/trending/")) return "trending";
+  if (p.includes("/credits") || p.startsWith("/credit/") || p.endsWith("/aggregate_credits")) return "credits";
+  if (/^\/tv\/\d+\/season\/\d+\/episode\//.test(p)) return "episode";
+  if (/^\/tv\/\d+\/season\//.test(p)) return "season";
+  if (/^\/tv\/\d+/.test(p)) return "show";
+  if (p.startsWith("/person/")) return "person";
+  if (p.startsWith("/movie/")) return "movie";
+  return "other";
+}
+
+/** A request path as one of the HTTP route groups. */
+export function httpGroup(pathname: string): HttpGroup {
+  if (
+    pathname.startsWith("/_next/") ||
+    pathname.startsWith("/icons/") ||
+    pathname.startsWith("/install/") ||
+    /\.(?:js|css|png|svg|ico|webmanifest|txt|jpg|jpeg|webp|woff2?|map|html)$/.test(pathname)
+  ) {
+    return "static";
+  }
+  if (pathname === "/api/log" || pathname.startsWith("/api/log/")) return "api_log";
+  if (pathname === "/api/import" || pathname.startsWith("/api/import/")) return "api_import";
+  if (pathname.startsWith("/api/auth/")) return "api_auth";
+  if (pathname === "/api" || pathname.startsWith("/api/")) return "api_other";
+  return "pages";
+}

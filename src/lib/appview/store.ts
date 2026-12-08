@@ -29,6 +29,7 @@ import {
   type ListItemRow,
   type WatchRow,
 } from "./derive.ts";
+import { addMsSince, count } from "../metrics/counters.ts";
 
 export const DRIVER = "node:sqlite";
 
@@ -328,17 +329,21 @@ function makeStore(db: DatabaseSync, file: string) {
   let depth = 0;
   function tx<T>(fn: () => T): T {
     if (depth > 0) return fn();
+    const started = performance.now();
     db.exec("BEGIN IMMEDIATE");
     depth++;
     try {
       const out = fn();
       db.exec("COMMIT");
+      count("appview.writeTx");
       return out;
     } catch (err) {
       db.exec("ROLLBACK");
+      count("appview.writeTxFailed");
       throw err;
     } finally {
       depth--;
+      addMsSince("appview.writeTxMs", started);
     }
   }
 
@@ -528,6 +533,19 @@ function makeStore(db: DatabaseSync, file: string) {
 
     countAccounts(): number {
       return (q("SELECT COUNT(*) AS n FROM accounts").get() as { n: number }).n;
+    },
+
+    /** Row counts of the main tables, for the resource metrics (src/lib/metrics). */
+    tableCounts(): Record<"accounts" | "records" | "watches" | "listItems" | "lists" | "privateNotes", number> {
+      const n = (sql: string) => (q(sql).get() as { n: number }).n;
+      return {
+        accounts: n("SELECT COUNT(*) AS n FROM accounts"),
+        records: n("SELECT COUNT(*) AS n FROM records"),
+        watches: n("SELECT COUNT(*) AS n FROM watches"),
+        listItems: n("SELECT COUNT(*) AS n FROM list_items"),
+        lists: n("SELECT COUNT(*) AS n FROM lists"),
+        privateNotes: n("SELECT COUNT(*) AS n FROM private_notes"),
+      };
     },
 
     markBackfillStarted(did: string, at: number): void {

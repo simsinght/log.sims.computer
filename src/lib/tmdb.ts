@@ -3,6 +3,7 @@ import { dataDir } from "@/lib/durableStore";
 import { createTmdbCache, type Hot, type TmdbCache } from "@/lib/tmdbCache/cache";
 import { openOrRecreateCacheStore } from "@/lib/tmdbCache/store";
 import { SLOW_DOWN_MESSAGE, takeGuestLookup } from "@/lib/tiers/server";
+import { addMsSince, count, tmdbKind } from "@/lib/metrics/counters";
 
 const TMDB_BASE_URL = "https://api.themoviedb.org/3";
 const TMDB_IMAGE_BASE_URL = "https://image.tmdb.org/t/p";
@@ -89,7 +90,24 @@ function normalize(
  * SLOW_DOWN_MESSAGE. Cache hits, friends and background refreshes are free.
  */
 async function admitLookup(): Promise<void> {
-  if (!(await takeGuestLookup())) throw new TmdbError(SLOW_DOWN_MESSAGE, 429);
+  if (!(await takeGuestLookup())) {
+    count("tmdb.guestRefused");
+    throw new TmdbError(SLOW_DOWN_MESSAGE, 429);
+  }
+}
+
+/** Resource metrics (src/lib/metrics): one upstream TMDB call, by kind. */
+async function countedUpstream<T>(path: string, call: () => Promise<T>): Promise<T> {
+  count(`tmdb.upstream.${tmdbKind(path)}`);
+  const started = performance.now();
+  try {
+    return await call();
+  } catch (err) {
+    count("tmdb.upstreamFailures");
+    throw err;
+  } finally {
+    addMsSince("tmdb.upstreamMs", started);
+  }
 }
 
 /** A guest who ran out of TMDB lookups (pages show the calm "slow down" state). */
@@ -159,7 +177,7 @@ function tmdbCache(): TmdbCache {
   if (cacheGlobal.__tvlogTmdbCache) return cacheGlobal.__tvlogTmdbCache;
   const root = (globalThis as { __tvlogRootContext?: <R>(f: () => R) => R }).__tvlogRootContext;
   const common = {
-    fetchRaw: fetchTmdbJson,
+    fetchRaw: (p: string, t: number) => countedUpstream(p, () => fetchTmdbJson(p, t)),
     admit: admitLookup,
     // Background refreshes run in the server's root async context (captured
     // in src/instrumentation.ts), never inside the render that triggered
@@ -226,13 +244,14 @@ async function tmdbFetch(
   url.searchParams.set("include_adult", "false");
   logRequest(path);
 
-  const res = await fetch(url, { headers: { Accept: "application/json" } });
-  if (!res.ok) {
-    throw new TmdbError(`TMDB request failed (${res.status})`, 503);
-  }
-
-  const body = (await res.json()) as { results?: TmdbRawResult[] };
-  return body.results ?? [];
+  return countedUpstream(path, async () => {
+    const res = await fetch(url, { headers: { Accept: "application/json" } });
+    if (!res.ok) {
+      throw new TmdbError(`TMDB request failed (${res.status})`, 503);
+    }
+    const body = (await res.json()) as { results?: TmdbRawResult[] };
+    return body.results ?? [];
+  });
 }
 
 export interface TmdbTitle {
@@ -1293,6 +1312,7 @@ export async function fetchPosterJpeg(
   posterPath: string,
   size = "w500",
 ): Promise<Uint8Array | null> {
+  count("tmdb.posterFetches");
   const res = await fetch(`${TMDB_IMAGE_BASE_URL}/${size}${posterPath}`);
   if (!res.ok) return null;
   const buf = await res.arrayBuffer();

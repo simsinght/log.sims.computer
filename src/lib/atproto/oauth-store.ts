@@ -86,6 +86,12 @@ export function taggedStateStore(tag: OAuthClientTag): NodeSavedStateStore {
   };
 }
 
+/** How many OAuth sessions are stored (a count, for the resource metrics). */
+export function oauthSessionCount(): number {
+  const size = (stores.sessionStore as { size?: unknown } | undefined)?.size;
+  return typeof size === "number" ? size : 0;
+}
+
 /** The shared session store (keyed by DID; no per-client tagging needed). */
 export function sharedSessionStore(): NodeSavedSessionStore {
   return {

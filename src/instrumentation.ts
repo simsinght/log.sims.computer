@@ -4,7 +4,8 @@
  * subscription, reconcile timer — and opens the TMDB response cache's disk
  * tier (src/lib/tmdbCache), on the Node runtime only. Both are no-ops
  * without TVLOG_DATA_DIR and never throw: the app serves either way. Also
- * loads the friend list (src/lib/tiers; in memory only without the data dir).
+ * loads the friend list (src/lib/tiers; in memory only without the data dir)
+ * and starts the resource-metrics sampler (src/lib/metrics).
  */
 export async function register(): Promise<void> {
   // The import must sit inside this exact check: Next compiles this file for
@@ -32,6 +33,16 @@ export async function register(): Promise<void> {
       startTmdbCache();
     } catch (err) {
       console.error("[tmdb-cache] failed to start", {
+        name: err instanceof Error ? err.name : typeof err,
+      });
+    }
+    try {
+      // Resource metrics: counters are always on; this starts the 5-minute
+      // sampler and the HTTP route-group counters (fail-soft, unref'd timer).
+      const { startMetrics } = await import("@/lib/metrics/server");
+      startMetrics();
+    } catch (err) {
+      console.error("[metrics] failed to start", {
         name: err instanceof Error ? err.name : typeof err,
       });
     }

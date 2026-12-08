@@ -25,6 +25,7 @@ import { DRIVER, openStore, type AccountRow, type Store } from "./store";
 import { PUBLIC_COLLECTIONS, WATCH, isIndexedCollection } from "./derive";
 import { runBackfill } from "./backfill";
 import { createJetstream, jetstreamHealth, type JetEvent, type Jetstream } from "./jetstream";
+import { count } from "@/lib/metrics/counters";
 import {
   LEXICON_MIGRATION,
   RENAMED_COLLECTIONS,
@@ -226,21 +227,31 @@ function onEvent(e: JetEvent): void {
   const store = S.store;
   if (!store) return;
   if (e.kind === "resync") {
-    if (S.dids.has(e.did)) requestResync(e.did);
+    if (S.dids.has(e.did)) {
+      count("jetstream.resyncs");
+      requestResync(e.did);
+    } else count("jetstream.ignored");
     return;
   }
-  if (e.kind !== "commit") return;
+  if (e.kind !== "commit") return void count("jetstream.ignored");
   const c = e.commit;
-  if (!S.dids.has(c.did)) return;
-  if (!(PUBLIC_COLLECTIONS as readonly string[]).includes(c.collection)) return;
-  // A spaces account's diary is its space, not stray public watch records.
-  if (c.collection === WATCH && S.routingByDid.get(c.did) === "space") return;
+  if (
+    !S.dids.has(c.did) ||
+    !(PUBLIC_COLLECTIONS as readonly string[]).includes(c.collection) ||
+    // A spaces account's diary is its space, not stray public watch records.
+    (c.collection === WATCH && S.routingByDid.get(c.did) === "space")
+  ) {
+    count("jetstream.ignored");
+    return;
+  }
   try {
     if (c.operation === "delete") {
-      store.applyDelete(c.did, c.collection, c.rkey);
+      const removed = store.applyDelete(c.did, c.collection, c.rkey);
+      count(removed ? "jetstream.applied" : "jetstream.duplicate");
     } else {
-      if (!c.cid || !c.record) return;
-      store.applyUpsert(c.did, c.collection, c.rkey, c.cid, "repo", c.record);
+      if (!c.cid || !c.record) return void count("jetstream.ignored");
+      const r = store.applyUpsert(c.did, c.collection, c.rkey, c.cid, "repo", c.record);
+      count(r === "inserted" || r === "updated" ? "jetstream.applied" : r === "unchanged" ? "jetstream.duplicate" : "jetstream.ignored");
     }
   } catch (err) {
     // The index now misses this commit: readers fall back until a re-read.
@@ -258,6 +269,7 @@ async function repairGap(openedUs: number): Promise<void> {
   const store = S.store;
   if (!store || S.gapRepairing) return;
   S.gapRepairing = true;
+  count("jetstream.gapRepairs");
   try {
     let ok = true;
     const accounts = store.listAccounts().filter((a) => a.routing === "public");
@@ -292,6 +304,7 @@ function onWrite(e: WriteEvent): void {
     }
     if (e.op === "delete") store.applyDelete(e.did, e.collection, e.rkey);
     else store.applyUpsert(e.did, e.collection, e.rkey, e.cid, source, e.record);
+    count("appview.writeThrough");
     markTouched(e.did, e.collection, e.rkey);
   } catch (err) {
     // The index lacks the app's own write: readers must not answer from it
@@ -326,6 +339,8 @@ function backfill(did: string, userAgent: Agent | null, why: string): Promise<bo
   const startedAt = Date.now();
   S.lastAttempt.set(did, startedAt);
   S.dirty.delete(did);
+  count("appview.backfills");
+  if (why === "reconcile") count("appview.reconciles");
   const p = detached(async () => {
     const account = store.getAccount(did);
     if (!account) return;
@@ -335,6 +350,9 @@ function backfill(did: string, userAgent: Agent | null, why: string): Promise<bo
     }
     const fresh = store.getAccount(did) as AccountRow;
     const r = await runBackfill({ store, account: fresh, userAgent, touched });
+    count("appview.backfillPages", r.pages);
+    count("appview.backfillRecords", r.records);
+    count("appview.backfillMs", r.ms);
     if (fresh.routing === "space" && userAgent) S.lastSpaceSync.set(did, Date.now());
     // A re-read that skipped a collection (space, no agent) proves nothing.
     if (r.skippedCollections.length === 0) {
@@ -355,6 +373,7 @@ function backfill(did: string, userAgent: Agent | null, why: string): Promise<bo
   });
   const tracked = p
     .catch((err) => {
+      count("appview.backfillFailures");
       logError("backfill failed", err, { why });
       try {
         store.markBackfillFailed(did, errInfo(err));

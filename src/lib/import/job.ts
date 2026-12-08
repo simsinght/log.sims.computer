@@ -45,6 +45,7 @@ import {
 } from "@/lib/tiers/limits";
 import { invalidateWatchIndex } from "@/lib/watchIndex";
 import { invalidateListItems } from "@/lib/atproto/listItemCache";
+import { count } from "@/lib/metrics/counters";
 
 export type JobPhase = "parsing" | "queued" | "importing" | "done" | "error";
 export type JobTier = "friend" | "guest";
@@ -114,6 +115,13 @@ const queue =
 /** Guest imports ahead of this account's queued one (0 = next), or null. */
 export function queuePosition(did: string): number | null {
   return queue.position(did);
+}
+
+/** Imports in the "importing" phase right now (resource metrics; a count). */
+export function importsRunning(): number {
+  let n = 0;
+  for (const j of jobs.values()) if (j.phase === "importing") n++;
+  return n;
 }
 
 /** Counts for /api/healthz. */
@@ -251,6 +259,7 @@ function runJob(
     }
   };
   mark(true);
+  count("import.started");
 
   return executeImport(agent, did, plan, {
     pace,
@@ -264,8 +273,13 @@ function runJob(
       job.result = result;
       job.phase = "done";
       job.finishedAt = Date.now();
+      count("import.finished");
+      count("import.recordsWritten", result.watchesWritten + result.watchlistWritten + result.listItemsProcessed);
     })
     .catch((err: unknown) => {
+      count("import.failed");
+      const p = job.progress;
+      if (p) count("import.recordsWritten", p.watchesWritten + p.watchlistWritten + p.listItemsDone);
       failJob(job, err instanceof Error ? err.message : "Import failed");
     })
     // The import wrote diary records and listItems behind the Notes index's

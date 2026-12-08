@@ -22,6 +22,12 @@ function tokens(): KeyValueMap<AtpSessionData> {
     openKeyValueMap<AtpSessionData>("password-sessions"));
 }
 
+/** How many app-password sessions are stored (a count, for the resource metrics). */
+export function passwordSessionCount(): number {
+  const size = (tokens() as { size?: unknown }).size;
+  return typeof size === "number" ? size : 0;
+}
+
 export function latestPasswordSession(did: string): AtpSessionData | undefined {
   const saved = tokens().get(did);
   return saved && saved.did === did ? saved : undefined;
