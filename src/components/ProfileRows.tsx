@@ -22,8 +22,20 @@ export function RowEnd() {
 
 export const WATCHLIST_CARD_WIDTH = "w-24";
 
-/** The 2:3 poster tile the poster rows share ("No poster" when missing). */
-function Poster({ url }: { url: string | null }) {
+/**
+ * The 2:3 poster tile the poster rows share ("No poster" when missing). The
+ * image is decorative (alt ""): every row puts the title as text in the same
+ * link, which names it. `priority` for posters in the first screenful.
+ */
+export function Poster({
+  url,
+  sizes = "96px",
+  priority = false,
+}: {
+  url: string | null;
+  sizes?: string;
+  priority?: boolean;
+}) {
   return (
     <div className="relative aspect-[2/3] w-full overflow-hidden rounded-md bg-[#1c1c1c]">
       {url ? (
@@ -31,8 +43,8 @@ function Poster({ url }: { url: string | null }) {
           src={url}
           alt=""
           fill
-          sizes="96px"
-          loading="lazy"
+          sizes={sizes}
+          {...(priority ? { priority: true } : { loading: "lazy" as const })}
           className="object-cover"
         />
       ) : (

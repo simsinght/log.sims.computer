@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import LogDialog, { LogTarget } from "@/components/LogDialog";
@@ -10,6 +10,7 @@ import {
   WATCHING_IMAGE_SIZES,
 } from "@/components/watchingGrid";
 import { episodeHref } from "@/lib/routes";
+import { sectionHeading } from "@/components/ProfileRows";
 import type { WatchingShow } from "@/lib/watching";
 
 function WatchingCard({
@@ -100,56 +101,48 @@ function WatchingCard({
 // watched lately (see lib/watchingRank); "caughtUp": recent shows, all caught up.
 type Empty = "none" | "stale" | "caughtUp";
 
-const EMPTY_COPY: Record<Empty, [string, string]> = {
-  none: [
-    "Nothing in progress yet.",
-    "Tap the search button to find a show and log your first episode.",
-  ],
-  stale: [
-    "Nothing in progress lately.",
-    // Six months: WATCHING_STALE_DAYS (180) in lib/watchingRank.
-    "Shows you've watched in the last six months show up here.",
-  ],
-  caughtUp: [
-    "You're all caught up.",
-    "No new episodes to log right now. Search for something new to watch.",
-  ],
+// One quiet line under the Next up heading: the Discover row above is where
+// to find something, and search is the floating button (header on desktop).
+const EMPTY_COPY: Record<Empty, string> = {
+  none: "Nothing in progress.",
+  // Six months: WATCHING_STALE_DAYS (180) in lib/watchingRank.
+  stale: "Nothing watched in the last six months.",
+  caughtUp: "You're all caught up.",
 };
 
-function EmptyState({ kind }: { kind: Empty }) {
-  const [title, body] = EMPTY_COPY[kind];
-  return (
-    <div className="rounded-lg border-2 border-dashed border-gray-800 p-10 text-center">
-      <p className="text-gray-400">{title}</p>
-      <p className="mt-1 text-sm text-gray-500">{body}</p>
-      <Link
-        href="/search"
-        className="mt-5 inline-block rounded-full bg-white px-5 py-2 text-sm font-semibold text-black transition-colors hover:bg-gray-200"
-      >
-        Search shows
-      </Link>
-      {kind === "none" && (
-        <p className="mt-4">
-          <Link
-            href="/settings"
-            className="text-sm text-gray-400 underline-offset-2 transition-colors hover:text-white hover:underline"
-          >
-            Import your Trakt history
-          </Link>
-        </p>
-      )}
-    </div>
-  );
+function EmptyState({ kind, isNew }: { kind: Empty; isNew: boolean }) {
+  // A brand-new account (nothing logged or shelved): what this space is for,
+  // and the way in from Trakt.
+  if (isNew) {
+    return (
+      <p className="text-sm text-gray-500">
+        Episodes you log show up here.{" "}
+        <Link
+          href="/settings"
+          className="text-gray-300 underline underline-offset-2 transition-colors hover:text-white"
+        >
+          Import from Trakt
+        </Link>
+      </p>
+    );
+  }
+  return <p className="text-sm text-gray-500">{EMPTY_COPY[kind]}</p>;
 }
 
 export default function Watching({
   shows,
   inProgressCount,
   recentCount,
+  isNew,
+  discover,
 }: {
   shows: WatchingShow[];
   inProgressCount: number;
   recentCount: number;
+  // Nothing logged or shelved at all (a brand-new account).
+  isNew: boolean;
+  // The Discover row (server-rendered; null when there is nothing to show).
+  discover?: ReactNode;
 }) {
   const router = useRouter();
   const [logTarget, setLogTarget] = useState<LogTarget | null>(null);
@@ -159,9 +152,22 @@ export default function Watching({
       {/* Phones: room at the bottom so the last cards scroll clear of the
           floating profile + search buttons (AppChrome). */}
       <div className="container mx-auto max-w-3xl px-4 pb-36 pt-6 sm:pb-12">
-        <section>
+        {discover}
+        {/* FRIENDS ROW GOES HERE: directly under Discover, above Next up. */}
+        <section
+          aria-labelledby={discover ? "next-up-heading" : undefined}
+          className={discover ? "mt-8" : undefined}
+        >
+          {/* Headed only under Discover, so the grid doesn't read as more of
+              that row; on its own it is the page, as before. */}
+          {discover && (
+            <h2 id="next-up-heading" className={`mb-3 ${sectionHeading}`}>
+              Next up
+            </h2>
+          )}
           {shows.length === 0 ? (
             <EmptyState
+              isNew={isNew}
               kind={
                 inProgressCount === 0
                   ? "none"

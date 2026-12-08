@@ -587,6 +587,31 @@ export async function listCurrentlyWatching(
 }
 
 /**
+ * listCurrentlyWatching plus the id of every TV show on any shelf (Currently
+ * Watching, TV Watchlist, Watched Shows), from the same cached scan — the
+ * home's Discover row leaves those out at no extra request.
+ */
+export async function listCurrentlyWatchingAndShelved(
+  agent: Agent,
+  did: string,
+): Promise<{ items: CurrentlyWatchingItem[]; shelvedIds: number[] }> {
+  const all = await readListItemsCached(agent, did);
+  return { items: toCurrentlyWatching(all), shelvedIds: shelvedTvIds(all) };
+}
+
+/** The tmdbIds of the TV shows among listItem values, on any list (pure). */
+export function shelvedTvIds(items: { value: Record<string, unknown> }[]): number[] {
+  const out = new Set<number>();
+  for (const { value } of items) {
+    if (!isTvShowItem(value)) continue;
+    const identifiers = value.identifiers as Record<string, unknown> | undefined;
+    const tmdbId = Number(identifiers?.tmdbId ?? identifiers?.tmdbTvSeriesId);
+    if (Number.isInteger(tmdbId) && tmdbId > 0) out.add(tmdbId);
+  }
+  return [...out];
+}
+
+/**
  * Whether a listItem is a show in progress for the home's Watching grid: on
  * Currently Watching, or on the watchlist with episodes already watched (a
  * show the import found partly seen stays on the watchlist; see

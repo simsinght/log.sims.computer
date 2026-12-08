@@ -18,7 +18,9 @@
 //  - Staleness: a change made by ANOTHER client (popfeed.social, another
 //    tvlog process) shows up within LIST_ITEMS_TTL_MS.
 //  - Slim: only the fields those two readers use are kept (no poster blob refs,
-//    genres or credits), and only for the lists they read.
+//    genres or credits), and only for the lists they read — plus, for Watched
+//    Shows, just the show's identifiers (the home's Discover row leaves out
+//    every shelved show, from this same scan).
 //
 // listItems only ever live in the public repo (the shared-watchlist space uses
 // its own collection and is not cached), so the key is DID + "public".
@@ -50,6 +52,17 @@ function listItemsKey(did: string): string {
 const CACHED_LIST_TYPES = new Set(["tv_show_watchlist", "currently_watching_tv_shows"]);
 
 function slimListItem(value: Record<string, unknown>): SlimItem | null {
+  // Watched Shows: only which show it is, for the home's Discover row to
+  // leave out (records.shelvedTvIds). The two readers above skip it.
+  if (value.listType === "watched_tv_shows") {
+    return {
+      value: {
+        listType: value.listType,
+        creativeWorkType: value.creativeWorkType,
+        identifiers: value.identifiers,
+      },
+    };
+  }
   if (!CACHED_LIST_TYPES.has(value.listType as string)) return null;
   const slim: Record<string, unknown> = {
     listType: value.listType,
