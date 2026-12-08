@@ -117,8 +117,8 @@ async function Favorites({ agent }: { agent: Agent & { did: string } }) {
 
 // The Lists row: each custom list as a small poster stack with its name and
 // count, in the same 96px cards and scroller as the Watchlist row. The
-// heading always shows (it is the way in to /lists, where a list is made);
-// with no lists yet, one quiet line says where they come from.
+// The whole section is hidden with no lists; the first list is made from a
+// show page.
 async function Lists({ agent }: { agent: Agent & { did: string } }) {
   let lists: CustomList[] = [];
   try {
@@ -129,10 +129,17 @@ async function Lists({ agent }: { agent: Agent & { did: string } }) {
       ...errFields(err),
     });
   }
-  if (lists.length === 0) {
-    return <p className="text-sm text-gray-500">Group shows into lists from any show page.</p>;
-  }
+  // Nothing at all with no lists (like Favorites): the first list is made
+  // from a show page's add-to-list sheet.
+  if (lists.length === 0) return null;
   return (
+    <section aria-labelledby="lists-heading" className="mt-8">
+      <div className="mb-3 flex items-center justify-between">
+        <h2 id="lists-heading" className={sectionHeading}>
+          Lists
+        </h2>
+        <SeeAll href={listsHref()} />
+      </div>
     <ul className={rowClass}>
       {lists.slice(0, ROW_LIMIT).map((list) => (
         <li key={list.rkey} className={`${WATCHLIST_CARD_WIDTH} shrink-0 snap-start`}>
@@ -141,6 +148,7 @@ async function Lists({ agent }: { agent: Agent & { did: string } }) {
       ))}
       <RowEnd />
     </ul>
+    </section>
   );
 }
 
@@ -193,17 +201,9 @@ export default async function ProfilePage() {
           </Suspense>
         </section>
 
-        <section aria-labelledby="lists-heading" className="mt-8">
-          <div className="mb-3 flex items-center justify-between">
-            <h2 id="lists-heading" className={sectionHeading}>
-              Lists
-            </h2>
-            <SeeAll href={listsHref()} />
-          </div>
-          <Suspense fallback={<RowSkeleton kind="watchlist" />}>
-            <Lists agent={agent} />
-          </Suspense>
-        </section>
+        <Suspense fallback={null}>
+          <Lists agent={agent} />
+        </Suspense>
 
         <Suspense fallback={null}>
           <Favorites agent={agent} />
