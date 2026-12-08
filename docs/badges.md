@@ -2,7 +2,7 @@
 
 The /history Shows view marks a show with a badge when it was binged: the
 word "binged" drawn as one fire growing through three stages: smoldering
-embers, kindling flames, then the full fire. This page is for anyone
+(the word smoking), kindling flames, then the full fire. This page is for anyone
 who looks at a badge (or a missing one) and disagrees. The code is
 `src/lib/showStats.ts`; `scripts/show-stats-check.mjs` pins every rule below
 with cases.
@@ -50,15 +50,15 @@ runtime over the same days (only when the runtime is known).
 | level | stage (`bingeStage`) | look | rule |
 |---|---|---|---|
 | 0 | none | none | rate <= `BINGE_L1_PER_DAY` (1) |
-| 1 | smoldering | a heap of embers under the word, a wisp of smoke, now and then a spark | rate > 1 |
-| 2 | kindling | a low band of flame under the word, licking up its sides | rate >= `BINGE_L2_PER_DAY` (3) |
+| 1 | smoldering | the word glowing warm, thin strands of smoke curling up off it, now and then a spark | rate > 1 |
+| 2 | kindling | a low band of flame under the word, licking up its sides, a strand of smoke off the tallest tongue | rate >= `BINGE_L2_PER_DAY` (3) |
 | 3 | fire | the word on a fire | rate >= `BINGE_L3_PER_DAY` (4), or >= `BINGE_L3_HOURS_PER_DAY` (3) hours a day |
 
 With the short-episode weight, a sitcom season needs more than 2 a day for
 level 1, 6 for level 2, 8 for level 3 (or 3 hours a day). The stages are only
-pictures of the levels: they add no thresholds. The embers glow and dim, the
-smoke rises, the kindling flickers; under `prefers-reduced-motion` they hold
-still and the sparks stay hidden. The fire itself is static, as it always
+pictures of the levels: they add no thresholds. The smoke rises, sways and
+dissolves, the kindling flickers; under `prefers-reduced-motion` they hold
+still, the smoke as one faint strand, and the sparks stay hidden. The fire itself is static, as it always
 was.
 
 **A show's level.** The same table, applied once to the qualifying seasons
@@ -87,7 +87,7 @@ shows too; next to the fire it is left off.
 - **Levels settle an argument.** A friend's position: bingeing is watching a
   bunch at once, and 8 one-hour episodes in 2 days clearly is one. The
   owner's: people have jobs, so averaging more than one episode a day should
-  earn a badge. Both are kept: the lenient bar earns the smoldering embers, the
+  earn a badge. Both are kept: the lenient bar earns the smoldering smoke, the
   friend's kind of binge earns the fire.
 - **Short episodes weigh less.** One 22-minute episode a day is not bingeing,
   so two short episodes count as one. The hours-per-day route to the top level

@@ -51,8 +51,8 @@ function RollupItem({
   const progress = s.aired ? Math.min(1, s.airedWatched / s.aired) : null;
   // Older cached pages may carry only the boolean.
   const level = s.bingeLevel ?? (s.binged ? 1 : 0);
-  // Every binge stage draws outside its line (embers below, smoke and
-  // flames above).
+  // Every binge stage draws outside its line (smoke and flames above,
+  // the kindling's band just below).
   const fire = drawsOutside(level);
   // "As it aired" shares the pace line with the smaller stages; the full
   // fire takes the room for itself.

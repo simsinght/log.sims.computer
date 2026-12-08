@@ -4,10 +4,10 @@ import { bingeStage, type BingeLevel } from "@/lib/showStats";
 /**
  * The binge word on a Shows row's pace line, drawn as one fire growing
  * through three stages (bingeStage in src/lib/showStats.ts):
- *  1 smoldering: a bed of embers under the word, glowing and dimming in
- *    turn, a thin wisp of smoke rising, now and then a spark;
- *  2 kindling: low flames along the same bed, licking up the word's sides,
- *    sparks more often;
+ *  1 smoldering: the word smoking: thin strands curling up off it and
+ *    dissolving, a warm glow at its foot, now and then a spark;
+ *  2 kindling: a low band of flame under the word, licking up its sides,
+ *    a strand of the same smoke off its tallest tongue, sparks more often;
  *  3 fire: the word on a drawn fire: a calm yellow field behind the letters,
  *    flame tongues rising above and licking up the sides, a couple of loose
  *    droplets, one red outline around the lot. (Static, as it always was.)
@@ -16,7 +16,7 @@ import { bingeStage, type BingeLevel } from "@/lib/showStats";
  *
  * All stages sit inline after "in 2 days · " and draw outside the word's line
  * box (smoke and tongues rise into the count line above, behind its text;
- * embers sit just under the baseline), never changing the line height (see
+ * the kindling's band sits just under the baseline), never changing the line height (see
  * HistoryShows).
  */
 
@@ -194,77 +194,71 @@ function Fire() {
 }
 
 /*
- * The two stages before the fire, in the same drawing space. An ember is a
- * lumpy coal: a dark body with a hot core that glows and dims (its group's
- * --d duration), so neighbours' dark rims read as the cracks between coals.
+ * The two stages before the fire, in the same drawing space. Smoke is a few
+ * strands, each a thin ribbon drawn around a curling spine: a hairline where
+ * it leaves the word, fullest low down, thinning to nothing as it rises and
+ * leans right (away from the count line above, whose text mostly ends over
+ * the word's left half). Each strand rises, stretches, sways and dissolves on
+ * its own beats, which never line up, so the smoke never visibly repeats.
  */
 
-type Coal = [cx: number, cy: number, w: number, h: number, shape: number, group: number];
+// A strand: base (x, y), height, lean to the right by the top, curls along
+// the way, the curl's phase, and its fullest width.
+type Strand = [x: number, y: number, h: number, lean: number, curls: number, phase: number, w: number];
 
-// Radius wobble per shape, so no two neighbouring coals are the same lump.
-const LUMPS = [
-  [1, 0.84, 1.08, 0.9, 1.04, 0.8, 0.98],
-  [0.9, 1.08, 0.84, 1, 0.94, 1.1, 0.86],
-  [1.06, 0.9, 1, 1.12, 0.84, 0.96, 1.06],
-];
-
-/** A coal: a wobbly 7-point lump, flatter underneath where it rests. */
-function coal([cx, cy, w, h, shape]: Coal): string {
-  const k = LUMPS[shape % LUMPS.length];
-  const pts = k.map((j, i) => {
-    const a = (i / k.length) * 2 * Math.PI - Math.PI / 2 + 0.3;
-    const sy = Math.sin(a);
-    return { x: cx + w * Math.cos(a) * j, y: cy + h * sy * j * (sy > 0 ? 0.55 : 1) };
+/** One strand of smoke as a closed ribbon around its spine. */
+function strand([x, y, h, lean, curls, phase, w]: Strand): string {
+  const N = 30;
+  const spine = (t: number) => ({
+    x: x + lean * t ** 1.4 + (0.4 + 3.4 * t) * Math.sin(2 * Math.PI * curls * t + phase),
+    y: y - h * t,
   });
-  return smooth(pts);
+  // Fine at the base, fullest a third of the way up, a thread at the top.
+  const half = (t: number) => w * (0.25 + 1.9 * t) * (1 - t) ** 1.3;
+  const left: Pt[] = [];
+  const right: Pt[] = [];
+  for (let i = 0; i <= N; i++) {
+    const t = i / N;
+    const a = spine(t);
+    const b = spine(Math.min(1, t + 0.01));
+    const c = i === N ? spine(t - 0.01) : a;
+    const dx = i === N ? a.x - c.x : b.x - a.x;
+    const dy = i === N ? a.y - c.y : b.y - a.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const hw = Math.max(half(t), 0.04);
+    left.push({ x: a.x + (dy / len) * hw, y: a.y - (dx / len) * hw });
+    right.push({ x: a.x - (dy / len) * hw, y: a.y + (dx / len) * hw });
+  }
+  return smooth([...left, ...right.reverse()]);
 }
 
-// The bed: a small mound under the middle of the word (narrower than the
-// word, so it never reads as an underline), three coals deep at its peak,
-// which overlaps the letters' feet behind them, and a few stray bits.
-// Drawn in order, so each row rests on the one below.
-const BED: Coal[] = [
-  [3.8, 17.6, 0.95, 0.6, 1, 2],
-  [34.2, 17.7, 0.85, 0.55, 0, 0],
-  [8.4, 17, 2.2, 1.4, 0, 0],
-  [12.8, 17.1, 2.5, 1.45, 1, 1],
-  [17.6, 17, 2.7, 1.5, 2, 2],
-  [22.6, 17.1, 2.6, 1.45, 0, 0],
-  [27.4, 17, 2.4, 1.4, 1, 1],
-  [31.3, 17.3, 1.6, 1.1, 2, 2],
-  [11, 15.1, 2.2, 1.6, 2, 2],
-  [15.6, 14.8, 2.6, 1.75, 0, 0],
-  [20.6, 14.8, 2.7, 1.8, 1, 1],
-  [25.4, 15.1, 2.4, 1.6, 2, 2],
-  [18, 13, 2.3, 1.55, 1, 0],
-  [22.8, 13.2, 2, 1.45, 2, 1],
+// Smoldering: three strands off the word, the middle one tallest. Beats in
+// seconds: [rise, sway], all different so the strands drift apart.
+const SMOLDER_STRANDS: Strand[] = [
+  [20.5, 5, 30, 11, 1.8, 0.4, 0.95],
+  [26.5, 5.4, 25, 12, 1.5, 2.2, 0.85],
+  [15, 5.6, 21, 9, 2, 4.1, 0.75],
 ];
-const BED_PATHS = BED.map(coal);
-// Each group breathes on its own beat (seconds), so the glow wanders.
-const BEATS = [2.9, 3.7, 4.6];
+const SMOLDER_BEATS: [number, number][] = [
+  [5.3, 7.1],
+  [6.9, 5.7],
+  [8.3, 9.6],
+];
+// Kindling: one strand off its tallest tongue (the right-hand one).
+const KINDLE_STRANDS: Strand[] = [[39.6, 4.2, 22, 7, 1.6, 1.3, 0.75]];
+const KINDLE_BEATS: [number, number][] = [[6.1, 7.7]];
 
-// Smoke from the top of the heap: up behind the word and on, curling. Two
-// wisps, each rising and fading on the same beat, half a beat apart.
-const WISPS = [
-  "M19.6 12.2C18.8 8.6 21.2 6.6 20.4 3.6C19.7 0.8 17.8 -1.2 18.9 -4.2" +
-    "C19.9 -6.8 22.2 -8 21.5 -11.4C21 -13.6 19.6 -15 19.8 -17.2",
-  "M20.4 12.2C21.4 8.8 19.4 6.4 20.6 3.4C21.6 0.9 23.4 -0.8 22.6 -3.9" +
-    "C21.9 -6.6 19.6 -7.6 20.2 -11C20.6 -13.2 22.2 -14.6 22 -16.8",
-];
-// A spark: where it leaves the bed, how far it flies, its period and its
+// A spark: where it leaves the word, how far it flies, its period and its
 // first delay (seconds). It is unseen most of its period.
 type Spark = [x: number, y: number, dx: number, dy: number, period: number, delay: number];
-const SMOLDER_SPARKS: Spark[] = [
-  [19.5, 12.2, 1.8, -14, 5.3, 1.2],
-  [12.4, 14, -2, -11, 7.7, 4.1],
-];
+const SMOLDER_SPARKS: Spark[] = [[22, 10.5, 2.4, -14, 6.7, 2.1]];
 const KINDLE_SPARKS: Spark[] = [
   [17, 12.5, 1.6, -15, 3.3, 0.4],
   [29.5, 12.8, 2.4, -13, 4.4, 1.9],
   [6.5, 12.8, -2.2, -12, 5.6, 3.1],
 ];
 
-// Kindling: a low band of flame along the heap with short tongues rising
+// Kindling: a low band of flame under the word with short tongues rising
 // from it, tips at the letters' middles, and two taller ones licking up the
 // word's sides (where the fire's outer tongues are). Built like the fire:
 // tongue() shapes over a field, one red edge around the union.
@@ -283,7 +277,7 @@ const KINDLE_TONGUES: Tongue[] = [
   [37.6, 15.4, 2.2, 10.5, 1.1, 1.4],
 ];
 const KINDLE_PATHS = KINDLE_TONGUES.map(tongue);
-// The fire's colours over the kindling's height: yellow at the bed, red tips.
+// The fire's colours over the kindling's height: yellow at the base, red tips.
 const KINDLE_STOPS: [number, string][] = [
   [17.5, "#fef9c3"],
   [15, "#fde047"],
@@ -305,7 +299,7 @@ function Sparks({ sparks }: { sparks: Spark[] }) {
           className="binge-spark"
           cx={x}
           cy={y}
-          r="0.55"
+          r="0.5"
           style={v({ "--dx": `${dx}px`, "--dy": `${dy}px`, "--d": `${period}s`, "--delay": `${delay}s` })}
         />
       ))}
@@ -313,97 +307,77 @@ function Sparks({ sparks }: { sparks: Spark[] }) {
   );
 }
 
-/** The ember bed, its warm haze, and (`hot`) a brighter glow for kindling. */
-function Embers({ id, hot }: { id: string; hot?: boolean }) {
+/**
+ * Smoke strands: an outer group sways from the strand's base, the strand
+ * inside rises, stretches and dissolves. Pale and faint, densest just above
+ * the word, gone by the top of the line above.
+ */
+function Smoke({ id, strands, beats }: { id: string; strands: Strand[]; beats: [number, number][] }) {
+  const top = Math.min(...strands.map(([, y, h]) => y - h));
+  const bottom = Math.max(...strands.map(([, y]) => y));
   return (
     <>
       <defs>
-        <radialGradient id={`${id}-haze`}>
-          <stop offset="0" stopColor="#f97316" stopOpacity={hot ? 0.55 : 0.6} />
-          <stop offset="0.55" stopColor="#ea580c" stopOpacity={hot ? 0.22 : 0.2} />
-          <stop offset="1" stopColor="#ea580c" stopOpacity="0" />
-        </radialGradient>
-        <radialGradient id={`${id}-dim`} cx="0.5" cy="0.4" r="0.6">
-          <stop offset="0" stopColor="#7c2d12" />
-          <stop offset="0.6" stopColor="#431407" />
-          <stop offset="1" stopColor="#140603" />
-        </radialGradient>
-        <radialGradient id={`${id}-hot`} cx="0.5" cy="0.42" r="0.55">
-          <stop offset="0" stopColor="#fff7d6" />
-          <stop offset="0.2" stopColor="#fcd34d" />
-          <stop offset="0.45" stopColor="#f97316" />
-          <stop offset="0.72" stopColor="#c2410c" stopOpacity="0.8" />
-          <stop offset="1" stopColor="#7f1d1d" stopOpacity="0" />
-        </radialGradient>
+        <linearGradient
+          id={`${id}-smoke`}
+          gradientUnits="userSpaceOnUse"
+          x1="0"
+          y1={bottom}
+          x2="0"
+          y2={top}
+        >
+          <stop offset="0" stopColor="#f5f5f4" stopOpacity="0.1" />
+          <stop offset="0.12" stopColor="#f5f5f4" stopOpacity="0.85" />
+          <stop offset="0.4" stopColor="#d6d3d1" stopOpacity="0.5" />
+          <stop offset="0.75" stopColor="#a8a29e" stopOpacity="0.2" />
+          <stop offset="1" stopColor="#a8a29e" stopOpacity="0" />
+        </linearGradient>
       </defs>
-      <ellipse
-        className="binge-haze"
-        cx="19.5"
-        cy="15.2"
-        rx={hot ? 24 : 17}
-        ry={hot ? 7 : 6.5}
-        fill={`url(#${id}-haze)`}
-      />
-      {/* Dark crusts with a darker rim each: the cracks between coals. */}
-      <g
-        fill={`url(#${id}-dim)`}
-        stroke="#0f0503"
-        strokeWidth="0.4"
-        opacity={hot ? 0.55 : undefined}
-      >
-        {BED_PATHS.map((d, i) => (
-          <path key={i} d={d} />
+      <g fill={`url(#${id}-smoke)`}>
+        {strands.map((s, i) => (
+          <g
+            key={i}
+            className="binge-sway"
+            style={v({ "--d": `${beats[i][1]}s`, "--delay": `${-i * 2.9}s` })}
+          >
+            <path
+              className="binge-strand"
+              d={strand(s)}
+              style={v({ "--d": `${beats[i][0]}s`, "--delay": `${-i * 1.9 - 0.7}s` })}
+            />
+          </g>
         ))}
       </g>
-      {BEATS.map((beat, g) => (
-        <g
-          key={g}
-          className="binge-ember"
-          fill={`url(#${id}-hot)`}
-          style={v({ "--d": `${hot ? beat * 0.7 : beat}s`, "--delay": `${-g * 1.3}s` })}
-        >
-          {BED.map((c, i) => (c[5] === g ? <path key={i} d={BED_PATHS[i]} /> : null))}
-        </g>
-      ))}
+    </>
+  );
+}
+
+/** A faint warm glow behind the foot of the word. */
+function Glow({ id, rx, ry, cy, strength }: { id: string; rx: number; ry: number; cy: number; strength: number }) {
+  return (
+    <>
+      <defs>
+        <radialGradient id={`${id}-glow`}>
+          <stop offset="0" stopColor="#f97316" stopOpacity={strength} />
+          <stop offset="0.55" stopColor="#ea580c" stopOpacity={strength * 0.35} />
+          <stop offset="1" stopColor="#ea580c" stopOpacity="0" />
+        </radialGradient>
+      </defs>
+      <ellipse className="binge-haze" cx="18" cy={cy} rx={rx} ry={ry} fill={`url(#${id}-glow)`} />
     </>
   );
 }
 
 const svgClass = "pointer-events-none absolute left-0 top-0 -z-10 h-[1.3333em] w-[3em]";
 
-/** Stage 1: embers under the word, a wisp of smoke, now and then a spark. */
+/** Stage 1: the word smoking, warm at its foot, now and then a spark. */
 function Smolder() {
   const id = useId();
   return (
-    <span className="relative isolate ml-[0.2em] mr-[0.15em] inline-block">
+    <span className="relative isolate ml-[0.15em] mr-[0.15em] inline-block">
       <svg aria-hidden viewBox="0 0 36 16" overflow="visible" className={svgClass}>
-        <defs>
-          <linearGradient
-            id={`${id}-smoke`}
-            gradientUnits="userSpaceOnUse"
-            x1="0"
-            y1="12.2"
-            x2="0"
-            y2="-17.2"
-          >
-            <stop offset="0" stopColor="#d6d3d1" stopOpacity="0" />
-            <stop offset="0.25" stopColor="#e7e5e4" stopOpacity="0.75" />
-            <stop offset="0.6" stopColor="#a8a29e" stopOpacity="0.4" />
-            <stop offset="1" stopColor="#a8a29e" stopOpacity="0" />
-          </linearGradient>
-        </defs>
-        {WISPS.map((d, i) => (
-          <g key={i} className="binge-wisp" style={v({ "--delay": `${-i * 2.2}s` })}>
-            <path
-              d={d}
-              fill="none"
-              stroke={`url(#${id}-smoke)`}
-              strokeWidth="1"
-              strokeLinecap="round"
-            />
-          </g>
-        ))}
-        <Embers id={id} />
+        <Glow id={id} cy={12.5} rx={20} ry={5.5} strength={0.45} />
+        <Smoke id={id} strands={SMOLDER_STRANDS} beats={SMOLDER_BEATS} />
         <Sparks sparks={SMOLDER_SPARKS} />
       </svg>
       <span style={{ color: "#fcd34d", textShadow: "0 1px 3px rgb(234 88 12 / 0.65)" }}>
@@ -413,7 +387,7 @@ function Smolder() {
   );
 }
 
-/** Stage 2: low flames along the embers, licking up the word's sides. */
+/** Stage 2: low flames under the word, licking up its sides. */
 function Kindling() {
   const id = useId();
   return (
@@ -440,6 +414,8 @@ function Kindling() {
             ))}
           </linearGradient>
         </defs>
+        <Glow id={id} cy={15.5} rx={24} ry={7} strength={0.5} />
+        <Smoke id={id} strands={KINDLE_STRANDS} beats={KINDLE_BEATS} />
         {/* One red edge around the union: fat strokes under all the fills.
             A tongue's edge and fill flicker on the same beat. */}
         {(["#dc2626", `url(#${id}-flame)`] as const).map((fill, layer) => (
@@ -461,10 +437,6 @@ function Kindling() {
             ))}
           </g>
         ))}
-        {/* The same heap, raised a little into the band of flame. */}
-        <g transform="translate(0 -0.9)">
-          <Embers id={id} hot />
-        </g>
         <Sparks sparks={KINDLE_SPARKS} />
       </svg>
       <span style={{ color: "#fed7aa", textShadow: "0 0 2px rgb(69 10 10 / 0.9)" }}>binged</span>
