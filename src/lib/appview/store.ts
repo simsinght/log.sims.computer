@@ -1024,6 +1024,11 @@ function makeStore(db: DatabaseSync, file: string) {
       return rows.map((r) => ({ did: r.did, rkey: r.rkey, season: r.season, episode: r.episode, updatedMs: r.updated_ms }));
     },
 
+    /** Whether the index holds `did`'s diary log `rkey` (a friends note is shown only while its log exists). */
+    hasWatch(did: string, rkey: string): boolean {
+      return q("SELECT 1 FROM watches WHERE did = ? AND rkey = ? LIMIT 1").get(did, rkey) !== undefined;
+    },
+
     /** Whether `a` and `b` follow each other on tvlog (by the index). */
     tvMutual(a: string, b: string): boolean {
       return (

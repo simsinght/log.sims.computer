@@ -61,6 +61,7 @@ import {
 
 const MINUTE = 60_000;
 const NEGATIVE_TTL_MS = 2 * MINUTE;
+const ENSURE_TTL_MS = 10 * MINUTE;
 const FETCH_TIMEOUT_MS = 5_000;
 
 interface TextEntry {
@@ -76,6 +77,8 @@ interface Globals {
   timers: Map<string, ReturnType<typeof setTimeout>>;
   // Authors whose friends space is known to exist (without the store too).
   created: Set<string>;
+  // When each author's space was last confirmed with the PDS.
+  ensured: Map<string, number>;
   // `${viewer} ${author}` -> the author's friends-note text as the viewer may read it.
   texts: Map<string, TextEntry>;
   // Owner's own friends-note text.
@@ -93,6 +96,7 @@ const S: Globals = (g.__tvlogFriendsNotes ??= {
   tried: new Map(),
   timers: new Map(),
   created: new Set(),
+  ensured: new Map(),
   texts: new Map(),
   own: new Map(),
   ownRunning: new Map(),
@@ -100,6 +104,8 @@ const S: Globals = (g.__tvlogFriendsNotes ??= {
   budget: createSpaceBudget(),
   gate: createGate(),
 });
+
+S.ensured ??= new Map();
 
 function store() {
   try {
@@ -267,14 +273,20 @@ function hasSpace(did: string): boolean {
  */
 export async function ensureFriendsSpaceFor(agent: Agent, did: string): Promise<string> {
   const uri = friendsSpaceUri(did);
-  if (hasSpace(did)) return uri;
+  // Checked against the PDS at most every ten minutes (a getSpace, or the
+  // create), so a space removed elsewhere is made again before the next write.
+  const seen = S.ensured.get(did);
+  if (seen && Date.now() - seen < ENSURE_TTL_MS) return uri;
   await ensureFriendsSpace(agent, did);
   S.created.add(did);
+  S.ensured.set(did, Date.now());
   try {
     store()?.setFriendSpace(did, { createdAt: Date.now() });
   } catch {
     // kept in memory; the store learns on the next write
   }
+  // New (or made again): members to the current mutuals. Otherwise a cheap
+  // diff that finds nothing to do.
   void reconcileFriends(did, agent);
   return uri;
 }
@@ -396,7 +408,14 @@ function relistOwn(agent: Agent, did: string): Promise<void> {
       else texts.delete(k);
     }
     S.own.set(did, { texts, expiresAt: now + LIMITS.ownTextTtlMs });
-    store()?.replaceFriendNotes(did, rows, touched, now);
+    // Only notes whose log still exists are offered to friends: a note left
+    // behind by a log deleted from a sign-in that couldn't reach the space
+    // stays out of the index (and so off every page).
+    const st = store();
+    if (st) {
+      const ready = st.getAccount(did)?.backfillState === "complete";
+      st.replaceFriendNotes(did, ready ? rows.filter((r) => st.hasWatch(did, r.rkey)) : rows, touched, now);
+    }
   });
   const tracked = p
     .catch((err) => {
@@ -609,6 +628,8 @@ export async function friendNotesForPage(opts: {
     for (const r of pick.rows) {
       // Again, now: an unfollow while the fetch ran hides it too.
       if (!isMutual(r.did)) continue;
+      // Only while its log exists (when the author's index is complete).
+      if (st.getAccount(r.did)?.backfillState === "complete" && !st.hasWatch(r.did, r.rkey)) continue;
       const text = cachedText(opts.viewer, r.did)?.texts.get(r.rkey);
       if (!text) continue;
       const p = profiles.get(r.did) ?? null;

@@ -295,6 +295,9 @@ async function deleteWatch(
       rkey,
     });
     recordWatchDelete(did, routing.diary, rkey);
+    // Off friends' pages now, whether or not this sign-in can reach the
+    // friends space to delete the note itself (below).
+    recordFriendsNoteWrite(did, rkey, null);
     // Then its private note, if this session can reach the space (best
     // effort: an orphan note is never shown).
     const space = routing.notes.spaceUri;

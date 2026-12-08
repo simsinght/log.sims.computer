@@ -394,8 +394,32 @@ export function overlayFriendsNotes<T extends { rkey: string; note?: string }>(
  * to try again); anything else is SPACE_WRITE_FAILED. Either way nothing was
  * written.
  */
-function spaceWriteFailure(err: unknown): Error {
-  return isRateLimitedError(err) ? err : new PrivateNoteError(SPACE_WRITE_FAILED);
+function spaceWriteFailure(err: unknown, spaceUri?: string): Error {
+  if (isRateLimitedError(err)) return err;
+  return new PrivateNoteError(spaceUri && isFriendsSpace(spaceUri) ? FRIENDS_WRITE_FAILED : SPACE_WRITE_FAILED);
+}
+
+function isFriendsSpace(spaceUri: string): boolean {
+  return spaceUri.includes("/at.stim.tv.friends/");
+}
+
+export const FRIENDS_WRITE_FAILED =
+  "Couldn't save your note to your friends-only space, so nothing was " +
+  "saved. Your note was not made public. Try again in a moment.";
+
+/**
+ * The note in the author's friends space, or null when there is none, the
+ * space included (it is created with the first friends note, so an account
+ * that never wrote one has no space to read).
+ */
+async function friendsNote(agent: Agent, did: string, spaceUri: string, rkey: string): Promise<Record<string, unknown> | null> {
+  try {
+    return await getPrivateNote(agent, did, spaceUri, rkey);
+  } catch (err) {
+    const e = err as { error?: unknown; message?: unknown };
+    if (/^(RepoNotFound|SpaceNotFound)$/.test(String(e?.error ?? ""))) return null;
+    throw err;
+  }
 }
 
 // Retries of an undo that failed (the server limiting writes, usually): after
@@ -476,7 +500,7 @@ export async function createWithPrivateNote<T>(opts: {
     });
   } catch (err) {
     logFailure("space note write failed; nothing saved", err);
-    throw spaceWriteFailure(err);
+    throw spaceWriteFailure(err, spaceUri);
   }
   opts.onNote?.(rkey, text);
   opts.onRecord?.(rkey, value);
@@ -632,7 +656,7 @@ export async function editLog(opts: {
     let friendsPrior: Record<string, unknown> | null = null;
     try {
       if (privSpace) privPrior = await getPrivateNote(agent, did, privSpace, rkey);
-      if (friendsSpace) friendsPrior = await getPrivateNote(agent, did, friendsSpace, rkey);
+      if (friendsSpace) friendsPrior = await friendsNote(agent, did, friendsSpace, rkey);
     } catch (err) {
       logFailure("space note read failed; nothing saved", err);
       throw spaceWriteFailure(err);
@@ -671,7 +695,7 @@ export async function editLog(opts: {
         });
       } catch (err) {
         logFailure("space note write failed; nothing saved", err);
-        throw spaceWriteFailure(err);
+        throw spaceWriteFailure(err, spaceUri);
       }
       tell(t.home, value);
       undo.push({ home: t.home, spaceUri, prior: t.prior });
@@ -722,7 +746,7 @@ export async function editLog(opts: {
       const pt = p ? noteText(p) : null;
       if (pt) current = { text: pt, home: "private" };
       else if (friendsSpace) {
-        const f = await getPrivateNote(agent, did, friendsSpace, rkey);
+        const f = await friendsNote(agent, did, friendsSpace, rkey);
         const ft = f ? noteText(f) : null;
         if (ft) current = { text: ft, home: "friends" };
       }

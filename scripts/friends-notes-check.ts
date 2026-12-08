@@ -166,7 +166,7 @@ console.log("visibility: three homes, refusals");
 // --- the write ordering across three homes ---------------------------------------
 
 type Rec = Record<string, unknown>;
-function fakePds(fail: { put?: string; delete?: string; repoPut?: boolean } = {}) {
+function fakePds(fail: { put?: string; delete?: string; repoPut?: boolean; noFriendsSpace?: boolean } = {}) {
   const data = new Map<string, Map<string, Rec>>();
   const coll = (scope: string, c: string) => {
     const k = `${scope}|${c}`;
@@ -200,6 +200,7 @@ function fakePds(fail: { put?: string; delete?: string; repoPut?: boolean } = {}
         },
         space: {
           getRecord: async (p: { space: string; collection: string; rkey: string }) => {
+            if (fail.noFriendsSpace && p.space === FRIENDS) throw Object.assign(new Error("no space"), { status: 400, error: "RepoNotFound" });
             const v = coll(p.space, p.collection).get(p.rkey);
             if (!v) throw Object.assign(new Error("nf"), { status: 400, error: "RecordNotFound" });
             return { data: { cid: "c", value: v } };
@@ -326,6 +327,16 @@ console.log("write ordering: edit across homes");
   e = await caught(() => edit(p, "new words", undefined, noAccess));
   check("friends default without access: a NEW note on a log is refused, not made public", e instanceof PrivateNoteError && p.ops.length === 0 && !("note" in log(p)));
 
+  p = fakePds({ noFriendsSpace: true });
+  seed(p, "public");
+  r = await edit(p, "edited, still public");
+  check("no friends space yet (never wrote one): edits still work", log(p).note === "edited, still public" && !r.noteFriends, p.ops);
+
+  p = fakePds({ put: "friends" });
+  seed(p, "public");
+  e = await caught(() => edit(p, "to friends", "friends"));
+  check("friends write fails: says friends-only space, nothing public changed", e instanceof PrivateNoteError && /friends-only space/.test((e as Error).message) && log(p).note === "old", p.ops);
+
   p = fakePds();
   seed(p, "friends");
   const gone: string[] = [];
@@ -394,6 +405,7 @@ console.log("metadata index, render-time mutual check, no text in SQLite");
   check("friend_notes / friend_spaces columns hold no text", cols.length >= 10 && !cols.some((c) => /text|note$|body|content/.test(c)), cols);
   check("setFriendNote takes metadata only (no text parameter)", /setFriendNote\(\s*did: string,\s*rkey: string,\s*meta: \{ tmdbId: string; season: number \| null; episode: number \| null; updatedMs: number \} \| null/.test(store));
   const server = src("src/lib/friendsNotes/server.ts");
+  check("a friends note whose log is gone is kept off pages and out of the re-list", /!st\.hasWatch\(r\.did, r\.rkey\)\) continue;/.test(server) && /rows\.filter\(\(r\) => st\.hasWatch\(did, r\.rkey\)\)/.test(server) && /recordFriendsNoteWrite\(did, rkey, null\)/.test(src("src/app/api/log/watch/route.ts")));
   check("server.ts never hands note text to the store", !/setFriendNote\([^)]*text/.test(server) && !/replaceFriendNotes\([^)]*texts/.test(server));
   check("noteMeta carries no text", !("text" in (noteMeta({ text: "secret", tmdbId: "1", createdAt: "2026-01-01T00:00:00Z" }) ?? {})));
   check("noteMeta: no text, nothing to index", noteMeta({ tmdbId: "1" }) === null && noteTextOf({ text: "  " }) === null);
