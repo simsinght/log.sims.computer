@@ -38,6 +38,10 @@ const eq = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 // --- TMDB stub: shows 1..N with seasons 1..3 of 10 episodes, 45 min each
 // (show 7: 22 min, a sitcom); show 404 doesn't exist. Counted.
 let tmdbFetches = 0;
+// In-flight TMDB requests (now and at most), and a delay to make them overlap.
+let live = 0;
+let peak = 0;
+let tmdbDelayMs = 0;
 const SHOW_NAMES: Record<number, string> = {
   1: "The Office",
   2: "Breaking Bad",
@@ -48,6 +52,17 @@ const SHOW_NAMES: Record<number, string> = {
 };
 globalThis.fetch = (async (input: string | URL) => {
   tmdbFetches++;
+  live++;
+  peak = Math.max(peak, live);
+  try {
+    if (tmdbDelayMs) await new Promise((r) => setTimeout(r, tmdbDelayMs));
+    return tmdbAnswer(input);
+  } finally {
+    live--;
+  }
+}) as typeof fetch;
+
+function tmdbAnswer(input: string | URL): Response {
   const p = new URL(String(input)).pathname.replace(/^\/3/, "");
   const show = /^\/tv\/(\d+)$/.exec(p);
   const season = /^\/tv\/(\d+)\/season\/(\d+)$/.exec(p);
@@ -78,7 +93,7 @@ globalThis.fetch = (async (input: string | URL) => {
     });
   }
   return new Response("{}", { status: 404 });
-}) as typeof fetch;
+}
 
 const F = await import("../src/lib/historyFilter.ts");
 const S = await import("../src/lib/historySearch.ts");
@@ -301,7 +316,38 @@ console.log("caches");
   const e1 = S.bingeLevelsFor(D, "g9", down);
   check("a failed TMDB lookup: incomplete", (await e1).complete === false);
   await new Promise((r) => setTimeout(r, 0));
-  check("... and not kept", S.bingeLevelsFor(D, "g9", down) !== e1);
+  const e2 = S.bingeLevelsFor(D, "g9", down);
+  check("... and not kept", e2 !== e1);
+  await e2;
+}
+
+console.log("guests and fan-out");
+{
+  // A guest with no TMDB lookups left: every lookup that asks is refused.
+  let asked = 0;
+  (globalThis as { __tvlogGuestLookup?: () => boolean }).__tvlogGuestLookup = () => (asked++, false);
+  const { MAX_IN_FLIGHT } = await import("../src/lib/historyLookups.ts");
+  // Shows TMDB hasn't been asked about yet in this process (cold), 40 of
+  // them with 3 seasons each: 40 details + 120 listings.
+  const cold: EpisodeWatch[] = [];
+  for (let id = 3001; id <= 3040; id++) for (const se of [1, 2, 3]) cold.push(...eps(id, se, 5, 2, id - 3000));
+  tmdbDelayMs = 5;
+  peak = 0;
+  const f0 = tmdbFetches;
+  const [lv, ti] = await Promise.all([S.computeBingeLevels(cold), S.loadTitles(cold)]);
+  tmdbDelayMs = 0;
+  check("binge levels for a guest out of lookups: complete", lv.complete && lv.shows.size === 40 && lv.seasons.size === 120);
+  check("search titles for a guest out of lookups: all there", ti.shows.size === 40 && ti.episodes.size === 1200, [ti.shows.size, ti.episodes.size]);
+  check("the guest's allowance was never asked", asked === 0, asked);
+  check("each lookup fetched once (in-flight joins, then cache)", tmdbFetches - f0 === 160, tmdbFetches - f0);
+  check(`never more than ${MAX_IN_FLIGHT} in flight at once`, peak <= MAX_IN_FLIGHT && peak > 1, peak);
+  const pairs = [{ tmdbId: 3101, season: 1 }, { tmdbId: 3101, season: 2 }];
+  const listings = await seasonListings(pairs);
+  check("Shows/Seasons pages' season listings: shared too", listings.size === 2 && asked === 0, [listings.size, asked]);
+  // The hook works: a lookup the viewer asked for still asks (and is refused).
+  const own = await getShowDetail(3999).then(() => "ok", (e: { status?: number }) => e.status);
+  check("a viewer's own lookup still spends the allowance", own === 429 && asked === 1, [own, asked]);
+  delete (globalThis as { __tvlogGuestLookup?: unknown }).__tvlogGuestLookup;
 }
 
 console.log("measure: 5,000 logs over 154 shows");

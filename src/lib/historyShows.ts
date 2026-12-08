@@ -1,10 +1,10 @@
 import type { EpisodeWatch } from "@/lib/watchIndex";
 import { mapLimit, TMDB_CONCURRENCY } from "@/lib/recentWatches";
+import { historySeasonEpisodes } from "@/lib/historyLookups";
 import { showStats, type ShowStats, type StatWatch } from "@/lib/showStats";
 import type { WatchPrecision } from "@/lib/watchDate";
 import {
   cachedSeasonRuntime,
-  getSeasonEpisodes,
   getShowDetail,
   tmdbImageUrl,
   type ShowDetail,
@@ -108,15 +108,17 @@ export async function getHistoryShowsPage(
 /**
  * What a page's rows need from TMDB beyond the show details: for each
  * (show, season) watched, that season's listing (air dates and runtimes),
- * through the TMDB cache, SEASON_CONCURRENCY at a time. A failed listing is
- * just unknown: no runtime from it, and no "as it aired" judgement.
+ * through the TMDB cache, SEASON_CONCURRENCY at a time — fetched `shared`
+ * and process-capped (src/lib/historyLookups.ts), so a guest's allowance
+ * isn't spent on them. A failed listing is just unknown: no runtime from
+ * it, and no "as it aired" judgement.
  */
 export async function seasonListings(
   pairs: { tmdbId: number; season: number }[],
 ): Promise<Map<string, Record<number, string | null>>> {
   const out = new Map<string, Record<number, string | null>>();
   await mapLimit(pairs, SEASON_CONCURRENCY, async ({ tmdbId, season }) => {
-    const eps = await getSeasonEpisodes(tmdbId, season).catch(() => null);
+    const eps = await historySeasonEpisodes(tmdbId, season).catch(() => null);
     if (eps) out.set(`${tmdbId}:${season}`, Object.fromEntries(eps.map((e) => [e.episodeNumber, e.airDate])));
   });
   return out;

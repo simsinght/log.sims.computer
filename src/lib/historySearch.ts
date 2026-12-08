@@ -26,7 +26,7 @@ import type { EpisodeWatch } from "@/lib/watchIndex";
 import type { WatchRecord } from "@/lib/atproto/records";
 import { WATCH_COLLECTION } from "@/lib/atproto/records";
 import { mapLimit, TMDB_CONCURRENCY } from "@/lib/recentWatches";
-import { getSeasonEpisodes, getShowDetail } from "@/lib/tmdb";
+import { historySeasonEpisodes, historyShowDetail } from "@/lib/historyLookups";
 import { enrichShowGroups } from "@/lib/historyShows";
 import { enrichSeasonGroups } from "@/lib/historySeasons";
 import type { BingeLevel, StatWatch } from "@/lib/showStats";
@@ -126,10 +126,10 @@ export async function computeBingeLevels(
   };
   await Promise.all([
     mapLimit(showGroups, TMDB_CONCURRENCY, (g) =>
-      getShowDetail(g.tmdbId).then(() => {}, miss)
+      historyShowDetail(g.tmdbId).then(() => {}, miss)
     ),
     mapLimit(seasonGroups, SEASON_CONCURRENCY, (g) =>
-      getSeasonEpisodes(g.tmdbId, g.season).then(() => {}, miss)
+      historySeasonEpisodes(g.tmdbId, g.season).then(() => {}, miss)
     ),
   ]);
   const shows = await enrichShowGroups(showGroups);
@@ -240,11 +240,11 @@ export async function loadTitles(
   const episodes = new Map<string, string>();
   await Promise.all([
     mapLimit(ids, TMDB_CONCURRENCY, async (id) => {
-      const d = await getShowDetail(Number(id)).catch(() => null);
+      const d = await historyShowDetail(Number(id)).catch(() => null);
       if (d?.title) shows.set(id, d.title);
     }),
     mapLimit(pairs, SEASON_CONCURRENCY, async ({ id, season }) => {
-      const eps = await getSeasonEpisodes(id, season).catch(() => null);
+      const eps = await historySeasonEpisodes(id, season).catch(() => null);
       for (const e of eps ?? [])
         if (e.name) episodes.set(`${id}:${season}:${e.episodeNumber}`, e.name);
     }),
