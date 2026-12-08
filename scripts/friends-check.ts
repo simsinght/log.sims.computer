@@ -778,10 +778,10 @@ console.log("schema: v4 migrates to the latest (v8)");
   s.close();
   const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite");
   const raw = new DatabaseSync(file);
-  raw.exec("DROP TABLE network_logs; DROP TABLE network_accounts; DROP TABLE follow_lists; DROP TABLE follows; DROP TABLE network_profiles; DROP TABLE favorites; DROP TABLE tv_follows; ALTER TABLE accounts DROP COLUMN favorites_indexed_at; ALTER TABLE accounts DROP COLUMN follows_indexed_at; PRAGMA user_version = 4;");
+  raw.exec("DROP TABLE network_logs; DROP TABLE network_accounts; DROP TABLE follow_lists; DROP TABLE follows; DROP TABLE network_profiles; DROP TABLE favorites; DROP TABLE tv_follows; ALTER TABLE accounts DROP COLUMN favorites_indexed_at; ALTER TABLE accounts DROP COLUMN follows_indexed_at; DROP TABLE friend_notes; DROP TABLE friend_spaces; PRAGMA user_version = 4;");
   raw.close();
   const m = openStore(file);
-  check("v4 -> v8, existing data kept, new tables usable", m.schemaVersion() === 8 && m.privateNotes(did(1)).get("3m1") === "p" && m.networkCounts().rows === 0 && m.tvFollowTotal() === 0);
+  check("v4 -> v9, existing data kept, new tables usable", m.schemaVersion() === 9 && m.privateNotes(did(1)).get("3m1") === "p" && m.networkCounts().rows === 0 && m.tvFollowTotal() === 0);
   m.close();
   fs.rmSync(dir, { recursive: true, force: true });
 }

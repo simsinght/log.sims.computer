@@ -124,17 +124,55 @@ export interface SpaceRecord {
   value: Record<string, unknown>;
 }
 
+/**
+ * How the manager reaches OTHER people's PDSes (the authority's for
+ * authorizeSpaceSync, the writer's for credentialed reads). Default: the
+ * DID document via resolveIdentity and a plain AtpAgent. Friends-only notes
+ * (src/lib/friendsNotes/server.ts) pass one that resolves and fetches
+ * through src/lib/friends/safeFetch.ts, since those hosts are chosen by
+ * strangers.
+ */
+export interface SpaceTransport {
+  pdsUrlFor(did: string): Promise<string>;
+  /** POST an XRPC procedure; resolves the JSON body or throws { status, error }. */
+  post(service: string, nsid: string, body: Record<string, unknown>): Promise<unknown>;
+  /** GET an XRPC query with extra headers; resolves the JSON body or throws { status, error }. */
+  get(service: string, nsid: string, params: Record<string, string>, headers: Record<string, string>): Promise<unknown>;
+}
+
 export class SpaceCredentialManager {
   private constructor(
     private readonly sessionAgent: Agent,
     private readonly sessionDid: string,
+    private readonly transport?: SpaceTransport,
   ) {}
 
   static async create(
     sessionAgent: Agent,
     sessionDid: string,
+    transport?: SpaceTransport,
   ): Promise<SpaceCredentialManager> {
-    return new SpaceCredentialManager(sessionAgent, sessionDid);
+    return new SpaceCredentialManager(sessionAgent, sessionDid, transport);
+  }
+
+  /** Whether a usable credential for `spaceUri` is cached for this session. */
+  hasCredential(spaceUri: string): boolean {
+    const c = credentialsFor(this.sessionDid).get(normalizeSpaceUri(spaceUri));
+    return !!c && c.expiresAtMs > Date.now();
+  }
+
+  /** When the cached credential for `spaceUri` stops being used (epoch ms), or null. */
+  credentialExpiresAt(spaceUri: string): number | null {
+    return credentialsFor(this.sessionDid).get(normalizeSpaceUri(spaceUri))?.expiresAtMs ?? null;
+  }
+
+  /** Drop every cached credential this session holds for `spaceUri`. */
+  forget(spaceUri: string): void {
+    credentialsFor(this.sessionDid).delete(normalizeSpaceUri(spaceUri));
+  }
+
+  private pds(did: string): Promise<string> {
+    return this.transport ? this.transport.pdsUrlFor(did) : pdsUrlFor(did);
   }
 
   // getDelegationToken (user session, own PDS) -> authorizeSpaceSync (bare,
@@ -147,16 +185,14 @@ export class SpaceCredentialManager {
     if (!delegationToken) throw new Error("getDelegationToken returned no token");
 
     const keypair = await P256Keypair.create();
-    const authorityPds = await pdsUrlFor(parseSpaceUri(spaceUri).authority);
-    const res = await bareAgent(
-      authorityPds,
-    ).com.atproto.space.authorizeSpaceSync({
-      space: spaceUri,
-      credentialKey: keypair.did(),
-      delegationToken,
-    });
-    const credential = res.data.credential;
-    if (!credential) throw new Error("authorizeSpaceSync returned no credential");
+    const authorityPds = await this.pds(parseSpaceUri(spaceUri).authority);
+    const body = { space: spaceUri, credentialKey: keypair.did(), delegationToken };
+    const credential = this.transport
+      ? ((await this.transport.post(authorityPds, "com.atproto.space.authorizeSpaceSync", body)) as {
+          credential?: unknown;
+        })?.credential
+      : (await bareAgent(authorityPds).com.atproto.space.authorizeSpaceSync(body)).data.credential;
+    if (typeof credential !== "string") throw new Error("authorizeSpaceSync returned no credential");
 
     const exp = jwtExpSeconds(credential);
     const expiresAtMs =
@@ -186,9 +222,10 @@ export class SpaceCredentialManager {
   private async credRead<T>(
     spaceUri: string,
     writerDid: string,
-    call: (agent: AtpAgent, headers: Record<string, string>) => Promise<T>,
+    call: (agent: AtpAgent, headers: Record<string, string>, service: string) => Promise<T>,
   ): Promise<T> {
-    const agent = bareAgent(await pdsUrlFor(writerDid));
+    const service = await this.pds(writerDid);
+    const agent = bareAgent(service);
     const headersFor = async (c: CachedCredential) =>
       (
         await createSpaceSigHeaders({
@@ -200,11 +237,11 @@ export class SpaceCredentialManager {
 
     let cred = await this.credentialFor(spaceUri);
     try {
-      return await call(agent, await headersFor(cred));
+      return await call(agent, await headersFor(cred), service);
     } catch (err) {
       if (!isInvalidCredential(err)) throw err;
       cred = await this.credentialFor(spaceUri, true);
-      return await call(agent, await headersFor(cred));
+      return await call(agent, await headersFor(cred), service);
     }
   }
 
@@ -215,10 +252,34 @@ export class SpaceCredentialManager {
   ): Promise<{ records: SpaceRecord[]; cursor?: string }> {
     const space = normalizeSpaceUri(spaceUri);
     const parts = parseSpaceUri(space);
-    let res;
+    type Listing = { records: { collection: string; rkey: string; cid: string; value?: unknown }[]; cursor?: string };
+    let data: Listing;
     try {
-      res = await this.credRead(space, repo, (agent, headers) =>
-        agent.com.atproto.space.listRecords(
+      data = await this.credRead(space, repo, async (agent, headers, service) => {
+        if (this.transport) {
+          const q: Record<string, string> = { space, repo, collection: params.collection };
+          if (params.limit !== undefined) q.limit = String(params.limit);
+          if (params.cursor) q.cursor = params.cursor;
+          const raw = (await this.transport.get(service, "com.atproto.space.listRecords", q, headers)) as {
+            records?: unknown;
+            cursor?: unknown;
+          };
+          const records = Array.isArray(raw?.records)
+            ? (raw.records as Record<string, unknown>[]).filter(
+                (r) => r && typeof r.rkey === "string" && typeof r.collection === "string",
+              )
+            : [];
+          return {
+            records: records.map((r) => ({
+              collection: r.collection as string,
+              rkey: r.rkey as string,
+              cid: typeof r.cid === "string" ? r.cid : "",
+              value: r.value,
+            })),
+            cursor: typeof raw?.cursor === "string" ? raw.cursor : undefined,
+          };
+        }
+        const res = await agent.com.atproto.space.listRecords(
           {
             space,
             repo,
@@ -227,14 +288,15 @@ export class SpaceCredentialManager {
             cursor: params.cursor,
           },
           { headers },
-        ),
-      );
+        );
+        return res.data as Listing;
+      });
     } catch (err) {
       if (isRepoNotFound(err)) return { records: [] };
       throw err;
     }
     return {
-      records: res.data.records.map((r) => ({
+      records: data.records.map((r) => ({
         uri: formatSpaceRecordUri({
           ...parts,
           writerDid: repo,
@@ -244,7 +306,7 @@ export class SpaceCredentialManager {
         cid: r.cid,
         value: (r.value ?? {}) as Record<string, unknown>,
       })),
-      cursor: res.data.cursor,
+      cursor: data.cursor,
     };
   }
 }

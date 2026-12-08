@@ -9,6 +9,7 @@ import {
 } from "@/lib/atproto/records";
 import { recordWatchWrite } from "@/lib/watchIndex";
 import {
+  FRIENDS_SPACE_FAILED,
   PrivateNoteError,
   createWithPrivateNote,
   newNoteSpace,
@@ -16,9 +17,11 @@ import {
   parseNoteVisibility,
 } from "@/lib/atproto/privateNotes";
 import { recordPrivateNoteWrite } from "@/lib/privateNotesIndex";
+import { ensureFriendsSpaceFor, friendsActivity, recordFriendsNoteWrite } from "@/lib/friendsNotes/server";
 import { upstreamError } from "@/lib/apiErrors";
 import { isTvMediaType } from "@/lib/mediaType";
 import { POINTS, assertWriteBudget } from "@/lib/atproto/writeBudget";
+import { errFields } from "@/lib/atproto/spaces";
 
 export const runtime = "nodejs";
 
@@ -132,6 +135,19 @@ export async function POST(request: NextRequest) {
     const privateSpace = note
       ? newNoteSpace(routing.notes, routing.diary, visibility.value)
       : null;
+    // Friends-only: the friends space (members = the account's tvlog
+    // mutuals) instead of the diary space; created on first use, before
+    // anything is written (a failure there saves nothing).
+    const friendsNote = privateSpace !== null && privateSpace === routing.notes.friends?.spaceUri;
+    if (friendsNote) {
+      try {
+        await ensureFriendsSpaceFor(agent, did);
+      } catch (err) {
+        console.error("[log] friends space create failed; nothing saved", errFields(err));
+        throw new PrivateNoteError(FRIENDS_SPACE_FAILED, 503);
+      }
+      friendsActivity(agent, did);
+    }
 
     // A server known to be refusing this account's writes right now: say so
     // before writing anything, rather than fail halfway (shelf written, log
@@ -186,7 +202,8 @@ export async function POST(request: NextRequest) {
         text: note,
         log: { tmdbId: String(tmdbId), mediaType, season, episode },
         writePublic: () => writePublic(rkey),
-        onNote: (k, text) => recordPrivateNoteWrite(did, privateSpace, k, text),
+        onNote: friendsNote ? undefined : (k, text) => recordPrivateNoteWrite(did, privateSpace, k, text),
+        onRecord: friendsNote ? (k, value) => recordFriendsNoteWrite(did, k, value) : undefined,
       });
     } else {
       written = await writePublic();
@@ -211,7 +228,12 @@ export async function POST(request: NextRequest) {
     });
   } catch (err) {
     if (err instanceof PrivateNoteError) {
-      return NextResponse.json({ error: err.message }, { status: err.status });
+      // `reauth: "friends"` lets the sheet offer the sign-in that allows
+      // friends-only notes; no X-Tvlog-Reauth header, so no global card.
+      return NextResponse.json(
+        { error: err.message, ...(err.reauth ? { reauth: err.reauth } : {}) },
+        { status: err.status },
+      );
     }
     return upstreamError(err);
   }

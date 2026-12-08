@@ -5,12 +5,20 @@
 import { getSeasonEpisodes } from "@/lib/tmdb";
 import { getShowDiaryWatches } from "@/lib/showNotes";
 import type { EpisodeWatch } from "@/lib/watchIndex";
-import { episodeHref } from "@/lib/routes";
+import { episodeHref, profileHref } from "@/lib/routes";
 import {
   EpisodeNotes,
+  FriendNotesGrant,
+  FriendNotesSection,
   NotesSection,
+  type FriendNoteEntry,
   type NoteListItem,
 } from "@/components/DiaryNotes";
+import { getAuthedAgent } from "@/lib/atproto/agent";
+import { getSession } from "@/lib/session";
+import { friendsRouteFor } from "@/lib/friendsNotes/access";
+import { friendNotesForPage } from "@/lib/friendsNotes/server";
+import { currentTier, takeGuestProfileRead } from "@/lib/tiers/server";
 
 // "S2 · E4 — Title" (just "S2 · E4" when TMDB has no title for it).
 function episodeLabel(season: number, episode: number, name?: string): string {
@@ -62,12 +70,13 @@ export async function ShowNotes({
       ...(w.watchedAtPrecision ? { watchedAtPrecision: w.watchedAtPrecision } : {}),
       note: w.note as string,
       notePrivate: w.notePrivate,
+      noteFriends: w.noteFriends,
       label: episodeLabel(w.season, w.episode, names.get(`${w.season}-${w.episode}`)),
       href: episodeHref(tmdbId, w.season, w.episode),
     }));
 
   const key = items
-    .map((i) => `${i.rkey}:${i.notePrivate ? "p" : ""}:${i.note}`)
+    .map((i) => `${i.rkey}:${i.notePrivate ? "p" : i.noteFriends ? "f" : ""}:${i.note}`)
     .join("|");
   return <NotesSection key={key} items={items} />;
 }
@@ -92,13 +101,78 @@ export async function EpisodeNote({
     ...(w.watchedAtPrecision ? { watchedAtPrecision: w.watchedAtPrecision } : {}),
     note: w.note,
     notePrivate: w.notePrivate,
+    noteFriends: w.noteFriends,
   }));
   // Remount when the server data changes (a new log refreshes the page), so
   // the client state starts from it rather than its first props.
   const key = props
-    .map((w) => `${w.rkey}:${w.notePrivate ? "p" : ""}:${w.note ?? ""}`)
+    .map((w) => `${w.rkey}:${w.notePrivate ? "p" : w.noteFriends ? "f" : ""}:${w.note ?? ""}`)
     .join("|");
   return (
     <EpisodeNotes key={key} label={`S${season}E${episode}`} watches={props} />
   );
+}
+
+/**
+ * Friends' notes on the show, one season, or one episode: friends-only
+ * notes of the viewer's tvlog mutuals (src/lib/friendsNotes), read with the
+ * viewer's own space credential. Meant for its own <Suspense fallback={null}>:
+ * it has a hard time budget (friendNotesForPage), and anything that goes
+ * wrong renders nothing. A viewer whose sign-in can't read them sees, once,
+ * a quiet line offering the sign-in instead.
+ */
+export async function FriendNotes({
+  tmdbId,
+  season,
+  episode,
+}: {
+  tmdbId: number;
+  season?: number;
+  episode?: number;
+}) {
+  try {
+    const agent = await getAuthedAgent();
+    const viewer = agent?.did;
+    if (!agent || !viewer) return null;
+    const session = await getSession();
+    const route = await friendsRouteFor(agent, session);
+    const tier = await currentTier();
+    const result = await friendNotesForPage({
+      agent,
+      viewer,
+      access: route?.access,
+      where: { tmdbId, season, episode },
+      guest: tier?.tier === "guest" ? takeGuestProfileRead : undefined,
+    });
+    if (result.needsGrant) return <FriendNotesGrant />;
+    if (result.items.length === 0) return null;
+    const onEpisode = episode !== undefined;
+    const names = new Map<string, string>();
+    if (!onEpisode) {
+      const seasons = [...new Set(result.items.map((i) => i.season).filter((n): n is number => n !== null))];
+      await Promise.all(
+        seasons.map(async (sn) => {
+          const eps = await getSeasonEpisodes(tmdbId, sn).catch(() => []);
+          for (const e of eps) names.set(`${sn}-${e.episodeNumber}`, e.name);
+        }),
+      );
+    }
+    const items: FriendNoteEntry[] = result.items.map((it) => ({
+      key: `${it.did}/${it.rkey}`,
+      name: it.name,
+      profileHref: profileHref(it.handle ?? it.did),
+      avatar: it.avatar,
+      text: it.text,
+      at: new Date(it.updatedMs || Date.now()).toISOString(),
+      ...(!onEpisode && it.season !== null && it.episode !== null
+        ? {
+            label: episodeLabel(it.season, it.episode, names.get(`${it.season}-${it.episode}`)),
+            href: episodeHref(tmdbId, it.season, it.episode),
+          }
+        : {}),
+    }));
+    return <FriendNotesSection items={items} more={result.more} />;
+  } catch {
+    return null;
+  }
 }

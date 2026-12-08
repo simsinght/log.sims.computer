@@ -20,7 +20,7 @@ import EpisodeTitleRow, {
 import { favoriteKey } from "@/lib/favorites";
 import PeopleRow from "@/components/PeopleRow";
 import ClampedText from "@/components/ClampedText";
-import { EpisodeNote } from "@/components/ShowNotes";
+import { EpisodeNote, FriendNotes } from "@/components/ShowNotes";
 import { getShowWatchState } from "@/lib/showState";
 import { adjacentEpisodes } from "@/lib/episodeNav";
 import {
@@ -321,6 +321,12 @@ export default async function EpisodePage({
                 season={seasonNumber}
                 episode={episodeNumber}
               />
+            </Suspense>
+          )}
+          {/* Friends' notes on this episode: their own boundary, a hard time budget, nothing on failure. */}
+          {state.signedIn && (
+            <Suspense fallback={null}>
+              <FriendNotes tmdbId={show.tmdbId} season={seasonNumber} episode={episodeNumber} />
             </Suspense>
           )}
 

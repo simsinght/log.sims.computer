@@ -51,6 +51,10 @@ const MAX_PAGES = 500;
 /** A user-facing failure: nothing (or nothing more) was written. */
 export class PrivateNoteError extends Error {
   status: number;
+  // Set when signing in again (the spaces client, the newer grant) would let
+  // this write through: the route says so in its body, WITHOUT the global
+  // reauth header, and the editor offers the sign-in at the point of use.
+  reauth?: "friends";
   constructor(message: string, status = 503) {
     super(message);
     this.name = "PrivateNoteError";
@@ -80,7 +84,7 @@ export const NOTES_APP_PASSWORD_MESSAGE =
  * chose a space for something at some point and we can't tell what.
  */
 export function repoNotesRoute(
-  mode: { noteVisibility: "public" | "private"; verified: boolean },
+  mode: { noteVisibility: "public" | "friends" | "private"; verified: boolean },
   session: {
     method?: string;
     oauthClient?: string;
@@ -88,6 +92,7 @@ export function repoNotesRoute(
     spacesUnauthorized?: boolean;
   },
   space: string,
+  friends?: FriendsRoute,
 ): NotesRoute | null {
   if (!mode.verified && session.oauthClient === "spaces") return null;
   // Whether this session's token reaches the diary space (for reading notes
@@ -97,21 +102,45 @@ export function repoNotesRoute(
     session.spacesCapable === true &&
     !session.spacesUnauthorized;
   const choice = canChooseNoteVisibility(mode, session);
+  const f = friends ? { friends } : {};
   if (mode.noteVisibility === "private") {
     // The spaces beta refuses app passwords on every space route.
     if (session.method === "app_password") {
-      return { write: "unavailable", spaceUri: null, message: NOTES_APP_PASSWORD_MESSAGE };
+      return { write: "unavailable", spaceUri: null, message: NOTES_APP_PASSWORD_MESSAGE, ...f };
     }
-    return { write: "private", spaceUri: space, choice };
+    return { write: "private", spaceUri: space, choice, ...f };
   }
   if (!mode.verified) {
     return {
       write: "unavailable",
       spaceUri: readable ? space : null,
       message: NOTES_UNAVAILABLE_MESSAGE,
+      ...f,
     };
   }
-  return { write: "inline", spaceUri: readable ? space : null, choice };
+  if (mode.noteVisibility === "friends") {
+    // New notes default to the friends space. Without access from this
+    // sign-in a note with no explicit choice is refused (newNoteSpace),
+    // never written public; an explicit Public still goes inline.
+    return { write: "friends", spaceUri: readable ? space : null, choice, ...f };
+  }
+  return { write: "inline", spaceUri: readable ? space : null, choice, ...f };
+}
+
+/**
+ * The friends space as routing sees it for this session (src/lib/friendsNotes):
+ * the account's own at.stim.tv.friends space, and whether this sign-in can
+ * write to it ("ok"), could after signing in again ("reauth"), or can't
+ * ("unavailable"). Only for a public-repo diary.
+ */
+export interface FriendsRoute {
+  spaceUri: string;
+  access: "ok" | "reauth" | "unavailable";
+}
+
+/** The friends space a note can be written to now, or null. */
+export function friendsWritable(notes: NotesRoute): string | null {
+  return notes.friends?.access === "ok" ? notes.friends.spaceUri : null;
 }
 
 /**
@@ -142,15 +171,36 @@ export function canChooseNoteVisibility(
   );
 }
 
-export type NoteVisibilityChoice = "public" | "private";
+export type NoteVisibilityChoice = "public" | "friends" | "private";
 
 /** `noteVisibility` from a request body: absent, a choice, or invalid. */
 export function parseNoteVisibility(
   raw: unknown,
 ): { ok: true; value: NoteVisibilityChoice | undefined } | { ok: false } {
   if (raw === undefined || raw === null) return { ok: true, value: undefined };
-  if (raw === "public" || raw === "private") return { ok: true, value: raw };
+  if (raw === "public" || raw === "friends" || raw === "private") return { ok: true, value: raw };
   return { ok: false };
+}
+
+export const FRIENDS_NOT_AVAILABLE =
+  "Couldn't keep this note friends-only: tvlog can't reach your friends " +
+  "space with this sign-in, so nothing was saved. Sign in again to allow " +
+  "it, or choose Public or Private.";
+
+export const FRIENDS_SPACE_FAILED =
+  "Couldn't set up your friends-only space, so nothing was saved. Your " +
+  "note was not made public. Try again in a moment.";
+
+export const FRIENDS_UNAVAILABLE_HERE =
+  "Friends-only notes aren't available with this sign-in, so nothing was " +
+  "saved. Choose Public or Private.";
+
+/** The refusal for a friends choice this session can't write (409; `reauth` when signing in again would help). */
+export function friendsRefusal(notes: NotesRoute): PrivateNoteError {
+  const reauth = notes.friends?.access === "reauth";
+  const e = new PrivateNoteError(reauth ? FRIENDS_NOT_AVAILABLE : FRIENDS_UNAVAILABLE_HERE, 409);
+  if (reauth) e.reauth = "friends";
+  return e;
 }
 
 export const PRIVATE_NOT_AVAILABLE =
@@ -176,8 +226,22 @@ export function newNoteSpace(
 ): string | null {
   if (notes.write === "unavailable") throw new PrivateNoteError(notes.message, 503);
   if (diary.kind !== "publicRepo") return null;
-  if (visibility === undefined) return notes.write === "private" ? notes.spaceUri : null;
+  if (visibility === undefined) {
+    if (notes.write === "private") return notes.spaceUri;
+    if (notes.write === "friends") {
+      // Friends by default: the friends space or nothing (never public).
+      const f = friendsWritable(notes);
+      if (f) return f;
+      throw friendsRefusal(notes);
+    }
+    return null;
+  }
   if (visibility === "public") return null;
+  if (visibility === "friends") {
+    const f = friendsWritable(notes);
+    if (f) return f;
+    throw friendsRefusal(notes);
+  }
   if (notes.write === "private") return notes.spaceUri;
   if (notes.choice && notes.spaceUri) return notes.spaceUri;
   throw new PrivateNoteError(PRIVATE_NOT_AVAILABLE, 409);
@@ -306,6 +370,22 @@ export function overlayNotes<T extends { rkey: string; note?: string }>(
   });
 }
 
+/**
+ * The owner's friends-only notes laid over their own logs by rkey (marked
+ * noteFriends), like overlayNotes. Applied before the private overlay, so a
+ * note somehow in both spaces shows as private (the narrower home).
+ */
+export function overlayFriendsNotes<T extends { rkey: string; note?: string }>(
+  items: readonly T[],
+  notes: ReadonlyMap<string, string>,
+): (T & { noteFriends?: boolean })[] {
+  if (notes.size === 0) return items as (T & { noteFriends?: boolean })[];
+  return items.map((w) => {
+    const text = notes.get(w.rkey);
+    return text === undefined ? w : { ...w, note: text, noteFriends: true };
+  });
+}
+
 // --- writes ---------------------------------------------------------------------
 
 /**
@@ -380,14 +460,18 @@ export async function createWithPrivateNote<T>(opts: {
   log: Record<string, unknown>;
   writePublic: () => Promise<T>;
   onNote?: NoteHook;
+  // The written record (and null when it is taken back): the friends-note
+  // index keeps its show/season/episode, never its text.
+  onRecord?: FriendsNoteHook;
 }): Promise<T> {
   const { agent, did, spaceUri, rkey, text } = opts;
+  const value = noteRecord(did, rkey, text, opts.log, null);
   try {
     await putRecord(agent, space(spaceUri), {
       repo: did,
       collection: NOTE_COLLECTION,
       rkey,
-      record: noteRecord(did, rkey, text, opts.log, null),
+      record: value,
       validate: false,
     });
   } catch (err) {
@@ -395,6 +479,7 @@ export async function createWithPrivateNote<T>(opts: {
     throw spaceWriteFailure(err);
   }
   opts.onNote?.(rkey, text);
+  opts.onRecord?.(rkey, value);
   try {
     return await opts.writePublic();
   } catch (err) {
@@ -408,7 +493,10 @@ export async function createWithPrivateNote<T>(opts: {
           collection: NOTE_COLLECTION,
           rkey,
         }),
-      () => opts.onNote?.(rkey, null),
+      () => {
+        opts.onNote?.(rkey, null);
+        opts.onRecord?.(rkey, null);
+      },
     );
     throw err;
   }
@@ -428,25 +516,43 @@ export interface LogEditResult {
   record: Record<string, unknown>;
   note: string | null;
   notePrivate: boolean;
+  // The note is kept in the friends space (friends-only).
+  noteFriends: boolean;
 }
 
 /**
+ * A friends-space note write, as the friends-note index should see it: the
+ * note record (for its show/season/episode; the index keeps no text) or
+ * null when it was deleted.
+ */
+export type FriendsNoteHook = (rkey: string, note: Record<string, unknown> | null) => void;
+
+export const MOVE_FAILED =
+  "Couldn't move your note, so nothing changed. Try again in a moment.";
+
+type Home = "public" | "friends" | "private";
+
+/**
  * Edit one log (its note and/or other fields). `diary` is where the log
- * lives; `notes` is the routing's NotesRoute. Where the note goes:
- *  - "private": the space;
- *  - "inline" with a readable space (`spaceUri` set) and a note already in
- *    the space for this log: the space (it stays private);
- *  - "inline" otherwise: the log record;
+ * lives; `notes` is the routing's NotesRoute. A public-repo diary's note has
+ * one of three homes: inside the public log, the diary space (private), or
+ * the friends space (friends-only; notes.friends with access "ok"). Where
+ * the note goes:
+ *  - with `edit.visibility`, the owner's choice: refused with
+ *    PrivateNoteError 409 when this session can't write that home (never
+ *    another home instead);
+ *  - without it, the home it already has (private before friends), else
+ *    the account's default (routing.notes.write); a friends default this
+ *    session can't write is refused, never public;
  *  - "unavailable": refused (PrivateNoteError 503), nothing written.
- * With `edit.visibility` (a public-repo diary), the owner's choice wins:
- *  - "private": the space (refused with PrivateNoteError 409 when this
- *    session can't write there; never public instead);
- *  - "public": the log record, and a note this log had in the space is
- *    deleted first (moved).
- * Space first, then the public log; a failed space write or read aborts with
- * nothing written, and a failed public write puts the space note back as it
- * was. An empty note clears both homes. Throws PrivateNoteError(404) when the
- * log doesn't exist.
+ * Order, so a note is never wider-read than its owner asked, whatever fails:
+ * the target space is written first, then a copy in the other space is
+ * deleted (a failure there undoes the target write and refuses), then the
+ * public log is rewritten (without a note, or with it when the target is
+ * public, in which case every space copy is deleted BEFORE the public
+ * write). A failed public write puts every space note back as it was. An
+ * empty note clears every home. Throws PrivateNoteError(404) when the log
+ * doesn't exist.
  */
 export async function editLog(opts: {
   agent: Agent;
@@ -456,6 +562,7 @@ export async function editLog(opts: {
   rkey: string;
   edit: LogEdit;
   onNote?: NoteHook;
+  onFriendsNote?: FriendsNoteHook;
 }): Promise<LogEditResult> {
   const { agent, did, diary, notes, rkey, edit } = opts;
   const existing = await getRecord(agent, diary, {
@@ -467,100 +574,158 @@ export async function editLog(opts: {
   const record: Record<string, unknown> = { ...existing.value };
   edit.apply?.(record);
   let changed = edit.apply !== undefined;
-  // Set once the space note was changed, to undo it if the public write fails.
-  let wroteSpace: { spaceUri: string; prior: Record<string, unknown> | null } | null = null;
+  const repoDiary = diary.kind === "publicRepo";
+  const privSpace = repoDiary ? notes.spaceUri : null;
+  const friendsSpace = repoDiary ? friendsWritable(notes) : null;
+
+  // Every space note changed so far, to undo if a later step fails.
+  const undo: { home: "private" | "friends"; spaceUri: string; prior: Record<string, unknown> | null }[] = [];
+  const tell = (home: "private" | "friends", value: Record<string, unknown> | null) => {
+    if (home === "private") opts.onNote?.(rkey, value ? noteText(value) : null);
+    else opts.onFriendsNote?.(rkey, value);
+  };
+  const putBack = async (what: string) => {
+    for (const u of undo.splice(0).reverse()) {
+      await undoSpaceNote(
+        what,
+        () =>
+          u.prior
+            ? putRecord(agent, space(u.spaceUri), {
+                repo: did,
+                collection: NOTE_COLLECTION,
+                rkey,
+                record: u.prior,
+                validate: false,
+              }).then(() => undefined)
+            : deleteRecord(agent, space(u.spaceUri), { repo: did, collection: NOTE_COLLECTION, rkey }),
+        () => tell(u.home, u.prior),
+      );
+    }
+  };
+  const del = async (home: "private" | "friends", spaceUri: string, prior: Record<string, unknown>) => {
+    try {
+      await deleteRecord(agent, space(spaceUri), { repo: did, collection: NOTE_COLLECTION, rkey });
+    } catch (err) {
+      if ((err as { error?: unknown })?.error !== "RecordNotFound") throw err;
+    }
+    tell(home, null);
+    undo.push({ home, spaceUri, prior });
+  };
 
   // Where the note is kept now (for the answer when it isn't being changed).
-  let current: { text: string | null; private: boolean } = {
+  let current: { text: string | null; home: Home } = {
     text: typeof record.note === "string" ? record.note : null,
-    private: false,
+    home: "public",
   };
 
   if (edit.note !== undefined) {
     if (notes.write === "unavailable") {
       throw new PrivateNoteError(notes.message, 503);
     }
-    const spaceUri = notes.spaceUri;
-    const repoDiary = diary.kind === "publicRepo";
     const want = repoDiary ? edit.visibility : undefined;
-    if (want === "private" && !(notes.write === "private" || (notes.choice && spaceUri))) {
+    if (want === "private" && !(notes.write === "private" || (notes.choice && privSpace))) {
       throw new PrivateNoteError(PRIVATE_NOT_AVAILABLE, 409);
     }
-    let prior: Record<string, unknown> | null = null;
-    let toSpace = false;
-    if (spaceUri && repoDiary) {
-      try {
-        prior = await getPrivateNote(agent, did, spaceUri, rkey);
-      } catch (err) {
-        logFailure("space note read failed; nothing saved", err);
-        throw spaceWriteFailure(err);
-      }
-      toSpace =
-        want === "private" ||
-        (want === undefined && (notes.write === "private" || prior !== null));
+    if (want === "friends" && !friendsSpace) throw friendsRefusal(notes);
+
+    let privPrior: Record<string, unknown> | null = null;
+    let friendsPrior: Record<string, unknown> | null = null;
+    try {
+      if (privSpace) privPrior = await getPrivateNote(agent, did, privSpace, rkey);
+      if (friendsSpace) friendsPrior = await getPrivateNote(agent, did, friendsSpace, rkey);
+    } catch (err) {
+      logFailure("space note read failed; nothing saved", err);
+      throw spaceWriteFailure(err);
     }
-    if (toSpace && spaceUri) {
+    let target: Home;
+    if (!repoDiary) target = "public";
+    else if (want) target = want;
+    else if (privPrior) target = "private";
+    else if (friendsPrior) target = "friends";
+    else if (notes.write === "private") target = "private";
+    else if (notes.write === "friends") {
+      // Friends by default. Without access from this sign-in, a note that
+      // is already public may still be edited where it is (nothing gets
+      // wider-read); a new one is refused below, never made public.
+      target = !friendsSpace && typeof record.note === "string" && record.note ? "public" : "friends";
+    } else target = "public";
+    if (target === "friends" && !friendsSpace) throw friendsRefusal(notes);
+    if (target === "private" && !privSpace) throw new PrivateNoteError(PRIVATE_NOT_AVAILABLE, 409);
+
+    const homes = [
+      { home: "private" as const, spaceUri: privSpace, prior: privPrior },
+      { home: "friends" as const, spaceUri: friendsSpace, prior: friendsPrior },
+    ];
+
+    if (target !== "public" && edit.note) {
+      const t = homes.find((h) => h.home === target)!;
+      const spaceUri = t.spaceUri as string;
+      const value = noteRecord(did, rkey, edit.note, record, t.prior);
       try {
-        if (edit.note) {
-          await putRecord(agent, space(spaceUri), {
-            repo: did,
-            collection: NOTE_COLLECTION,
-            rkey,
-            record: noteRecord(did, rkey, edit.note, record, prior),
-            validate: false,
-          });
-        } else if (prior) {
-          await deleteRecord(agent, space(spaceUri), {
-            repo: did,
-            collection: NOTE_COLLECTION,
-            rkey,
-          });
-        }
+        await putRecord(agent, space(spaceUri), {
+          repo: did,
+          collection: NOTE_COLLECTION,
+          rkey,
+          record: value,
+          validate: false,
+        });
       } catch (err) {
         logFailure("space note write failed; nothing saved", err);
         throw spaceWriteFailure(err);
       }
-      opts.onNote?.(rkey, edit.note || null);
-      if (edit.note || prior) wroteSpace = { spaceUri, prior };
+      tell(t.home, value);
+      undo.push({ home: t.home, spaceUri, prior: t.prior });
+      // A copy in the other space goes next; if it can't, the move is undone.
+      for (const o of homes) {
+        if (o.home === target || !o.prior || !o.spaceUri) continue;
+        try {
+          await del(o.home, o.spaceUri, o.prior);
+        } catch (err) {
+          logFailure("other space note delete failed; move undone", err);
+          await putBack("space note move undo");
+          throw isRateLimitedError(err) ? err : new PrivateNoteError(MOVE_FAILED);
+        }
+      }
       // The public log keeps no copy (an older public note goes now).
       if ("note" in record) {
         delete record.note;
         changed = true;
       }
-      current = { text: edit.note || null, private: !!edit.note };
+      current = { text: edit.note, home: target };
     } else {
-      if (prior && spaceUri) {
-        // Moving the note public (or clearing it under a public choice): the
-        // space copy goes first; the public write below puts it back if it
-        // fails.
+      // Public (or clearing): every space copy goes first; the public write
+      // below puts them back if it fails.
+      for (const o of homes) {
+        if (!o.prior || !o.spaceUri) continue;
         try {
-          await deleteRecord(agent, space(spaceUri), {
-            repo: did,
-            collection: NOTE_COLLECTION,
-            rkey,
-          });
+          await del(o.home, o.spaceUri, o.prior);
         } catch (err) {
-          if ((err as { error?: unknown })?.error !== "RecordNotFound") {
-            logFailure("space note delete failed; nothing changed", err);
-            throw isRateLimitedError(err)
-              ? err
-              : new PrivateNoteError(MOVE_TO_PUBLIC_FAILED);
-          }
+          logFailure("space note delete failed; nothing changed", err);
+          await putBack("space note delete undo");
+          throw isRateLimitedError(err) ? err : new PrivateNoteError(MOVE_TO_PUBLIC_FAILED);
         }
-        opts.onNote?.(rkey, null);
-        wroteSpace = { spaceUri, prior };
       }
-      if (edit.note) record.note = edit.note;
-      else delete record.note;
-      changed = true;
-      current = { text: edit.note || null, private: false };
+      if (edit.note && target === "public") {
+        record.note = edit.note;
+        changed = true;
+      } else if ("note" in record) {
+        // Clearing: the public log changes only if it carried a note.
+        delete record.note;
+        changed = true;
+      }
+      current = { text: edit.note || null, home: "public" };
     }
-  } else if (notes.spaceUri && diary.kind === "publicRepo") {
-    // Not changing the note: report the private one if there is one.
+  } else if (repoDiary && (privSpace || friendsSpace)) {
+    // Not changing the note: report the space one if there is one.
     try {
-      const prior = await getPrivateNote(agent, did, notes.spaceUri, rkey);
-      const text = prior ? noteText(prior) : null;
-      if (text) current = { text, private: true };
+      const p = privSpace ? await getPrivateNote(agent, did, privSpace, rkey) : null;
+      const pt = p ? noteText(p) : null;
+      if (pt) current = { text: pt, home: "private" };
+      else if (friendsSpace) {
+        const f = await getPrivateNote(agent, did, friendsSpace, rkey);
+        const ft = f ? noteText(f) : null;
+        if (ft) current = { text: ft, home: "friends" };
+      }
     } catch {
       // Display only; the edit itself doesn't depend on it.
     }
@@ -576,38 +741,25 @@ export async function editLog(opts: {
         validate: false,
       });
     } catch (err) {
-      // The public log didn't change: put the space note back as it was, so
-      // the edit is all or nothing.
-      const w = wroteSpace;
-      if (w) {
-        await undoSpaceNote(
-          "space note restore",
-          () =>
-            w.prior
-              ? putRecord(agent, space(w.spaceUri), {
-                  repo: did,
-                  collection: NOTE_COLLECTION,
-                  rkey,
-                  record: w.prior,
-                  validate: false,
-                }).then(() => undefined)
-              : deleteRecord(agent, space(w.spaceUri), {
-                  repo: did,
-                  collection: NOTE_COLLECTION,
-                  rkey,
-                }),
-          () => opts.onNote?.(rkey, w.prior ? noteText(w.prior) : null),
-        );
-      }
+      // The public log didn't change: put the space notes back as they
+      // were, so the edit is all or nothing.
+      await putBack("space note restore");
       throw err;
     }
   }
-  return { record, note: current.text, notePrivate: current.private };
+  return {
+    record,
+    note: current.text,
+    notePrivate: current.home === "private" && !!current.text,
+    noteFriends: current.home === "friends" && !!current.text,
+  };
 }
 
 /**
- * After the public log is gone: remove its private note, if the space is
- * reachable. Best effort, never throws (an orphan note is never shown).
+ * After the public log is gone: remove its space notes (diary and friends),
+ * where this session can reach them. Best effort, never throws (an orphan
+ * note is never shown: readers only show notes whose log exists, and the
+ * friends-note index forgets it here).
  */
 export async function deleteNoteAfterLog(opts: {
   agent: Agent;
@@ -616,23 +768,29 @@ export async function deleteNoteAfterLog(opts: {
   diary: WriteDestination;
   rkey: string;
   onNote?: NoteHook;
+  onFriendsNote?: FriendsNoteHook;
 }): Promise<void> {
-  const spaceUri = opts.notes.spaceUri;
-  if (!spaceUri || opts.diary.kind !== "publicRepo") return;
-  try {
-    await deleteRecord(opts.agent, space(spaceUri), {
-      repo: opts.did,
-      collection: NOTE_COLLECTION,
-      rkey: opts.rkey,
-    });
-    opts.onNote?.(opts.rkey, null);
-  } catch (err) {
-    const e = err as { error?: string };
-    if (e?.error === "RecordNotFound") {
-      opts.onNote?.(opts.rkey, null);
-      return;
+  if (opts.diary.kind !== "publicRepo") return;
+  const targets: { spaceUri: string; done: () => void }[] = [];
+  if (opts.notes.spaceUri) targets.push({ spaceUri: opts.notes.spaceUri, done: () => opts.onNote?.(opts.rkey, null) });
+  const f = friendsWritable(opts.notes);
+  if (f) targets.push({ spaceUri: f, done: () => opts.onFriendsNote?.(opts.rkey, null) });
+  for (const t of targets) {
+    try {
+      await deleteRecord(opts.agent, space(t.spaceUri), {
+        repo: opts.did,
+        collection: NOTE_COLLECTION,
+        rkey: opts.rkey,
+      });
+      t.done();
+    } catch (err) {
+      const e = err as { error?: string };
+      if (e?.error === "RecordNotFound") {
+        t.done();
+        continue;
+      }
+      logFailure("note delete after log delete failed; orphan left", err);
     }
-    logFailure("note delete after log delete failed; orphan left", err);
   }
 }
 

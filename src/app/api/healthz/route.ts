@@ -6,6 +6,7 @@ import { tiersHealth } from '@/lib/tiers/server';
 import { importQueueHealth } from '@/lib/import/job';
 import { resourcesHealth } from '@/lib/metrics/server';
 import { friendsHealth } from '@/lib/friends/server';
+import { friendsNotesHealth } from '@/lib/friendsNotes/server';
 import { APP_ORIGINS } from '@/config/hosts';
 
 export const runtime = 'nodejs';
@@ -33,6 +34,9 @@ export interface HealthCheckResponse {
   // The home's Friends row (src/lib/friends): whether it runs, its network
   // socket's state and ages, and row/account counts. Never a DID or handle.
   friends: ReturnType<typeof friendsHealth>;
+  // Friends-only notes (src/lib/friendsNotes): spaces, authors with a member
+  // sync pending, metadata rows, in-memory text entries. Counts only.
+  friendsNotes: ReturnType<typeof friendsNotesHealth>;
   // How many public origins (TVLOG_HOSTS) this instance answers on. A count.
   hosts: number;
 }
@@ -47,6 +51,7 @@ export async function GET(): Promise<NextResponse<HealthCheckResponse>> {
       tiers: { ...tiersHealth(), ...importQueueHealth() },
       resources: resourcesHealth(),
       friends: friendsHealth(),
+      friendsNotes: friendsNotesHealth(),
       hosts: APP_ORIGINS.length,
     },
     { status: 200 },

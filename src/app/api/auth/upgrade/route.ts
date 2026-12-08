@@ -2,7 +2,13 @@ import { NextResponse } from "next/server";
 import { authorizeWithFallback } from "@/lib/atproto/oauth";
 import { getSession } from "@/lib/session";
 import { requestOrigin } from "@/lib/requestOrigin";
-import { NEXT_COOKIE, UPGRADE_COOKIE } from "@/lib/authGate";
+import {
+  NEXT_COOKIE,
+  UPGRADE_COOKIE,
+  UPGRADE_PURPOSE_COOKIE,
+  parseUpgradePurpose,
+  safeNextPath,
+} from "@/lib/authGate";
 import { errFields } from "@/lib/atproto/spaces";
 
 export const runtime = "nodejs";
@@ -14,7 +20,8 @@ function toSettings(notes: string, origin: string): NextResponse {
 }
 
 /**
- * Turning private notes on, step one: an incremental re-authorization of the
+ * Turning private notes on (or friends-only notes; or just picking up the
+ * newer grant from a note editor), step one: an incremental re-authorization of the
  * signed-in account through the spaces OAuth client (whose scope carries the
  * diary-space grants plus every public-repo grant the app uses, so the new
  * token can replace the old one). The callback finishes the job: it confirms
@@ -26,7 +33,19 @@ function toSettings(notes: string, origin: string): NextResponse {
  * flow. The middleware lets /api/auth/* through signed out; this checks the
  * session itself.
  */
-export async function POST() {
+export async function POST(request: Request) {
+  // Form fields (all optional): `for` = "private" (default) | "friends" |
+  // "grant", and `next` = where a "grant" upgrade comes back to (a
+  // same-origin path; Settings otherwise).
+  let purpose = parseUpgradePurpose(undefined);
+  let next = "/settings";
+  try {
+    const form = await request.formData();
+    purpose = parseUpgradePurpose(form.get("for"));
+    if (purpose === "grant") next = safeNextPath(String(form.get("next") ?? "")) ?? "/";
+  } catch {
+    // no form body: the private-notes upgrade, as before
+  }
   const session = await getSession();
   // This host's spaces client: the callback comes back here, and the session
   // it stores is then recorded as issued by (this host, spaces).
@@ -48,7 +67,8 @@ export async function POST() {
     // The DID it is for: the callback only finishes an upgrade for the same
     // account (someone can pick another account on the consent screen).
     res.cookies.set(UPGRADE_COOKIE, session.did, cookie);
-    res.cookies.set(NEXT_COOKIE, "/settings", cookie);
+    res.cookies.set(UPGRADE_PURPOSE_COOKIE, purpose, cookie);
+    res.cookies.set(NEXT_COOKIE, next, cookie);
     return res;
   } catch (err) {
     console.error("[upgrade] authorize failed", errFields(err));

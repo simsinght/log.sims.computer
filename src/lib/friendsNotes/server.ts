@@ -1,0 +1,638 @@
+/**
+ * Friends-only notes, wired up: the author's member list kept in step with
+ * their tvlog mutuals, the metadata index, the owner's own friends-note
+ * text, and a viewer's read of their friends' notes. The decisions are in
+ * ./core.ts; who may write is ./access.ts.
+ *
+ * Privacy rules this file keeps:
+ *  - The PDS decides who reads: a viewer's notes are fetched with the
+ *    VIEWER's own space credential (getDelegationToken on their PDS, then
+ *    authorizeSpaceSync on the author's), never with the author's session.
+ *    A viewer whose grant lacks the friends space sees none.
+ *  - Note text lives in process memory only (minutes), keyed by (viewer,
+ *    author); the SQLite index (friend_notes) holds which notes exist and
+ *    what they are about, never their text. Logs and metrics carry counts,
+ *    durations and error names only.
+ *  - Mutuality is checked again at render time from the follow index, so an
+ *    unfollow hides an author's notes at once, whatever credential or text
+ *    is still cached.
+ *  - Every failure degrades to "no friends' notes shown".
+ *  - Stranger-chosen hosts (the author's PDS from their DID document) are
+ *    reached only through src/lib/friends/safeFetch.ts.
+ */
+import { Agent, AtpAgent } from "@atproto/api";
+import { getStore } from "@/lib/appview/service";
+import { getSessionOAuthClient } from "@/lib/atproto/oauth";
+import { latestPasswordSession, savePasswordSession, forgetPasswordSession } from "@/lib/atproto/passwordTokens";
+import { resolveIdentity } from "@/lib/atproto/identity";
+import {
+  allMemberDids,
+  ensureFriendsSpace,
+  friendsSpaceUri,
+  putReadMembers,
+  removeMembers,
+} from "@/lib/atproto/spaces";
+import { listRecords, type WriteDestination } from "@/lib/atproto/write";
+import {
+  FRIENDS_SPACE_FAILED,
+  NOTE_COLLECTION,
+  PrivateNoteError,
+  type NoteVisibilityChoice,
+} from "@/lib/atproto/privateNotes";
+import type { NotesRoute } from "@/lib/atproto/routing";
+import { SpaceCredentialManager, type SpaceTransport } from "@/lib/atproto/space-credentials";
+import { grantedScope } from "@/lib/atproto/listCopy";
+import { scopeHasFriendsGrant } from "@/lib/atproto/scopes";
+import { didDocInfo } from "@/lib/social/remote";
+import { guardedRequestJson } from "@/lib/friends/safeFetch";
+import { profilesFor } from "@/lib/friends/server";
+import { friendName } from "@/lib/friends/feed";
+import { count, addMsSince } from "@/lib/metrics/counters";
+import {
+  LIMITS,
+  createGate,
+  createSpaceBudget,
+  noteMeta,
+  noteTextOf,
+  planMembership,
+  reconcileDue,
+  selectForRender,
+} from "./core";
+
+const MINUTE = 60_000;
+const NEGATIVE_TTL_MS = 2 * MINUTE;
+const FETCH_TIMEOUT_MS = 5_000;
+
+interface TextEntry {
+  texts: Map<string, string>;
+  expiresAt: number;
+}
+
+interface Globals {
+  // Single-flight reconciles, and when each author's last one was tried.
+  running: Map<string, Promise<void>>;
+  tried: Map<string, number>;
+  // Follow changes coalesced for a moment before reconciling.
+  timers: Map<string, ReturnType<typeof setTimeout>>;
+  // Authors whose friends space is known to exist (without the store too).
+  created: Set<string>;
+  // `${viewer} ${author}` -> the author's friends-note text as the viewer may read it.
+  texts: Map<string, TextEntry>;
+  // Owner's own friends-note text.
+  own: Map<string, TextEntry>;
+  ownRunning: Map<string, Promise<void>>;
+  // rkeys the app wrote while an author's own re-list ran.
+  touched: Map<string, Set<string>>;
+  budget: ReturnType<typeof createSpaceBudget>;
+  gate: ReturnType<typeof createGate>;
+}
+
+const g = globalThis as unknown as { __tvlogFriendsNotes?: Globals };
+const S: Globals = (g.__tvlogFriendsNotes ??= {
+  running: new Map(),
+  tried: new Map(),
+  timers: new Map(),
+  created: new Set(),
+  texts: new Map(),
+  own: new Map(),
+  ownRunning: new Map(),
+  touched: new Map(),
+  budget: createSpaceBudget(),
+  gate: createGate(),
+});
+
+function store() {
+  try {
+    return getStore();
+  } catch {
+    return null;
+  }
+}
+
+function errName(err: unknown): string {
+  const e = err as { name?: string; status?: number; error?: string };
+  return [e?.name, e?.status, e?.error].filter((x) => x !== undefined && x !== "").join(":") || "unknown";
+}
+
+function warn(msg: string, err?: unknown): void {
+  // Error names/codes only: never a DID, handle, title or note text.
+  console.warn(`[friendsNotes] ${msg}`, err === undefined ? "" : { error: errName(err) });
+}
+
+function detached<T>(fn: () => T): T {
+  const root = (globalThis as { __tvlogRootContext?: <R>(f: () => R) => R }).__tvlogRootContext;
+  return root ? root(fn) : fn();
+}
+
+/** `p`, or `fallback` once `ms` have passed. Never rejects. */
+function within<T>(p: Promise<T>, ms: number, fallback: T, onTimeout?: () => void): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    p.catch(() => fallback),
+    new Promise<T>((r) => {
+      timer = setTimeout(() => {
+        onTimeout?.();
+        r(fallback);
+      }, ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+// --- the author's own session, outside a request ---------------------------------
+
+/**
+ * An agent for `did` from its stored sign-in (OAuth, else the app-password
+ * tokens), for keeping its member list when it isn't the one asking. Null
+ * when there is none or it can't be resumed.
+ */
+async function agentForDid(did: string): Promise<Agent | null> {
+  try {
+    const { client } = await getSessionOAuthClient(did, undefined);
+    const session = await client.restore(did);
+    return new Agent(session);
+  } catch {
+    // no OAuth session (or it can't refresh); try app-password tokens
+  }
+  const saved = latestPasswordSession(did);
+  if (!saved) return null;
+  try {
+    const { pdsUrl } = await resolveIdentity(did);
+    const agent = new AtpAgent({
+      service: pdsUrl,
+      persistSession: (evt, data) => {
+        if ((evt === "create" || evt === "update") && data?.did === did) savePasswordSession(data);
+        else if (evt === "expired") forgetPasswordSession(did);
+      },
+    });
+    await agent.resumeSession(saved);
+    return agent;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether this agent's sign-in may keep the friends space (OAuth: by its grant; app password: the PDS decides). */
+async function canKeep(agent: Agent, did: string): Promise<boolean> {
+  const scope = await grantedScope(agent);
+  if (typeof scope === "string") return scopeHasFriendsGrant(scope, did);
+  return true;
+}
+
+// --- membership ---------------------------------------------------------------
+
+function markPending(did: string): void {
+  try {
+    const st = store();
+    const cur = st?.friendSpace(did);
+    st?.setFriendSpace(did, { pendingSince: cur?.pendingSince ?? Date.now() });
+  } catch {
+    // the next visit retries anyway
+  }
+}
+
+/**
+ * Brings the author's member list to their current tvlog mutuals (diff
+ * against listMembers, ≤ 100 DIDs a call, removals first, within the
+ * hourly space-write budget), then re-lists their friends notes for the
+ * metadata index. Uses `agent` (the author's request session) or their
+ * stored sign-in. Single-flight per author; never throws. Without the
+ * appview store there is no follow index, so nothing is done.
+ */
+export function reconcileFriends(did: string, agent?: Agent | null): Promise<void> {
+  const inflight = S.running.get(did);
+  if (inflight) return inflight;
+  const p = detached(async () => {
+    const st = store();
+    if (!st) return;
+    const started = Date.now();
+    S.tried.set(did, started);
+    const a = agent ?? (await agentForDid(did));
+    if (!a || !(await canKeep(a, did))) {
+      markPending(did);
+      count("friendsNotes.reconcilePending");
+      return;
+    }
+    const space = friendsSpaceUri(did);
+    try {
+      const desired = st.tvMutualsAll(did, LIMITS.maxMembers);
+      const { dids: current } = await allMemberDids(a, space, LIMITS.maxMembers + 100);
+      const plan = planMembership(desired, current, S.budget.left(did));
+      let members = current.length;
+      for (const batch of plan.remove) {
+        await removeMembers(a, space, batch);
+        S.budget.spend(did, batch.length);
+        members -= batch.length;
+        count("friendsNotes.membersRemoved", batch.length);
+      }
+      for (const batch of plan.add) {
+        await putReadMembers(a, space, batch);
+        S.budget.spend(did, batch.length);
+        members += batch.length;
+        count("friendsNotes.membersAdded", batch.length);
+      }
+      st.setFriendSpace(did, {
+        members,
+        syncedAt: Date.now(),
+        pendingSince: plan.deferred > 0 ? (st.friendSpace(did)?.pendingSince ?? Date.now()) : null,
+      });
+      count("friendsNotes.reconciles");
+      await relistOwn(a, did);
+    } catch (err) {
+      count("friendsNotes.reconcileFailures");
+      warn("reconcile failed; pending until the next visit", err);
+      markPending(did);
+    } finally {
+      addMsSince("friendsNotes.reconcileMs", started);
+    }
+  });
+  const tracked = p.catch(() => {}).finally(() => S.running.delete(did));
+  S.running.set(did, tracked);
+  return tracked;
+}
+
+/** Whether the author has a friends space (as far as tvlog knows). */
+function hasSpace(did: string): boolean {
+  if (S.created.has(did)) return true;
+  try {
+    return store()?.friendSpace(did)?.createdAt != null;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Before the first friends note: the author's friends space exists, and
+ * (in the background) its members are put to their current mutuals.
+ * Throws when the space can't be created (the note is then not written).
+ */
+export async function ensureFriendsSpaceFor(agent: Agent, did: string): Promise<string> {
+  const uri = friendsSpaceUri(did);
+  if (hasSpace(did)) return uri;
+  await ensureFriendsSpace(agent, did);
+  S.created.add(did);
+  try {
+    store()?.setFriendSpace(did, { createdAt: Date.now() });
+  } catch {
+    // kept in memory; the store learns on the next write
+  }
+  void reconcileFriends(did, agent);
+  return uri;
+}
+
+/**
+ * Before an edit that may write a friends note (chosen, or the account's
+ * default): make sure the friends space exists, so editLog's write lands.
+ * Throws PrivateNoteError when it can't be created (nothing is written).
+ * Also the author's periodic reconcile, when due.
+ */
+export async function prepareFriendsEdit(
+  agent: Agent,
+  did: string,
+  notes: NotesRoute,
+  visibility: NoteVisibilityChoice | undefined,
+): Promise<void> {
+  if (notes.friends?.access !== "ok") return;
+  friendsActivity(agent, did);
+  const wantsFriends = visibility === "friends" || (visibility === undefined && notes.write === "friends");
+  if (!wantsFriends) return;
+  try {
+    await ensureFriendsSpaceFor(agent, did);
+  } catch (err) {
+    warn("friends space create failed; nothing saved", err);
+    throw new PrivateNoteError(FRIENDS_SPACE_FAILED, 503);
+  }
+}
+
+/**
+ * A notes-related request by an author with friends access: reconcile when
+ * the last one is over 15 minutes old, or one is pending (their session was
+ * unusable when a follow changed) and the last try is a few minutes old.
+ * Returns at once.
+ */
+export function friendsActivity(agent: Agent, did: string): void {
+  try {
+    if (!hasSpace(did)) return;
+    const state = store()?.friendSpace(did);
+    const now = Date.now();
+    const lastTry = S.tried.get(did) ?? null;
+    const due =
+      reconcileDue(state?.syncedAt ?? null, now) ||
+      (state?.pendingSince != null && reconcileDue(lastTry, now, LIMITS.retryMs));
+    if (due && reconcileDue(lastTry, now, LIMITS.retryMs)) void reconcileFriends(did, agent);
+  } catch {
+    // never in the way of the request
+  }
+}
+
+/**
+ * A follow record of `did` (subject `subject`) was written or deleted, by
+ * this app or seen on the firehose: each side with a friends space
+ * reconciles shortly (coalesced), with its stored sign-in.
+ */
+export function friendsFollowChanged(did: string, subject: string): void {
+  for (const who of [did, subject]) {
+    if (!who || !hasSpace(who)) continue;
+    const t = S.timers.get(who);
+    if (t) clearTimeout(t);
+    const timer = setTimeout(() => {
+      S.timers.delete(who);
+      void reconcileFriends(who);
+    }, 2_000);
+    timer.unref?.();
+    S.timers.set(who, timer);
+  }
+}
+
+// --- metadata index + the owner's own text ------------------------------------
+
+/**
+ * Write-through for one friends note the app just wrote (null: deleted):
+ * its metadata into the index, its text into the owner's in-memory copy.
+ */
+export function recordFriendsNoteWrite(did: string, rkey: string, record: Record<string, unknown> | null): void {
+  try {
+    S.touched.get(did)?.add(rkey);
+    const meta = record ? noteMeta(record) : null;
+    store()?.setFriendNote(did, rkey, meta);
+    const own = S.own.get(did);
+    if (own) {
+      const text = record ? noteTextOf(record) : null;
+      if (text) own.texts.set(rkey, text);
+      else own.texts.delete(rkey);
+    }
+  } catch (err) {
+    warn("index write-through failed", err);
+  }
+}
+
+/** Re-reads the author's own friends space: metadata into the index, text into memory. */
+function relistOwn(agent: Agent, did: string): Promise<void> {
+  const inflight = S.ownRunning.get(did);
+  if (inflight) return inflight;
+  const touched = new Set<string>();
+  S.touched.set(did, touched);
+  const dest: WriteDestination = { kind: "space", spaceUri: friendsSpaceUri(did) };
+  const p = detached(async () => {
+    const texts = new Map<string, string>();
+    const rows: { rkey: string; tmdbId: string; season: number | null; episode: number | null; updatedMs: number }[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < LIMITS.maxPages; page++) {
+      const res = await listRecords(agent, dest, { repo: did, collection: NOTE_COLLECTION, limit: 100, cursor });
+      for (const r of res.records) {
+        const rkey = r.uri.split("/").pop() ?? "";
+        const text = noteTextOf(r.value);
+        const meta = noteMeta(r.value);
+        if (text) texts.set(rkey, text);
+        if (meta) rows.push({ rkey, ...meta });
+      }
+      cursor = res.cursor;
+      if (!cursor || res.records.length === 0) break;
+    }
+    const now = Date.now();
+    const prev = S.own.get(did);
+    for (const k of touched) {
+      const t = prev?.texts.get(k);
+      if (t) texts.set(k, t);
+      else texts.delete(k);
+    }
+    S.own.set(did, { texts, expiresAt: now + LIMITS.ownTextTtlMs });
+    store()?.replaceFriendNotes(did, rows, touched, now);
+  });
+  const tracked = p
+    .catch((err) => {
+      // A space that doesn't exist yet is simply empty.
+      if ((err as { error?: string })?.error === "RepoNotFound" || /SpaceNotFound/.test(String((err as { error?: string })?.error))) {
+        S.own.set(did, { texts: new Map(), expiresAt: Date.now() + LIMITS.ownTextTtlMs });
+        return;
+      }
+      warn("own friends notes re-list failed", err);
+    })
+    .finally(() => {
+      S.ownRunning.delete(did);
+      S.touched.delete(did);
+    });
+  S.ownRunning.set(did, tracked);
+  return tracked;
+}
+
+/**
+ * The owner's friends-only notes by rkey (text), for laying over their own
+ * logs. Held in memory at most ten minutes; re-read (waited for briefly)
+ * after that. Empty when there is no friends space or it can't be read.
+ */
+export async function ownFriendsNotesFor(agent: Agent, did: string): Promise<ReadonlyMap<string, string>> {
+  try {
+    if (!hasSpace(did)) return new Map();
+    const hit = S.own.get(did);
+    if (hit && hit.expiresAt > Date.now()) return hit.texts;
+    await within(relistOwn(agent, did), LIMITS.renderBudgetMs, undefined);
+    const fresh = S.own.get(did);
+    return fresh && fresh.expiresAt > Date.now() ? fresh.texts : new Map();
+  } catch {
+    return new Map();
+  }
+}
+
+// --- a viewer reading friends' notes -------------------------------------------
+
+function xrpcError(status: number, json: unknown): Error {
+  const body = (json ?? {}) as { error?: unknown };
+  return Object.assign(new Error("request failed"), {
+    name: "FriendsNotesRead",
+    status,
+    error: typeof body.error === "string" ? body.error.slice(0, 64) : undefined,
+  });
+}
+
+// Other people's PDSes: resolved from their DID documents and fetched
+// through safeFetch (https only, public addresses, pinned, capped).
+const transport: SpaceTransport = {
+  async pdsUrlFor(did) {
+    return (await didDocInfo(did)).pds.origin;
+  },
+  async post(service, nsid, body) {
+    const r = await detached(() =>
+      guardedRequestJson(new URL(`/xrpc/${nsid}`, service), { method: "POST", body }, {
+        name: "FriendsNotes",
+        timeoutMs: FETCH_TIMEOUT_MS,
+        maxBytes: 64 * 1024,
+      }),
+    );
+    if (r.status !== 200) throw xrpcError(r.status, r.json);
+    return r.json;
+  },
+  async get(service, nsid, params, headers) {
+    const url = new URL(`/xrpc/${nsid}`, service);
+    for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
+    const r = await detached(() =>
+      guardedRequestJson(url, { headers }, { name: "FriendsNotes", timeoutMs: FETCH_TIMEOUT_MS, maxBytes: 1024 * 1024 }),
+    );
+    if (r.status !== 200) throw xrpcError(r.status, r.json);
+    return r.json;
+  },
+};
+
+function textKey(viewer: string, author: string): string {
+  return `${viewer} ${author}`;
+}
+
+function cachedText(viewer: string, author: string): TextEntry | null {
+  const e = S.texts.get(textKey(viewer, author));
+  if (!e) return null;
+  if (e.expiresAt <= Date.now()) {
+    S.texts.delete(textKey(viewer, author));
+    return null;
+  }
+  return e;
+}
+
+function pruneTexts(): void {
+  const now = Date.now();
+  for (const [k, e] of S.texts) if (e.expiresAt <= now) S.texts.delete(k);
+  for (const [k, e] of S.own) if (e.expiresAt <= now) S.own.delete(k);
+}
+
+/** The author's friends-note text as `viewer` may read it, fetched with the viewer's credential. */
+async function fetchAuthor(viewerAgent: Agent, viewer: string, author: string): Promise<void> {
+  const started = Date.now();
+  const space = friendsSpaceUri(author);
+  try {
+    const mgr = await SpaceCredentialManager.create(viewerAgent, viewer, transport);
+    if (!mgr.hasCredential(space)) count("friendsNotes.credentialMints");
+    const texts = new Map<string, string>();
+    let cursor: string | undefined;
+    for (let page = 0; page < LIMITS.maxPages; page++) {
+      const res = await mgr.listRecords(space, author, { collection: NOTE_COLLECTION, limit: 100, cursor });
+      for (const r of res.records) {
+        const text = noteTextOf(r.value);
+        if (text) texts.set(r.uri.split("/").pop() ?? "", text);
+      }
+      cursor = res.cursor;
+      if (!cursor || res.records.length === 0) break;
+    }
+    const credExp = mgr.credentialExpiresAt(space) ?? Date.now() + LIMITS.textTtlMs;
+    S.texts.set(textKey(viewer, author), {
+      texts,
+      expiresAt: Math.min(Date.now() + LIMITS.textTtlMs, credExp),
+    });
+    count("friendsNotes.fetches");
+  } catch (err) {
+    // Not a member (yet), no space, a PDS down: nothing from this author
+    // for a couple of minutes.
+    count("friendsNotes.fetchFailures");
+    warn("friend's notes unreadable", err);
+    S.texts.set(textKey(viewer, author), { texts: new Map(), expiresAt: Date.now() + NEGATIVE_TTL_MS });
+  } finally {
+    addMsSince("friendsNotes.fetchMs", started);
+  }
+}
+
+export interface FriendNoteItem {
+  did: string;
+  rkey: string;
+  season: number | null;
+  episode: number | null;
+  text: string;
+  updatedMs: number;
+  name: string;
+  handle: string | null;
+  avatar: string | null;
+}
+
+export interface FriendNotesResult {
+  items: FriendNoteItem[];
+  more: boolean;
+  /** Friends have notes here, but this sign-in can't read them (offer the sign-in, quietly). */
+  needsGrant: boolean;
+}
+
+const EMPTY: FriendNotesResult = { items: [], more: false, needsGrant: false };
+
+/**
+ * Friends' notes on a show (or one season, or one episode) for `viewer`:
+ * newest first, at most LIMITS.perPage, only from current mutuals, fetched
+ * with the viewer's own credential. `access` is the viewer's FriendsRoute
+ * access. Done within the render budget; never rejects.
+ */
+export async function friendNotesForPage(opts: {
+  agent: Agent;
+  viewer: string;
+  access: "ok" | "reauth" | "unavailable" | undefined;
+  where: { tmdbId: number; season?: number; episode?: number };
+  guest?: () => Promise<boolean>;
+  budgetMs?: number;
+}): Promise<FriendNotesResult> {
+  const started = Date.now();
+  count("friendsNotes.renders");
+  const work = (async (): Promise<FriendNotesResult> => {
+    const st = store();
+    if (!st) return EMPTY;
+    pruneTexts();
+    const rows = st.friendNotesForViewer(
+      opts.viewer,
+      { tmdbId: String(opts.where.tmdbId), season: opts.where.season, episode: opts.where.episode },
+      LIMITS.candidates,
+    );
+    if (rows.length === 0) return EMPTY;
+    if (opts.access !== "ok") return { ...EMPTY, needsGrant: opts.access === "reauth" };
+    const isMutual = (did: string) => st.tvMutual(opts.viewer, did);
+    const pick = selectForRender(rows, {
+      viewer: opts.viewer,
+      isMutual,
+      cached: (did) => cachedText(opts.viewer, did) !== null,
+    });
+    const fetchable: string[] = [];
+    for (const did of pick.fetch) {
+      if (opts.guest && !(await opts.guest())) {
+        count("friendsNotes.skippedAuthors");
+        continue;
+      }
+      fetchable.push(did);
+    }
+    await Promise.all(
+      fetchable.map((did) => S.gate.run(() => fetchAuthor(opts.agent, opts.viewer, did))),
+    );
+    const authors = [...new Set(pick.rows.map((r) => r.did))];
+    const profiles = await within(profilesFor(authors, 800), 900, new Map());
+    const items: FriendNoteItem[] = [];
+    for (const r of pick.rows) {
+      // Again, now: an unfollow while the fetch ran hides it too.
+      if (!isMutual(r.did)) continue;
+      const text = cachedText(opts.viewer, r.did)?.texts.get(r.rkey);
+      if (!text) continue;
+      const p = profiles.get(r.did) ?? null;
+      items.push({
+        did: r.did,
+        rkey: r.rkey,
+        season: r.season,
+        episode: r.episode,
+        text,
+        updatedMs: r.updatedMs,
+        name: friendName(p) ?? p?.handle ?? "Friend",
+        handle: p?.handle ?? null,
+        avatar: p?.avatar ?? null,
+      });
+    }
+    count("friendsNotes.shown", items.length);
+    return { items, more: pick.more, needsGrant: false };
+  })();
+  try {
+    return await within(work, opts.budgetMs ?? LIMITS.renderBudgetMs, EMPTY, () =>
+      count("friendsNotes.renderTimeouts"),
+    );
+  } finally {
+    addMsSince("friendsNotes.renderMs", started);
+  }
+}
+
+/** /api/healthz: counts only. */
+export function friendsNotesHealth(): { spaces: number; pending: number; notes: number; textEntries: number } | null {
+  try {
+    const st = store();
+    const c = st ? st.friendSpaceCounts() : { spaces: S.created.size, pending: 0, notes: 0 };
+    return { ...c, textEntries: S.texts.size + S.own.size };
+  } catch (err) {
+    warn("health failed", err);
+    return null;
+  }
+}

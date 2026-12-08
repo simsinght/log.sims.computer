@@ -23,7 +23,8 @@ import type { Agent } from "@atproto/api";
 import type { AppSession } from "@/lib/session";
 import { PUBLIC_REPO, type WriteDestination } from "@/lib/atproto/write";
 import { refreshSessionMode } from "@/lib/atproto/diaryMode";
-import { repoNotesRoute } from "@/lib/atproto/privateNotes";
+import { repoNotesRoute, type FriendsRoute } from "@/lib/atproto/privateNotes";
+import { friendsRouteFor } from "@/lib/friendsNotes/access";
 import {
   detectSpacesCapability,
   diarySpaceUri,
@@ -53,10 +54,18 @@ export type WatchlistRoute =
  * `choice` is set when this session can write a note to either home, so the
  * owner may pick Public / Private per note (canChooseNoteVisibility).
  */
-export type NotesRoute =
+export type NotesRoute = (
   | { write: "inline"; spaceUri: string | null; choice?: boolean }
   | { write: "private"; spaceUri: string; choice?: boolean }
-  | { write: "unavailable"; spaceUri: string | null; message: string; choice?: undefined };
+  // Friends-only by default (Settings: Friends): new notes go to the
+  // friends space, or are refused when this session can't reach it.
+  | { write: "friends"; spaceUri: string | null; choice?: boolean }
+  | { write: "unavailable"; spaceUri: string | null; message: string; choice?: undefined }
+) & {
+  // The account's friends space and this session's access to it
+  // (src/lib/friendsNotes/access.ts). Absent for a whole diary in a space.
+  friends?: FriendsRoute;
+};
 
 export interface RecordRouting {
   ownerDid: string;
@@ -140,7 +149,12 @@ export async function resolveRouting(
   if (mode.diaryLocation === "repo") {
     // The diary is in the public repo (every account by default, bsky.social
     // included). Only the notes may be elsewhere (repoNotesRoute).
-    const notes = repoNotesRoute(mode, session, diarySpaceUri(ownerDid));
+    const notes = repoNotesRoute(
+      mode,
+      session,
+      diarySpaceUri(ownerDid),
+      await friendsRouteFor(agent, session),
+    );
     if (!notes) {
       // A spaces-client token on an account whose mode can't be read and
       // was never read before: it chose a space for its diary or its notes

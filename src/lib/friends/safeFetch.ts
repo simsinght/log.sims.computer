@@ -141,6 +141,42 @@ export function vetUrl(raw: string | URL, ports: number[] = []): URL {
  */
 export async function guardedGetJson(raw: string | URL, opts: GuardedOptions = {}): Promise<unknown> {
   const name = opts.name ?? "Guarded";
+  const r = await guardedRequestJson(raw, {}, opts);
+  if (r.status !== 200) throw err(name, r.status);
+  return r.json;
+}
+
+/**
+ * One request (GET, or POST with a JSON body) to a stranger-chosen https
+ * URL under the same rules as guardedGetJson, answering the status and the
+ * parsed JSON body whatever the status (an XRPC error body is how a space
+ * read says "not a member" or "credential expired"). A 3xx, an unsafe host,
+ * a timeout, an oversized or unparseable 200 body still throw (name and
+ * status only). Extra `headers` are sent as given (Authorization included:
+ * the caller decides what goes to that host).
+ */
+export async function guardedRequestJson(
+  raw: string | URL,
+  req: { method?: "GET" | "POST"; headers?: Record<string, string>; body?: unknown },
+  opts: GuardedOptions = {},
+): Promise<{ status: number; json: unknown }> {
+  const payload = req.body === undefined ? undefined : Buffer.from(JSON.stringify(req.body), "utf8");
+  const extra: Record<string, string> = { ...(req.headers ?? {}) };
+  if (payload) {
+    extra["Content-Type"] = "application/json";
+    extra["Content-Length"] = String(payload.length);
+  }
+  return request(raw, req.method ?? "GET", extra, payload, opts);
+}
+
+async function request(
+  raw: string | URL,
+  method: "GET" | "POST",
+  extraHeaders: Record<string, string>,
+  payload: Buffer | undefined,
+  opts: GuardedOptions,
+): Promise<{ status: number; json: unknown }> {
+  const name = opts.name ?? "Guarded";
   const u = vetUrl(raw, opts.ports);
   const host = u.hostname.toLowerCase();
   const allow = opts.allowAddress ?? ((ip: string) => !isPrivateAddress(ip));
@@ -156,7 +192,7 @@ export async function guardedGetJson(raw: string | URL, opts: GuardedOptions = {
   const timeoutMs = opts.timeoutMs ?? 8_000;
   const maxBytes = opts.maxBytes ?? 1024 * 1024;
 
-  return new Promise<unknown>((resolve, reject) => {
+  return new Promise<{ status: number; json: unknown }>((resolve, reject) => {
     let settled = false;
     const fail = (e: Error) => {
       if (settled) return;
@@ -166,7 +202,7 @@ export async function guardedGetJson(raw: string | URL, opts: GuardedOptions = {
       reject(e);
     };
     const req = https.request({
-      method: "GET",
+      method,
       // The vetted address itself: no name for Node to resolve again.
       host: pinned.address,
       family: pinned.family,
@@ -174,7 +210,12 @@ export async function guardedGetJson(raw: string | URL, opts: GuardedOptions = {
       path: `${u.pathname}${u.search}`,
       // TLS SNI and certificate identity are checked against the name.
       servername: host,
-      headers: { Host: u.port ? `${host}:${u.port}` : host, Accept: "application/json", "User-Agent": "tvlog" },
+      headers: {
+        ...extraHeaders,
+        Host: u.port ? `${host}:${u.port}` : host,
+        Accept: "application/json",
+        "User-Agent": "tvlog",
+      },
       ca: opts.ca,
       agent: false,
       // Belt and braces: should anything ask to resolve, it gets the pinned address.
@@ -189,7 +230,7 @@ export async function guardedGetJson(raw: string | URL, opts: GuardedOptions = {
     req.on("response", (res) => {
       const status = res.statusCode ?? 0;
       if (status >= 300 && status < 400) return fail(err(`${name}Redirect`, status));
-      if (status !== 200) return fail(err(name, status));
+      if (status < 200 || status >= 600) return fail(err(name, status));
       if (Number(res.headers["content-length"] ?? 0) > maxBytes) return fail(err(`${name}TooLarge`));
       const chunks: Buffer[] = [];
       let size = 0;
@@ -203,13 +244,16 @@ export async function guardedGetJson(raw: string | URL, opts: GuardedOptions = {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        let json: unknown = null;
         try {
-          resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+          json = JSON.parse(Buffer.concat(chunks).toString("utf8"));
         } catch {
-          reject(err(`${name}BadJson`));
+          // An error status may come with any body; a 200 must be JSON.
+          if (status === 200) return reject(err(`${name}BadJson`));
         }
+        resolve({ status, json });
       });
     });
-    req.end();
+    req.end(payload);
   });
 }

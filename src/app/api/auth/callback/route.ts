@@ -7,17 +7,35 @@ import { refreshSessionMode } from "@/lib/atproto/diaryMode";
 import { fetchPublicProfile } from "@/lib/atproto/publicProfile";
 import { getSession } from "@/lib/session";
 import { requestOrigin } from "@/lib/requestOrigin";
-import { NEXT_COOKIE, UPGRADE_COOKIE, safeNextPath } from "@/lib/authGate";
+import {
+  NEXT_COOKIE,
+  UPGRADE_COOKIE,
+  UPGRADE_PURPOSE_COOKIE,
+  parseUpgradePurpose,
+  safeNextPath,
+} from "@/lib/authGate";
+import { scopeHasFriendsGrant } from "@/lib/atproto/scopes";
+import { forgetFriendsProbe } from "@/lib/friendsNotes/access";
 import { tiers } from "@/lib/tiers/server";
-import { enablePrivateNotes } from "@/lib/privateNotesSettings";
+import { enableFriendsNotes, enablePrivateNotes } from "@/lib/privateNotesSettings";
 
 function clearFlowCookies(res: NextResponse): NextResponse {
   res.cookies.delete({ name: NEXT_COOKIE, path: "/api/auth/" });
   res.cookies.delete({ name: UPGRADE_COOKIE, path: "/api/auth/" });
+  res.cookies.delete({ name: UPGRADE_PURPOSE_COOKIE, path: "/api/auth/" });
   return res;
 }
 
 export const runtime = "nodejs";
+
+// The granted scope of a just-made OAuth session (without refreshing).
+async function tokenScope(oauthSession: { getTokenInfo?: (refresh?: boolean) => Promise<{ scope?: string }> }): Promise<string | undefined> {
+  try {
+    return (await oauthSession.getTokenInfo?.(false))?.scope;
+  } catch {
+    return undefined;
+  }
+}
 
 export async function GET(request: NextRequest) {
   const params = new URL(request.url).searchParams;
@@ -32,6 +50,7 @@ export async function GET(request: NextRequest) {
   // Set by /api/auth/upgrade (to the DID being upgraded): this callback ends
   // a "turn private notes on" re-authorization, not a sign-in.
   const upgradeDid = request.cookies.get(UPGRADE_COOKIE)?.value || null;
+  const purpose = parseUpgradePurpose(request.cookies.get(UPGRADE_PURPOSE_COOKIE)?.value);
 
   try {
     const client = await getOAuthClient(tag, clientOrigin);
@@ -89,6 +108,30 @@ export async function GET(request: NextRequest) {
     ]);
     session.displayName = profile.displayName;
     session.avatar = profile.avatar;
+    // Friends-only notes need the newer grant: note whether this token has
+    // it, so an upgrade that came back without it (the permission set not
+    // yet published with it) isn't offered again straight away.
+    forgetFriendsProbe(did);
+    const friendsGranted = scopeHasFriendsGrant(await tokenScope(oauthSession), did);
+    if (friendsGranted) session.friendsGrantMissingAt = undefined;
+    else if (upgradeDid === did && purpose !== "private") session.friendsGrantMissingAt = Date.now();
+
+    if (upgradeDid && purpose !== "private") {
+      // Friends-only notes: Settings' Friends ("friends"), or an editor /
+      // show page that only wanted the grant ("grant").
+      let result: string;
+      if (upgradeDid !== did || tag !== "spaces") result = "error";
+      else if (!friendsGranted) result = "friends-unavailable";
+      else if (purpose === "friends") result = await enableFriendsNotes(agent, session);
+      else result = "granted";
+      await session.save();
+      console.info("[callback] friends notes upgrade", { result });
+      const back =
+        purpose === "grant"
+          ? (safeNextPath(request.cookies.get(NEXT_COOKIE)?.value) ?? "/")
+          : `/settings?notes=${result}`;
+      return clearFlowCookies(NextResponse.redirect(new URL(back, origin), { status: 302 }));
+    }
 
     if (upgradeDid) {
       // Finishing "turn private notes on": only for the account that asked,
@@ -124,12 +167,11 @@ export async function GET(request: NextRequest) {
       // on: the existing session and its token are untouched, notes stay
       // public. Back to Settings with one calm line.
       const declined = params.has("error");
-      return clearFlowCookies(
-        NextResponse.redirect(
-          new URL(`/settings?notes=${declined ? "declined" : "error"}`, origin),
-          { status: 302 },
-        ),
-      );
+      const back =
+        purpose === "grant"
+          ? (safeNextPath(request.cookies.get(NEXT_COOKIE)?.value) ?? "/")
+          : `/settings?notes=${declined ? (purpose === "friends" ? "friends-declined" : "declined") : "error"}`;
+      return clearFlowCookies(NextResponse.redirect(new URL(back, origin), { status: 302 }));
     }
     return NextResponse.redirect(new URL("/login?error=oauth", origin), {
       status: 302,

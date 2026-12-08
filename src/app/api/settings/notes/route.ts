@@ -4,16 +4,18 @@ import { getSession } from "@/lib/session";
 import {
   NOTES_MESSAGES,
   SettingsError,
+  enableFriendsNotes,
   enablePrivateNotes,
   writeNoteVisibility,
 } from "@/lib/privateNotesSettings";
+import { friendsRouteFor } from "@/lib/friendsNotes/access";
 import { errFields } from "@/lib/atproto/spaces";
 import { upstreamError } from "@/lib/apiErrors";
 
 export const runtime = "nodejs";
 
 /**
- * Settings' Notes row. Body: { visibility: "public" | "private" }.
+ * Settings' Notes row. Body: { visibility: "public" | "friends" | "private" }.
  *
  * - "public": writes noteVisibility "public" to the account's settings
  *   record. Notes already kept private stay where they are.
@@ -72,6 +74,22 @@ export async function POST(request: NextRequest) {
     if (result === "unauthorized") return NextResponse.json({ reauth: true });
     return NextResponse.json({
       noteVisibility: result === "on" ? "private" : "public",
+      result,
+      message: NOTES_MESSAGES[result],
+    });
+  }
+
+  if (body.visibility === "friends") {
+    // Friends-only by default: with access from this sign-in, the space,
+    // its members and then the setting (enableFriendsNotes). An OAuth
+    // session without the grant answers { reauth: "friends" }: the page
+    // posts to /api/auth/upgrade (for=friends), which finishes after the
+    // callback. No access at all: one plain line, nothing changed.
+    const route = await friendsRouteFor(agent, session);
+    if (route?.access === "reauth") return NextResponse.json({ reauth: "friends" });
+    const result = route?.access === "ok" ? await enableFriendsNotes(agent, session) : "friends-unavailable";
+    return NextResponse.json({
+      noteVisibility: result === "friends" ? "friends" : (session.diaryMode?.noteVisibility ?? "public"),
       result,
       message: NOTES_MESSAGES[result],
     });

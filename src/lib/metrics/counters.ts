@@ -65,6 +65,23 @@ export const COUNTERS = [
   "friends.profileFailures",
   "friends.queries",
   "friends.queryMs",
+  // Friends-only notes (src/lib/friendsNotes/server.ts): counts and durations only
+  "friendsNotes.reconciles",
+  "friendsNotes.reconcileFailures",
+  "friendsNotes.reconcilePending", // the author's session was unusable; retried on their next visit
+  "friendsNotes.membersAdded",
+  "friendsNotes.membersRemoved",
+  "friendsNotes.reconcileMs",
+  "friendsNotes.renders",
+  "friendsNotes.renderTimeouts",
+  "friendsNotes.renderMs",
+  "friendsNotes.shown",
+  "friendsNotes.credentialMints",
+  "friendsNotes.fetches",
+  "friendsNotes.fetchFailures",
+  "friendsNotes.fetchMs",
+  "friendsNotes.skippedAuthors", // over the per-render author cap, or a guest's allowance
+  "friendsNotes.textCacheHits",
   // Appview store (src/lib/appview/store.ts, service.ts)
   "appview.writeTx",
   "appview.writeTxMs",

@@ -44,6 +44,8 @@ export interface EpisodeWatch {
   // Set by the private-notes overlay (appview/readers withPrivateNotes) when
   // `note` came from the account's diary space; never stored in the index.
   notePrivate?: boolean;
+  // Set when `note` came from the account's friends space (friends-only).
+  noteFriends?: boolean;
   tags?: string[];
 }
 

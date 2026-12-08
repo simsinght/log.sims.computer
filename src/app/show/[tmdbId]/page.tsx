@@ -25,7 +25,7 @@ import PeopleRow from "@/components/PeopleRow";
 import PersonEpisodes, {
   personEpisodeGroups,
 } from "@/components/PersonEpisodes";
-import { ShowNotes } from "@/components/ShowNotes";
+import { FriendNotes, ShowNotes } from "@/components/ShowNotes";
 import { getShowWatchState } from "@/lib/showState";
 import { getShowDiaryWatches } from "@/lib/showNotes";
 import { firstWatchedAt } from "@/lib/watchIndex";
@@ -283,6 +283,10 @@ export default async function ShowPage({
         {/* Streams in after the page: the first read builds the diary index. */}
         <Suspense fallback={null}>
           <ShowNotes tmdbId={show.tmdbId} diary={diary} />
+        </Suspense>
+        {/* Friends' notes: their own boundary, a hard time budget, nothing on failure. */}
+        <Suspense fallback={null}>
+          <FriendNotes tmdbId={show.tmdbId} />
         </Suspense>
       </div>
     </div>

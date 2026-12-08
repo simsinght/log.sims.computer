@@ -1,12 +1,16 @@
 "use client";
 
 import { useEffect, useId, useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { initials } from "@/lib/format";
 import { sectionHeading } from "@/components/ProfileRows";
 import { formatWatchWhen, type WatchPrecision } from "@/lib/watchDate";
 import {
+  FriendsGrantLine,
   NoteVisibilityPicker,
+  startFriendsGrant,
   useNoteChoice,
   type NoteVisibility,
 } from "@/components/NoteVisibility";
@@ -24,6 +28,8 @@ export interface NoteWatch {
   note?: string;
   // The note is kept in the account's private space (private notes).
   notePrivate?: boolean;
+  // The note is kept in the account's friends space (friends-only).
+  noteFriends?: boolean;
 }
 
 export interface NoteListItem extends NoteWatch {
@@ -88,6 +94,7 @@ function PencilIcon({ className }: { className: string }) {
 interface SavedNote {
   note: string | null;
   notePrivate: boolean;
+  noteFriends: boolean;
 }
 
 async function saveNote(
@@ -107,10 +114,15 @@ async function saveNote(
   const data = (await res.json().catch(() => ({}))) as {
     note?: string | null;
     notePrivate?: boolean;
+    noteFriends?: boolean;
     error?: string;
   };
   if (!res.ok) throw new Error(data.error || "Couldn't save the note.");
-  return { note: data.note ?? null, notePrivate: data.notePrivate === true };
+  return {
+    note: data.note ?? null,
+    notePrivate: data.notePrivate === true,
+    noteFriends: data.noteFriends === true,
+  };
 }
 
 /**
@@ -124,6 +136,7 @@ function NoteEditor({
   rkey,
   initial,
   initialPrivate,
+  initialFriends,
   ariaLabel,
   onDone,
   onCancel,
@@ -132,6 +145,7 @@ function NoteEditor({
   initial: string;
   // Where the existing note is kept (ignored when there is none).
   initialPrivate?: boolean;
+  initialFriends?: boolean;
   ariaLabel: string;
   onDone: (saved: SavedNote) => void;
   onCancel: () => void;
@@ -144,7 +158,9 @@ function NoteEditor({
   const home: NoteVisibility | null = initial.trim()
     ? initialPrivate
       ? "private"
-      : "public"
+      : initialFriends
+        ? "friends"
+        : "public"
     : null;
   const [picked, setPicked] = useState<NoteVisibility | null>(null);
   const visibility = noteDefault ? (picked ?? home ?? noteDefault) : null;
@@ -203,6 +219,7 @@ function NoteEditor({
           </span>
         </div>
       )}
+      <FriendsGrantLine visibility={visibility} />
       <div className="flex items-center gap-1">
         {initial && (
           <button
@@ -217,7 +234,7 @@ function NoteEditor({
         <span
           className={`flex-1 text-right text-xs tabular-nums ${tooLong ? "text-red-300" : "text-gray-600"}`}
         >
-          {/* With the Public / Private line the count sits on it. */}
+          {/* With the visibility line the count sits on it. */}
           {!visibility && `${count}/${MAX_NOTE}`}
         </span>
         <button
@@ -251,6 +268,7 @@ function NoteRow({
   rkey,
   note,
   notePrivate,
+  noteFriends,
   meta,
   editLabel,
   editable,
@@ -259,6 +277,7 @@ function NoteRow({
   rkey: string;
   note: string;
   notePrivate?: boolean;
+  noteFriends?: boolean;
   meta: React.ReactNode;
   editLabel: string;
   editable: boolean;
@@ -282,6 +301,7 @@ function NoteRow({
           rkey={rkey}
           initial={note}
           initialPrivate={notePrivate}
+          initialFriends={noteFriends}
           ariaLabel={editLabel}
           onCancel={() => setEditing(false)}
           onDone={(next) => {
@@ -308,13 +328,14 @@ function NoteRow({
 
 const metaLine = "block pb-1 pt-3 text-xs text-gray-500";
 
-// A small grey word after the date for a note kept in the private space.
-function PrivateMark({ show }: { show?: boolean }) {
-  if (!show) return null;
+// A small grey word after the date for a note kept in the private space
+// ("Private") or the friends space ("Friends").
+function PrivateMark({ show, friends }: { show?: boolean; friends?: boolean }) {
+  if (!show && !friends) return null;
   return (
     <>
       <span className="text-gray-600"> · </span>
-      <span className="text-gray-600">Private</span>
+      <span className="text-gray-600">{show ? "Private" : "Friends"}</span>
     </>
   );
 }
@@ -364,7 +385,7 @@ export function EpisodeNotes({
     setWatches((ws) =>
       ws.map((w) =>
         w.rkey === rkey
-          ? { ...w, note: saved.note ?? undefined, notePrivate: saved.notePrivate }
+          ? { ...w, note: saved.note ?? undefined, notePrivate: saved.notePrivate, noteFriends: saved.noteFriends }
           : w,
       ),
     );
@@ -406,6 +427,7 @@ export function EpisodeNotes({
           rkey={w.rkey}
           note={w.note as string}
           notePrivate={w.notePrivate}
+          noteFriends={w.noteFriends}
           editable
           editLabel={`Edit note for ${label}`}
           meta={
@@ -415,7 +437,7 @@ export function EpisodeNotes({
               ) : (
                 "\u00a0"
               )}
-              <PrivateMark show={w.notePrivate} />
+              <PrivateMark show={w.notePrivate} friends={w.noteFriends} />
             </div>
           }
           onChange={(note) => update(w.rkey, note)}
@@ -445,6 +467,7 @@ export function NotesSection({ items: initial }: { items: NoteListItem[] }) {
           rkey={item.rkey}
           note={item.note}
           notePrivate={item.notePrivate}
+          noteFriends={item.noteFriends}
           editable
           editLabel={`Edit note for ${item.label}`}
           meta={
@@ -463,19 +486,19 @@ export function NotesSection({ items: initial }: { items: NoteListItem[] }) {
                   </span>
                 </>
               )}
-              {item.notePrivate && (
+              {(item.notePrivate || item.noteFriends) && (
                 <>
                   <span className="text-gray-600">·</span>
-                  <span className="shrink-0 text-gray-600">Private</span>
+                  <span className="shrink-0 text-gray-600">{item.notePrivate ? "Private" : "Friends"}</span>
                 </>
               )}
             </Link>
           }
-          onChange={({ note, notePrivate }) =>
+          onChange={({ note, notePrivate, noteFriends }) =>
             setItems((list) =>
               note
                 ? list.map((i) =>
-                    i.rkey === item.rkey ? { ...i, note, notePrivate } : i,
+                    i.rkey === item.rkey ? { ...i, note, notePrivate, noteFriends } : i,
                   )
                 : list.filter((i) => i.rkey !== item.rkey),
             )
@@ -483,5 +506,123 @@ export function NotesSection({ items: initial }: { items: NoteListItem[] }) {
         />
       ))}
     </NotesList>
+  );
+}
+
+/** One friend's note as the page hands it over (src/components/ShowNotes.tsx FriendNotes). */
+export interface FriendNoteEntry {
+  key: string;
+  name: string;
+  profileHref: string;
+  avatar: string | null;
+  text: string;
+  // When it was last written (ISO), for the date.
+  at: string;
+  // On show and season pages: "S2 · E4 — Title" and its link.
+  label?: string;
+  href?: string;
+}
+
+function Avatar({ url, name }: { url: string | null; name: string }) {
+  return (
+    <span className="relative inline-flex h-4 w-4 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#2a2a2a] text-[8px] font-semibold leading-none text-gray-300">
+      {url ? (
+        <Image src={url} alt="" fill sizes="16px" loading="lazy" className="object-cover" />
+      ) : (
+        <span aria-hidden>{initials(name).slice(0, 1)}</span>
+      )}
+    </span>
+  );
+}
+
+/**
+ * Friends' notes (friends-only notes of the viewer's tvlog mutuals), in the
+ * notes area under the viewer's own: the same flat rows, not editable, each
+ * headed by the author (avatar and name, linking to their profile), then
+ * the episode on show and season pages, then the date. Newest first; a
+ * quiet line when more were left out.
+ */
+export function FriendNotesSection({ items, more }: { items: FriendNoteEntry[]; more: boolean }) {
+  const headingId = useId();
+  if (items.length === 0) return null;
+  return (
+    <section aria-labelledby={headingId} className="mt-8">
+      <h2 id={headingId} className={`mb-1 ${sectionHeading}`}>
+        Friends&rsquo; notes
+      </h2>
+      <ul className="divide-y divide-gray-800/70">
+        {items.map((it) => (
+          <NoteRow
+            key={it.key}
+            rkey={it.key}
+            note={it.text}
+            editable={false}
+            editLabel=""
+            onChange={() => {}}
+            meta={
+              <div className={`${metaLine} flex items-center gap-1.5`}>
+                <Link
+                  href={it.profileHref}
+                  prefetch={false}
+                  className="flex min-w-0 shrink items-center gap-1 text-gray-400 transition-colors hover:text-gray-200"
+                >
+                  <Avatar url={it.avatar} name={it.name} />
+                  <span className="min-w-0 truncate">{it.name}</span>
+                </Link>
+                {it.label && it.href && (
+                  <>
+                    <span className="text-gray-600">·</span>
+                    <Link
+                      href={it.href}
+                      prefetch={false}
+                      className="min-w-0 truncate transition-colors hover:text-gray-300"
+                    >
+                      {it.label}
+                    </Link>
+                  </>
+                )}
+                <span className="text-gray-600">·</span>
+                <span className="shrink-0">
+                  <WatchDate iso={it.at} />
+                </span>
+              </div>
+            }
+          />
+        ))}
+      </ul>
+      {more && <p className="pt-1 text-xs text-gray-600">More from friends not shown.</p>}
+    </section>
+  );
+}
+
+const GRANT_SEEN_KEY = "tvlog.friendsNotesGrantSeen";
+
+/**
+ * Friends have notes here, but this sign-in can't read them: one quiet line
+ * with the sign-in, shown once per device (then never again on its own).
+ */
+export function FriendNotesGrant() {
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    try {
+      if (localStorage.getItem(GRANT_SEEN_KEY)) return;
+      localStorage.setItem(GRANT_SEEN_KEY, String(Date.now()));
+    } catch {
+      return;
+    }
+    setShow(true);
+  }, []);
+  if (!show) return null;
+  return (
+    <p className="mt-6 flex items-center justify-between gap-3 text-xs text-gray-500">
+      <span>Friends left notes here. Sign in again to read them.</span>
+      <button
+        type="button"
+        onClick={startFriendsGrant}
+        className="-mr-2 min-h-11 shrink-0 px-2 text-sm font-medium text-gray-300 transition-colors hover:text-white"
+      >
+        Sign in
+      </button>
+    </p>
   );
 }

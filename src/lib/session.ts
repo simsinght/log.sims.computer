@@ -43,6 +43,11 @@ export interface AppSession {
   // Refreshed at sign-in, after a Settings change and every few minutes;
   // a failed read never replaces it.
   diaryMode?: CachedMode;
+  // When a sign-in made to allow friends-only notes still came back without
+  // the friends grant (the permission set published without it yet). Until
+  // a day has passed, Friends reads as unavailable rather than offering the
+  // same sign-in again (src/lib/friendsNotes/access.ts).
+  friendsGrantMissingAt?: number;
 }
 
 export { sessionOptions } from "@/lib/sessionOptions";

@@ -45,6 +45,12 @@ export const WATCHLIST_SPACE: SpaceDef = {
   type: "at.stim.tv.watchlist",
   skey: "watchlist",
 };
+// Friends-only notes (src/lib/friendsNotes): one per author, members = the
+// author's tvlog mutuals, read-only. Never listed in Settings' spaces section.
+export const FRIENDS_SPACE: SpaceDef = {
+  type: "at.stim.tv.friends",
+  skey: "friends",
+};
 
 // Member-list policy with every flag at its default (no public read/write, no
 // published policy/members) and no `allowedApps`, i.e. any app may read for a
@@ -271,6 +277,84 @@ export function diarySpaceUri(ownerDid: string): string {
 }
 export function watchlistSpaceUri(ownerDid: string): string {
   return spaceUriFor(ownerDid, WATCHLIST_SPACE);
+}
+export function friendsSpaceUri(ownerDid: string): string {
+  return spaceUriFor(ownerDid, FRIENDS_SPACE);
+}
+
+/** Ensures the author's friends space exists (member-list policy, no members yet). */
+export function ensureFriendsSpace(agent: Agent, ownerDid: string): Promise<string> {
+  return ensureSpace(agent, ownerDid, FRIENDS_SPACE);
+}
+
+export type FriendsProbe = "exists" | "missing" | "noGrant" | "unsupported" | "unknown";
+
+/**
+ * The authenticated check for friends-only notes on this session: getSpace
+ * on the account's own friends space. "exists"/"missing": the PDS knows
+ * spaces and this token reaches the friends space type; "noGrant": a scope
+ * rejection (an older grant, a default-client token, an app password on a
+ * PDS that refuses them); "unsupported": no spaces here; "unknown": a blip.
+ */
+export async function probeFriendsSpace(agent: Agent, ownerDid: string): Promise<FriendsProbe> {
+  try {
+    await agent.com.atproto.space.getSpace({ space: friendsSpaceUri(ownerDid) });
+    return "exists";
+  } catch (err) {
+    if (isScopeError(err)) return "noGrant";
+    if (isMethodUnsupported(err)) return "unsupported";
+    if (isSpaceNotFoundText(err)) return "missing";
+    return "unknown";
+  }
+}
+
+/** Does the author's friends space exist? (A scope error throws.) */
+export function friendsSpaceExists(agent: Agent, ownerDid: string): Promise<boolean> {
+  return spaceExists(agent, friendsSpaceUri(ownerDid));
+}
+
+/**
+ * Every member DID of an owned space, up to `max` (listMembers, 100 a page).
+ * `complete` is false when there were more.
+ */
+export async function allMemberDids(
+  agent: Agent,
+  spaceUri: string,
+  max = 5000,
+): Promise<{ dids: string[]; complete: boolean }> {
+  const dids: string[] = [];
+  let cursor: string | undefined;
+  do {
+    const res = await agent.com.atproto.memberspace.listMembers({
+      space: normalizeSpaceUri(spaceUri),
+      cursor,
+      limit: 100,
+    });
+    for (const m of res.data.members) dids.push(m.did);
+    cursor = res.data.cursor;
+    if (res.data.members.length === 0) cursor = undefined;
+  } while (cursor && dids.length < max);
+  return { dids, complete: !cursor };
+}
+
+/** Adds read-only members (≤ 100 per call, the PDS's limit). */
+export async function putReadMembers(agent: Agent, spaceUri: string, dids: string[]): Promise<void> {
+  if (dids.length === 0) return;
+  if (dids.length > 100) throw new Error("putMembers takes at most 100 DIDs");
+  await agent.com.atproto.memberspace.putMembers({
+    space: normalizeSpaceUri(spaceUri),
+    members: dids.map((did) => ({ did, read: true, write: false })),
+  });
+}
+
+/** Removes members (≤ 100 per call). */
+export async function removeMembers(agent: Agent, spaceUri: string, dids: string[]): Promise<void> {
+  if (dids.length === 0) return;
+  if (dids.length > 100) throw new Error("removeMembers takes at most 100 DIDs");
+  await agent.com.atproto.memberspace.removeMembers({
+    space: normalizeSpaceUri(spaceUri),
+    dids,
+  });
 }
 
 // Does this owner have a shared watchlist space yet? Gates whether watchlist

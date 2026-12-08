@@ -12,6 +12,7 @@ import {
   type NoteVisibilityChoice,
 } from "@/lib/atproto/privateNotes";
 import { recordPrivateNoteWrite } from "@/lib/privateNotesIndex";
+import { prepareFriendsEdit, recordFriendsNoteWrite } from "@/lib/friendsNotes/server";
 import { unwatchEpisode } from "@/lib/atproto/unwatchEpisode";
 import { ensureOwnLists } from "@/lib/atproto/listCopy";
 import { showDiaryWatches } from "@/lib/appview/readers";
@@ -135,7 +136,8 @@ export async function PUT(request: NextRequest) {
     // public log without one); see editLog in @/lib/atproto/privateNotes.
     const space = routing.notes.spaceUri;
     const changesOther = watchedAt !== undefined || tags !== undefined;
-    const { record, note: shownNote, notePrivate } = await editLog({
+    if (note !== undefined) await prepareFriendsEdit(agent, did, routing.notes, visibility);
+    const { record, note: shownNote, notePrivate, noteFriends } = await editLog({
       agent,
       did,
       diary: routing.diary,
@@ -159,6 +161,7 @@ export async function PUT(request: NextRequest) {
       onNote: space
         ? (k, text) => recordPrivateNoteWrite(did, space, k, text)
         : undefined,
+      onFriendsNote: (k, value) => recordFriendsNoteWrite(did, k, value),
     });
     recordWatchWrite(did, routing.diary, rkey, record);
 
@@ -170,10 +173,16 @@ export async function PUT(request: NextRequest) {
         tags: Array.isArray(record.tags) ? record.tags : [],
         note: shownNote,
         notePrivate,
+        noteFriends,
       },
     });
   } catch (err) {
-    if (err instanceof PrivateNoteError) return bad(err.message, err.status);
+    if (err instanceof PrivateNoteError) {
+      return NextResponse.json(
+        { error: err.message, ...(err.reauth ? { reauth: err.reauth } : {}) },
+        { status: err.status },
+      );
+    }
     return upstreamError(err);
   }
 }
@@ -298,6 +307,7 @@ async function deleteWatch(
       onNote: space
         ? (k, text) => recordPrivateNoteWrite(did, space, k, text)
         : undefined,
+      onFriendsNote: (k, value) => recordFriendsNoteWrite(did, k, value),
     });
   } catch (err) {
     return upstreamError(err);

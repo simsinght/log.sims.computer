@@ -9,6 +9,7 @@ import {
   parseNoteVisibility,
 } from "@/lib/atproto/privateNotes";
 import { recordPrivateNoteWrite } from "@/lib/privateNotesIndex";
+import { friendsActivity, prepareFriendsEdit, recordFriendsNoteWrite } from "@/lib/friendsNotes/server";
 import { upstreamError } from "@/lib/apiErrors";
 
 export const runtime = "nodejs";
@@ -27,12 +28,16 @@ function graphemeCount(s: string): number {
 
 /**
  * What the note editors offer: GET /api/log/note answers
- * { choice: boolean, default: "public" | "private" }. `choice` is true when
- * this session can keep a note in either home (routing.notes.choice: a
- * public-repo diary whose mode was read, with a spaces-client token the PDS
- * authorized), and the editors then show Public / Private on each note,
- * preselecting `default` (the Settings choice) for a new one. False for a
- * whole diary in a space, any other token, or when routing fails: no control,
+ * { choice: boolean, default: "public" | "friends" | "private",
+ *   friends: "ok" | "reauth" | "unavailable" }.
+ * `choice` is true when this session can keep a note in the diary space too
+ * (routing.notes.choice: a public-repo diary whose mode was read, with a
+ * spaces-client token the PDS authorized): the editors then offer Private.
+ * `friends` says whether Friends is offered: "ok" (this sign-in can write
+ * friends-only notes), "reauth" (offered; choosing it asks to sign in again,
+ * at that point only), "unavailable" (not offered). The editors show the
+ * control when either applies, preselecting `default` (the Settings choice)
+ * for a new note. A whole diary in a space, or routing failing: no control,
  * and notes go where the account's default says.
  */
 export async function GET() {
@@ -44,15 +49,19 @@ export async function GET() {
   try {
     const routing = await resolveRouting(agent, await getSession());
     const notes = routing.notes;
+    const repo = routing.diary.kind === "publicRepo";
+    const friends = repo ? (notes.friends?.access ?? "unavailable") : "unavailable";
+    if (friends === "ok") friendsActivity(agent, agent.did);
     return NextResponse.json(
       {
-        choice: routing.diary.kind === "publicRepo" && notes.choice === true,
-        default: notes.write === "private" ? "private" : "public",
+        choice: repo && notes.choice === true,
+        default: notes.write === "private" ? "private" : notes.write === "friends" ? "friends" : "public",
+        friends,
       },
       { headers },
     );
   } catch {
-    return NextResponse.json({ choice: false, default: "public" }, { headers });
+    return NextResponse.json({ choice: false, default: "public", friends: "unavailable" }, { headers });
   }
 }
 
@@ -64,7 +73,7 @@ export async function GET() {
  * record is kept as it is. With private notes the text goes to the diary
  * space instead and the public log loses any note it had (editLog).
  *
- * Body: { rkey: string, note: string, noteVisibility?: "public" | "private" }
+ * Body: { rkey: string, note: string, noteVisibility?: "public" | "friends" | "private" }
  * — an empty/blank note removes it (from whichever home held it).
  * `noteVisibility` is the owner's choice of home for this note: a different
  * one moves it (editLog). Absent: the account's routing decides, as before.
@@ -107,6 +116,7 @@ export async function PUT(request: NextRequest) {
     // Inline, or private (space first, then the public log without a note);
     // see editLog in @/lib/atproto/privateNotes.
     const space = routing.notes.spaceUri;
+    await prepareFriendsEdit(agent, did, routing.notes, visibility.value);
     const result = await editLog({
       agent,
       did,
@@ -117,16 +127,21 @@ export async function PUT(request: NextRequest) {
       onNote: space
         ? (k, text) => recordPrivateNoteWrite(did, space, k, text)
         : undefined,
+      onFriendsNote: (k, value) => recordFriendsNoteWrite(did, k, value),
     });
     recordWatchWrite(did, routing.diary, rkey, result.record);
 
     return NextResponse.json({
       note: result.note,
       notePrivate: result.notePrivate,
+      noteFriends: result.noteFriends,
     });
   } catch (err) {
     if (err instanceof PrivateNoteError) {
-      return NextResponse.json({ error: err.message }, { status: err.status });
+      return NextResponse.json(
+        { error: err.message, ...(err.reauth ? { reauth: err.reauth } : {}) },
+        { status: err.status },
+      );
     }
     return upstreamError(err);
   }

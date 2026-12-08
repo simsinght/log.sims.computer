@@ -101,7 +101,8 @@ check("repo + public", JSON.stringify(modeFromRecord({ diaryLocation: "repo", no
 check("repo + private", modeFromRecord({ diaryLocation: "repo", noteVisibility: "private" }, false).noteVisibility === "private");
 check("space", modeFromRecord({ diaryLocation: "space" }, false).diaryLocation === "space");
 check("unknown diaryLocation reads as space", modeFromRecord({ diaryLocation: "mutuals" }, false).diaryLocation === "space");
-check("unknown noteVisibility reads as private", modeFromRecord({ diaryLocation: "repo", noteVisibility: "friends" }, false).noteVisibility === "private");
+check("unknown noteVisibility reads as private", modeFromRecord({ diaryLocation: "repo", noteVisibility: "everyone" }, false).noteVisibility === "private");
+check("repo + friends (friends-only notes, src/lib/friendsNotes)", modeFromRecord({ diaryLocation: "repo", noteVisibility: "friends" }, false).noteVisibility === "friends");
 check("missing diaryLocation falls back to the host list", modeFromRecord({ noteVisibility: "public" }, true).diaryLocation === "space");
 check("spaces client for space / private, default otherwise",
   needsSpacesClient({ diaryLocation: "space", noteVisibility: "public" }) &&
@@ -197,9 +198,9 @@ console.log("notes routing (repoNotesRoute)");
   check("no choice: spaces token without the space grant", !repoNotesRoute(v("public"), { ...spacesTok, spacesUnauthorized: true }, SPACE)?.choice);
   check("no choice: app password", !canChooseNoteVisibility(v("public"), { method: "app_password", oauthClient: "spaces", spacesCapable: true }) && !repoNotesRoute(v("private"), { method: "app_password" }, SPACE)?.choice);
   check("no choice: mode unread (unverified)", !canChooseNoteVisibility(v("public", false), spacesTok) && !repoNotesRoute(v("public", false), defaultTok, SPACE)?.choice);
-  check("noteVisibility parsing: absent / public / private / junk", (() => {
-    const a = parseNoteVisibility(undefined), b = parseNoteVisibility("public"), c = parseNoteVisibility("private"), d = parseNoteVisibility("friends");
-    return a.ok && a.value === undefined && b.ok && b.value === "public" && c.ok && c.value === "private" && !d.ok;
+  check("noteVisibility parsing: absent / public / friends / private / junk", (() => {
+    const a = parseNoteVisibility(undefined), b = parseNoteVisibility("public"), c = parseNoteVisibility("private"), d = parseNoteVisibility("everyone"), f = parseNoteVisibility("friends");
+    return a.ok && a.value === undefined && b.ok && b.value === "public" && c.ok && c.value === "private" && !d.ok && f.ok && f.value === "friends";
   })());
 }
 
@@ -804,12 +805,15 @@ console.log("lexicons, scope, names");
   const noteRoute = src("../src/app/api/log/note/route.ts");
   check(
     "GET /api/log/note: choice only for a public-repo diary with routing.notes.choice; false when routing fails",
-    /choice: routing\.diary\.kind === "publicRepo" && notes\.choice === true/.test(noteRoute) && /choice: false, default: "public"/.test(noteRoute),
+    /choice: repo && notes\.choice === true/.test(noteRoute) && /const repo = routing\.diary\.kind === "publicRepo"/.test(noteRoute) && /choice: false, default: "public", friends: "unavailable"/.test(noteRoute),
   );
   check("PUT /api/log/note and /api/log/watch pass the choice to editLog", /edit: \{ note, visibility: visibility\.value \}/.test(noteRoute) && /note,\s+visibility,\s+apply:/.test(src("../src/app/api/log/watch/route.ts")));
-  check("no editor starts an OAuth upgrade", !/auth\/upgrade/.test(src("../src/components/LogDialog.tsx")) && !/auth\/upgrade/.test(src("../src/components/DiaryNotes.tsx")) && !/auth\/upgrade/.test(src("../src/components/NoteVisibility.tsx")));
+  // Friends-only notes changed this: an editor may start the "grant" upgrade
+  // (for=grant: just the newer token, back to the same page), and only when
+  // Friends is chosen without it. Never the private-notes upgrade.
+  check("editors start only the friends grant (for=grant), never the private-notes upgrade", !/auth\/upgrade/.test(src("../src/components/LogDialog.tsx")) && !/auth\/upgrade/.test(src("../src/components/DiaryNotes.tsx")) && /\["for", "grant"\]/.test(src("../src/components/NoteVisibility.tsx")) && (src("../src/components/NoteVisibility.tsx").match(/form\.action = "\/api\/auth\/upgrade"/g) ?? []).length === 1);
   const nv = src("../src/components/NoteVisibility.tsx");
-  check("editors show the control only when the server offered the choice", /return choice\?\.choice \? choice\.default : null;/.test(nv) && /\{shownVisibility && \(/.test(src("../src/components/LogDialog.tsx")) && /\{visibility && \(/.test(src("../src/components/DiaryNotes.tsx")));
+  check("editors show the control only when the server offered the choice", /return options\.length > 1 && options\.includes\(choice\.default\) \? choice\.default : null;/.test(nv) && /\{shownVisibility && \(/.test(src("../src/components/LogDialog.tsx")) && /\{visibility && \(/.test(src("../src/components/DiaryNotes.tsx")));
   check("catch-up and import write no notes", !/\bnote\b/.test(src("../src/app/api/log/catch-up/route.ts")) && !/\bnote\b/.test(src("../src/lib/import/importer.ts")));
 }
 

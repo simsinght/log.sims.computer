@@ -5,6 +5,9 @@
  *                  "space"  the whole diary in the account's diary space
  *                           (accounts on pds.sims.computer, via the host list)
  *   noteVisibility "public"  note text inside the public log
+ *                  "friends" note text in an at.stim.tv.note record in the
+ *                            friends space (members: the account's tvlog
+ *                            mutuals; src/lib/friendsNotes), same rkey
  *                  "private" note text in an at.stim.tv.note record in the
  *                            diary space, same rkey as the log; the log has
  *                            no `note` (only meaningful with diaryLocation
@@ -32,7 +35,7 @@ export const SETTINGS_COLLECTION = "at.stim.tv.settings";
 export const SETTINGS_RKEY = "self";
 
 export type DiaryLocation = "repo" | "space";
-export type NoteVisibility = "public" | "private";
+export type NoteVisibility = "public" | "friends" | "private";
 
 export interface DiaryMode {
   diaryLocation: DiaryLocation;
@@ -94,7 +97,7 @@ export function modeFromRecord(
         : "space";
   const vis = value.noteVisibility;
   const noteVisibility: NoteVisibility =
-    vis === "public" || vis === "private"
+    vis === "public" || vis === "friends" || vis === "private"
       ? vis
       : vis === undefined
         ? diaryLocation === "space"
@@ -207,7 +210,7 @@ export function fresher(
 
 /** Whether this mode's token must carry space grants (the spaces client). */
 export function needsSpacesClient(mode: DiaryMode): boolean {
-  return mode.diaryLocation === "space" || mode.noteVisibility === "private";
+  return mode.diaryLocation === "space" || mode.noteVisibility !== "public";
 }
 
 // --- per-process cache --------------------------------------------------------

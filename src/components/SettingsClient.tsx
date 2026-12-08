@@ -218,7 +218,7 @@ function doneLine(r: Result): string {
 }
 
 export interface NotesSetting {
-  visibility: "public" | "private";
+  visibility: "public" | "friends" | "private";
   // Whether the PDS answered the unauthenticated spaces check. "unknown"
   // still offers Private: the consent screen and the authenticated probe
   // decide, and the result line says how it went.
@@ -227,20 +227,27 @@ export interface NotesSetting {
   verified: boolean;
 }
 
-// Starts the re-authorization that grants tvlog the private space
-// (/api/auth/upgrade answers with a redirect to the PDS). A real form post,
-// so the browser follows it to the consent screen.
-function startUpgrade() {
+// Starts the re-authorization that grants tvlog the private space, or the
+// friends space (/api/auth/upgrade answers with a redirect to the PDS). A
+// real form post, so the browser follows it to the consent screen.
+function startUpgrade(purpose: "private" | "friends") {
   const form = document.createElement("form");
   form.method = "POST";
   form.action = "/api/auth/upgrade";
+  const input = document.createElement("input");
+  input.type = "hidden";
+  input.name = "for";
+  input.value = purpose;
+  form.appendChild(input);
   document.body.appendChild(form);
   form.submit();
 }
 
 /**
- * The Notes default: public (inside each log) or private (only the text, in
- * a private space on the user's PDS). Once private notes are on with this
+ * The Notes default: public (inside each log), friends (only the text, in a
+ * space on the user's PDS that their tvlog friends, people they follow who
+ * follow them back, can read) or private (only the text, in a private space
+ * on the user's PDS). Once private notes are on with this
  * sign-in, each note also offers Public / Private where it is written
  * (NoteVisibility), starting from this default.
  * What else changes (logs and earlier notes stay public) is said in the
@@ -261,7 +268,7 @@ function NotesSection({
       (initial.verified ? null : "Couldn't read your setting just now."),
   );
 
-  async function choose(next: "public" | "private") {
+  async function choose(next: "public" | "friends" | "private") {
     if (next === visibility || busy) return;
     setBusy(true);
     setMessage(null);
@@ -272,14 +279,14 @@ function NotesSection({
         body: JSON.stringify({ visibility: next }),
       });
       const data = (await res.json().catch(() => ({}))) as {
-        reauth?: boolean;
-        noteVisibility?: "public" | "private";
+        reauth?: boolean | "friends";
+        noteVisibility?: "public" | "friends" | "private";
         message?: string;
         error?: string;
       };
       if (data.reauth) {
         // Off to the PDS to grant access; comes back to /settings?notes=…
-        startUpgrade();
+        startUpgrade(data.reauth === "friends" ? "friends" : "private");
         return;
       }
       if (!res.ok) {
@@ -297,7 +304,7 @@ function NotesSection({
     setBusy(false);
   }
 
-  const option = (value: "public" | "private", label: string) => (
+  const option = (value: "public" | "friends" | "private", label: string) => (
     <button
       type="button"
       role="radio"
@@ -329,6 +336,7 @@ function NotesSection({
           className="-mr-2 flex shrink-0 items-center"
         >
           {option("public", "Public")}
+          {option("friends", "Friends")}
           {option("private", "Private")}
         </div>
       </div>

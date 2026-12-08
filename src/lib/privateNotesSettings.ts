@@ -36,11 +36,15 @@ import {
 } from "@/lib/atproto/spaces";
 import { getPrivateNote } from "@/lib/atproto/privateNotes";
 import type { AppSession } from "@/lib/session";
+import { friendsRouteFor } from "@/lib/friendsNotes/access";
+import { ensureFriendsSpaceFor } from "@/lib/friendsNotes/server";
 
 type SettingsSession = AppSession & { save?: () => Promise<void> };
 
 export type EnableResult =
   | "on"
+  | "friends"
+  | "friends-unavailable"
   | "unsupported"
   | "unauthorized"
   | "app-password"
@@ -49,6 +53,9 @@ export type EnableResult =
 
 // One calm line per outcome, for Settings (?notes=<result>).
 export const NOTES_MESSAGES: Record<string, string> = {
+  friends: "New notes are for friends now. Earlier notes stay where they are.",
+  "friends-unavailable": "Friends-only notes aren't available yet. Notes stay as they were.",
+  "friends-declined": "Friends-only notes weren't turned on: access wasn't granted.",
   on: "Notes are private now. Logs and earlier notes stay public.",
   off: "New notes are public. Private ones stay private.",
   declined: "Private notes weren't turned on: access wasn't granted.",
@@ -172,6 +179,33 @@ export async function enablePrivateNotes(
   } catch (err) {
     if (err instanceof SettingsError && err.status === 409) return "whole-diary";
     console.error("[privateNotes] enabling failed; notes stay public", errFields(err));
+    return "error";
+  }
+}
+
+/**
+ * Makes friends-only the default for new notes (Settings: Friends). This
+ * session must already reach the friends space (src/lib/friendsNotes/access:
+ * "ok"; the route sends anything else through /api/auth/upgrade first).
+ * In order: the friends space exists, its members are put to the account's
+ * current mutuals (in the background), and only then the setting is
+ * written. Never throws; anything but "friends" leaves the setting as it was.
+ */
+export async function enableFriendsNotes(
+  agent: Agent,
+  session: SettingsSession,
+): Promise<EnableResult> {
+  const did = agent.did;
+  if (!did) return "error";
+  try {
+    const route = await friendsRouteFor(agent, session);
+    if (route?.access !== "ok") return "friends-unavailable";
+    await ensureFriendsSpaceFor(agent, did);
+    await writeNoteVisibility(agent, session, "friends");
+    return "friends";
+  } catch (err) {
+    if (err instanceof SettingsError && err.status === 409) return "whole-diary";
+    console.error("[friendsNotes] enabling failed; setting unchanged", errFields(err));
     return "error";
   }
 }

@@ -23,7 +23,7 @@ import EpisodeList from "@/components/EpisodeList";
 import FavoriteButton from "@/components/FavoriteButton";
 import { favoriteEpisodes, favoriteKey } from "@/lib/favorites";
 import { SeasonProgress } from "@/components/WatchedMarkers";
-import { ShowNotes } from "@/components/ShowNotes";
+import { FriendNotes, ShowNotes } from "@/components/ShowNotes";
 import { getShowWatchState } from "@/lib/showState";
 import { getShowDiaryWatches } from "@/lib/showNotes";
 import { firstWatchedAt } from "@/lib/watchIndex";
@@ -245,6 +245,10 @@ export default async function SeasonPage({
             season={seasonNumber}
             diary={diary}
           />
+        </Suspense>
+        {/* Friends' notes: their own boundary, a hard time budget, nothing on failure. */}
+        <Suspense fallback={null}>
+          <FriendNotes tmdbId={show.tmdbId} season={seasonNumber} />
         </Suspense>
 
         {(prevSeason || nextSeason) && (

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { showToast } from "@/components/Toaster";
 import WheelDatePicker, { type PickPrecision } from "@/components/WheelDatePicker";
 import {
+  FriendsGrantLine,
   NoteVisibilityPicker,
   useNoteChoice,
   type NoteVisibility,
@@ -119,6 +120,8 @@ interface ExistingWatch {
   note: string | null;
   // The note is kept in the account's private space.
   notePrivate?: boolean;
+  // The note is kept in the account's friends space (friends-only).
+  noteFriends?: boolean;
 }
 
 type View =
@@ -723,7 +726,7 @@ export default function LogDialog({
   // Where an existing log's note is kept now (null: it has none).
   function homeOf(watch: ExistingWatch): NoteVisibility | null {
     if (!watch.note) return null;
-    return watch.notePrivate ? "private" : "public";
+    return watch.notePrivate ? "private" : watch.noteFriends ? "friends" : "public";
   }
 
   // The visibility the control shows (and a save sends), or null when there
@@ -1069,6 +1072,7 @@ export default function LogDialog({
           placeholder="Optional"
           className="block w-full resize-none rounded-xl bg-white/[0.06] px-3 py-2 text-sm placeholder-gray-600 outline-none"
         />
+        <FriendsGrantLine visibility={shownVisibility} />
       </div>
     </div>
   );

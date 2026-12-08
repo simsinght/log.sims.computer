@@ -2,12 +2,16 @@
 
 import { useEffect, useState } from "react";
 
-export type NoteVisibility = "public" | "private";
+export type NoteVisibility = "public" | "friends" | "private";
+export type FriendsAccess = "ok" | "reauth" | "unavailable";
 
-// What GET /api/log/note said: whether this session can keep a note in
-// either home, and the Settings default for a new note.
+// What GET /api/log/note said: whether this session can keep a note in the
+// diary space (Private), whether it can keep one friends-only (Friends: "ok",
+// or "reauth" = offered, but choosing it asks to sign in again), and the
+// Settings default for a new note.
 interface NoteChoice {
   choice: boolean;
+  friends: FriendsAccess;
   default: NoteVisibility;
 }
 
@@ -24,9 +28,10 @@ function loadNoteChoice(): Promise<NoteChoice> {
     .then((r) => (r.ok ? r.json() : null))
     .then((d: Partial<NoteChoice> | null): NoteChoice => ({
       choice: d?.choice === true,
-      default: d?.default === "private" ? "private" : "public",
+      friends: d?.friends === "ok" || d?.friends === "reauth" ? d.friends : "unavailable",
+      default: d?.default === "private" || d?.default === "friends" ? d.default : "public",
     }))
-    .catch((): NoteChoice => ({ choice: false, default: "public" }));
+    .catch((): NoteChoice => ({ choice: false, friends: "unavailable", default: "public" }));
   cached = { at: Date.now(), promise };
   void promise.then((c) => {
     settled = c;
@@ -40,13 +45,15 @@ export function forgetNoteChoice(): void {
   settled = null;
 }
 
-/**
- * The default visibility for a new note when this session may choose per
- * note, or null when the editors show no choice (still loading, or this
- * session can't write private notes right now: notes then go where the
- * account's default says, as before).
- */
-export function useNoteChoice(): NoteVisibility | null {
+/** The homes a note may be given from this session, in the picker's order. */
+export function noteOptions(c: NoteChoice): NoteVisibility[] {
+  const out: NoteVisibility[] = ["public"];
+  if (c.friends !== "unavailable") out.push("friends");
+  if (c.choice) out.push("private");
+  return out;
+}
+
+function useChoice(): NoteChoice | null {
   const [choice, setChoice] = useState<NoteChoice | null>(() => settled);
   useEffect(() => {
     let live = true;
@@ -57,14 +64,36 @@ export function useNoteChoice(): NoteVisibility | null {
       live = false;
     };
   }, []);
-  return choice?.choice ? choice.default : null;
+  return choice;
 }
 
 /**
- * "Public  Private": the Settings Notes row's two-word selector (the chosen
- * word bright and bold, the other muted), sized for a label row. Each word
- * is a 44px tap target; `className` can take back its slack (-my-3) so the
- * row is no taller than its text.
+ * The default visibility for a new note when this session may choose per
+ * note, or null when the editors show no choice (still loading, only one
+ * home on offer, or a default this session can't offer: notes then go where
+ * the account's default says, as before).
+ */
+export function useNoteChoice(): NoteVisibility | null {
+  const choice = useChoice();
+  if (!choice) return null;
+  const options = noteOptions(choice);
+  return options.length > 1 && options.includes(choice.default) ? choice.default : null;
+}
+
+/** The options the picker shows, and whether Friends needs a new sign-in first. */
+export function useNoteOptions(): { options: NoteVisibility[]; friends: FriendsAccess } {
+  const choice = useChoice();
+  return choice ? { options: noteOptions(choice), friends: choice.friends } : { options: ["public"], friends: "unavailable" };
+}
+
+const LABELS: Record<NoteVisibility, string> = { public: "Public", friends: "Friends", private: "Private" };
+
+/**
+ * "Public  Friends  Private": the Settings Notes row's selector (the chosen
+ * word bright and bold, the others muted), sized for a label row. Only the
+ * homes this session may offer (useNoteOptions), plus the note's current
+ * one. Each word is a 44px tap target; `className` can take back its slack
+ * (-my-3) so the row is no taller than its text.
  */
 export function NoteVisibilityPicker({
   value,
@@ -77,28 +106,75 @@ export function NoteVisibilityPicker({
   disabled?: boolean;
   className?: string;
 }) {
-  const option = (v: NoteVisibility, label: string) => (
-    <button
-      type="button"
-      role="radio"
-      aria-checked={value === v}
-      onClick={() => onChange(v)}
-      disabled={disabled}
-      className={`min-h-11 px-2 text-sm transition-colors disabled:opacity-50 ${
-        value === v ? "font-semibold text-white" : "text-gray-500 hover:text-gray-200"
-      }`}
-    >
-      {label}
-    </button>
-  );
+  const { options } = useNoteOptions();
+  const shown = options.includes(value) ? options : [...options, value];
   return (
     <div
       role="radiogroup"
       aria-label="Who can read this note"
       className={`flex shrink-0 items-center ${className}`}
     >
-      {option("public", "Public")}
-      {option("private", "Private")}
+      {(["public", "friends", "private"] as const)
+        .filter((v) => shown.includes(v))
+        .map((v) => (
+          <button
+            key={v}
+            type="button"
+            role="radio"
+            aria-checked={value === v}
+            onClick={() => onChange(v)}
+            disabled={disabled}
+            className={`min-h-11 px-2 text-sm transition-colors disabled:opacity-50 ${
+              value === v ? "font-semibold text-white" : "text-gray-500 hover:text-gray-200"
+            }`}
+          >
+            {LABELS[v]}
+          </button>
+        ))}
     </div>
+  );
+}
+
+/**
+ * Sends the browser through the sign-in that grants friends-only notes
+ * (/api/auth/upgrade, for=grant), coming back to this page. A real form
+ * post, so the browser follows it to the consent screen.
+ */
+export function startFriendsGrant(): void {
+  const form = document.createElement("form");
+  form.method = "POST";
+  form.action = "/api/auth/upgrade";
+  for (const [k, v] of [
+    ["for", "grant"],
+    ["next", `${window.location.pathname}${window.location.search}`],
+  ]) {
+    const input = document.createElement("input");
+    input.type = "hidden";
+    input.name = k;
+    input.value = v;
+    form.appendChild(input);
+  }
+  document.body.appendChild(form);
+  form.submit();
+}
+
+/**
+ * Under a note editor when Friends is picked but this sign-in can't keep
+ * friends-only notes yet: one line and the sign-in, at the point of use only.
+ */
+export function FriendsGrantLine({ visibility }: { visibility: NoteVisibility | null }) {
+  const { friends } = useNoteOptions();
+  if (visibility !== "friends" || friends !== "reauth") return null;
+  return (
+    <p className="flex items-center justify-between gap-3 text-xs text-gray-500">
+      <span>Friends-only notes need a new sign-in.</span>
+      <button
+        type="button"
+        onClick={startFriendsGrant}
+        className="-mr-2 min-h-11 shrink-0 px-2 text-sm font-medium text-gray-300 transition-colors hover:text-white"
+      >
+        Sign in
+      </button>
+    </p>
   );
 }

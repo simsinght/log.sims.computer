@@ -68,7 +68,8 @@ import {
 } from "@/lib/watching";
 import { watchingCutoffMs } from "@/lib/watchingRank";
 import { getStore, indexReadiness, noteIndexReadFailure, readyListStore, readyStore } from "./service";
-import { overlayNotes } from "@/lib/atproto/privateNotes";
+import { overlayFriendsNotes, overlayNotes } from "@/lib/atproto/privateNotes";
+import { ownFriendsNotesFor } from "@/lib/friendsNotes/server";
 import { privateNotesFor } from "@/lib/privateNotesIndex";
 import type { RawRecord, Store } from "./store";
 import { listFavorites } from "@/lib/atproto/favorites";
@@ -543,10 +544,20 @@ export async function withPrivateNotes<T extends { rkey: string; note?: string }
   agent: Caller,
   routing: RecordRouting,
   items: T[],
-): Promise<(T & { notePrivate?: boolean })[]> {
+): Promise<(T & { notePrivate?: boolean; noteFriends?: boolean })[]> {
+  if (items.length === 0 || routing.diary.kind !== "publicRepo") return items;
+  // Friends-only notes first (the owner's own friends space, text held in
+  // memory only: src/lib/friendsNotes/server.ts), then private ones over
+  // them: a note in both shows as private.
+  const friends =
+    routing.notes.friends?.access === "ok"
+      ? overlayFriendsNotes(items, await ownFriendsNotesFor(agent, agent.did))
+      : items;
   const space = routing.notes.spaceUri;
-  if (!space || items.length === 0) return items;
-  return overlayNotes(items, await privateNotesFor(agent, agent.did, space));
+  if (!space) return friends;
+  return overlayNotes(friends, await privateNotesFor(agent, agent.did, space)).map((w) =>
+    w.notePrivate && (w as { noteFriends?: boolean }).noteFriends ? { ...w, noteFriends: false } : w,
+  );
 }
 
 export function showDiaryWatchesFromIndex(store: Store, did: string, tmdbId: number): EpisodeWatch[] {

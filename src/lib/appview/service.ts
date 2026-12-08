@@ -22,7 +22,8 @@ import { resolveIdentity } from "@/lib/atproto/identity";
 import { setWriteListener, type WriteEvent } from "@/lib/atproto/writeObserver";
 import type { RecordRouting } from "@/lib/atproto/routing";
 import { DRIVER, openStore, type AccountRow, type Store } from "./store";
-import { PUBLIC_COLLECTIONS, WATCH, isIndexedCollection } from "./derive";
+import { FOLLOW, PUBLIC_COLLECTIONS, WATCH, isIndexedCollection } from "./derive";
+import { friendsFollowChanged } from "@/lib/friendsNotes/server";
 import { runBackfill } from "./backfill";
 import { createJetstream, jetstreamHealth, type JetEvent, type Jetstream } from "./jetstream";
 import { count } from "@/lib/metrics/counters";
@@ -250,10 +251,12 @@ function onEvent(e: JetEvent): void {
     if (c.operation === "delete") {
       const removed = store.applyDelete(c.did, c.collection, c.rkey);
       count(removed ? "jetstream.applied" : "jetstream.duplicate");
+      if (removed && c.collection === FOLLOW) followChanged(c.did, c.rkey);
     } else {
       if (!c.cid || !c.record) return void count("jetstream.ignored");
       const r = store.applyUpsert(c.did, c.collection, c.rkey, c.cid, "repo", c.record);
       count(r === "inserted" || r === "updated" ? "jetstream.applied" : r === "unchanged" ? "jetstream.duplicate" : "jetstream.ignored");
+      if ((r === "inserted" || r === "updated") && c.collection === FOLLOW) followChanged(c.did, c.rkey);
     }
   } catch (err) {
     // The index now misses this commit: readers fall back until a re-read.
@@ -262,6 +265,16 @@ function onEvent(e: JetEvent): void {
     return;
   }
   markTouched(c.did, c.collection, c.rkey);
+}
+
+// A follow (the record key IS the subject's DID) changed: friends-only
+// notes keep both sides' member lists in step (src/lib/friendsNotes).
+function followChanged(did: string, subject: string): void {
+  try {
+    friendsFollowChanged(did, subject);
+  } catch {
+    // never in the way of indexing
+  }
 }
 
 // The stream couldn't resume from a cursor: re-read every public-routed
@@ -307,6 +320,7 @@ function onWrite(e: WriteEvent): void {
     if (e.op === "delete") store.applyDelete(e.did, e.collection, e.rkey);
     else store.applyUpsert(e.did, e.collection, e.rkey, e.cid, source, e.record);
     count("appview.writeThrough");
+    if (e.collection === FOLLOW) followChanged(e.did, e.rkey);
     markTouched(e.did, e.collection, e.rkey);
   } catch (err) {
     // The index lacks the app's own write: readers must not answer from it
