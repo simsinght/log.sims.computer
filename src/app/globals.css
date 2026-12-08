@@ -343,3 +343,18 @@ body:has(.hero-under-header) .top-edge-strip {
     transform: scale(1.04, 0.9) skewX(3deg);
   }
 }
+
+/*
+ * Phones: room under every page with the floating corner, so its last row
+ * scrolls clear of it (the home screen's own padding already does). On top
+ * of each page's own bottom padding (at least 3rem): Home alone reaches
+ * 5rem above the safe area, Home with Settings (/profile) 8.25rem.
+ */
+@media (max-width: 639px) {
+  body:has([data-floating-nav="other"]) {
+    padding-bottom: calc(2.5rem + env(safe-area-inset-bottom));
+  }
+  body:has([data-floating-nav="profile"]) {
+    padding-bottom: calc(5.75rem + env(safe-area-inset-bottom));
+  }
+}

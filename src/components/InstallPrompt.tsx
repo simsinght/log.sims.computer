@@ -63,7 +63,13 @@ function ShareIcon() {
   );
 }
 
-export default function InstallPrompt({ hasFab }: { hasFab: boolean }) {
+export default function InstallPrompt({
+  clearance,
+}: {
+  // How far above the bottom safe area the phone's floating corner reaches
+  // (FloatingNav's stackClearance); null when there is none.
+  clearance: string | null;
+}) {
   const pathname = usePathname();
   const router = useRouter();
   const [mode, setMode] = useState<Mode>("none");
@@ -124,10 +130,9 @@ export default function InstallPrompt({ hasFab }: { hasFab: boolean }) {
       aria-label="Install tvlog"
       className="fixed left-4 right-4 z-[90] rounded-xl border border-gray-800 bg-[#141414] p-3 shadow-xl"
       style={{
-        // Above the home screen's floating stack (search button + profile
-        // icon, top edge at 8.5rem; see AppChrome) with a 1rem gap.
-        bottom: hasFab
-          ? "calc(9.5rem + env(safe-area-inset-bottom))"
+        // Above the floating corner (FloatingNav) with a 1rem gap.
+        bottom: clearance
+          ? `calc(${clearance} + 1rem + env(safe-area-inset-bottom))`
           : "calc(1.5rem + env(safe-area-inset-bottom))",
       }}
     >

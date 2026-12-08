@@ -89,8 +89,8 @@ export default function AppHeader() {
           )}
         </div>
 
-        {/* Desktop only: on a phone the profile icon floats above the search
-            button on the home screen instead (AppChrome). */}
+        {/* Desktop only: on a phone the profile icon sits in the floating
+            corner on the home screen instead (FloatingNav). */}
         <div className="hidden shrink-0 items-center sm:flex">
           <ProfileLink />
         </div>

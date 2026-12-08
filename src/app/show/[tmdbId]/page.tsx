@@ -18,6 +18,7 @@ import WatchlistButton from "@/components/WatchlistButton";
 import FavoriteButton from "@/components/FavoriteButton";
 import AddToList from "@/components/AddToList";
 import { favoriteEpisodes, favoriteKey } from "@/lib/favorites";
+import ShareButton from "@/components/ShareButton";
 import SeasonList from "@/components/SeasonList";
 import EpisodeList from "@/components/EpisodeList";
 import PeopleRow from "@/components/PeopleRow";
@@ -28,7 +29,7 @@ import { ShowNotes } from "@/components/ShowNotes";
 import { getShowWatchState } from "@/lib/showState";
 import { getShowDiaryWatches } from "@/lib/showNotes";
 import { firstWatchedAt } from "@/lib/watchIndex";
-import { SHOW_PERSON_PARAM, parseRouteInt } from "@/lib/routes";
+import { SHOW_PERSON_PARAM, parseRouteInt, showHref } from "@/lib/routes";
 import {
   episodeRows,
   rowFallbackArt,
@@ -204,6 +205,13 @@ export default async function ShowPage({
                 </div>
               )}
             </div>
+            {/* Level with the title's first line, at the column's right
+                edge; the 44px tap target is pulled back in. */}
+            <ShareButton
+              title={show.title}
+              path={showHref(show.tmdbId)}
+              className="-mx-[11px] -mb-[11px] -mt-[7px] ml-auto shrink-0 self-start p-[11px]"
+            />
           </div>
 
           {/* Filtered to a person, the episodes are the point: the overview

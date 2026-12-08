@@ -1,5 +1,7 @@
 import Image from "next/image";
 import Link from "next/link";
+import ShareButton from "@/components/ShareButton";
+import { SettingsIcon } from "@/components/FloatingNav";
 
 function initial(name: string): string {
   return (name.replace(/^@/, "").trim()[0] ?? "?").toUpperCase();
@@ -8,7 +10,7 @@ function initial(name: string): string {
 // The account header is the page's title block (shared with loading.tsx).
 // Phones: it rides up into the app header's row (.title-in-header): the name
 // sits low in that 56px row, right above the @handle (which starts at the
-// row's bottom edge), a settings gear sits left of the handle's line, and the
+// row's bottom edge), a Share icon sits left of the handle's line, and the
 // avatar sits at the column's right edge with a third of its 64px above the
 // header's bottom edge (top = 3.5rem - 64px/3 from the block's top, which is
 // the page top). The block is as tall as the avatar reaches, so the rows below
@@ -48,27 +50,23 @@ export default function ProfileHeader({
           </span>
         )}
       </div>
-      {/* Settings: left of the handle's line, under the wordmark. A 44px
-          target whose glyph lines up with the column's left edge. */}
+      {/* Share: left of the handle's line, under the wordmark. A 44px
+          target whose glyph lines up with the column's left edge. On a
+          phone, Settings is in the floating corner (FloatingNav); at desktop
+          widths, where there is no floating corner, it sits beside Share. */}
+      <ShareButton
+        title={`${name} on tvlog`}
+        path="/profile"
+        label="Share profile"
+        className="pointer-events-auto absolute -left-[11px] top-11 z-50 flex h-11 w-11 items-center justify-center sm:top-1/2 sm:-translate-y-1/2"
+      />
       <Link
         href="/settings"
         prefetch={false}
         aria-label="Settings"
-        className="pointer-events-auto absolute -left-[11px] top-11 z-50 flex h-11 w-11 items-center justify-center text-gray-500 transition-colors hover:text-gray-200 active:text-gray-200 sm:top-1/2 sm:-translate-y-1/2"
+        className="absolute left-[33px] top-1/2 z-50 hidden h-11 w-11 -translate-y-1/2 items-center justify-center text-gray-500 transition-colors hover:text-gray-200 active:text-gray-200 sm:flex"
       >
-        <svg
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.6"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-          className="h-[22px] w-[22px]"
-        >
-          <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
-          <circle cx="12" cy="12" r="3" />
-        </svg>
+        <SettingsIcon className="h-[22px] w-[22px]" />
       </Link>
       <h1
         className="max-w-full truncate pt-6 text-2xl font-bold leading-8 tracking-tight sm:pt-0"
