@@ -16,6 +16,7 @@ import SlowDown from "@/components/SlowDown";
 import { errFields } from "@/lib/atproto/spaces";
 import WatchlistButton from "@/components/WatchlistButton";
 import FavoriteButton from "@/components/FavoriteButton";
+import AddToList from "@/components/AddToList";
 import { favoriteEpisodes, favoriteKey } from "@/lib/favorites";
 import SeasonList from "@/components/SeasonList";
 import EpisodeList from "@/components/EpisodeList";
@@ -124,13 +125,18 @@ export default async function ShowPage({
   ]);
   const favorites = new Set(state.favorites);
   const showSubject = { tmdbId: show.tmdbId, season: null, episode: null };
+  // The heart, then "add to list" (src/components/AddToList.tsx), on the
+  // watchlist control's line.
   const heart = (
-    <FavoriteButton
-      subject={showSubject}
-      title={show.title}
-      name={show.title}
-      initial={favorites.has(favoriteKey(showSubject))}
-    />
+    <>
+      <FavoriteButton
+        subject={showSubject}
+        title={show.title}
+        name={show.title}
+        initial={favorites.has(favoriteKey(showSubject))}
+      />
+      <AddToList tmdbId={show.tmdbId} title={show.title} />
+    </>
   );
   // null (a regular, too many episodes, unknown person): the plain page.
   const personGroups = personFilter
@@ -193,7 +199,7 @@ export default async function ShowPage({
                       extra={heart}
                     />
                   ) : (
-                    <div className="flex">{heart}</div>
+                    <div className="flex items-center gap-5">{heart}</div>
                   )}
                 </div>
               )}

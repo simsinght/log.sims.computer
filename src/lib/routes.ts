@@ -48,3 +48,12 @@ export function parseRouteInt(raw: string, min: number): number | null {
   const n = Number(raw);
   return n >= min ? n : null;
 }
+
+// The account's custom lists (src/lib/lists.ts), and one list by its rkey.
+export function listsHref(): string {
+  return "/lists";
+}
+
+export function listHref(rkey: string): string {
+  return `/lists/${rkey}`;
+}

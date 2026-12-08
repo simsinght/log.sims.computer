@@ -17,6 +17,10 @@ export default function Loading() {
           <h2 className={`mb-3 ${sectionHeading}`}>Watchlist</h2>
           <RowSkeleton kind="watchlist" />
         </section>
+        <section className="mt-8">
+          <h2 className={`mb-3 ${sectionHeading}`}>Lists</h2>
+          <RowSkeleton kind="watchlist" />
+        </section>
       </div>
     </div>
   );

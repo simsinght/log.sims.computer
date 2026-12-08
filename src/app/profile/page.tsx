@@ -7,14 +7,19 @@ import { resolveRouting } from "@/lib/atproto/routing";
 import { errFields } from "@/lib/atproto/spaces";
 import type { WatchlistShow } from "@/lib/atproto/records";
 import { RECENT_ROW_LIMIT, type RecentSeason } from "@/lib/recentWatches";
-import { favorites, recentSeasons, watchlist } from "@/lib/appview/readers";
+import { customLists, favorites, recentSeasons, watchlist } from "@/lib/appview/readers";
+import type { CustomList } from "@/lib/lists";
+import ListTile from "@/components/ListTile";
 import { PosterRowSection, type PosterRowItem } from "@/components/PosterRow";
-import { episodeHref, seasonHref, showHref } from "@/lib/routes";
+import { episodeHref, listsHref, seasonHref, showHref } from "@/lib/routes";
 import type { Favorite } from "@/lib/favorites";
 import {
   RecentRow,
+  RowEnd,
   RowSkeleton,
+  WATCHLIST_CARD_WIDTH,
   WatchlistRow,
+  rowClass,
   sectionHeading,
 } from "@/components/ProfileRows";
 import ProfileHeader, { profilePageClass } from "@/components/ProfileHeader";
@@ -110,6 +115,35 @@ async function Favorites({ agent }: { agent: Agent & { did: string } }) {
   );
 }
 
+// The Lists row: each custom list as a small poster stack with its name and
+// count, in the same 96px cards and scroller as the Watchlist row. The
+// heading always shows (it is the way in to /lists, where a list is made);
+// with no lists yet, one quiet line says where they come from.
+async function Lists({ agent }: { agent: Agent & { did: string } }) {
+  let lists: CustomList[] = [];
+  try {
+    lists = await customLists(agent);
+  } catch (err) {
+    console.error("[profile] lists failed; rendering none", {
+      did: agent.did,
+      ...errFields(err),
+    });
+  }
+  if (lists.length === 0) {
+    return <p className="text-sm text-gray-500">Group shows into lists from any show page.</p>;
+  }
+  return (
+    <ul className={rowClass}>
+      {lists.slice(0, ROW_LIMIT).map((list) => (
+        <li key={list.rkey} className={`${WATCHLIST_CARD_WIDTH} shrink-0 snap-start`}>
+          <ListTile list={list} />
+        </li>
+      ))}
+      <RowEnd />
+    </ul>
+  );
+}
+
 function SeeAll({ href }: { href: string }) {
   return (
     <Link
@@ -156,6 +190,18 @@ export default async function ProfilePage() {
           </div>
           <Suspense fallback={<RowSkeleton kind="watchlist" />}>
             <Watchlist agent={agent} session={session} />
+          </Suspense>
+        </section>
+
+        <section aria-labelledby="lists-heading" className="mt-8">
+          <div className="mb-3 flex items-center justify-between">
+            <h2 id="lists-heading" className={sectionHeading}>
+              Lists
+            </h2>
+            <SeeAll href={listsHref()} />
+          </div>
+          <Suspense fallback={<RowSkeleton kind="watchlist" />}>
+            <Lists agent={agent} />
           </Suspense>
         </section>
 
