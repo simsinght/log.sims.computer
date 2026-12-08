@@ -23,6 +23,8 @@ import {
   sectionHeading,
 } from "@/components/ProfileRows";
 import ProfileHeader, { profilePageClass } from "@/components/ProfileHeader";
+import { followersOf, ownFollowing } from "@/lib/social/follow";
+import { mutuals } from "@/lib/follows";
 
 export const dynamic = "force-dynamic";
 
@@ -124,6 +126,36 @@ async function Lists({ agent }: { agent: Agent & { did: string } }) {
   );
 }
 
+// "Following 3 · Friends 1" under the header, each only when above zero
+// (nothing at all for someone who follows no one on tvlog), linking to the
+// list. Friends = you follow each other.
+async function FollowCounts({ agent }: { agent: Agent & { did: string } }) {
+  let following: string[] = [];
+  try {
+    following = await ownFollowing(agent);
+  } catch {
+    return null;
+  }
+  if (following.length === 0) return null;
+  const friends = mutuals(following, followersOf(agent.did)).length;
+  const n = (v: number) => <span className="font-semibold text-gray-200">{v.toLocaleString("en-US")}</span>;
+  return (
+    <p className="mt-3 text-center text-sm text-gray-400">
+      <Link href="/profile/following" prefetch={false} className="hover:text-gray-200">
+        Following {n(following.length)}
+      </Link>
+      {friends > 0 && (
+        <>
+          <span aria-hidden> · </span>
+          <Link href="/profile/following#friends" prefetch={false} className="hover:text-gray-200">
+            Friends {n(friends)}
+          </Link>
+        </>
+      )}
+    </p>
+  );
+}
+
 function SeeAll({ href }: { href: string }) {
   return (
     <Link
@@ -148,6 +180,9 @@ export default async function ProfilePage() {
           displayName={session.displayName}
           avatar={session.avatar}
         />
+        <Suspense fallback={null}>
+          <FollowCounts agent={agent} />
+        </Suspense>
 
         <section aria-labelledby="recent-heading" className="mt-6 sm:mt-8">
           <div className="mb-3 flex items-center justify-between">

@@ -12,6 +12,8 @@ const outlined =
   "inline-flex items-center gap-1.5 rounded-full border border-gray-700 px-4 py-1.5 text-sm font-semibold text-gray-200 transition-colors hover:border-gray-500 hover:text-white disabled:opacity-50";
 const filled =
   "inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-1.5 text-sm font-semibold text-black transition-colors hover:bg-gray-200 disabled:opacity-50";
+// In a people list: the same two looks, a size down.
+const small = (cls: string) => cls.replace("px-4 py-1.5 text-sm", "px-3 py-1 text-xs");
 
 /**
  * Follow / Following on someone's profile (styled like the show page's
@@ -31,6 +33,7 @@ export default function FollowButton({
   followsYou,
   name,
   align = "center",
+  compact = false,
 }: {
   subject: string;
   viewer: string;
@@ -38,7 +41,9 @@ export default function FollowButton({
   followsYou: boolean;
   // The person's name, for the button's accessible label.
   name: string;
-  align?: "center" | "start";
+  align?: "center" | "start" | "end";
+  // A people-list row: smaller, and the row itself says "Follows you".
+  compact?: boolean;
 }) {
   const router = useRouter();
   const [following, setFollowing] = useState(initialFollowing);
@@ -105,7 +110,9 @@ export default function FollowButton({
 
   const label = following ? (followsYou ? "Friends" : "Following") : "Follow";
   return (
-    <div className={`flex flex-col gap-2 ${align === "center" ? "items-center" : "items-start"}`}>
+    <div
+      className={`flex flex-col gap-2 ${align === "center" ? "items-center" : align === "end" ? "items-end text-right" : "items-start"}`}
+    >
       <div className="flex items-center gap-4">
         <button
           type="button"
@@ -113,7 +120,7 @@ export default function FollowButton({
           disabled={busy}
           aria-pressed={following}
           aria-label={following ? `Unfollow ${name}` : `Follow ${name}`}
-          className={following ? filled : outlined}
+          className={compact ? small(following ? filled : outlined) : following ? filled : outlined}
         >
           <svg
             viewBox="0 0 24 24"
@@ -129,7 +136,7 @@ export default function FollowButton({
           </svg>
           {label}
         </button>
-        {followsYou && !following && <span className="text-sm text-gray-400">Follows you</span>}
+        {followsYou && !following && !compact && <span className="text-sm text-gray-400">Follows you</span>}
       </div>
       {needsSignIn && (
         <p className="text-xs text-gray-400">

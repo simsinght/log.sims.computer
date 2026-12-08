@@ -124,6 +124,7 @@ export default function HandleTypeahead({
   onChange,
   onPick,
   pending,
+  search = false,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -131,6 +132,9 @@ export default function HandleTypeahead({
   // A typed sign-in is under way: the field stays (its value is submitted)
   // but is read-only and dimmed, with no list.
   pending?: boolean;
+  // Looking someone up (Find friends), not signing in: its own label and
+  // placeholder, no "username" autofill, and no sign-in prewarm.
+  search?: boolean;
 }) {
   const listId = useId();
   const suggestions = useSuggestions(value);
@@ -147,14 +151,14 @@ export default function HandleTypeahead({
   // is highlighted.
   const top = open ? suggestions[0]?.did : undefined;
   useEffect(() => {
-    if (!top) return;
+    if (!top || search) return;
     const timer = setTimeout(() => prewarm(top), 400);
     return () => clearTimeout(timer);
-  }, [top]);
+  }, [top, search]);
   const highlighted = current >= 0 ? suggestions[current]?.did : undefined;
   useEffect(() => {
-    if (highlighted) prewarm(highlighted);
-  }, [highlighted]);
+    if (highlighted && !search) prewarm(highlighted);
+  }, [highlighted, search]);
 
   function pick(s: Suggestion) {
     // Let the keyboard go so the pending state shows in full.
@@ -183,18 +187,18 @@ export default function HandleTypeahead({
     <div className="relative">
       <input
         ref={inputRef}
-        id="oauth-handle"
+        id={search ? "find-handle" : "oauth-handle"}
         name="handle"
         type="text"
         inputMode="email"
         enterKeyHint="go"
-        autoComplete="username"
+        autoComplete={search ? "off" : "username"}
         autoCapitalize="none"
         autoCorrect="off"
         spellCheck={false}
         required
         role="combobox"
-        aria-label="Your handle"
+        aria-label={search ? "Find someone by handle" : "Your handle"}
         aria-autocomplete="list"
         aria-expanded={open}
         aria-controls={listId}
@@ -208,7 +212,7 @@ export default function HandleTypeahead({
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
         readOnly={pending}
-        placeholder="you.bsky.social"
+        placeholder={search ? "Search by handle" : "you.bsky.social"}
         className="w-full rounded-xl read-only:opacity-60 border border-gray-800 bg-[#141414] px-4 py-3.5 text-base text-[#ededed] placeholder-gray-600 outline-none transition-colors focus:border-gray-600"
       />
       <ul

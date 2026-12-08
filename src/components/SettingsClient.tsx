@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import SpacesSection from "@/components/SpacesSection";
@@ -372,6 +373,24 @@ function AccountSection({
       {/* A public diary says nothing here: the Notes section below covers
           what is public. A whole diary in a space has no Notes section. */}
       {!publicDiary && <p className="mt-3 text-sm text-gray-500">Your diary is private.</p>}
+    </section>
+  );
+}
+
+// A row into Find friends (/settings/friends).
+function FriendsSection() {
+  return (
+    <section className={sectionClass}>
+      <Link
+        href="/settings/friends"
+        prefetch={false}
+        className="-my-3 flex min-h-11 items-center justify-between text-sm font-medium text-gray-200 transition-colors hover:text-white"
+      >
+        Find friends
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4 text-gray-500" aria-hidden="true">
+          <path d="m9 6 6 6-6 6" />
+        </svg>
+      </Link>
     </section>
   );
 }
@@ -789,6 +808,7 @@ export default function SettingsClient({
         did={did}
         publicDiary={publicDiary}
       />
+      <FriendsSection />
       {publicDiary && notes && (
         <NotesSection initial={notes} initialMessage={notesMessage} />
       )}
