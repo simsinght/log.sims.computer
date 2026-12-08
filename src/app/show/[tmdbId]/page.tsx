@@ -150,6 +150,17 @@ export default async function ShowPage({
     onlySeason && inlineEpisodes
       ? show.seasons.filter((s) => s.seasonNumber !== onlySeason.seasonNumber)
       : show.seasons;
+  const unfurled = Boolean(!personGroups && onlySeason && inlineEpisodes);
+
+  const people = (
+    <PeopleRow
+      idPrefix="show-people"
+      groups={[
+        { id: "cast", label: "Cast", people: credits.cast },
+        { id: "crew", label: "Crew", people: credits.crew },
+      ]}
+    />
+  );
 
   return (
     <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
@@ -235,6 +246,10 @@ export default async function ShowPage({
           />
         )}
 
+        {/* One season unfurled: cast & crew sit above its episodes, as on a
+            season page. Otherwise they follow the season list. */}
+        {unfurled && people}
+
         {!personGroups && onlySeason && inlineEpisodes && (
           <section className="mt-8">
             <h2 className={sectionHeading}>Episodes</h2>
@@ -272,13 +287,7 @@ export default async function ShowPage({
           </section>
         )}
 
-        <PeopleRow
-          idPrefix="show-people"
-          groups={[
-            { id: "cast", label: "Cast", people: credits.cast },
-            { id: "crew", label: "Crew", people: credits.crew },
-          ]}
-        />
+        {!unfurled && people}
 
         {/* Streams in after the page: the first read builds the diary index. */}
         <Suspense fallback={null}>
