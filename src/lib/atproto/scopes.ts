@@ -5,9 +5,10 @@
  * the reference grammar in @atproto/oauth-scopes and against every collection
  * the app writes.
  *
- * Both clients ask for granular permissions only: repo writes on tvlog's own
- * collections and a blob upload grant, so the consent screen lists tvlog's
- * data and nothing of the user's Bluesky account. Nothing here is a read
+ * Both clients ask for granular permissions only: repo writes on the
+ * collections tvlog writes, so the consent screen lists tvlog's data and
+ * nothing of the user's Bluesky account. No blob grant: tvlog uploads nothing
+ * (shelf posters are TMDB URLs, records.ts buildDisplayFields). Nothing here is a read
  * grant: reads of public repo data (getRecord, listRecords) aren't
  * scope-gated, and every appview read (profiles, follows) goes to the public
  * API unauthenticated (publicProfile.ts, friends/server.ts, tiers/server.ts).
@@ -44,16 +45,14 @@ export const PUBLIC_REPO_COLLECTIONS = [
 
 // Pre-rename diary collections. The one-time lexicon migration
 // (lexiconMigration.ts) re-creates their records as at.stim.tv.log and
-// deletes the old copies in one applyWrites; it only ever deletes here.
+// deletes the old copies in one applyWrites. NOT requested any more (no real
+// account has records there, only test accounts): a token from either client
+// can't delete in them, so the appview never starts the move for it
+// (scopeCanDeleteLegacy). A transition:generic session still can.
 export const LEGACY_DELETE_COLLECTIONS = [
   "computer.sims.log.watch",
   "at.stim.tv.watch",
 ] as const;
-
-// Poster images uploaded alongside the shelf cards (records.ts uploads
-// image/jpeg; png/webp kept for parity with what was granted before).
-export const BLOB_SCOPE =
-  "blob?accept=image/jpeg&accept=image/png&accept=image/webp";
 
 // The published permission set (lexicons/at.stim.tv.permissions.json): the
 // diary and shared-watchlist SPACE grants. Spaces client only: resolving it
@@ -61,33 +60,32 @@ export const BLOB_SCOPE =
 // and only accounts that keep something in a space need it.
 export const PERMISSION_SET_SCOPE = "include:at.stim.tv.permissions";
 
-const REPO_SCOPES = [
-  ...PUBLIC_REPO_COLLECTIONS.map((c) => `repo:${c}`),
-  ...LEGACY_DELETE_COLLECTIONS.map((c) => `repo:${c}?action=delete`),
-];
+const REPO_SCOPES = PUBLIC_REPO_COLLECTIONS.map((c) => `repo:${c}`);
 
-/** The default client: tvlog's public-repo collections and poster blobs. */
-export const OAUTH_SCOPE = ["atproto", ...REPO_SCOPES, BLOB_SCOPE].join(" ");
+/** The default client: tvlog's public-repo collections. */
+export const OAUTH_SCOPE = ["atproto", ...REPO_SCOPES].join(" ");
 
 /** The spaces client: the same, plus the space grants of the permission set. */
 export const SPACES_OAUTH_SCOPE = [
   "atproto",
   PERMISSION_SET_SCOPE,
   ...REPO_SCOPES,
-  BLOB_SCOPE,
 ].join(" ");
 
-// What each client asked for before the narrow scopes. Only used to retry an
-// authorization the server refused with invalid_scope (oauth.ts
-// authorizeWithFallback): an authorization server caches client metadata
-// (the reference provider for 10 minutes), so right after a deploy it may
-// still hold the old metadata and refuse the new tokens as undeclared. The
-// old metadata declared exactly these strings, so the retry succeeds there,
-// and the session works like every session did before this change. Remove
-// once the new metadata has been live for a day or so; nothing else uses them.
-export const PREVIOUS_OAUTH_SCOPE = "atproto transition:generic";
+// What each client's metadata declared in the release before this one (the
+// first narrow scopes, with the legacy delete grants and the blob grant).
+// Only used to retry an authorization the server refused with invalid_scope
+// (oauth.ts authorizeWithFallback): an authorization server caches client
+// metadata (the reference provider for 10 minutes), so right after a deploy
+// it may still hold the old metadata and refuse a token it doesn't declare.
+// The old metadata declared exactly these strings, so the retry succeeds
+// there, and the new metadata declares neither, so the retry can't succeed
+// anywhere else. Update them to the live strings whenever a scope changes;
+// nothing else uses them.
+export const PREVIOUS_OAUTH_SCOPE =
+  "atproto repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:social.popfeed.feed.list repo:social.popfeed.feed.listItem repo:computer.sims.log.watch?action=delete repo:at.stim.tv.watch?action=delete blob?accept=image/jpeg&accept=image/png&accept=image/webp";
 export const PREVIOUS_SPACES_OAUTH_SCOPE =
-  "atproto include:at.stim.tv.permissions repo:at.stim.tv.log repo:at.stim.tv.settings repo:social.popfeed.feed.list repo:social.popfeed.feed.listItem blob?accept=image/jpeg&accept=image/png&accept=image/webp";
+  "atproto include:at.stim.tv.permissions repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:social.popfeed.feed.list repo:social.popfeed.feed.listItem repo:computer.sims.log.watch?action=delete repo:at.stim.tv.watch?action=delete blob?accept=image/jpeg&accept=image/png&accept=image/webp";
 
 /**
  * Whether a granted scope (a token's `scope`) may delete records in
@@ -125,8 +123,8 @@ export function scopeAllowsRepoDelete(
  * Whether a granted scope lets the lexicon migration delete the pre-rename
  * records (lexiconMigration.ts MigrationOpts.canWriteOld). True for a
  * transition:generic token (sessions from before the narrow scopes) and for
- * any token from either client since; false for a spaces-client token
- * issued before the legacy delete grants were added.
+ * a token from the release that requested the delete grants; false for
+ * every token issued since.
  */
 export function scopeCanDeleteLegacy(scope: string | undefined | null): boolean {
   return LEGACY_DELETE_COLLECTIONS.every((c) => scopeAllowsRepoDelete(scope, c));

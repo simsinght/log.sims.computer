@@ -475,6 +475,14 @@ function migrateLexicon(
   void detached(async () => {
     try {
       const canWriteOld = await canDeleteLegacy(agent);
+      if (!canWriteOld && routing.diary.kind === "publicRepo") {
+        // Neither OAuth client asks for delete rights on the old collections
+        // any more, so the move can't run for this token: stop here, quietly,
+        // with no PDS call and nothing recorded (a transition:generic
+        // session could still run it). Records under the old names stay in
+        // the repo, unread: the app reads only at.stim.tv.log.
+        return;
+      }
       const r = await migrateAccount(agent, did, routing.diary, { canWriteOld });
       if (r.status === "paused") {
         // The account's write budget is down to the reserve kept for
@@ -489,9 +497,9 @@ function migrateLexicon(
         return;
       }
       if (r.status === "skipped") {
-        // Not done: retried (RETRY_MIGRATION_MS) and run after a later
-        // sign-in, whose token (either client) carries the delete grants.
-        // Pages read the PDS meanwhile.
+        // Not done; retried (RETRY_MIGRATION_MS). Unreachable from here
+        // (a token without the grants returns above); kept for the
+        // migration's own contract.
         log("lexicon migration skipped; this token can't write the old collections", {
           pending: r.pending,
         });

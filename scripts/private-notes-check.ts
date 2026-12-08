@@ -793,7 +793,7 @@ console.log("lexicons, scope, names");
   check("diary space type: collections log + note, no mood", diary.defs.main.collections.includes(NOTE_COLLECTION) && !/mood/i.test(diary.defs.main.description));
   // The full scope checks are in scripts/oauth-scope-check.ts.
   const scope = SPACES_OAUTH_SCOPE;
-  for (const g of ["include:at.stim.tv.permissions", "repo:at.stim.tv.log", "repo:at.stim.tv.settings", "repo:social.popfeed.feed.list", "repo:social.popfeed.feed.listItem", "blob?accept=image/jpeg&accept=image/png&accept=image/webp"]) {
+  for (const g of ["include:at.stim.tv.permissions", "repo:at.stim.tv.log", "repo:at.stim.tv.settings", "repo:social.popfeed.feed.list", "repo:social.popfeed.feed.listItem"]) {
     check(`spaces scope carries ${g}`, scope.split(" ").includes(g), scope);
   }
   check("LOG_COLLECTION = records.ts WATCH_COLLECTION", src("../src/lib/atproto/records.ts").includes(`WATCH_COLLECTION = "${LOG_COLLECTION}"`));
