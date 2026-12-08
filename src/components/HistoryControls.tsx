@@ -347,17 +347,17 @@ function FilterSheet({ onClose }: { onClose: () => void }) {
         </div>
 
         <div className="hf-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-2">
-          <h3 className={`${heading} mt-3`}>Binge</h3>
+          <h3 className={`${heading} mt-2`}>Binge</h3>
           {/* One segmented control (the episode page's Guest stars / Cast /
               Crew track): "Any", then the three stages as their own artwork,
               level 1-2-3. Tapping the selected one clears it. The selected
               segment is a lighter fill, not the white one there: the badges
-              are drawn for a dark ground. Segments are tall enough for the
-              smoke and flames, which draw above the word. */}
+              are drawn for a dark ground. A compact track: the smoke and flames
+              draw above the word and overflow it. */}
           <div
             role="radiogroup"
             aria-label="Binge"
-            className="mt-2 flex gap-1 rounded-xl bg-white/[0.06] p-1"
+            className="mt-2.5 flex gap-0.5 rounded-[10px] bg-white/[0.06] p-0.5"
           >
             {STAGES.map(({ b, label, level }) => {
               const on = filter.binge === b;
@@ -370,8 +370,11 @@ function FilterSheet({ onClose }: { onClose: () => void }) {
                   aria-label={label}
                   title={label}
                   onClick={() => setFilter({ ...filter, binge: on ? null : b })}
-                  className={`flex h-14 min-w-0 flex-1 basis-0 items-center justify-center rounded-[9px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${
-                    level === null ? "text-sm font-medium" : "pt-3 text-xs"
+                  // 32px segments in a 36px track; the smoke and flame tips
+                  // rise out of it (nothing here clips), and the press area
+                  // reaches past it to 44px (the ::before).
+                  className={`relative flex h-8 min-w-0 flex-1 basis-0 items-center justify-center rounded-lg transition-colors before:absolute before:inset-x-0 before:-inset-y-1.5 before:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${
+                    level === null ? "text-[13px] font-medium" : "text-xs"
                   } ${on ? "bg-white/[0.16] text-[#ededed]" : "text-gray-400 hover:bg-white/[0.05] hover:text-gray-200"}`}
                 >
                   {level === null ? "Any" : <BingeBadge level={level} />}
@@ -380,7 +383,7 @@ function FilterSheet({ onClose }: { onClose: () => void }) {
             })}
           </div>
 
-          <h3 className={`${heading} mt-6`}>Tags</h3>
+          <h3 className={`${heading} mt-5`}>Tags</h3>
           {tags === null ? (
             <p className="mt-3 pb-4 text-sm text-gray-600">
               {failed ? "Couldn’t load your tags." : "Loading…"}
