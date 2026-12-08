@@ -34,6 +34,7 @@
 //   at.stim.tv.favorite  favourite shows, seasons, episodes
 //   at.stim.tv.list / .listItem  the shelves (watchlist, watching, watched)
 //                        and the user's own lists
+//   at.stim.tv.follow    who the user follows on tvlog (December 2026)
 // putRecord needs create AND update on its collection, delete removes logs
 // and items, so each gets every action (a bare repo:<nsid>).
 export const PUBLIC_REPO_COLLECTIONS = [
@@ -42,7 +43,14 @@ export const PUBLIC_REPO_COLLECTIONS = [
   "at.stim.tv.favorite",
   "at.stim.tv.list",
   "at.stim.tv.listItem",
+  "at.stim.tv.follow",
 ] as const;
+
+// Follows (src/lib/follows.ts). Added after the lists: sessions granted before
+// it can't write them, and are asked to sign in again only when they tap
+// Follow (no global card; /api/follow answers 403 { reauth } without the
+// X-Tvlog-Reauth header, and the button offers the sign-in itself).
+export const FOLLOW_SCOPE_COLLECTION = "at.stim.tv.follow";
 
 // The collections a session must be able to write before tvlog touches its
 // lists (src/lib/atproto/listGate.ts). A session from before the move was
@@ -55,7 +63,7 @@ export const LIST_COLLECTIONS = ["at.stim.tv.list", "at.stim.tv.listItem"] as co
 export const PERMISSION_SET_SCOPE = "include:at.stim.tv.permissions";
 
 // The published permission set holding the public-repo grants
-// (lexicons/at.stim.tv.authApp.json): the five collections above, under the
+// (lexicons/at.stim.tv.authApp.json): the six collections above, under the
 // set's own authority (an include may only grant collections in its own
 // namespace, @atproto/oauth-scopes IncludeScope.isParentAuthorityOf). With
 // it the consent screen shows one "tvlog" entry (the set's title and
@@ -86,20 +94,20 @@ export const INCLUDE_OAUTH_SCOPE = ["atproto", APP_INCLUDE_SCOPE].join(" ");
 export const INCLUDE_SPACES_OAUTH_SCOPE = ["atproto", PERMISSION_SET_SCOPE, APP_INCLUDE_SCOPE].join(" ");
 
 // What each client's metadata declared in the release before this one (the
-// Popfeed collections, before the lists moved to at.stim.tv). Only used to
-// retry an authorization the server refused with invalid_scope
+// five collections, before at.stim.tv.follow). Only used to retry an
+// authorization the server refused with invalid_scope
 // (oauth.ts authorizeWithFallback): an authorization server caches client
 // metadata (the reference provider for 10 minutes), so right after a deploy
 // it may still hold the old metadata and refuse a token it doesn't declare.
 // The old metadata declared exactly these strings, so the retry succeeds
 // there, and the new metadata declares neither, so the retry can't succeed
-// anywhere else. A token from that retry lacks the list grants, so the app
-// asks for a fresh sign-in (listGate) once the cache has moved on. Update
-// them to the live strings whenever a scope changes; nothing else uses them.
+// anywhere else. A token from that retry lacks the follow grant; that user is
+// asked to sign in again only if they tap Follow. Update them to the live
+// strings whenever a scope changes; nothing else uses them.
 export const PREVIOUS_OAUTH_SCOPE =
-  "atproto repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:social.popfeed.feed.list repo:social.popfeed.feed.listItem";
+  "atproto repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:at.stim.tv.list repo:at.stim.tv.listItem";
 export const PREVIOUS_SPACES_OAUTH_SCOPE =
-  "atproto include:at.stim.tv.permissions repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:social.popfeed.feed.list repo:social.popfeed.feed.listItem";
+  "atproto include:at.stim.tv.permissions repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:at.stim.tv.list repo:at.stim.tv.listItem";
 
 export type ClientTag = "default" | "spaces";
 
@@ -182,6 +190,15 @@ export function scopeCanWriteLists(scope: string | undefined | null): boolean {
   return LIST_COLLECTIONS.every((c) =>
     (["create", "update", "delete"] as const).every((a) => scopeAllowsRepo(scope, c, a)),
   );
+}
+
+/**
+ * Whether a granted scope lets tvlog follow and unfollow: create, update
+ * (putRecord) and delete in at.stim.tv.follow. False for every token issued
+ * before follows existed; true for transition:generic.
+ */
+export function scopeCanFollow(scope: string | undefined | null): boolean {
+  return (["create", "update", "delete"] as const).every((a) => scopeAllowsRepo(scope, FOLLOW_SCOPE_COLLECTION, a));
 }
 
 /**

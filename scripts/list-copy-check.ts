@@ -306,7 +306,13 @@ console.log("the fallback before the copy: what the copy will write, read only")
 
 console.log("the write gate and the scope upgrade");
 {
-  const OLD = S.PREVIOUS_OAUTH_SCOPE;
+  // What a session from before the lists moved was granted (the Popfeed
+  // list collections). PREVIOUS_* in scopes.ts has moved on since (the
+  // release before follows), so it is spelled out here.
+  const OLD =
+    "atproto repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:social.popfeed.feed.list repo:social.popfeed.feed.listItem";
+  const OLD_SPACES =
+    "atproto include:at.stim.tv.permissions repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:social.popfeed.feed.list repo:social.popfeed.feed.listItem";
   // A session signed in before the deploy: refused before anything is read or written.
   resetBudgets();
   C.resetListGate();
@@ -320,7 +326,8 @@ console.log("the write gate and the scope upgrade");
   check("old-scope session: ReauthRequiredError", err instanceof S.ReauthRequiredError);
   check("...and nothing written", pds.writes.length === 0);
   check("sessionCanWriteLists: old default/spaces no; new yes; generic yes; app password yes; unreadable token yes (PDS decides)",
-    !(await C.sessionCanWriteLists(pds.agent(OLD))) && !(await C.sessionCanWriteLists(pds.agent(S.PREVIOUS_SPACES_OAUTH_SCOPE))) &&
+    !(await C.sessionCanWriteLists(pds.agent(OLD))) && !(await C.sessionCanWriteLists(pds.agent(OLD_SPACES))) &&
+      (await C.sessionCanWriteLists(pds.agent(S.PREVIOUS_OAUTH_SCOPE))) &&
       (await C.sessionCanWriteLists(pds.agent(S.OAUTH_SCOPE))) && (await C.sessionCanWriteLists(pds.agent(S.SPACES_OAUTH_SCOPE))) &&
       (await C.sessionCanWriteLists(pds.agent("atproto transition:generic"))) && (await C.sessionCanWriteLists(pds.agent())) &&
       (await C.sessionCanWriteLists(pds.agent(null))));

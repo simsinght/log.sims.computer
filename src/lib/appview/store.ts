@@ -19,11 +19,13 @@ import fs from "node:fs";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import {
   FAVORITE,
+  FOLLOW,
   LIST,
   LIST_ITEM,
   WATCH,
   WATCHLIST_ITEM,
   deriveFavorite,
+  deriveFollow,
   deriveList,
   deriveListItem,
   deriveWatch,
@@ -59,6 +61,9 @@ export interface AccountRow {
   // When a backfill that read at.stim.tv.favorite last completed (schema v6);
   // null: this account's favorites have never been read into the index.
   favoritesIndexedAt: number | null;
+  // When a backfill that read at.stim.tv.follow last completed (schema v8);
+  // null: this account's follows have never been read into the index.
+  followsIndexedAt: number | null;
 }
 
 export interface StagedRecord {
@@ -341,6 +346,27 @@ const MIGRATIONS: string[] = [
   DELETE FROM backfill_stage;
   UPDATE accounts SET last_reconcile_at = NULL;
   `,
+  // 8: follows on tvlog (at.stim.tv.follow, public repo; src/lib/follows.ts).
+  // tv_follows: one row per usable record of an indexed account (the key IS
+  // the subject), so "who do I follow", "who follows me" (among indexed
+  // accounts) and mutuals are local queries. follows.via: where the Friends
+  // row's follow came from, as bits (1 Bluesky, 2 tvlog); every row before
+  // this was a Bluesky follow. Accounts indexed before this read no follows:
+  // clearing last_reconcile_at re-reads each one (follows_indexed_at says
+  // when one has been).
+  `
+  CREATE TABLE tv_follows (
+    did TEXT NOT NULL,
+    rkey TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    created_ms INTEGER NOT NULL,
+    PRIMARY KEY (did, rkey)
+  ) WITHOUT ROWID;
+  CREATE INDEX tv_follows_by_subject ON tv_follows (subject, did);
+  ALTER TABLE accounts ADD COLUMN follows_indexed_at INTEGER;
+  ALTER TABLE follows ADD COLUMN via INTEGER NOT NULL DEFAULT 1;
+  UPDATE accounts SET last_reconcile_at = NULL;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
@@ -480,6 +506,8 @@ function makeStore(db: DatabaseSync, file: string) {
       q("DELETE FROM lists WHERE did = ? AND rkey = ?").run(did, rkey);
     } else if (collection === FAVORITE) {
       q("DELETE FROM favorites WHERE did = ? AND rkey = ?").run(did, rkey);
+    } else if (collection === FOLLOW) {
+      q("DELETE FROM tv_follows WHERE did = ? AND rkey = ?").run(did, rkey);
     }
   }
 
@@ -558,6 +586,16 @@ function makeStore(db: DatabaseSync, file: string) {
              created_at, created_ms)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         ).run(did, f.rkey, f.tmdbId, f.season, f.episode, f.title, f.posterUrl, f.createdAt, f.createdMs);
+      }
+    } else if (collection === FOLLOW) {
+      const f = deriveFollow(rkey, value);
+      if (f && f.subject !== did) {
+        q("INSERT INTO tv_follows (did, rkey, subject, created_ms) VALUES (?, ?, ?, ?)").run(
+          did,
+          f.rkey,
+          f.subject,
+          f.createdMs,
+        );
       }
     } else if (collection === LIST) {
       const l = deriveList(rkey, value);
@@ -663,7 +701,7 @@ function makeStore(db: DatabaseSync, file: string) {
     },
 
     /** Row counts of the main tables, for the resource metrics (src/lib/metrics). */
-    tableCounts(): Record<"accounts" | "records" | "watches" | "listItems" | "lists" | "privateNotes" | "favorites", number> {
+    tableCounts(): Record<"accounts" | "records" | "watches" | "listItems" | "lists" | "privateNotes" | "favorites" | "follows", number> {
       const n = (sql: string) => (q(sql).get() as { n: number }).n;
       return {
         accounts: n("SELECT COUNT(*) AS n FROM accounts"),
@@ -673,6 +711,7 @@ function makeStore(db: DatabaseSync, file: string) {
         lists: n("SELECT COUNT(*) AS n FROM lists"),
         privateNotes: n("SELECT COUNT(*) AS n FROM private_notes"),
         favorites: n("SELECT COUNT(*) AS n FROM favorites"),
+        follows: n("SELECT COUNT(*) AS n FROM tv_follows"),
       };
     },
 
@@ -766,6 +805,9 @@ function makeStore(db: DatabaseSync, file: string) {
         q("DELETE FROM backfill_stage WHERE did = ?").run(did);
         if (collections.includes(FAVORITE)) {
           q("UPDATE accounts SET favorites_indexed_at = ? WHERE did = ?").run(stats.at, did);
+        }
+        if (collections.includes(FOLLOW)) {
+          q("UPDATE accounts SET follows_indexed_at = ? WHERE did = ?").run(stats.at, did);
         }
         q(
           `UPDATE accounts SET backfill_state = 'complete', backfill_completed_at = ?,
@@ -1749,7 +1791,11 @@ function makeStore(db: DatabaseSync, file: string) {
       });
     },
 
-    /** Drops follow lists not refreshed since `before`, and profiles of accounts with no rows left. */
+    /**
+     * Drops follow lists not refreshed since `before` (with every follow row
+     * of those viewers, tvlog ones too: friends/core.ts puts those back on
+     * the viewer's next visit), and profiles of accounts with no rows left.
+     */
     pruneFriendsCaches(followsBefore: number, profilesBefore: number): { followLists: number; profiles: number } {
       return tx(() => {
         const stale = (q("SELECT viewer FROM follow_lists WHERE fetched_at < ?").all(followsBefore) as { viewer: string }[]).map(
@@ -1762,7 +1808,8 @@ function makeStore(db: DatabaseSync, file: string) {
         const profiles = Number(
           q(
             `DELETE FROM network_profiles WHERE fetched_at < ?
-               OR NOT EXISTS (SELECT 1 FROM network_logs l WHERE l.did = network_profiles.did)`,
+               OR (NOT EXISTS (SELECT 1 FROM network_logs l WHERE l.did = network_profiles.did)
+                 AND NOT EXISTS (SELECT 1 FROM tv_follows t WHERE t.subject = network_profiles.did OR t.did = network_profiles.did))`,
           ).run(profilesBefore).changes,
         );
         return { followLists: stale.length, profiles };
@@ -1794,11 +1841,19 @@ function makeStore(db: DatabaseSync, file: string) {
       return r ? { fetchedAt: r.fetched_at, follows: r.follows, truncated: r.truncated === 1 } : null;
     },
 
-    /** Replaces the viewer's cached follow list in one transaction. */
+    /**
+     * Replaces the viewer's cached Bluesky follow list in one transaction:
+     * the Bluesky bit (via & 1) of the viewer's rows; a row that only had
+     * that bit goes, a tvlog follow (via & 2) stays.
+     */
     replaceFollows(viewer: string, dids: string[], truncated: boolean, now: number): void {
       tx(() => {
-        q("DELETE FROM follows WHERE viewer = ?").run(viewer);
-        const ins = q("INSERT OR IGNORE INTO follows (viewer, did) VALUES (?, ?)");
+        q("UPDATE follows SET via = via & ~1 WHERE viewer = ?").run(viewer);
+        q("DELETE FROM follows WHERE viewer = ? AND via = 0").run(viewer);
+        const ins = q(
+          `INSERT INTO follows (viewer, did, via) VALUES (?, ?, 1)
+           ON CONFLICT (viewer, did) DO UPDATE SET via = via | 1`,
+        );
         for (const d of dids) ins.run(viewer, d);
         q(
           `INSERT INTO follow_lists (viewer, fetched_at, follows, truncated) VALUES (?, ?, ?, ?)
@@ -1806,6 +1861,116 @@ function makeStore(db: DatabaseSync, file: string) {
              follows = excluded.follows, truncated = excluded.truncated`,
         ).run(viewer, now, dids.length, truncated ? 1 : 0);
       });
+    },
+
+    /**
+     * Sets the viewer's tvlog follows in the Friends row's follow set (the
+     * tvlog bit, via & 2) to exactly `dids`; a row left with no bit goes.
+     * Returns how many rows changed.
+     */
+    setTvlogRowFollows(viewer: string, dids: string[]): number {
+      return tx(() => {
+        const want = new Set(dids);
+        let n = 0;
+        const have = q("SELECT did FROM follows WHERE viewer = ? AND (via & 2) != 0").all(viewer) as { did: string }[];
+        for (const { did } of have) {
+          if (want.has(did)) {
+            want.delete(did);
+            continue;
+          }
+          q("UPDATE follows SET via = via & ~2 WHERE viewer = ? AND did = ?").run(viewer, did);
+          n++;
+        }
+        q("DELETE FROM follows WHERE viewer = ? AND via = 0").run(viewer);
+        const ins = q(
+          `INSERT INTO follows (viewer, did, via) VALUES (?, ?, 2)
+           ON CONFLICT (viewer, did) DO UPDATE SET via = via | 2`,
+        );
+        for (const d of want) {
+          ins.run(viewer, d);
+          n++;
+        }
+        return n;
+      });
+    },
+
+    /** Whether the viewer has any follow in the Friends row's set (either source). */
+    hasRowFollows(viewer: string): boolean {
+      return q("SELECT 1 FROM follows WHERE viewer = ? LIMIT 1").get(viewer) !== undefined;
+    },
+
+    /**
+     * The viewer's Bluesky follows that are on tvlog: the account has signed
+     * in here (accounts) or has public tvlog logs (network_accounts). No
+     * crawl: only what the server already knows. Up to `limit`.
+     */
+    blueskyFollowsOnTvlog(viewer: string, limit: number): string[] {
+      return (
+        q(
+          `SELECT f.did FROM follows f
+           WHERE f.viewer = ? AND (f.via & 1) != 0 AND f.did != ?
+             AND (EXISTS (SELECT 1 FROM accounts a WHERE a.did = f.did)
+               OR EXISTS (SELECT 1 FROM network_accounts n WHERE n.did = f.did))
+           LIMIT ?`,
+        ).all(viewer, viewer, limit) as { did: string }[]
+      ).map((r) => r.did);
+    },
+
+    // --- follows on tvlog (at.stim.tv.follow; schema v8) ----------------------------
+
+    /** Whom `did` follows on tvlog, newest first. */
+    tvFollowing(did: string, limit: number): { did: string; createdMs: number }[] {
+      return (
+        q("SELECT subject, created_ms FROM tv_follows WHERE did = ? ORDER BY created_ms DESC, rkey LIMIT ?").all(
+          did,
+          limit,
+        ) as { subject: string; created_ms: number }[]
+      ).map((r) => ({ did: r.subject, createdMs: r.created_ms }));
+    },
+
+    /** Indexed accounts that follow `subject` on tvlog, newest first. */
+    tvFollowers(subject: string, limit: number): { did: string; createdMs: number }[] {
+      return (
+        q(
+          `SELECT did, created_ms FROM tv_follows WHERE subject = ? AND did != ?
+           ORDER BY created_ms DESC, did LIMIT ?`,
+        ).all(subject, subject, limit) as { did: string; created_ms: number }[]
+      ).map((r) => ({ did: r.did, createdMs: r.created_ms }));
+    },
+
+    /** Does `did` follow `subject` on tvlog (by the index)? */
+    tvFollows(did: string, subject: string): boolean {
+      return q("SELECT 1 FROM tv_follows WHERE did = ? AND subject = ? LIMIT 1").get(did, subject) !== undefined;
+    },
+
+    /** Mutual follows of `did`: accounts it follows that follow it back (both indexed). */
+    tvMutuals(did: string, limit: number): string[] {
+      return (
+        q(
+          `SELECT a.subject AS did FROM tv_follows a
+           JOIN tv_follows b ON b.did = a.subject AND b.subject = a.did
+           WHERE a.did = ? ORDER BY a.created_ms DESC LIMIT ?`,
+        ).all(did, limit) as { did: string }[]
+      ).map((r) => r.did);
+    },
+
+    /** Counts of `did`'s follows, followers and mutuals on tvlog (index). */
+    tvFollowCounts(did: string): { following: number; followers: number; mutuals: number } {
+      const n = (sql: string, ...a: string[]) => (q(sql).get(...a) as { n: number }).n;
+      return {
+        following: n("SELECT COUNT(*) AS n FROM tv_follows WHERE did = ?", did),
+        followers: n("SELECT COUNT(*) AS n FROM tv_follows WHERE subject = ? AND did != ?", did, did),
+        mutuals: n(
+          `SELECT COUNT(*) AS n FROM tv_follows a
+           JOIN tv_follows b ON b.did = a.subject AND b.subject = a.did WHERE a.did = ?`,
+          did,
+        ),
+      };
+    },
+
+    /** All indexed follow rows (healthz/metrics: a count). */
+    tvFollowTotal(): number {
+      return (q("SELECT COUNT(*) AS n FROM tv_follows").get() as { n: number }).n;
     },
 
     /**
@@ -2041,5 +2206,6 @@ function toAccount(r: Record<string, unknown>): AccountRow {
     backfillMs: (r.backfill_ms as number | null) ?? null,
     lastReconcileAt: (r.last_reconcile_at as number | null) ?? null,
     favoritesIndexedAt: (r.favorites_indexed_at as number | null) ?? null,
+    followsIndexedAt: (r.follows_indexed_at as number | null) ?? null,
   };
 }

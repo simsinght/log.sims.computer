@@ -695,7 +695,81 @@ console.log("privacy: metrics and health carry no identifiers");
   check("logs: no DID / handle / title / note", !/did:|at:\/\/|bsky\.social|secret|1396/.test(logText), logText.slice(0, 200));
 }
 
-console.log("schema: v4 migrates to the latest (v7)");
+console.log("who the row follows: Bluesky follows UNION tvlog follows (core.ts, the one place)");
+{
+  const h = harness();
+  const V = did(7000);
+  const A = did(7001); // Bluesky follow, not on tvlog follows
+  const B = did(7002); // tvlog follow only
+  const C = did(7003); // both
+  const follow = (who: string, subject: string) =>
+    h.store.applyUpsert(who, "at.stim.tv.follow", subject, `bafy${subject.slice(-6)}`, "repo", {
+      $type: "at.stim.tv.follow",
+      subject,
+      createdAt: iso(T0),
+    });
+  h.follows.set(V, [A, C]);
+  await h.f.refreshFollows(V);
+  check("Bluesky only: A and C followed, B not", h.store.isFollowed(A) && h.store.isFollowed(C) && !h.store.isFollowed(B));
+  follow(V, B);
+  follow(V, C);
+  h.f.rowFor(V);
+  check("after a tvlog follow, the row's set takes B in on the next render", h.store.isFollowed(B));
+  await h.f.settle();
+  check("B's catch-up ran", h.calls.catchups.includes(B), h.calls.catchups);
+  emit(h, commit(B, rk(1), "create", rec({ created: T0 - MIN })));
+  check("B's live log is stored", rowsOf(h.store, B) === 1);
+  h.follows.set(V, [A]);
+  await h.f.refreshFollows(V);
+  check("a Bluesky refresh without C keeps C (still a tvlog follow) and B", h.store.isFollowed(C) && h.store.isFollowed(B) && h.store.isFollowed(A));
+  h.store.applyDelete(V, "at.stim.tv.follow", C);
+  h.f.syncTvlogFollows(V, true);
+  check("unfollowing C on tvlog (no Bluesky follow left): C no longer followed", !h.store.isFollowed(C));
+  h.store.applyDelete(V, "at.stim.tv.follow", B);
+  h.f.syncTvlogFollows(V, true);
+  h.clock.t += 2 * HOUR;
+  h.f.prune();
+  check("unfollowing B: B's stored logs are pruned", !h.store.isFollowed(B) && rowsOf(h.store, B) === 0);
+  follow(V, A);
+  h.f.syncTvlogFollows(V, true);
+  h.store.applyDelete(V, "at.stim.tv.follow", A);
+  h.f.syncTvlogFollows(V, true);
+  check("A followed both ways, unfollowed on tvlog: still a Bluesky follow", h.store.isFollowed(A));
+  // A viewer with only tvlog follows (no Bluesky list yet) still gets a row.
+  const W = did(7100);
+  h.failFollows.on = true;
+  follow(W, B);
+  h.f.syncTvlogFollows(W, true);
+  emit(h, commit(B, rk(2), "create", rec({ created: h.clock.t - MIN })));
+  const row = h.f.rowFor(W);
+  await h.f.settle();
+  check("no Bluesky list, a tvlog follow: the row isn't empty", h.f.rowFor(W).length === 1 || row.length === 1, h.f.rowFor(W).length);
+  h.failFollows.on = false;
+  // A viewer gone 30 days loses their list and follow rows; on return the
+  // tvlog follows come back although their records didn't change.
+  h.follows.set(W, []);
+  await h.f.refreshFollows(W);
+  h.clock.t += 31 * DAY;
+  h.f.prune();
+  check("30 days away: the viewer's follow rows are dropped", !h.store.hasRowFollows(W));
+  h.f.rowFor(W);
+  check("...and their tvlog follows return on the next visit", h.store.isFollowed(B) && h.store.hasRowFollows(W));
+  // Find friends: Bluesky follows on tvlog = signed in here, or known with logs.
+  const X = did(7200);
+  const Y = did(7201);
+  const Z = did(7202);
+  h.follows.set(X, [A, Y, Z]);
+  await h.f.refreshFollows(X);
+  h.store.upsertAccount({ did: Y, handle: null, pds: null, routing: "public", diarySpace: null, watchlistSpace: null });
+  h.store.networkAccountSeen(A, h.clock.t);
+  const on = await h.f.blueskyFollowsOnTvlog(X, 0, 100);
+  check("Bluesky follows on tvlog: A (logs seen) and Y (signed in), not Z", on.includes(A) && on.includes(Y) && !on.includes(Z) && on.length === 2, on);
+  const profiles = await h.f.profilesWithin([A, Y], 1000);
+  check("people profiles fetched through the queue and returned", profiles.get(A)?.handle?.endsWith(".bsky.social") === true && profiles.has(Y));
+  check("health counts tvlog follows (a number)", typeof h.f.health().tvlogFollows === "number");
+}
+
+console.log("schema: v4 migrates to the latest (v8)");
 {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "friends-mig-"));
   const file = path.join(dir, "appview.sqlite");
@@ -704,10 +778,10 @@ console.log("schema: v4 migrates to the latest (v7)");
   s.close();
   const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite");
   const raw = new DatabaseSync(file);
-  raw.exec("DROP TABLE network_logs; DROP TABLE network_accounts; DROP TABLE follow_lists; DROP TABLE follows; DROP TABLE network_profiles; DROP TABLE favorites; ALTER TABLE accounts DROP COLUMN favorites_indexed_at; PRAGMA user_version = 4;");
+  raw.exec("DROP TABLE network_logs; DROP TABLE network_accounts; DROP TABLE follow_lists; DROP TABLE follows; DROP TABLE network_profiles; DROP TABLE favorites; DROP TABLE tv_follows; ALTER TABLE accounts DROP COLUMN favorites_indexed_at; ALTER TABLE accounts DROP COLUMN follows_indexed_at; PRAGMA user_version = 4;");
   raw.close();
   const m = openStore(file);
-  check("v4 -> v7, existing data kept, new tables usable", m.schemaVersion() === 7 && m.privateNotes(did(1)).get("3m1") === "p" && m.networkCounts().rows === 0);
+  check("v4 -> v8, existing data kept, new tables usable", m.schemaVersion() === 8 && m.privateNotes(did(1)).get("3m1") === "p" && m.networkCounts().rows === 0 && m.tvFollowTotal() === 0);
   m.close();
   fs.rmSync(dir, { recursive: true, force: true });
 }

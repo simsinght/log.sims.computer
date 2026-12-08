@@ -12,6 +12,7 @@
  */
 
 import { FAVORITE_COLLECTION, toFavorite, type Favorite } from "../favorites.ts";
+import { FOLLOW_COLLECTION, toFollow, type Follow } from "../follows.ts";
 
 // The collections the appview indexes. Strings duplicated from
 // src/lib/atproto/records.ts on purpose (that module pulls in TMDB and the
@@ -22,13 +23,15 @@ export const LIST = "at.stim.tv.list";
 export const WATCHLIST_ITEM = "at.stim.tv.watchlistItem";
 // Favorites: always public-repo records, even for a space-diary account.
 export const FAVORITE = FAVORITE_COLLECTION;
+// Follows on tvlog: always public-repo records too (src/lib/follows.ts).
+export const FOLLOW = FOLLOW_COLLECTION;
 
-export const INDEXED_COLLECTIONS = [WATCH, LIST_ITEM, LIST, WATCHLIST_ITEM, FAVORITE] as const;
+export const INDEXED_COLLECTIONS = [WATCH, LIST_ITEM, LIST, WATCHLIST_ITEM, FAVORITE, FOLLOW] as const;
 export type IndexedCollection = (typeof INDEXED_COLLECTIONS)[number];
 
 // Collections that can appear on the public firehose (Jetstream). The shared
 // watchlist only ever lives in a space.
-export const PUBLIC_COLLECTIONS = [WATCH, LIST_ITEM, LIST, FAVORITE] as const;
+export const PUBLIC_COLLECTIONS = [WATCH, LIST_ITEM, LIST, FAVORITE, FOLLOW] as const;
 
 export function isIndexedCollection(c: string): c is IndexedCollection {
   return (INDEXED_COLLECTIONS as readonly string[]).includes(c);
@@ -230,4 +233,13 @@ export function deriveList(rkey: string, value: unknown): ListRow | null {
 export function deriveFavorite(rkey: string, value: unknown): Favorite | null {
   if (!rkey) return null;
   return toFavorite(rkey, value);
+}
+
+/**
+ * A at.stim.tv.follow record (src/lib/follows.ts toFollow): null for one the
+ * app can't use (no plausible subject, a key that isn't the subject's).
+ */
+export function deriveFollow(rkey: string, value: unknown): Follow | null {
+  if (!rkey) return null;
+  return toFollow(rkey, value);
 }

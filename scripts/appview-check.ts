@@ -553,7 +553,7 @@ check("reopen keeps data + version", reopened.countAccounts() === 1 && reopened.
 reopened.close();
 fs.rmSync(dir, { recursive: true, force: true });
 
-console.log("store: schema ladder (v3 watched_precision, v4 private_notes, v5 network index, v6 favorites, v7 own lists)");
+console.log("store: schema ladder (v3 watched_precision, v4 private_notes, v5 network index, v6 favorites, v7 own lists, v8 follows)");
 {
   const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite");
   const tables = (file: string) => {
@@ -567,19 +567,20 @@ console.log("store: schema ladder (v3 watched_precision, v4 private_notes, v5 ne
       precision: cols.includes("watched_precision"),
       network: ["network_logs", "network_accounts", "follow_lists", "follows", "network_profiles"].every((t) => names.includes(t)),
       favorites: names.includes("favorites") && accountCols.includes("favorites_indexed_at"),
+      follows: names.includes("tv_follows") && accountCols.includes("follows_indexed_at"),
     };
   };
-  check("ladder ends at v7", SCHEMA_VERSION === 7, SCHEMA_VERSION);
+  check("ladder ends at v8", SCHEMA_VERSION === 8, SCHEMA_VERSION);
 
   // A fresh database runs every step.
   {
     const fdir = fs.mkdtempSync(path.join(os.tmpdir(), "appview-fresh-"));
     const ffile = path.join(fdir, "appview.sqlite");
     const fresh = openStore(ffile);
-    check("fresh database ends at v7", fresh.schemaVersion() === 7, fresh.schemaVersion());
+    check("fresh database ends at v8", fresh.schemaVersion() === 8, fresh.schemaVersion());
     fresh.close();
     const t = tables(ffile);
-    check("fresh: watched_precision + private_notes + network + favorites tables", t.precision && t.privateNotes && t.network && t.favorites, t);
+    check("fresh: watched_precision + private_notes + network + favorites + follows tables", t.precision && t.privateNotes && t.network && t.favorites && t.follows, t);
     fs.rmSync(fdir, { recursive: true, force: true });
   }
 
@@ -599,11 +600,12 @@ console.log("store: schema ladder (v3 watched_precision, v4 private_notes, v5 ne
     raw.exec("DROP TABLE private_notes; DROP TABLE private_note_sync;");
     raw.exec("DROP TABLE network_logs; DROP TABLE network_accounts; DROP TABLE follow_lists; DROP TABLE follows; DROP TABLE network_profiles;");
     raw.exec("DROP TABLE favorites; ALTER TABLE accounts DROP COLUMN favorites_indexed_at;");
+    raw.exec("DROP TABLE tv_follows; ALTER TABLE accounts DROP COLUMN follows_indexed_at;");
     if (to === 2) raw.exec("ALTER TABLE watches DROP COLUMN watched_precision;");
     raw.exec(`PRAGMA user_version = ${to};`);
     raw.close();
     const t = tables(mfile);
-    check(`v${to} fixture has the v${to} shape`, !t.privateNotes && !t.network && !t.favorites && t.precision === (to === 3), t);
+    check(`v${to} fixture has the v${to} shape`, !t.privateNotes && !t.network && !t.favorites && !t.follows && t.precision === (to === 3), t);
     return { mdir, mfile, M };
   };
 
@@ -611,15 +613,15 @@ console.log("store: schema ladder (v3 watched_precision, v4 private_notes, v5 ne
     const { mdir, mfile, M } = older(from);
     const mig = openStore(mfile);
     const got = mig.watchesPage(M, { limit: 10 }).watches.map((x) => `${x.rkey}:${x.watchedAtPrecision ?? "-"}`).sort();
-    check(`v${from} migrates to v7`, mig.schemaVersion() === 7, mig.schemaVersion());
+    check(`v${from} migrates to v8`, mig.schemaVersion() === 8, mig.schemaVersion());
     check(`v${from}: watched_precision filled (unknown value / no watchedAt -> NULL)`, got.join() === "3m1:-,3m2:year,3m3:-,3m4:-", got);
     mig.setPrivateNote(M, "3m1", "p", 1);
     check(`v${from}: private_notes usable, apart from watches.note`, mig.privateNotes(M).get("3m1") === "p" && mig.derivedCounts(M).notes === 0);
     mig.close();
     const t = tables(mfile);
-    check(`v${from}: every step applied`, t.precision && t.privateNotes && t.network && t.favorites, t);
+    check(`v${from}: every step applied`, t.precision && t.privateNotes && t.network && t.favorites && t.follows, t);
     const again = openStore(mfile);
-    check(`v${from}: reopen at v7 keeps the private note`, again.schemaVersion() === 7 && again.privateNotes(M).get("3m1") === "p");
+    check(`v${from}: reopen at v8 keeps the private note`, again.schemaVersion() === 8 && again.privateNotes(M).get("3m1") === "p");
     again.close();
     fs.rmSync(mdir, { recursive: true, force: true });
   }
@@ -645,10 +647,11 @@ console.log("store: v6 -> v7 drops the Popfeed list rows, keeps the rest");
   raw.prepare("INSERT INTO list_item_episodes (did, rkey, season, episode) VALUES (?, '3p1', 1, 1)").run(M);
   raw.prepare("INSERT INTO lists (did, rkey, list_type, name) VALUES (?, '3l1', 'watched_tv_shows', 'Watched Shows')").run(M);
   raw.prepare("UPDATE accounts SET last_reconcile_at = 123 WHERE did = ?").run(M);
+  raw.exec("DROP TABLE tv_follows; ALTER TABLE accounts DROP COLUMN follows_indexed_at; ALTER TABLE follows DROP COLUMN via;");
   raw.exec("PRAGMA user_version = 6;");
   raw.close();
   const mig = openStore(mfile);
-  check("v6 -> v7", mig.schemaVersion() === 7, mig.schemaVersion());
+  check("v6 -> v7 (-> v8)", mig.schemaVersion() === 8, mig.schemaVersion());
   check("v7: Popfeed list items gone", mig.listItemRecords(M, {}).length === 0 && mig.listItemsByType(M, "watched_tv_shows").length === 0);
   check("v7: Popfeed lists gone; no own lists yet", mig.listRecordsRaw(M).length === 0 && mig.lists(M).length === 0 && !mig.hasOwnLists(M));
   check("v7: diary and shared watchlist kept", mig.derivedCounts(M).watches === 1 && mig.listItemsByType(M, "shared_watchlist").length === 1);

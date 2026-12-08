@@ -32,14 +32,23 @@ import {
   PREVIOUS_OAUTH_SCOPE,
   PREVIOUS_SPACES_OAUTH_SCOPE,
   PUBLIC_REPO_COLLECTIONS,
+  FOLLOW_SCOPE_COLLECTION,
   ReauthRequiredError,
   SPACES_OAUTH_SCOPE,
   clientScopes,
   includeEnabled,
   isReauthError,
   scopeAllowsRepo,
+  scopeCanFollow,
   scopeCanWriteLists,
 } from "../src/lib/atproto/scopes.ts";
+
+// What sessions from before the lists moved (December 2026) were granted:
+// the Popfeed list collections instead of tvlog's own.
+const POPFEED_ERA_SCOPE =
+  "atproto repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:social.popfeed.feed.list repo:social.popfeed.feed.listItem";
+const POPFEED_ERA_SPACES_SCOPE =
+  "atproto include:at.stim.tv.permissions repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:social.popfeed.feed.list repo:social.popfeed.feed.listItem";
 
 // Collections tvlog wrote before (Popfeed's, the pre-rename diary): never
 // granted, never written.
@@ -99,6 +108,7 @@ for (const [name, scope] of Object.entries(CLIENTS)) {
 }
 check("default: no space permission set", !OAUTH_SCOPE.split(" ").some((t) => t.startsWith("include:")) && !INCLUDE_OAUTH_SCOPE.includes(PERMISSION_SET_SCOPE));
 check("lists are granted: at.stim.tv.list and .listItem", LIST_COLLECTIONS.every((c) => OAUTH_SCOPE.split(" ").includes(`repo:${c}`)));
+check("follows are granted: at.stim.tv.follow, both clients", [OAUTH_SCOPE, SPACES_OAUTH_SCOPE].every((sc) => sc.split(" ").includes(`repo:${FOLLOW_SCOPE_COLLECTION}`)));
 check("spaces: carries include:at.stim.tv.permissions", SPACES_OAUTH_SCOPE.split(" ").includes(PERMISSION_SET_SCOPE));
 check(
   "spaces = default + the permission set",
@@ -208,6 +218,11 @@ console.log("names match the app's");
     ),
   );
   check("favorites collection granted", (PUBLIC_REPO_COLLECTIONS as readonly string[]).includes("at.stim.tv.favorite"));
+  check(
+    "follow collection granted, and the same name as src/lib/follows.ts",
+    (PUBLIC_REPO_COLLECTIONS as readonly string[]).includes(FOLLOW_SCOPE_COLLECTION) &&
+      /FOLLOW_COLLECTION = "([^"]+)"/.exec(consts("src/lib/follows.ts"))?.[1] === FOLLOW_SCOPE_COLLECTION,
+  );
   check("the rename migration is gone", !fs.existsSync(path.join(root, "src/lib/atproto/lexiconMigration.ts")));
 }
 
@@ -235,16 +250,36 @@ console.log("client metadata and authorize");
   ] as const) {
     check(`previous ${label} scope parses`, prev.split(" ").every((t) => isAtprotoOauthScope(t)));
     check(`previous ${label} scope differs from the current one`, prev !== cur);
+    // Before follows, the previous string always held a token the new
+    // metadata dropped, so its retry could only succeed against cached old
+    // metadata. Adding at.stim.tv.follow only ADDED a token: the previous
+    // string is now the current one minus that grant, which the new metadata
+    // also declares. That is acceptable only because a token lacking the
+    // follow grant is handled where it matters (the Follow button asks for a
+    // sign-in; nothing else needs it), and the previous string is tried last,
+    // after the explicit scope that carries the grant.
+    const undeclared = prev.split(" ").some((t) => !cur.split(" ").includes(t));
+    const onlyFollowMissing =
+      !undeclared &&
+      cur
+        .split(" ")
+        .filter((t) => !prev.split(" ").includes(t) && !t.startsWith("include:"))
+        .join(" ") === `repo:${FOLLOW_SCOPE_COLLECTION}`;
     check(
-      `previous ${label} scope is undeclared by the new metadata`,
-      prev.split(" ").some((t) => !cur.split(" ").includes(t)),
+      `previous ${label} scope is undeclared by the new metadata, or lacks only the follow grant`,
+      undeclared || onlyFollowMissing,
     );
     check(`previous ${label} scope has no transition:*`, !prev.includes("transition:"));
   }
   check(
-    "previous strings = what the release before declared (Popfeed list grants)",
-    PREVIOUS_OAUTH_SCOPE === "atproto repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:social.popfeed.feed.list repo:social.popfeed.feed.listItem" &&
-      PREVIOUS_SPACES_OAUTH_SCOPE === "atproto include:at.stim.tv.permissions repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:social.popfeed.feed.list repo:social.popfeed.feed.listItem",
+    "previous strings = what the release before declared (the five collections, no follow grant)",
+    PREVIOUS_OAUTH_SCOPE === "atproto repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:at.stim.tv.list repo:at.stim.tv.listItem" &&
+      PREVIOUS_SPACES_OAUTH_SCOPE === "atproto include:at.stim.tv.permissions repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:at.stim.tv.list repo:at.stim.tv.listItem",
+  );
+  check(
+    "previous strings = the current ones minus the follow grant",
+    PREVIOUS_OAUTH_SCOPE === OAUTH_SCOPE.replace(` repo:${FOLLOW_SCOPE_COLLECTION}`, "") &&
+      PREVIOUS_SPACES_OAUTH_SCOPE === SPACES_OAUTH_SCOPE.replace(` repo:${FOLLOW_SCOPE_COLLECTION}`, ""),
   );
   for (const tag of ["default", "spaces"] as const) {
     const off = clientScopes(tag, false);
@@ -286,6 +321,8 @@ console.log("the app permission set (lexicons/at.stim.tv.authApp.json) under the
 console.log("granted-scope helper agrees with @atproto/oauth-scopes");
 {
   const granted = [
+    POPFEED_ERA_SCOPE,
+    POPFEED_ERA_SPACES_SCOPE,
     PREVIOUS_OAUTH_SCOPE,
     PREVIOUS_SPACES_OAUTH_SCOPE,
     OAUTH_SCOPE,
@@ -300,7 +337,7 @@ console.log("granted-scope helper agrees with @atproto/oauth-scopes");
     "atproto transition:chat.bsky repo:at.stim.tv.log",
     "atproto transition:generic",
   ];
-  const collections = [...LIST_COLLECTIONS, "at.stim.tv.log", "social.popfeed.feed.listItem", "app.bsky.feed.post"];
+  const collections = [...LIST_COLLECTIONS, "at.stim.tv.log", FOLLOW_SCOPE_COLLECTION, "social.popfeed.feed.listItem", "app.bsky.feed.post", "app.bsky.graph.follow"];
   for (const g of granted) {
     const lib = new ScopePermissionsTransition(g || null);
     for (const c of collections) {
@@ -314,8 +351,9 @@ console.log("granted-scope helper agrees with @atproto/oauth-scopes");
 
 console.log("who must sign in again (scopeCanWriteLists)");
 {
-  check("a session from before the move (default): yes", !scopeCanWriteLists(PREVIOUS_OAUTH_SCOPE));
-  check("a session from before the move (spaces): yes", !scopeCanWriteLists(PREVIOUS_SPACES_OAUTH_SCOPE));
+  check("a session from before the move (default): yes", !scopeCanWriteLists(POPFEED_ERA_SCOPE));
+  check("a session from before the move (spaces): yes", !scopeCanWriteLists(POPFEED_ERA_SPACES_SCOPE));
+  check("a session from the release before follows: no (lists are fine)", scopeCanWriteLists(PREVIOUS_OAUTH_SCOPE) && scopeCanWriteLists(PREVIOUS_SPACES_OAUTH_SCOPE));
   check("a new default session: no", scopeCanWriteLists(OAUTH_SCOPE));
   check("a new spaces session: no", scopeCanWriteLists(SPACES_OAUTH_SCOPE));
   check("transition:generic: no", scopeCanWriteLists("atproto transition:generic"));
@@ -324,6 +362,23 @@ console.log("who must sign in again (scopeCanWriteLists)");
   check("the gate's refusal is a reauth error", isReauthError(new ReauthRequiredError()));
   check("the PDS's missing-scope refusal is a reauth error", isReauthError(Object.assign(new Error("Missing required scope \"repo:at.stim.tv.list?action=create\""), { status: 403 })) && isReauthError({ error: "ScopeMissingError" }));
   check("other errors are not", !isReauthError(new Error("boom")) && !isReauthError(null) && !isReauthError({ error: "RateLimitExceeded" }));
+}
+
+console.log("who must sign in again to follow (scopeCanFollow)");
+{
+  check("a new default session: may follow", scopeCanFollow(OAUTH_SCOPE));
+  check("a new spaces session: may follow", scopeCanFollow(SPACES_OAUTH_SCOPE));
+  check("the release before (default/spaces): may not", !scopeCanFollow(PREVIOUS_OAUTH_SCOPE) && !scopeCanFollow(PREVIOUS_SPACES_OAUTH_SCOPE));
+  check("a Popfeed-era session: may not", !scopeCanFollow(POPFEED_ERA_SCOPE));
+  check("transition:generic: may follow", scopeCanFollow("atproto transition:generic"));
+  check("create/update only (no delete): may not", !scopeCanFollow(`atproto repo:${FOLLOW_SCOPE_COLLECTION}?action=create&action=update`));
+  check("no scope: may not", !scopeCanFollow("") && !scopeCanFollow(undefined));
+  check("app.bsky.graph.follow is never granted", !scopeAllowsRepo(OAUTH_SCOPE, "app.bsky.graph.follow", "create") && !scopeAllowsRepo(SPACES_OAUTH_SCOPE, "app.bsky.graph.follow", "create"));
+  const set = JSON.parse(src(`lexicons/${APP_PERMISSION_SET}.json`));
+  const expanded = IncludeScope.fromString(APP_INCLUDE_SCOPE)!.toScopes(set.defs.main);
+  check("the app permission set grants follows too", scopeCanFollow(["atproto", ...expanded].join(" ")), expanded);
+  const lex = JSON.parse(src(`lexicons/${FOLLOW_SCOPE_COLLECTION}.json`));
+  check("lexicons/at.stim.tv.follow.json: a record with subject (did) and createdAt", lex.id === FOLLOW_SCOPE_COLLECTION && lex.defs.main.type === "record" && lex.defs.main.record.properties.subject.format === "did" && lex.defs.main.record.required.join() === "subject,createdAt");
 }
 
 console.log(failures === 0 ? "\nall checks passed" : `\n${failures} check(s) FAILED`);

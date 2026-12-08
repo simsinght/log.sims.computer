@@ -3,6 +3,8 @@ import { redirect } from "next/navigation";
 import { requireAgent } from "@/lib/requireAuth";
 import { parseActor, resolveActor, type Actor } from "@/lib/social/actor";
 import { personView } from "@/lib/social/person";
+import { followState } from "@/lib/social/follow";
+import FollowButton from "@/components/FollowButton";
 import { favoriteItem } from "@/components/favoriteItem";
 import { profileHref } from "@/lib/routes";
 import { SLOW_DOWN_MESSAGE } from "@/lib/tiers/messages";
@@ -38,6 +40,23 @@ function Shell({ children }: { children: React.ReactNode }) {
 
 function Quiet({ children }: { children: React.ReactNode }) {
   return <p className="mt-10 text-center text-sm text-gray-500">{children}</p>;
+}
+
+// The Follow button under the header, once the follow state is known (the
+// index, or one bounded read of their follows); a same-height gap until then.
+async function Follow({ agent, actor }: { agent: Awaited<ReturnType<typeof requireAgent>>; actor: Actor }) {
+  const state = await followState(agent, actor.did);
+  return (
+    <div className="mt-4 sm:mt-5">
+      <FollowButton
+        subject={actor.did}
+        viewer={agent.did}
+        initialFollowing={state.iFollow}
+        followsYou={state.followsMe}
+        name={actor.displayName ?? actor.handle ?? "this account"}
+      />
+    </div>
+  );
 }
 
 async function Sections({ actor }: { actor: Actor }) {
@@ -125,6 +144,9 @@ export default async function PersonPage({ params }: { params: Promise<{ actor: 
         sharePath={profileHref(canonical)}
         readOnly
       />
+      <Suspense fallback={<div className="mt-4 h-8 sm:mt-5" />}>
+        <Follow agent={agent} actor={actor} />
+      </Suspense>
       <Suspense fallback={<SectionsSkeleton />}>
         <Sections actor={actor} />
       </Suspense>

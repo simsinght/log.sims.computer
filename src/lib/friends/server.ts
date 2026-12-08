@@ -21,7 +21,7 @@ import { createJetstream, jetstreamHealth, type Jetstream } from "@/lib/appview/
 import { FOLLOWS_API } from "@/lib/tiers/limits";
 import { getSeasonEpisodesShared, getShowDetailShared, type ShowDetail, type TmdbEpisode } from "@/lib/tmdb";
 import { createFriends, type Friends, type RowItem } from "./core";
-import { NETWORK_COLLECTION, friendsEnabled, isPlausibleDid } from "./feed";
+import { NETWORK_COLLECTION, friendsEnabled, isPlausibleDid, type FriendProfile } from "./feed";
 import { guardedGetJson, vetUrl } from "./safeFetch";
 
 const FETCH_TIMEOUT_MS = 8_000;
@@ -279,11 +279,38 @@ export async function friendsRowFor(viewer: string, waitMs: number = FRIENDS_WAI
   }
 }
 
+/**
+ * After the viewer followed or unfollowed someone on tvlog: their row's
+ * follow set takes it in now (core.ts syncTvlogFollows), so a newly
+ * followed account is caught up at once. Never throws.
+ */
+export function syncFollowsFor(viewer: string): void {
+  try {
+    friends()?.syncTvlogFollows(viewer, true);
+  } catch {
+    // the row catches up on the viewer's next home visit
+  }
+}
+
+/** Cached Bluesky profiles (name, handle, avatar) for a list of people; missing ones fetched, waited for up to `waitMs`. */
+export async function profilesFor(dids: string[], waitMs = 2_500): Promise<Map<string, FriendProfile>> {
+  const f = friends();
+  if (!f || dids.length === 0) return new Map();
+  return f.profilesWithin(dids, waitMs);
+}
+
+/** The viewer's Bluesky follows who are on tvlog (Find friends). [] when the Friends machinery is off. */
+export async function blueskyFollowsOnTvlog(viewer: string, waitMs = 2_500, limit = 200): Promise<string[]> {
+  const f = friends();
+  if (!f) return [];
+  return f.blueskyFollowsOnTvlog(viewer, waitMs, limit);
+}
+
 /** /api/healthz: counts and ages only. */
 export function friendsHealth():
   | { enabled: false }
   | ({ enabled: true; network: ReturnType<typeof jetstreamHealth> } & Record<
-      "knownAccounts" | "rows" | "profiles" | "followLists" | "catchupsPending",
+      "knownAccounts" | "rows" | "profiles" | "followLists" | "catchupsPending" | "tvlogFollows",
       number
     >) {
   try {
@@ -298,6 +325,7 @@ export function friendsHealth():
       profiles: h.profiles,
       followLists: h.followLists,
       catchupsPending: h.catchupsPending,
+      tvlogFollows: h.tvlogFollows,
     };
   } catch {
     return { enabled: false };
