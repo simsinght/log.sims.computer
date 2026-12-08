@@ -23,6 +23,7 @@ import {
 } from "./space-uri.ts";
 import { notifyWrite, rkeyFromUri } from "./writeObserver.ts";
 import { POINTS, observeRateLimited, observeWrite, rateLimitResetAt } from "./writeBudget.ts";
+import { count, hostClass } from "../metrics/counters.ts";
 
 export type WriteDestination =
   | { kind: "publicRepo" }
@@ -236,13 +237,15 @@ export async function listRecords(
   if (dest.kind === "space") {
     const spaceUri = normalizeSpaceUri(dest.spaceUri);
     const space = parseSpaceUri(spaceUri);
-    const res = await agent.com.atproto.space.listRecords({
-      space: spaceUri,
-      repo: params.repo,
-      collection: params.collection,
-      limit: params.limit,
-      cursor: params.cursor,
-    });
+    const res = await countedRead(agent, () =>
+      agent.com.atproto.space.listRecords({
+        space: spaceUri,
+        repo: params.repo,
+        collection: params.collection,
+        limit: params.limit,
+        cursor: params.cursor,
+      }),
+    );
     // Space records identify by (collection, rkey); synthesize the full record
     // URI so callers get the same shape as the public repo path.
     return {
@@ -259,12 +262,14 @@ export async function listRecords(
       cursor: res.data.cursor,
     };
   }
-  const res = await agent.com.atproto.repo.listRecords({
-    repo: params.repo,
-    collection: params.collection,
-    limit: params.limit,
-    cursor: params.cursor,
-  });
+  const res = await countedRead(agent, () =>
+    agent.com.atproto.repo.listRecords({
+      repo: params.repo,
+      collection: params.collection,
+      limit: params.limit,
+      cursor: params.cursor,
+    }),
+  );
   return {
     records: res.data.records.map((r) => ({
       uri: r.uri,
@@ -286,12 +291,14 @@ export async function getRecord(
   try {
     if (dest.kind === "space") {
       const spaceUri = normalizeSpaceUri(dest.spaceUri);
-      const res = await agent.com.atproto.space.getRecord({
-        space: spaceUri,
-        repo: params.repo,
-        collection: params.collection,
-        rkey: params.rkey,
-      });
+      const res = await countedRead(agent, () =>
+        agent.com.atproto.space.getRecord({
+          space: spaceUri,
+          repo: params.repo,
+          collection: params.collection,
+          rkey: params.rkey,
+        }),
+      );
       return {
         uri: formatSpaceRecordUri({
           ...parseSpaceUri(spaceUri),
@@ -303,11 +310,13 @@ export async function getRecord(
         value: (res.data.value ?? {}) as Record<string, unknown>,
       };
     }
-    const res = await agent.com.atproto.repo.getRecord({
-      repo: params.repo,
-      collection: params.collection,
-      rkey: params.rkey,
-    });
+    const res = await countedRead(agent, () =>
+      agent.com.atproto.repo.getRecord({
+        repo: params.repo,
+        collection: params.collection,
+        rkey: params.rkey,
+      }),
+    );
     return {
       uri: res.data.uri,
       cid: res.data.cid ?? "",
@@ -333,19 +342,42 @@ async function budgeted<T>(
   fn: () => Promise<T>,
 ): Promise<T> {
   let res: T;
+  const host = agentHost(agent);
+  count(`pds.write.${hostClass(host)}`);
   try {
     res = await fn();
   } catch (err) {
-    if (rateLimitResetAt(err) !== undefined) throw observeRateLimited(did, agentHost(agent), err);
+    count("pds.writeFailures");
+    if (rateLimitResetAt(err) !== undefined) {
+      count("pds.rateLimited");
+      throw observeRateLimited(did, host, err);
+    }
     throw err;
   }
   try {
+    count("pds.writePoints", points);
     const headers = (res as { headers?: Record<string, string> } | null)?.headers;
-    observeWrite(did, agentHost(agent), headers, points);
+    observeWrite(did, host, headers, points);
   } catch {
     // Bookkeeping never fails a write that happened.
   }
   return res;
+}
+
+/**
+ * Resource metrics (src/lib/metrics): one PDS read, by host class. A missing
+ * record is an answer, not a failure.
+ */
+async function countedRead<T>(agent: Agent, fn: () => Promise<T>): Promise<T> {
+  count(`pds.read.${hostClass(agentHost(agent))}`);
+  try {
+    return await fn();
+  } catch (err) {
+    const e = err as { error?: unknown; status?: unknown };
+    if (e?.error !== "RecordNotFound") count("pds.readFailures");
+    if (e?.status === 429) count("pds.rateLimited");
+    throw err;
+  }
 }
 
 /**

@@ -20,6 +20,7 @@
  * The only things sent are the protocol's filter (DIDs + collections) and a
  * cursor. Uses Node's global WebSocket (undici); no dependency.
  */
+import { addMsSince, count } from "../metrics/counters.ts";
 
 export interface JetCommit {
   did: string;
@@ -269,6 +270,7 @@ export function createJetstream(opts: JetstreamOptions) {
       status.connectedSince = Date.now();
       status.downSince = null;
       backoff = BACKOFF_MIN_MS;
+      count("jetstream.connects");
       log("connected", { host, dids: dids.length, resumed: !gap });
       armIdle();
       if (gap) opts.onGap(Date.now() * 1000 - REWIND_US);
@@ -277,10 +279,15 @@ export function createJetstream(opts: JetstreamOptions) {
       if (ws !== sock) return;
       armIdle();
       if (typeof ev.data !== "string") return;
+      const started = performance.now();
+      count("jetstream.messages");
+      count("jetstream.bytes", Buffer.byteLength(ev.data));
       let e: JetEvent;
       try {
         e = parseMessage(ev.data);
       } catch {
+        count("jetstream.unparseable");
+        addMsSince("jetstream.handleMs", started);
         log("unparseable message dropped");
         return;
       }
@@ -288,6 +295,7 @@ export function createJetstream(opts: JetstreamOptions) {
         opts.onEvent(e);
       } catch (err) {
         // Never let one bad event stop the stream; reconcile repairs it.
+        count("jetstream.handlerErrors");
         log("event handler failed", { name: err instanceof Error ? err.name : "unknown" });
       }
       status.events++;
@@ -300,6 +308,7 @@ export function createJetstream(opts: JetstreamOptions) {
           log("cursor save failed", { name: err instanceof Error ? err.name : "unknown" });
         }
       }
+      addMsSince("jetstream.handleMs", started);
     };
     sock.onerror = () => {
       // onclose follows; handled there.
@@ -320,6 +329,7 @@ export function createJetstream(opts: JetstreamOptions) {
     if (stopped) return;
     status.state = "backoff";
     status.reconnects++;
+    count("jetstream.reconnects");
     hostIdx++; // alternate hosts
     const wait = Math.min(backoff, BACKOFF_MAX_MS);
     backoff = Math.min(backoff * 2, BACKOFF_MAX_MS);

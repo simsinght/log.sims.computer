@@ -146,6 +146,10 @@ class JsonFileMap<V> implements KeyValueMap<V> {
     return this.map.get(key);
   }
 
+  get size(): number {
+    return this.map.size;
+  }
+
   set(key: string, value: V): this {
     this.map.set(key, value);
     this.flush();

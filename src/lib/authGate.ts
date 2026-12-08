@@ -22,6 +22,9 @@ const PUBLIC_EXACT = new Set<string>([
   "/login",
   "/install", // PWA install instructions, linked from the install banner
   "/api/healthz", // deploy health check
+  // Resource metrics: checks the owner's session or the operator's bearer
+  // token itself and answers everyone else 404 (src/lib/metrics/auth.ts).
+  "/api/metrics",
   "/manifest.webmanifest",
   "/icon.svg",
   "/apple-icon.png",

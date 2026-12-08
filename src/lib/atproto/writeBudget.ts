@@ -32,10 +32,12 @@
  * the server refuses one, write.ts throws RateLimitedError and the route
  * answers 429 with rateLimitMessage (src/lib/apiErrors.ts).
  *
- * Standalone-loadable (no imports, erasable TS only): the importer CLI and
+ * Standalone-loadable (erasable TS only; its one import, the resource-metrics
+ * counters, has none of its own): the importer CLI and
  * scripts/rate-limit-check.ts load it under Node's type stripping, and client
  * components use the formatting helpers.
  */
+import { count } from "../metrics/counters.ts";
 
 export const POINTS = { create: 3, update: 2, delete: 1 } as const;
 
@@ -398,7 +400,9 @@ export async function waitForBulkBudget(
     opts.onWait?.(until, a.reason ?? "server");
     waited = true;
     // A little past the reset, so the server's window has turned over.
+    const pauseFrom = now();
     await sleep(until - now() + 2000);
+    count("pds.bulkPausedMs", now() - pauseFrom);
   }
 }
 

@@ -4,6 +4,7 @@ import { appviewHealth } from '@/lib/appview/service';
 import { tmdbCacheHealth } from '@/lib/tmdb';
 import { tiersHealth } from '@/lib/tiers/server';
 import { importQueueHealth } from '@/lib/import/job';
+import { resourcesHealth } from '@/lib/metrics/server';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -23,6 +24,10 @@ export interface HealthCheckResponse {
   // "ok", "stale" (last refresh failed; the cached list is in use) or "none"
   // (no list at all: everyone but the owner and friends.json is a guest).
   tiers: ReturnType<typeof tiersHealth> & ReturnType<typeof importQueueHealth>;
+  // Resource use: six numbers (memory now; CPU, event-loop p99, DB size and
+  // Jetstream rate from the last 5-minute sample). The rest is owner-only at
+  // /api/metrics.
+  resources: ReturnType<typeof resourcesHealth>;
 }
 
 export async function GET(): Promise<NextResponse<HealthCheckResponse>> {
@@ -33,6 +38,7 @@ export async function GET(): Promise<NextResponse<HealthCheckResponse>> {
       appview: appviewHealth(),
       tmdbCache: tmdbCacheHealth(),
       tiers: { ...tiersHealth(), ...importQueueHealth() },
+      resources: resourcesHealth(),
     },
     { status: 200 },
   );

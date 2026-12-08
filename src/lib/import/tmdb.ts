@@ -8,6 +8,7 @@
  * never looks a movie up.
  */
 import type { WorkGroup, Logger } from "./parse.ts";
+import { count } from "../metrics/counters.ts";
 
 const TMDB_BASE = "https://api.themoviedb.org/3";
 const TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p";
@@ -45,13 +46,16 @@ async function tmdbJson(path: string): Promise<Record<string, unknown>> {
   const url = new URL(`${TMDB_BASE}${path}`);
   url.searchParams.set("api_key", key);
   for (let attempt = 0; attempt < 6; attempt++) {
+    count("tmdb.upstream.import");
     const res = await fetch(url, { headers: { Accept: "application/json" } });
     if (res.status === 429) {
+      count("tmdb.upstreamFailures");
       const retry = Number(res.headers.get("retry-after") ?? "1");
       await sleep((Number.isFinite(retry) ? retry : 1) * 1000 + 250);
       continue;
     }
     tmdbCalls++;
+    if (!res.ok) count("tmdb.upstreamFailures");
     if (!res.ok) throw new Error(`TMDB ${res.status} for ${path}`);
     return (await res.json()) as Record<string, unknown>;
   }

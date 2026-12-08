@@ -28,8 +28,9 @@ container on port 3000**.
   signing key (`oauth-signing-key.json`), app-password tokens
   (`password-sessions.json`) — and the appview index (`appview.sqlite` +
   `-wal`/`-shm`: signed-in users' records, private diary notes included;
-  disposable, rebuilt from the PDS if deleted), plus two disposable caches with
-  no user data: TMDB API responses (`tmdb-cache.sqlite`, ≤ 50 MB) and Next's
+  disposable, rebuilt from the PDS if deleted), plus disposable files with
+  no user data: TMDB API responses (`tmdb-cache.sqlite`, ≤ 50 MB), the resource-metrics history
+  (`metrics.sqlite`, counts and sizes only, a few MB) and Next's
   optimized images (`image-cache/`, ≤ 512 MB, created at container start) — so keep it private and out of
   any shared or backed-up-in-the-clear folder. `GET /api/healthz` answers
   `"sessions": "durable"` when it is in use, `"memory"` when not (unset or
