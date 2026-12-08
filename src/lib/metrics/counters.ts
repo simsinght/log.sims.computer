@@ -65,6 +65,11 @@ export const COUNTERS = [
   "friends.profileFailures",
   "friends.queries",
   "friends.queryMs",
+  // The search's Members scope (src/app/api/members/known): calls, refusals
+  // (rate limit), and how many of the asked DIDs were on tvlog.
+  "members.lookups",
+  "members.refused",
+  "members.known",
   // Appview store (src/lib/appview/store.ts, service.ts)
   "appview.writeTx",
   "appview.writeTxMs",

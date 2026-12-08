@@ -1916,6 +1916,63 @@ function makeStore(db: DatabaseSync, file: string) {
       ).map((r) => r.did);
     },
 
+    /**
+     * Which of `dids` the server already knows are on tvlog: signed in here
+     * (accounts) or seen with public tvlog logs (network_accounts), the same
+     * rule as blueskyFollowsOnTvlog. The search's Members scope
+     * (/api/members/known): local only, primary-key lookups, a handful of
+     * DIDs per call.
+     */
+    knownOnTvlog(dids: string[]): string[] {
+      if (dids.length === 0) return [];
+      return (
+        q(
+          `SELECT j.value AS did FROM json_each(?) j
+           WHERE EXISTS (SELECT 1 FROM accounts a WHERE a.did = j.value)
+              OR EXISTS (SELECT 1 FROM network_accounts n WHERE n.did = j.value)`,
+        ).all(JSON.stringify(dids)) as { did: string }[]
+      ).map((r) => r.did);
+    },
+
+    /**
+     * People the viewer follows on tvlog or who follow them there (the
+     * index) whose handle or display name starts with `prefix`, or one of
+     * whose display-name words does. `prefix` is lowercase with LIKE
+     * wildcards escaped by the caller ('\' escape). Only accounts with a
+     * cached profile (network_profiles) or a known handle (accounts) can
+     * match; the rest are found by the Bluesky typeahead instead.
+     */
+    tvFollowPeopleMatching(
+      viewer: string,
+      prefix: string,
+      limit: number,
+    ): { did: string; handle: string | null; displayName: string | null; avatar: string | null }[] {
+      return (
+        q(
+          `WITH people(did) AS (
+             SELECT subject FROM tv_follows WHERE did = ?1
+             UNION SELECT did FROM tv_follows WHERE subject = ?1
+           )
+           SELECT people.did AS did, COALESCE(p.handle, a.handle) AS handle,
+                  p.display_name AS display_name, p.avatar AS avatar
+           FROM people
+           LEFT JOIN network_profiles p ON p.did = people.did
+           LEFT JOIN accounts a ON a.did = people.did
+           WHERE people.did != ?1
+             AND (lower(COALESCE(p.handle, a.handle, '')) LIKE ?2 ESCAPE '\\'
+               OR lower(COALESCE(p.display_name, '')) LIKE ?2 ESCAPE '\\'
+               OR lower(COALESCE(p.display_name, '')) LIKE ?3 ESCAPE '\\')
+           ORDER BY lower(COALESCE(p.display_name, p.handle, a.handle, ''))
+           LIMIT ?4`,
+        ).all(viewer, `${prefix}%`, `% ${prefix}%`, limit) as {
+          did: string;
+          handle: string | null;
+          display_name: string | null;
+          avatar: string | null;
+        }[]
+      ).map((r) => ({ did: r.did, handle: r.handle, displayName: r.display_name, avatar: r.avatar }));
+    },
+
     // --- follows on tvlog (at.stim.tv.follow; schema v8) ----------------------------
 
     /** Whom `did` follows on tvlog, newest first. */

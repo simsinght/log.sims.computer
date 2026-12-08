@@ -5,6 +5,9 @@ import { openOrRecreateCacheStore } from "@/lib/tmdbCache/store";
 import { SLOW_DOWN_MESSAGE, takeGuestLookup } from "@/lib/tiers/server";
 import { addMsSince, count, tmdbKind } from "@/lib/metrics/counters";
 import { deriveTrendingTv, type TrendingShow } from "@/lib/discover";
+import { derivePersonSearch, type TmdbPersonSearchResult } from "@/lib/personSearch";
+
+export type { TmdbPersonSearchResult };
 
 const TMDB_BASE_URL = "https://api.themoviedb.org/3";
 const TMDB_IMAGE_BASE_URL = "https://image.tmdb.org/t/p";
@@ -1485,4 +1488,12 @@ export async function search(
   return results
     .filter((r) => r.media_type === "movie" || r.media_type === "tv")
     .map((r) => normalize(r, r.media_type as MediaType));
+}
+
+/** TMDB person search (uncached, like show search: each one spends a guest lookup). */
+export async function searchPeople(query: string): Promise<TmdbPersonSearchResult[]> {
+  const trimmed = query.trim();
+  if (!trimmed) return [];
+  const results = await tmdbFetch("/search/person", trimmed);
+  return derivePersonSearch(results);
 }

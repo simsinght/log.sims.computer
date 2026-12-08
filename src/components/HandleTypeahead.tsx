@@ -1,25 +1,19 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
+import { useActorTypeahead, type Suggestion } from "@/lib/useActorTypeahead";
 
 // The sign-in field with account suggestions. As a handle is typed, Bluesky's
 // public, unauthenticated actor typeahead (CORS-open, so the browser calls it
-// directly and no tvlog server is involved) suggests matching accounts; picking
+// directly and no tvlog server is involved; src/lib/useActorTypeahead.ts,
+// shared with the main search's Members scope) suggests matching accounts; picking
 // one hands its handle to onPick, which signs in with it. DIDs, URLs and
 // anything under 2 characters get no suggestions, and every failure is silent:
 // the field works exactly like a plain input without them.
 
-const TYPEAHEAD_URL =
-  "https://public.api.bsky.app/xrpc/app.bsky.actor.searchActorsTypeahead";
-const DEBOUNCE_MS = 170;
 const LIMIT = 5;
 
-export interface Suggestion {
-  did: string;
-  handle: string;
-  displayName?: string;
-  avatar?: string;
-}
+export type { Suggestion };
 
 /** The query to search for, or null when the value shouldn't get suggestions. */
 export function typeaheadQuery(value: string): string | null {
@@ -30,49 +24,8 @@ export function typeaheadQuery(value: string): string | null {
   return q;
 }
 
-// cdn.bsky.app serves a small variant of the same avatar blob.
-function thumbnail(url: string | undefined): string | undefined {
-  return url?.replace("/img/avatar/plain/", "/img/avatar_thumbnail/plain/");
-}
-
 function useSuggestions(value: string): Suggestion[] {
-  const [results, setResults] = useState<{ q: string; list: Suggestion[] }>({
-    q: "",
-    list: [],
-  });
-  const q = typeaheadQuery(value);
-  useEffect(() => {
-    if (!q) return;
-    const ctrl = new AbortController();
-    const timer = setTimeout(async () => {
-      try {
-        const res = await fetch(
-          `${TYPEAHEAD_URL}?q=${encodeURIComponent(q)}&limit=${LIMIT}`,
-          { signal: ctrl.signal, credentials: "omit", referrerPolicy: "no-referrer" }
-        );
-        if (!res.ok) return;
-        const body = (await res.json()) as { actors?: Suggestion[] };
-        const list = (body.actors ?? [])
-          .filter((a) => a.handle && a.handle !== "handle.invalid")
-          .slice(0, LIMIT)
-          .map(({ did, handle, displayName, avatar }) => ({
-            did,
-            handle,
-            displayName: displayName?.trim() || undefined,
-            avatar: thumbnail(avatar),
-          }));
-        setResults({ q, list });
-      } catch {
-        // Aborted or offline: no suggestions.
-      }
-    }, DEBOUNCE_MS);
-    return () => {
-      clearTimeout(timer);
-      ctrl.abort();
-    };
-  }, [q]);
-  // Only the answer for what is typed now; a stale list never shows.
-  return q && results.q === q ? results.list : [];
+  return useActorTypeahead(typeaheadQuery(value), { limit: LIMIT }).list;
 }
 
 // Warm the server's identity + OAuth-metadata caches for an account the user
