@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import type { HistoryShowsPage } from "@/lib/historyShows";
@@ -11,6 +11,8 @@ import { seasonHref, showHref } from "@/lib/routes";
 import { UNDATED_LABEL, groupByTimeBucket } from "@/lib/timeBuckets";
 import { watchRangeLines } from "@/lib/watchRange";
 import type { WatchPrecision } from "@/lib/watchDate";
+import { useHistoryView } from "@/components/HistoryView";
+import { FilterStatus } from "@/components/HistoryList";
 
 // After this long without a first page, say why (a cold watch index reads the
 // whole diary once).
@@ -193,8 +195,8 @@ export function HistoryShowsSkeleton({ rows = 8 }: { rows?: number }) {
  * index). Fetched in the browser when the view is first chosen, so the
  * Episodes view never waits on it; "Load more" pages through the rest.
  */
-export default function HistoryShows() {
-  return <HistoryRollup kind="shows" />;
+export default function HistoryShows({ active = true }: { active?: boolean }) {
+  return <HistoryRollup kind="shows" active={active} />;
 }
 
 /**
@@ -202,43 +204,66 @@ export default function HistoryShows() {
  * first, each with that season's own count, pace, badges and dates, from GET
  * /api/history/seasons. Same loading and paging as Shows.
  */
-export function HistorySeasons() {
-  return <HistoryRollup kind="seasons" />;
+export function HistorySeasons({ active = true }: { active?: boolean }) {
+  return <HistoryRollup kind="seasons" active={active} />;
 }
 
-function HistoryRollup({ kind }: { kind: keyof typeof KINDS }) {
+/**
+ * The search/filters (`query`, from HistoryView) go with every request; when
+ * they change, page 1 is fetched again once the view is showing (`active`),
+ * the rows already up staying (dimmed) until it lands.
+ */
+function HistoryRollup({ kind, active }: { kind: keyof typeof KINDS; active: boolean }) {
   const conf = KINDS[kind];
+  const { query } = useHistoryView();
   const [shows, setShows] = useState<RollupRow[] | null>(null);
+  // The query the rows on screen are for.
+  const [shownQuery, setShownQuery] = useState<string | null>(null);
   const [cursor, setCursor] = useState<string | undefined>();
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
   const [slow, setSlow] = useState(false);
+  // Only the newest request may land (an older query's page arriving late
+  // must not replace a newer one's).
+  const seq = useRef(0);
 
-  const load = useCallback(async (from?: string) => {
-    setLoading(true);
-    setFailed(false);
-    try {
-      const qs = from ? `?cursor=${encodeURIComponent(from)}` : "";
-      const res = await fetch(`${conf.endpoint}${qs}`);
-      if (!res.ok) throw new Error(String(res.status));
-      const page = conf.rows(await res.json());
-      setShows((have) => {
-        const seen = new Set((have ?? []).map((s) => s.key));
-        return [...(have ?? []), ...page.rows.filter((s) => !seen.has(s.key))];
-      });
-      setCursor(page.cursor);
-    } catch {
-      setFailed(true);
-    } finally {
-      setLoading(false);
-    }
-  }, [conf]);
+  const load = useCallback(
+    async (q: string, from?: string) => {
+      const mine = ++seq.current;
+      setLoading(true);
+      setFailed(false);
+      try {
+        const params = new URLSearchParams(q);
+        if (from) params.set("cursor", from);
+        const qs = params.toString();
+        const res = await fetch(`${conf.endpoint}${qs ? `?${qs}` : ""}`);
+        if (!res.ok) throw new Error(String(res.status));
+        const page = conf.rows(await res.json());
+        if (mine !== seq.current) return;
+        setShows((have) => {
+          if (!from) return page.rows;
+          const seen = new Set((have ?? []).map((s) => s.key));
+          return [...(have ?? []), ...page.rows.filter((s) => !seen.has(s.key))];
+        });
+        setShownQuery(q);
+        setCursor(page.cursor);
+      } catch {
+        if (mine === seq.current) setFailed(true);
+      } finally {
+        if (mine === seq.current) setLoading(false);
+      }
+    },
+    [conf],
+  );
 
   useEffect(() => {
-    void load();
+    if (!active || shownQuery === query) return;
+    void load(query);
     const id = setTimeout(() => setSlow(true), SLOW_MS);
     return () => clearTimeout(id);
-  }, [load]);
+    // shownQuery is left out on purpose: a landed page must not start another.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, query, load]);
 
   if (shows === null) {
     if (failed) {
@@ -247,7 +272,7 @@ function HistoryRollup({ kind }: { kind: keyof typeof KINDS }) {
           Couldn’t load your {conf.noun}.{" "}
           <button
             type="button"
-            onClick={() => load()}
+            onClick={() => load(query)}
             className="inline-flex min-h-11 items-center text-gray-300 hover:text-white"
           >
             Try again
@@ -267,8 +292,17 @@ function HistoryRollup({ kind }: { kind: keyof typeof KINDS }) {
     );
   }
 
+  const stale = shownQuery !== query;
+  const status = <FilterStatus stale={stale} failed={failed} onRetry={() => void load(query)} />;
   if (shows.length === 0) {
-    return <p className={`${listTop} text-sm text-gray-500`}>Nothing watched yet.</p>;
+    return (
+      <div className={listTop}>
+        {status}
+        <p className={`text-sm text-gray-500 ${stale ? "opacity-50" : ""}`}>
+          {shownQuery ? `No ${conf.noun} match.` : "Nothing watched yet."}
+        </p>
+      </div>
+    );
   }
 
   // Viewer-timezone buckets by each show's latest watch (this view only
@@ -284,51 +318,54 @@ function HistoryRollup({ kind }: { kind: keyof typeof KINDS }) {
   );
   return (
     <div className={listTop}>
-      {groups.map(({ bucket, rows }) => (
-        <section key={bucket.key} className="mt-6 first:mt-0">
-          <h2 className={bucketHeading}>{bucket.label}</h2>
-          <ul className="mt-1">
-            {rows.map(({ item: row, stamp }) => (
-              <RollupItem
-                key={row.key}
-                row={row}
-                stamp={stamp}
-                range={watchRangeLines(
-                  row.stats.firstWatchedAt && {
-                    watchedAt: row.stats.firstWatchedAt,
-                    watchedAtPrecision: row.stats.firstWatchedPrecision,
-                  },
-                  row.stats.lastWatchedAt && {
-                    watchedAt: row.stats.lastWatchedAt,
-                    watchedAtPrecision: row.stats.lastWatchedPrecision,
-                  },
-                  now,
-                )}
-              />
-            ))}
-          </ul>
-        </section>
-      ))}
-      <div className="mt-8">
-        {cursor ? (
-          <>
-            <button
-              type="button"
-              onClick={() => load(cursor)}
-              disabled={loading}
-              className="flex min-h-11 w-full items-center justify-center rounded-full border border-gray-800 bg-[#141414] text-sm font-medium text-gray-200 transition-colors hover:bg-gray-800 disabled:opacity-60"
-            >
-              {loading ? "Loading…" : "Load more"}
-            </button>
-            {failed && (
-              <p role="status" className="mt-3 text-center text-sm text-gray-500">
-                Couldn’t load more. Try again.
-              </p>
-            )}
-          </>
-        ) : (
-          <p className="text-center text-sm text-gray-600">That’s everything.</p>
-        )}
+      {status}
+      <div className={`transition-opacity ${stale ? "opacity-50" : ""}`} aria-busy={stale}>
+        {groups.map(({ bucket, rows }) => (
+          <section key={bucket.key} className="mt-6 first:mt-0">
+            <h2 className={bucketHeading}>{bucket.label}</h2>
+            <ul className="mt-1">
+              {rows.map(({ item: row, stamp }) => (
+                <RollupItem
+                  key={row.key}
+                  row={row}
+                  stamp={stamp}
+                  range={watchRangeLines(
+                    row.stats.firstWatchedAt && {
+                      watchedAt: row.stats.firstWatchedAt,
+                      watchedAtPrecision: row.stats.firstWatchedPrecision,
+                    },
+                    row.stats.lastWatchedAt && {
+                      watchedAt: row.stats.lastWatchedAt,
+                      watchedAtPrecision: row.stats.lastWatchedPrecision,
+                    },
+                    now,
+                  )}
+                />
+              ))}
+            </ul>
+          </section>
+        ))}
+        <div className="mt-8">
+          {cursor ? (
+            <>
+              <button
+                type="button"
+                onClick={() => load(query, cursor)}
+                disabled={loading || stale}
+                className="flex min-h-11 w-full items-center justify-center rounded-full border border-gray-800 bg-[#141414] text-sm font-medium text-gray-200 transition-colors hover:bg-gray-800 disabled:opacity-60"
+              >
+                {loading ? "Loading…" : "Load more"}
+              </button>
+              {failed && !stale && (
+                <p role="status" className="mt-3 text-center text-sm text-gray-500">
+                  Couldn’t load more. Try again.
+                </p>
+              )}
+            </>
+          ) : (
+            <p className="text-center text-sm text-gray-600">That’s everything.</p>
+          )}
+        </div>
       </div>
     </div>
   );
