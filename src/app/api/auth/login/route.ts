@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getOAuthClient, type OAuthClientTag } from "@/lib/atproto/oauth";
+import { authorizeWithFallback, type OAuthClientTag } from "@/lib/atproto/oauth";
 import { resolveIdentity } from "@/lib/atproto/identity";
 import { isSpacesHost } from "@/lib/atproto/spaces-hosts";
 import {
@@ -16,11 +16,11 @@ export const runtime = "nodejs";
 // The client follows the account's diary mode (@/lib/atproto/diaryMode): its
 // public at.stim.tv.settings/self record, read here without auth. A diary in
 // a space or private notes need space grants, so the spaces client; anything
-// else — bsky.social included — gets the legacy client, so its
-// transition:generic scope stays untouched. With no settings record (or one
+// else — bsky.social included — gets the default client, whose scope covers
+// only the public-repo writes (./scopes). With no settings record (or one
 // that can't be read right now) the host list in @/lib/atproto/spaces-hosts
 // decides, as before: a listed host keeps its diary in a space. A failed read
-// on an unlisted host picks the legacy client; the callback reads the mode
+// on an unlisted host picks the default client; the callback reads the mode
 // again, and a private-notes account whose token then lacks the space grants
 // gets its note writes refused (routing fails closed), never made public.
 //
@@ -129,11 +129,10 @@ async function startLogin(identifier: string | null, next: string | null) {
       console.info("[login] new guest refused: guest ceiling reached");
       return loginError("closed");
     }
-    const client = await getOAuthClient(tag);
     // No wire-state tagging: the SDK sends its own nonce as `state`, so the
     // client tag is recorded by this client's wrapped state store (nonce -> tag)
     // and recovered in the callback. See ./oauth-store.
-    const url = await client.authorize(value);
+    const url = await authorizeWithFallback(tag, value);
     const res = NextResponse.redirect(url, { status: 302 });
     // Return path for the callback, parked in a short-lived cookie rather than
     // the OAuth state. Validated here and again in the callback; cleared when

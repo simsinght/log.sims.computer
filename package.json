@@ -24,6 +24,7 @@
     "react-dom": "^19.0.0"
   },
   "devDependencies": {
+    "@atproto/oauth-scopes": "0.6.0",
     "@atproto/syntax": "0.8.0",
     "@types/node": "^22.10.5",
     "@types/react": "^19.0.6",

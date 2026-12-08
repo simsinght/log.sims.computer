@@ -88,7 +88,22 @@ Spaces do **not** validate app lexicons (`validationStatus: "unknown"`) — sche
 - **Why skey-specific (`skey: "diary"` / `"watchlist"`).** The grant is scoped to the exact fixed skey each space uses, matching `spaces.ts`. A wildcard `skey: "*"` would also work (there is one space per type per owner), so this is a tightening choice, not a requirement.
 - **Why `authority: "*"`.** `authority` is the *owner DID whose spaces the token may act on*. tvlog is social: a user reads a friend's diary and co-writes a shared watchlist **owned by another member**, and every such cross-owner operation asserts against the owner's DID. `authority: "self"` resolves to the caller's own DID and would never match another owner, breaking friend-reads and shared writes — so both entries need `"*"`. The owner's PDS still enforces membership independently, and `manage` operations additionally call `assertSpaceOwner`, so holding the grant never lets a member manage someone else's space.
 
-`transition:generic` (the scope bsky.social sessions carry) grants **no** space access at all — it is explicitly overridden to grant nothing for spaces. That is why the capability probe fails on a legacy OAuth token, and why reaching spaces requires an OAuth token minted through a client that declares `include:at.stim.tv.permissions`. App-password sessions can't reach spaces at all (see "Spaces beta" below).
+`transition:generic` (the scope the default client asked for until December 2026, which older sessions still carry) grants **no** space access at all — it is explicitly overridden to grant nothing for spaces. Neither does the default client's narrow scope, which has no space grant. That is why the capability probe reports "capable but unauthorized" for a default-client token, and why reaching spaces requires an OAuth token minted through a client that declares `include:at.stim.tv.permissions`. App-password sessions can't reach spaces at all (see "Spaces beta" below).
+
+### The OAuth scopes
+
+Both clients' scope strings live in `src/lib/atproto/scopes.ts` and are checked by `node scripts/oauth-scope-check.ts` (grammar via `@atproto/oauth-scopes`, every collection the app writes, no `transition:`/`rpc:` grant).
+
+| Client | Scope |
+|---|---|
+| default (`client-metadata.json`) | `atproto repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:social.popfeed.feed.list repo:social.popfeed.feed.listItem repo:computer.sims.log.watch?action=delete repo:at.stim.tv.watch?action=delete blob?accept=image/jpeg&accept=image/png&accept=image/webp` |
+| spaces (`spaces-client-metadata.json`) | the same plus `include:at.stim.tv.permissions` |
+
+- `repo:<nsid>` (all actions) for each public-repo collection the app writes; `putRecord` needs both create and update. `at.stim.tv.favorite` is requested ahead of the favourites feature so nobody consents twice.
+- `repo:<old>?action=delete` for `computer.sims.log.watch` and `at.stim.tv.watch`: the rename migration (§6) deletes the old copies; it never creates or updates there. The appview decides from the token's granted scope (`scopeCanDeleteLegacy`) whether the migration can run; a spaces token from before these grants skips it until the next sign-in.
+- `blob` for the poster images uploaded with the shelf cards (`image/jpeg` in practice).
+- No read grants (public repo reads aren't scope-gated) and no `rpc:` grant (profiles and follows are read from the public appview without the user's token).
+- The authorization server only accepts requested tokens that appear verbatim in the client metadata's `scope`, and the SDK requests exactly that string. A changed string applies to new sign-ins only; a refresh keeps the scope of the original grant.
 
 ### The resolution chain
 
@@ -134,11 +149,11 @@ Where a plan or a description disagrees with the code, the code is authoritative
 ### Determinable only from plans, not code
 
 - The **party** space type, its collections, and its permission-set entry exist only in `watch-parties-v1.md` — no lexicon file, permission entry, or implementation is in the repo yet.
-- Whether spike accounts also write the **public shelf** (which would require adding granular `repo:`/`blob:` scopes to the spaces OAuth client) is an unresolved product decision, per `spaces-oauth-scopes.md`. The write seam supports either.
+- Whether spike accounts also write the **public shelf** was left open by `spaces-oauth-scopes.md`; it is settled now: both clients carry the granular `repo:`/`blob` grants for it (§3, "The OAuth scopes").
 
 ## 6. Renamed from `computer.sims.log.*` on 2026-12-01
 
-The app's own lexicons moved from `computer.sims.log.*` (authority `log.sims.computer`) to `at.stim.tv.*` (authority `tv.stim.at`, published by `lexicons.pds.sims.computer`). The diary record `computer.sims.log.watch` became **`at.stim.tv.log`**; the other names after the last dot are unchanged: `watchlistItem`, `diary`, `watchlist`, `permissions` (and the planned `party`, `watchParty`, `partyComment`). The first cut of the rename (commit `acefd3b`, deployed briefly) named the record `at.stim.tv.watch`; records written under that short-lived name are migrated too. It was a clean cut: the app reads and writes only the new names, and the OAuth spaces scope is now `include:at.stim.tv.permissions`.
+The app's own lexicons moved from `computer.sims.log.*` (authority `log.sims.computer`) to `at.stim.tv.*` (authority `tv.stim.at`, published by `lexicons.pds.sims.computer`). The diary record `computer.sims.log.watch` became **`at.stim.tv.log`**; the other names after the last dot are unchanged: `watchlistItem`, `diary`, `watchlist`, `permissions` (and the planned `party`, `watchParty`, `partyComment`). The first cut of the rename (commit `acefd3b`, deployed briefly) named the record `at.stim.tv.watch`; records written under that short-lived name are migrated too. It was a clean cut: the app reads and writes only the new names, and the OAuth spaces scope is now `include:at.stim.tv.permissions`. Both OAuth clients carry delete-only grants on the two old collections so the move can delete the old copies (§3, "The OAuth scopes").
 
 **Left in place, on purpose:** the old `computer.sims.log.*` schema records in the old authority repo (`did:plc:gqorgf2irpe5vy6osekgc3be`) and the `_lexicon.log.sims.computer` TXT record. Nothing in the app needs them any more; they just keep old references resolvable.
 

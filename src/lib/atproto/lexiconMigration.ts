@@ -195,13 +195,13 @@ export type MigrationResult =
 export const MIGRATION_PAUSE_FALLBACK_MS = 15 * 60 * 1000;
 
 export interface MigrationOpts {
-  // False for a token from the spaces OAuth client: its granular scope has
-  // no grant on the old collections (computer.sims.log.watch,
-  // at.stim.tv.watch), so moving would fail on the deletes. A public-diary
-  // account holds such a token once it turns private notes on. With old
-  // records present the move is skipped cleanly (nothing written, not
-  // recorded as done) and runs on a later sign-in with the default client.
-  // Default true.
+  // False for a token whose granted scope can't delete in the old
+  // collections (computer.sims.log.watch, at.stim.tv.watch): a spaces-client
+  // token issued before both clients' scopes carried
+  // `repo:<old>?action=delete` (src/lib/atproto/scopes.ts; the appview
+  // decides from the token's scope). Moving would fail on the deletes, so
+  // with old records present the move is skipped cleanly (nothing written,
+  // not recorded as done) and runs after a later sign-in. Default true.
   canWriteOld?: boolean;
 }
 
