@@ -431,12 +431,16 @@ async function reconcileDue(): Promise<void> {
  * the Popfeed records through the same plan meanwhile, until the user signs
  * in again (the app asks; src/components/ReauthPrompt.tsx). The first list
  * write runs the same copy itself if this hasn't (ensureOwnLists).
- * Completion is recorded per account in the store (in memory when the
+ * TVLOG_LIST_COPY=off holds it (ops switch). Completion is recorded per account in the store (in memory when the
  * appview is off), so later requests skip it. A failure is logged and
  * retried on a later request. Never throws.
  */
 function migrateLists(agent: Agent, routing: RecordRouting, store: Store | null): void {
   const did = routing.ownerDid;
+  // Ops switch: TVLOG_LIST_COPY=off holds the background copy (pages keep
+  // showing the Popfeed records through the plan; a list write still runs
+  // the copy for its own account first, ensureOwnLists).
+  if ((process.env.TVLOG_LIST_COPY ?? "").trim().toLowerCase() === "off") return;
   try {
     if (S.migrating.has(did)) return;
     if (store ? store.migrationCompletedAt(did, LIST_COPY_MIGRATION) !== null : S.migratedNoStore.has(did)) {

@@ -59,7 +59,7 @@ export default async function RootLayout({
             avatar={session.avatar}
           />
         )}
-        {session.did && session.method === "oauth" && <ReauthPrompt did={session.did} />}
+        {session.did && <ReauthPrompt did={session.did} />}
         <Toaster />
         <OfflineIndicator />
       </body>
