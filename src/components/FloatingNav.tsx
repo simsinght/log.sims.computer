@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useOpenSearch } from "@/components/SearchOverlay";
@@ -14,16 +14,13 @@ import { useOpenSearch } from "@/components/SearchOverlay";
  * - every other signed-in page (but /search, which has its own Close button
  *   in that spot): Home alone.
  *
- * The look: no filled circles, just line icons over a soft pool of shade
- * and blur out of the bottom-right corner (the mirror of the wordmark's pool
- * on hero pages, globals.css), so they stay legible over posters. The main
- * icon is bright, the corner one muted.
- *
- * Geometry is the old pair's: the main target is 56px, 1.5rem in from the
- * edges; the corner target's centre is 14px right of and 58px above it (the
- * old 40px profile circle's centre). Pages clear the stack with body padding
- * (globals.css, keyed on data-floating-nav), the install banner sits above it
- * (stackClearance), and off the home screen it tucks away while the page
+ * The look: frosted glass (a light tint over a blur of what passes beneath,
+ * a hairline rim, a soft shadow), the same on both buttons, so they read
+ * over posters. Sizes and spots are the old pair's: a 56px main button
+ * 1.5rem in from the edges, and a 40px corner one (48px tap ring) centred
+ * 14px right of and 58px above it. Pages clear the stack with body padding
+ * (globals.css, keyed on data-floating-nav), the install banner sits above
+ * it (stackClearance), and off the home screen it tucks away while the page
  * scrolls down and while a text field has focus (the keyboard is up).
  */
 
@@ -45,16 +42,16 @@ const iconProps = {
 
 export function SearchIcon({ className }: { className?: string }) {
   return (
-    <svg {...iconProps} strokeWidth="1.7" className={className}>
-      <circle cx="11" cy="11" r="6.5" />
-      <path d="m20 20-4.2-4.2" />
+    <svg {...iconProps} strokeWidth="2" className={className}>
+      <circle cx="11" cy="11" r="7" />
+      <path d="m21 21-4.3-4.3" />
     </svg>
   );
 }
 
 export function HomeIcon({ className }: { className?: string }) {
   return (
-    <svg {...iconProps} strokeWidth="1.7" className={className}>
+    <svg {...iconProps} strokeWidth="2" className={className}>
       <path d="M3.5 11.2 12 4l8.5 7.2" />
       <path d="M6 9.5V20h12V9.5" />
       <path d="M10 20v-5.5h4V20" />
@@ -64,7 +61,7 @@ export function HomeIcon({ className }: { className?: string }) {
 
 export function ProfileIcon({ className }: { className?: string }) {
   return (
-    <svg {...iconProps} strokeWidth="1.7" className={className}>
+    <svg {...iconProps} strokeWidth="1.8" className={className}>
       <circle cx="12" cy="8" r="4" />
       <path d="M4 20c0-3.5 3.6-6 8-6s8 2.5 8 6" />
     </svg>
@@ -73,7 +70,7 @@ export function ProfileIcon({ className }: { className?: string }) {
 
 export function SettingsIcon({ className }: { className?: string }) {
   return (
-    <svg {...iconProps} strokeWidth="1.6" className={className}>
+    <svg {...iconProps} strokeWidth="1.8" className={className}>
       <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
       <circle cx="12" cy="12" r="3" />
     </svg>
@@ -156,49 +153,54 @@ const MAIN_POSITION = {
   right: "calc(1.5rem + env(safe-area-inset-right))",
   bottom: "calc(1.5rem + env(safe-area-inset-bottom))",
 };
-// The corner target's 44px box around the old 40px circle's centre.
 const CORNER_POSITION = {
-  right: "calc(16px + env(safe-area-inset-right))",
-  bottom: "calc(88px + env(safe-area-inset-bottom))",
+  right: "calc(18px + env(safe-area-inset-right))",
+  bottom: "calc(90px + env(safe-area-inset-bottom))",
 };
 
-const mainClass =
-  "fixed z-50 flex h-14 w-14 items-center justify-center text-[#ededed] transition-colors active:text-white floating-nav-icon";
-const cornerClass =
-  "fixed z-50 flex h-11 w-11 items-center justify-center text-gray-400 transition-colors hover:text-gray-200 active:text-gray-200 floating-nav-icon";
+const GLASS: CSSProperties = {
+  background: "rgba(255, 255, 255, 0.14)",
+  backdropFilter: "blur(20px) saturate(180%)",
+  WebkitBackdropFilter: "blur(20px) saturate(180%)",
+  border: "0.5px solid rgba(255, 255, 255, 0.28)",
+  boxShadow:
+    "0 4px 16px rgba(0, 0, 0, 0.35), inset 0 0.5px 0 rgba(255, 255, 255, 0.25)",
+  color: "#f5f5f7",
+};
+
+// The fade sits on each button, not on a wrapper: iOS skips a
+// backdrop-filter under a translucent ancestor until its fade ends.
+const buttonClass =
+  "fixed z-50 flex items-center justify-center rounded-full transition-[opacity,transform] duration-200 motion-reduce:transition-none";
+const mainClass = `${buttonClass} h-14 w-14 hover:scale-105 active:scale-95`;
+const cornerClass = `${buttonClass} h-10 w-10 before:absolute before:-inset-1 before:content-[''] active:scale-95`;
 
 export default function FloatingNav({ page }: { page: FloatingNavPage }) {
   const openSearch = useSearchButton(page === "home");
   const tucked = useTucked(page !== "home");
+  const fade = tucked ? "pointer-events-none opacity-0" : "opacity-100";
 
   return (
-    <div
-      data-floating-nav={page}
-      className={`transition-opacity duration-200 motion-reduce:transition-none ${
-        tucked ? "pointer-events-none opacity-0" : "opacity-100"
-      }`}
-      aria-hidden={tucked || undefined}
-    >
-      <div aria-hidden="true" className="floating-nav-pool" />
+    <div data-floating-nav={page} aria-hidden={tucked || undefined}>
       {page === "home" ? (
         <button
           type="button"
           onClick={openSearch}
           aria-label="Search"
-          className={mainClass}
-          style={MAIN_POSITION}
+          className={`${mainClass} ${fade}`}
+          style={{ ...MAIN_POSITION, ...GLASS }}
         >
-          <SearchIcon className="h-[26px] w-[26px]" />
+          <SearchIcon className="h-6 w-6" />
         </button>
       ) : (
         <Link
           href="/"
           aria-label="Home"
           tabIndex={tucked ? -1 : undefined}
-          className={mainClass}
-          style={MAIN_POSITION}
+          className={`${mainClass} ${fade}`}
+          style={{ ...MAIN_POSITION, ...GLASS }}
         >
-          <HomeIcon className="h-[26px] w-[26px]" />
+          <HomeIcon className="h-6 w-6" />
         </Link>
       )}
       {page === "home" && (
@@ -206,10 +208,10 @@ export default function FloatingNav({ page }: { page: FloatingNavPage }) {
           href="/profile"
           prefetch={false}
           aria-label="Profile"
-          className={cornerClass}
-          style={CORNER_POSITION}
+          className={`${cornerClass} ${fade}`}
+          style={{ ...CORNER_POSITION, ...GLASS }}
         >
-          <ProfileIcon className="h-[22px] w-[22px]" />
+          <ProfileIcon className="h-5 w-5" />
         </Link>
       )}
       {page === "profile" && (
@@ -218,10 +220,10 @@ export default function FloatingNav({ page }: { page: FloatingNavPage }) {
           prefetch={false}
           aria-label="Settings"
           tabIndex={tucked ? -1 : undefined}
-          className={cornerClass}
-          style={CORNER_POSITION}
+          className={`${cornerClass} ${fade}`}
+          style={{ ...CORNER_POSITION, ...GLASS }}
         >
-          <SettingsIcon className="h-[22px] w-[22px]" />
+          <SettingsIcon className="h-5 w-5" />
         </Link>
       )}
     </div>
