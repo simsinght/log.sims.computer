@@ -4,10 +4,10 @@ import { bingeStage, type BingeLevel } from "@/lib/showStats";
 /**
  * The binge word on a Shows row's pace line, drawn as one fire growing
  * through three stages (bingeStage in src/lib/showStats.ts):
- *  1 smoldering: the word smoking: thin strands curling up off it and
- *    dissolving, a warm glow at its foot, now and then a spark;
- *  2 kindling: a low band of flame under the word, licking up its sides,
- *    a strand of the same smoke off its tallest tongue, sparks more often;
+ *  1 smoldering: the word glowing warm, one thin curl of smoke rising off
+ *    it and dissolving, now and then a spark;
+ *  2 kindling: a lopsided little fire under the word, building to the
+ *    right, a curl of the same smoke off its tallest tongue;
  *  3 fire: the word on a drawn fire: a calm yellow field behind the letters,
  *    flame tongues rising above and licking up the sides, a couple of loose
  *    droplets, one red outline around the lot. (Static, as it always was.)
@@ -194,12 +194,12 @@ function Fire() {
 }
 
 /*
- * The two stages before the fire, in the same drawing space. Smoke is a few
- * strands, each a thin ribbon drawn around a curling spine: a hairline where
- * it leaves the word, fullest low down, thinning to nothing as it rises and
- * leans right (away from the count line above, whose text mostly ends over
- * the word's left half). Each strand rises, stretches, sways and dissolves on
- * its own beats, which never line up, so the smoke never visibly repeats.
+ * The two stages before the fire, in the same drawing space. Smoke is one
+ * thin ribbon drawn around a curling spine: a hairline where it leaves the
+ * word, fullest low down, thinning to nothing as it rises and leans right
+ * (away from the count line above, whose text mostly ends over the word's
+ * left half). It rises, stretches, sways and dissolves on two unequal beats,
+ * so it never visibly repeats.
  */
 
 // A strand: base (x, y), height, lean to the right by the top, curls along
@@ -232,60 +232,65 @@ function strand([x, y, h, lean, curls, phase, w]: Strand): string {
   return smooth([...left, ...right.reverse()]);
 }
 
-// Smoldering: three strands off the word, the middle one tallest. Beats in
-// seconds: [rise, sway], all different so the strands drift apart.
-const SMOLDER_STRANDS: Strand[] = [
-  [20.5, 5, 30, 11, 1.8, 0.4, 0.95],
-  [26.5, 5.4, 25, 12, 1.5, 2.2, 0.85],
-  [15, 5.6, 21, 9, 2, 4.1, 0.75],
-];
-const SMOLDER_BEATS: [number, number][] = [
-  [5.3, 7.1],
-  [6.9, 5.7],
-  [8.3, 9.6],
-];
-// Kindling: one strand off its tallest tongue (the right-hand one).
-const KINDLE_STRANDS: Strand[] = [[39.6, 4.2, 22, 7, 1.6, 1.3, 0.75]];
-const KINDLE_BEATS: [number, number][] = [[6.1, 7.7]];
+// Smoldering: a single thin curl off the right of the word, a hint rather
+// than a plume. Beats in seconds: [rise, sway], unequal so it never settles
+// into a visible loop.
+const SMOLDER_STRANDS: Strand[] = [[27.5, 5, 18, 6, 1.2, 0.9, 0.6]];
+const SMOLDER_BEATS: [number, number][] = [[6.3, 8.9]];
+// Kindling: the same curl, off its tallest tongue.
+const KINDLE_STRANDS: Strand[] = [[35.2, -0.6, 13, 5, 1.1, 1.6, 0.45]];
+const KINDLE_BEATS: [number, number][] = [[5.7, 7.9]];
 
 // A spark: where it leaves the word, how far it flies, its period and its
 // first delay (seconds). It is unseen most of its period.
 type Spark = [x: number, y: number, dx: number, dy: number, period: number, delay: number];
-const SMOLDER_SPARKS: Spark[] = [[22, 10.5, 2.4, -14, 6.7, 2.1]];
+const SMOLDER_SPARKS: Spark[] = [[26, 9.5, 2.2, -12, 7.9, 2.6]];
 const KINDLE_SPARKS: Spark[] = [
-  [17, 12.5, 1.6, -15, 3.3, 0.4],
-  [29.5, 12.8, 2.4, -13, 4.4, 1.9],
-  [6.5, 12.8, -2.2, -12, 5.6, 3.1],
+  [30, 8.5, 2.6, -15, 3.7, 0.4],
+  [22, 11, 1.4, -13, 4.9, 2.2],
+  [11, 13, -1.2, -10, 6.3, 3.6],
 ];
 
-// Kindling: a low band of flame under the word with short tongues rising
-// from it, tips at the letters' middles, and two taller ones licking up the
-// word's sides (where the fire's outer tongues are). Built like the fire:
-// tongue() shapes over a field, one red edge around the union.
+// Kindling: a lopsided little fire under the word, as a real one burns:
+// low and thin on the left, building to the right, where the tallest
+// tongues lean out past the word's end and rise over it. Tongue heights,
+// spacing and flicker beats are all uneven. Built like the fire: tongue()
+// shapes over a field, one red edge around the union, same colours.
 const KINDLE_FIELD =
-  "M-1.4 15.2C-1.4 13.6 0 12.8 2 12.9C5 13.1 7.4 12.4 10.6 12.6C14 12.8 16.4 12.2 19.8 12.4" +
-  "C23.2 12.6 25.6 12.1 28.8 12.5C31.6 12.8 33.6 12.4 35.4 12.8C37 13.1 37.6 14 37.4 15.4" +
-  "C37.2 16.8 36 17.4 34.2 17.3C31 17.1 28.6 17.6 25 17.5C21.4 17.4 18.8 17.8 15 17.6" +
-  "C11.4 17.4 8.6 17.8 5 17.6C2 17.5 -1.4 17.2 -1.4 15.2Z";
+  "M0.4 15.8C0.2 14.6 1.2 14 2.8 14C5.6 14 7.8 13.3 11 13.1C14.4 12.9 16.8 12.5 20.4 12.3" +
+  "C24 12.1 26.6 11.7 30 11.8C33.2 11.9 35.8 11.5 37.5 12.6C38.9 13.5 39.1 15 38.7 16.2" +
+  "C38.3 17.4 36.8 17.9 34.6 17.8C31.2 17.6 28.8 18.1 25.2 17.9C21.8 17.7 19 17.4 15.4 17.5" +
+  "C11.8 17.6 8.8 17.1 5.6 17.3C2.8 17.4 0.6 17.2 0.4 15.8Z";
 const KINDLE_TONGUES: Tongue[] = [
-  [-1.6, 15.6, 2.1, 9, -0.9, -1.3],
-  [4.2, 13.6, 2.1, 6.4, 0.2, 0.9],
-  [10.2, 13.4, 2.2, 5.2, -0.3, -0.8],
-  [16.4, 13.2, 2.3, 7.2, 0.3, 1],
-  [22.6, 13.2, 2.2, 5.8, -0.2, -0.9],
-  [28.6, 13.4, 2.2, 6.8, 0.3, 0.9],
-  [37.6, 15.4, 2.2, 10.5, 1.1, 1.4],
+  [0.9, 15.4, 1.7, 5.6, -1, -0.9],
+  [6.4, 13.8, 1.7, 3.4, 0.3, 0.7],
+  [12.2, 13.4, 2, 5.2, 0.6, -0.8],
+  [19.4, 12.8, 2.2, 6.6, 0.9, 1],
+  [25.8, 12.4, 2.4, 9.4, 1.4, -1.2],
+  [31.4, 12.4, 2.6, 13.4, 2.2, 1.6],
+  [37.2, 13.8, 2.1, 9.6, 2.6, 1.4],
+];
+// Flicker [duration, delay] per tongue, in seconds: no two alike.
+const KINDLE_FLICKER: [number, number][] = [
+  [1.13, -0.2],
+  [0.87, -0.9],
+  [1.41, -0.45],
+  [0.96, -1.3],
+  [1.27, -0.6],
+  [0.79, -0.1],
+  [1.06, -0.75],
 ];
 const KINDLE_PATHS = KINDLE_TONGUES.map(tongue);
-// The fire's colours over the kindling's height: yellow at the base, red tips.
+// The fire's colours over the kindling's height: yellow at the base, orange
+// up the tall tongues, red only at their tips.
 const KINDLE_STOPS: [number, string][] = [
   [17.5, "#fef9c3"],
   [15, "#fde047"],
   [13, "#fbbf24"],
-  [11.5, "#fb923c"],
-  [10, "#f97316"],
-  [8, "#e2401b"],
-  [6, "#dc2626"],
+  [10.5, "#fb923c"],
+  [7.5, "#f97316"],
+  [4, "#e2401b"],
+  [0.5, "#dc2626"],
 ];
 
 const v = (vars: Record<string, string | number>) => vars as CSSProperties;
@@ -308,7 +313,7 @@ function Sparks({ sparks }: { sparks: Spark[] }) {
 }
 
 /**
- * Smoke strands: an outer group sways from the strand's base, the strand
+ * Smoke: an outer group sways from the strand's base, the strand
  * inside rises, stretches and dissolves. Pale and faint, densest just above
  * the word, gone by the top of the line above.
  */
@@ -333,7 +338,7 @@ function Smoke({ id, strands, beats }: { id: string; strands: Strand[]; beats: [
           <stop offset="1" stopColor="#a8a29e" stopOpacity="0" />
         </linearGradient>
       </defs>
-      <g fill={`url(#${id}-smoke)`}>
+      <g fill={`url(#${id}-smoke)`} opacity="0.75">
         {strands.map((s, i) => (
           <g
             key={i}
@@ -353,7 +358,21 @@ function Smoke({ id, strands, beats }: { id: string; strands: Strand[]; beats: [
 }
 
 /** A faint warm glow behind the foot of the word. */
-function Glow({ id, rx, ry, cy, strength }: { id: string; rx: number; ry: number; cy: number; strength: number }) {
+function Glow({
+  id,
+  cx = 18,
+  cy,
+  rx,
+  ry,
+  strength,
+}: {
+  id: string;
+  cx?: number;
+  cy: number;
+  rx: number;
+  ry: number;
+  strength: number;
+}) {
   return (
     <>
       <defs>
@@ -363,7 +382,7 @@ function Glow({ id, rx, ry, cy, strength }: { id: string; rx: number; ry: number
           <stop offset="1" stopColor="#ea580c" stopOpacity="0" />
         </radialGradient>
       </defs>
-      <ellipse className="binge-haze" cx="18" cy={cy} rx={rx} ry={ry} fill={`url(#${id}-glow)`} />
+      <ellipse className="binge-haze" cx={cx} cy={cy} rx={rx} ry={ry} fill={`url(#${id}-glow)`} />
     </>
   );
 }
@@ -387,7 +406,7 @@ function Smolder() {
   );
 }
 
-/** Stage 2: low flames under the word, licking up its sides. */
+/** Stage 2: a lopsided little fire under the word, building to the right. */
 function Kindling() {
   const id = useId();
   return (
@@ -414,7 +433,7 @@ function Kindling() {
             ))}
           </linearGradient>
         </defs>
-        <Glow id={id} cy={15.5} rx={24} ry={7} strength={0.5} />
+        <Glow id={id} cx={21} cy={15.5} rx={24} ry={7} strength={0.5} />
         <Smoke id={id} strands={KINDLE_STRANDS} beats={KINDLE_BEATS} />
         {/* One red edge around the union: fat strokes under all the fills.
             A tongue's edge and fill flicker on the same beat. */}
@@ -432,7 +451,10 @@ function Kindling() {
                 key={i}
                 d={d}
                 className="binge-tongue"
-                style={v({ "--d": `${0.9 + (i % 3) * 0.23}s`, "--delay": `${-i * 0.37}s` })}
+                style={v({
+                  "--d": `${KINDLE_FLICKER[i][0]}s`,
+                  "--delay": `${KINDLE_FLICKER[i][1]}s`,
+                })}
               />
             ))}
           </g>

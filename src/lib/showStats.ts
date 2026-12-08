@@ -265,8 +265,8 @@ export function bingeLevel(episodes: number, days: number, hours: number | null)
 /**
  * How a binge level is drawn: the same fire at three sizes, so the ladder
  * reads as one fire growing (src/components/BingeBadge.tsx draws them).
- *   1 smoldering  the word smoking, warm at its foot, now and then a spark
- *   2 kindling    low flames under the word, licking up its sides
+ *   1 smoldering  the word glowing warm, a curl of smoke, now and then a spark
+ *   2 kindling    a lopsided little fire under the word
  *   3 fire        the word on a fire (the top stage)
  * The thresholds are the levels' (BINGE_L*_PER_DAY above); this only names
  * the picture. Anything else (0, a missing level on an old cached page) has

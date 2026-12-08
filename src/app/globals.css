@@ -247,8 +247,8 @@ body:has(.hero-under-header) .top-edge-strip {
 /*
  * The binge stages' motion (src/components/BingeBadge.tsx). Opacity and
  * transforms on a few small SVG shapes per badge; each shape sets its own
- * beat in --d (and --delay). Without motion the smoke stands still as one
- * faint strand, and sparks stay hidden.
+ * beat in --d (and --delay). Without motion the smoke stands still as a
+ * faint curl, and sparks stay hidden.
  */
 .binge-spark {
   opacity: 0;
@@ -261,10 +261,6 @@ body:has(.hero-under-header) .top-edge-strip {
 }
 .binge-strand {
   opacity: 0.6;
-}
-/* Standing still, one strand is enough. */
-.binge-sway + .binge-sway .binge-strand {
-  opacity: 0;
 }
 @media (prefers-reduced-motion: no-preference) {
   .binge-haze {
