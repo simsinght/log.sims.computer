@@ -17,7 +17,6 @@ import {
   isAtprotoOauthScope,
 } from "@atproto/oauth-scopes";
 import {
-  BLOB_SCOPE,
   LEGACY_DELETE_COLLECTIONS,
   OAUTH_SCOPE,
   PERMISSION_SET_SCOPE,
@@ -65,7 +64,8 @@ for (const [name, scope] of Object.entries(CLIENTS)) {
   check(`${name}: no transition:* scope`, !tokens.some((t) => t.startsWith("transition:")), tokens);
   check(`${name}: no rpc/account/identity grant`, !tokens.some((t) => /^(rpc|account|identity)\b/.test(t)), tokens);
   check(`${name}: no wildcard repo grant`, !tokens.some((t) => /^repo(:\*|\?.*collection=\*)/.test(t)), tokens);
-  check(`${name}: carries the blob grant`, tokens.includes(BLOB_SCOPE));
+  check(`${name}: no blob grant (tvlog uploads nothing)`, !tokens.some((t) => /^blob\b/.test(t)), tokens);
+  check(`${name}: no legacy-collection grant`, !LEGACY_DELETE_COLLECTIONS.some((c) => tokens.some((t) => t.includes(c))), tokens);
 }
 check("default: no permission set (no space grants)", !OAUTH_SCOPE.split(" ").some((t) => t.startsWith("include:")));
 check("spaces: carries include:at.stim.tv.permissions", SPACES_OAUTH_SCOPE.split(" ").includes(PERMISSION_SET_SCOPE));
@@ -84,18 +84,12 @@ for (const [name, scope] of Object.entries(CLIENTS)) {
     check(`${name}: ${c} create/update/delete`, ACTIONS.every((action) => p.allowsRepo({ collection: c, action })));
   }
   for (const c of LEGACY_DELETE_COLLECTIONS) {
-    check(
-      `${name}: ${c} delete only`,
-      p.allowsRepo({ collection: c, action: "delete" }) &&
-        !p.allowsRepo({ collection: c, action: "create" }) &&
-        !p.allowsRepo({ collection: c, action: "update" }),
-    );
+    check(`${name}: no write at all on ${c}`, !ACTIONS.some((action) => p.allowsRepo({ collection: c, action })));
   }
   for (const c of ["app.bsky.feed.post", "app.bsky.graph.follow", "app.bsky.actor.profile", "app.bsky.feed.like"]) {
     check(`${name}: no write on ${c}`, !ACTIONS.some((action) => p.allowsRepo({ collection: c, action })));
   }
-  check(`${name}: poster upload (image/jpeg) allowed`, p.allowsBlob({ mime: "image/jpeg" }));
-  check(`${name}: non-image upload refused`, !p.allowsBlob({ mime: "video/mp4" }));
+  check(`${name}: no upload of any kind`, !p.allowsBlob({ mime: "image/jpeg" }) && !p.allowsBlob({ mime: "video/mp4" }));
   check(
     `${name}: no appview call on the user's behalf`,
     !p.allowsRpc({ aud: "did:web:api.bsky.app#bsky_appview", lxm: "app.bsky.actor.getPreferences" }) &&
@@ -160,9 +154,8 @@ console.log("every collection the app writes is granted");
       READ_ONLY.has(c);
     check(`named collection ${c} is covered`, covered);
   }
-  const uploads = files.flatMap((f) => [...src(f).matchAll(/uploadBlob\([^)]*encoding:\s*"([^"]+)"/g)].map((m) => m[1]));
-  check("the scan found the poster upload", uploads.length > 0);
-  for (const mime of uploads) check(`upload ${mime} granted`, defaultPerms.allowsBlob({ mime }));
+  const uploads = files.filter((f) => /\buploadBlob\(/.test(src(f)));
+  check("no uploadBlob anywhere under src (no blob grant)", uploads.length === 0, uploads);
 }
 
 console.log("names match the app's");
@@ -180,7 +173,7 @@ console.log("names match the app's");
   );
   const mig = consts("src/lib/atproto/lexiconMigration.ts");
   const old = [/OLD_WATCH = "([^"]+)"/.exec(mig)?.[1], /INTERIM_WATCH = "([^"]+)"/.exec(mig)?.[1]];
-  check("legacy delete grants = the migration's old collections", old.sort().join() === [...LEGACY_DELETE_COLLECTIONS].sort().join(), old);
+  check("LEGACY_DELETE_COLLECTIONS = the migration's old collections", old.sort().join() === [...LEGACY_DELETE_COLLECTIONS].sort().join(), old);
   check("favorites collection requested ahead of the feature", (PUBLIC_REPO_COLLECTIONS as readonly string[]).includes("at.stim.tv.favorite"));
 }
 
@@ -196,12 +189,21 @@ console.log("client metadata and authorize");
   check("upgrade route uses authorizeWithFallback", src("src/app/api/auth/upgrade/route.ts").includes('authorizeWithFallback("spaces",'));
   // The fallback must only ever be able to succeed against the old metadata:
   // the previous default scope must not be declared by the new metadata.
-  check("previous default scope is the old transition:generic", PREVIOUS_OAUTH_SCOPE === "atproto transition:generic");
-  check("new default metadata does not declare transition:generic", !OAUTH_SCOPE.split(" ").includes("transition:generic"));
-  check(
-    "previous spaces scope is a subset of the new one (same grants minus favorite + legacy deletes)",
-    PREVIOUS_SPACES_OAUTH_SCOPE.split(" ").every((t) => SPACES_OAUTH_SCOPE.split(" ").includes(t)),
-  );
+  // The previous strings are the ones the release before declared, so each
+  // must hold at least one token the new metadata doesn't (or the fallback
+  // could succeed against the NEW metadata and hand out the old grants).
+  for (const [label, prev, cur] of [
+    ["default", PREVIOUS_OAUTH_SCOPE, OAUTH_SCOPE],
+    ["spaces", PREVIOUS_SPACES_OAUTH_SCOPE, SPACES_OAUTH_SCOPE],
+  ] as const) {
+    check(`previous ${label} scope parses`, prev.split(" ").every((t) => isAtprotoOauthScope(t)));
+    check(`previous ${label} scope differs from the current one`, prev !== cur);
+    check(
+      `previous ${label} scope is undeclared by the new metadata`,
+      prev.split(" ").some((t) => !cur.split(" ").includes(t)),
+    );
+    check(`previous ${label} scope has no transition:*`, !prev.includes("transition:"));
+  }
 }
 
 console.log("granted-scope helper agrees with @atproto/oauth-scopes");
@@ -229,10 +231,10 @@ console.log("granted-scope helper agrees with @atproto/oauth-scopes");
       check(`"${g}" delete ${c}: ${want}`, scopeAllowsRepoDelete(g, c) === want);
     }
   }
-  check("old default sessions can run the migration", scopeCanDeleteLegacy(PREVIOUS_OAUTH_SCOPE));
-  check("new default sessions can run the migration", scopeCanDeleteLegacy(OAUTH_SCOPE));
-  check("new spaces sessions can run the migration", scopeCanDeleteLegacy(SPACES_OAUTH_SCOPE));
-  check("old spaces sessions skip it", !scopeCanDeleteLegacy(PREVIOUS_SPACES_OAUTH_SCOPE));
+  check("transition:generic sessions can run the migration", scopeCanDeleteLegacy("atproto transition:generic"));
+  check("previous-release sessions can run the migration", scopeCanDeleteLegacy(PREVIOUS_OAUTH_SCOPE) && scopeCanDeleteLegacy(PREVIOUS_SPACES_OAUTH_SCOPE));
+  check("new default sessions skip it", !scopeCanDeleteLegacy(OAUTH_SCOPE));
+  check("new spaces sessions skip it", !scopeCanDeleteLegacy(SPACES_OAUTH_SCOPE));
   check("no scope: skip", !scopeCanDeleteLegacy(undefined));
 }
 

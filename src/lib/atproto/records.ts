@@ -2,7 +2,6 @@ import type { Agent } from "@atproto/api";
 import {
   getWorkDetail,
   getEpisodeTmdbId,
-  fetchPosterJpeg,
   type WorkDetail,
 } from "@/lib/tmdb";
 import {
@@ -307,9 +306,11 @@ interface Blob {
 }
 
 // The card on popfeed.social is drawn from these denormalized fields, so every
-// listItem write carries the full TMDB-derived display set plus an uploaded
-// poster blob. Uploading a blob costs a round-trip, so we reuse an existing
-// item's blob rather than re-uploading on every episode log.
+// listItem write carries the full TMDB-derived display set. The poster is a
+// TMDB URL (posterUrl, w500), as on custom-list items, the importer's shelf
+// items and most of Popfeed's own items; nothing is uploaded, so the OAuth
+// scopes carry no blob grant. An item that already holds an uploaded poster
+// blob (written before December 2026) keeps it and its URL.
 export interface DisplayFields {
   title: string;
   identifiers: Record<string, string>;
@@ -322,14 +323,12 @@ export interface DisplayFields {
   mainCreditRole?: string;
 }
 
-export async function buildDisplayFields(
-  agent: Agent,
-  did: string,
+export function buildDisplayFields(
   detail: WorkDetail,
   title: string,
   existingPoster?: Blob,
   existingPosterUrl?: string,
-): Promise<DisplayFields> {
+): DisplayFields {
   const identifiers: Record<string, string> = { tmdbId: String(detail.tmdbId) };
   if (detail.imdbId) identifiers.imdbId = detail.imdbId;
 
@@ -346,14 +345,9 @@ export async function buildDisplayFields(
   if (existingPoster && existingPosterUrl) {
     fields.poster = existingPoster;
     fields.posterUrl = existingPosterUrl;
-  } else if (detail.posterPath) {
-    const bytes = await fetchPosterJpeg(detail.posterPath);
-    if (bytes) {
-      const uploaded = await agent.uploadBlob(bytes, { encoding: "image/jpeg" });
-      const blob = uploaded.data.blob;
-      fields.poster = blob as unknown as Blob;
-      fields.posterUrl = `https://cdn.bsky.app/img/feed_fullsize/plain/${did}/${blob.ref.toString()}@jpeg`;
-    }
+  } else {
+    const posterUrl = detail.posterUrl("w500");
+    if (posterUrl) fields.posterUrl = posterUrl;
   }
   return fields;
 }
@@ -403,9 +397,7 @@ export async function upsertListItemWithHistory(
   const now = new Date().toISOString();
   const prev = existing?.value as ListItemValue | undefined;
 
-  const display = await buildDisplayFields(
-    agent,
-    did,
+  const display = buildDisplayFields(
     detail,
     input.title,
     prev?.poster as Blob | undefined,
@@ -785,7 +777,7 @@ export async function addToWatchlist(
 
   const listUri = await ensureList(agent, did, "tv_show_watchlist");
   const detail = await getWorkDetail(TV, input.tmdbId);
-  const display = await buildDisplayFields(agent, did, detail, input.title);
+  const display = buildDisplayFields(detail, input.title);
 
   const value: ListItemValue = {
     $type: LIST_ITEM_COLLECTION,

@@ -34,7 +34,7 @@ import {
 export type { OAuthClientTag, OAuthClientRef };
 export { resolveClientTagFromState };
 
-// Both clients' scopes are granular (repo + blob, plus the permission set's
+// Both clients' scopes are granular (repo grants, plus the permission set's
 // space grants for the spaces client); see ./scopes for what each grant is
 // for and why existing sessions are unaffected by a change.
 export { OAUTH_SCOPE, SPACES_OAUTH_SCOPE };
@@ -56,7 +56,14 @@ function buildMetadata(tag: OAuthClientTag, baseUrl: string) {
   const { path, scope } = metadataFor(tag);
   return {
     client_id: `${base}/api/auth/${path}`,
+    // Name and logo: the reference consent screen (@atproto/oauth-provider-ui)
+    // shows them only for clients the authorization server marks trusted;
+    // for others it shows the client_id's URL. Declared anyway (harmless,
+    // and used wherever a server does trust us). No tos_uri/policy_uri: tvlog
+    // has no such pages, and without them the consent screen's "terms of
+    // service and privacy policy" words render as plain, unlinked text.
     client_name: "tvlog",
+    logo_uri: `${base}/icons/icon-192.png`,
     client_uri: base,
     redirect_uris: [`${base}/api/auth/callback`] as [string, ...string[]],
     scope,

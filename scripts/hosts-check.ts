@@ -82,6 +82,8 @@ for (const origin of O) {
     );
     eq(`${label}: client_uri / jwks_uri on this origin`, [meta.client_uri, meta.jwks_uri], [origin, `${origin}/api/auth/jwks.json`]);
     eq(`${label}: scope unchanged`, meta.scope, scope);
+    eq(`${label}: name and logo (logo on this origin)`, [meta.client_name, meta.logo_uri], ["tvlog", `${origin}/icons/icon-192.png`]);
+    check(`${label}: no tos/policy links (no such pages)`, !("tos_uri" in meta) && !("policy_uri" in meta));
     const client = await oauth.getOAuthClient(tag, origin);
     eq(`${label}: SDK client (validated with the keyset) carries it`, client.clientMetadata.client_id, meta.client_id);
   }

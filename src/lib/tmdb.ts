@@ -1348,17 +1348,6 @@ export async function getPersonShowEpisodes(
   };
 }
 
-export async function fetchPosterJpeg(
-  posterPath: string,
-  size = "w500",
-): Promise<Uint8Array | null> {
-  count("tmdb.posterFetches");
-  const res = await fetch(`${TMDB_IMAGE_BASE_URL}/${size}${posterPath}`);
-  if (!res.ok) return null;
-  const buf = await res.arrayBuffer();
-  return new Uint8Array(buf);
-}
-
 export async function search(
   query: string,
   type: SearchType,
