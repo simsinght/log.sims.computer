@@ -25,23 +25,19 @@
  *    so gaps between seasons don't count. Only seasons with >= 2 plausible
  *    watches contribute; no such season, no pace.
  *  - Binge level: pooled over the seasons with >= BINGE_MIN_EPISODES
- *    plausible watches. The rate is their episodes per day of their spans
- *    summed (each season's own span; a span under a day counts as a whole
- *    day), and hours per day is those episodes' runtime over the same days
- *    (only when every pooled season's runtime is known). Gaps between
- *    seasons never count. Level:
- *      0  rate <= BINGE_L1_PER_DAY (1)                 no badge
- *      1  rate >  BINGE_L1_PER_DAY                      smoldering
- *      2  rate >= BINGE_L2_PER_DAY (3)                  kindling
- *      3  rate >= BINGE_L3_PER_DAY (4), or a binge at
- *         >= BINGE_L3_HOURS_PER_DAY (3) hours a day     fire
- *    Short episodes count for less: when the pooled episodes' average
- *    runtime is known and under SHORT_EPISODE_MINUTES (30), each counts as
- *    SHORT_EPISODE_WEIGHT (half) an episode toward the rate, so a sitcom
- *    needs > 2 a day to smolder, 6 to kindle, 8 for the fire (the hours rule
- *    is unchanged). Pooling lets one fast season carry a slow one (and the
- *    reverse); the Seasons view, which runs this per season, shows each
- *    season's own level.
+ *    plausible watches. The rate is in standard episodes a day: the pooled
+ *    episodes' minutes (each season's runtime per episode, or
+ *    BINGE_STANDARD_EPISODE_MINUTES (45) when unknown) over 45, per day of
+ *    their spans summed (each season's own span; a span under a day counts as
+ *    a whole day). Gaps between seasons never count. So a long episode counts
+ *    for more than one, a short one for less. Level (BINGE_LEVEL_MIN):
+ *      0  rate <= 1                                     no badge
+ *      1  rate >  1  (more than 45 min a day)           smoldering
+ *      2  rate >= 2  (1 h 30)                           flickering
+ *      3  rate >= 3  (2 h 15)                           kindling
+ *      4  rate >= 4  (3 h)                              fire
+ *    Pooling lets one fast season carry a slow one (and the reverse); the
+ *    Seasons view, which runs this per season, shows each season's own level.
  *  - As it aired: see the AS_AIRED_* constants. A bulk-marked season never
  *    qualifies (but still counts as judged).
  *  - Plausible: a season whose watches look bulk-marked (an import or a
@@ -95,7 +91,8 @@ export interface ShowStats {
   // Their precision when coarse (watchedAtPrecision); absent when exact.
   firstWatchedPrecision?: WatchPrecision;
   lastWatchedPrecision?: WatchPrecision;
-  // 0 none, 1 smoldering, 2 kindling, 3 fire; see BINGE_* and bingeStage below.
+  // 0 none, 1 smoldering, 2 flickering, 3 kindling, 4 fire; see BINGE_* and
+  // bingeStage below.
   bingeLevel: BingeLevel;
   // bingeLevel >= 1.
   binged: boolean;
@@ -103,20 +100,16 @@ export interface ShowStats {
   asAired: boolean;
 }
 
-export type BingeLevel = 0 | 1 | 2 | 3;
+export type BingeLevel = 0 | 1 | 2 | 3 | 4;
 
 export const BINGE_MIN_EPISODES = 4;
-// Episodes per day of span: above L1 is a binge (smoldering), from L2
-// kindling, from L3 on fire.
-export const BINGE_L1_PER_DAY = 1;
-export const BINGE_L2_PER_DAY = 3;
-export const BINGE_L3_PER_DAY = 4;
-// Or fiery at this many hours of runtime a day (when the runtime is known).
-export const BINGE_L3_HOURS_PER_DAY = 3;
-// Episodes shorter than this on average (runtime known) weigh less: two of
-// them count as one toward the per-day rate.
-export const SHORT_EPISODE_MINUTES = 30;
-export const SHORT_EPISODE_WEIGHT = 0.5;
+// The binge rate's unit: a standard episode is this many minutes of runtime
+// (and an episode whose runtime is unknown counts as exactly one).
+export const BINGE_STANDARD_EPISODE_MINUTES = 45;
+// Standard episodes a day where levels 1-4 start: level 1 is strictly more
+// than BINGE_LEVEL_MIN[0] (one episode a day is not a binge), the others from
+// their value on.
+export const BINGE_LEVEL_MIN = [1, 2, 3, 4] as const;
 // Same-minute first-watches beyond one sitting-day of viewing are bulk marks.
 // "As it aired": a season released over at least AS_AIRED_MIN_RELEASE_DAYS
 // (an all-at-once drop never qualifies), with at least AS_AIRED_MIN_EPISODES
@@ -249,32 +242,39 @@ function seasonAsAired(
   return { n, ok };
 }
 
-/** The binge level for `episodes` watched over `days` (>= 1 per season). */
-export function bingeLevel(episodes: number, days: number, hours: number | null): BingeLevel {
-  if (days <= 0 || episodes <= 0) return 0;
-  // `hours` is known only when every pooled season's runtime is.
-  const short = hours !== null && (hours * 60) / episodes < SHORT_EPISODE_MINUTES;
-  const rate = ((short ? SHORT_EPISODE_WEIGHT : 1) * episodes) / days;
-  if (rate <= BINGE_L1_PER_DAY) return 0;
-  if (rate >= BINGE_L3_PER_DAY) return 3;
-  if (hours !== null && hours / days >= BINGE_L3_HOURS_PER_DAY) return 3;
-  if (rate >= BINGE_L2_PER_DAY) return 2;
-  return 1;
+/**
+ * The binge level for `minutes` of runtime watched over `days` (>= 1 per
+ * season): standard episodes (BINGE_STANDARD_EPISODE_MINUTES) a day against
+ * BINGE_LEVEL_MIN.
+ */
+export function bingeLevel(minutes: number, days: number): BingeLevel {
+  if (days <= 0 || minutes <= 0) return 0;
+  const rate = minutes / BINGE_STANDARD_EPISODE_MINUTES / days;
+  const [l1, l2, l3, l4] = BINGE_LEVEL_MIN;
+  if (rate >= l4) return 4;
+  if (rate >= l3) return 3;
+  if (rate >= l2) return 2;
+  if (rate > l1) return 1;
+  return 0;
 }
 
 /**
- * How a binge level is drawn: the same fire at three sizes, so the ladder
+ * How a binge level is drawn: the same fire at four sizes, so the ladder
  * reads as one fire growing (src/components/BingeBadge.tsx draws them).
  *   1 smoldering  the word glowing warm, a curl of smoke, now and then a spark
- *   2 kindling    a lopsided little fire under the word
- *   3 fire        the word on a fire (the top stage)
- * The thresholds are the levels' (BINGE_L*_PER_DAY above); this only names
+ *   2 flickering  a couple of small flames licking at the word's foot
+ *   3 kindling    a lopsided little fire under the word
+ *   4 fire        the word on a fire (the top stage)
+ * The names are the URL's ?binge= values, each tied to its picture: when the
+ * fourth level came in (8 Dec 2026) the new picture went in between, so an
+ * older ?binge=kindling or ?binge=fire link still shows the same drawing.
+ * The thresholds are the levels' (BINGE_LEVEL_MIN above); this only names
  * the picture. Anything else (0, a missing level on an old cached page) has
  * no stage and draws nothing.
  */
-export type BingeStage = "smoldering" | "kindling" | "fire";
+export type BingeStage = "smoldering" | "flickering" | "kindling" | "fire";
 
-export const BINGE_STAGES: readonly BingeStage[] = ["smoldering", "kindling", "fire"];
+export const BINGE_STAGES: readonly BingeStage[] = ["smoldering", "flickering", "kindling", "fire"];
 
 export function bingeStage(level: number | null | undefined): BingeStage | null {
   if (typeof level !== "number" || !Number.isFinite(level) || level < 1) return null;
@@ -321,9 +321,8 @@ export function showStats(watches: StatWatch[], info: StatShowInfo): ShowStats {
 
   let paceMs = 0;
   let paced = false;
-  let bingeEps = 0;
+  let bingeMinutes = 0;
   let bingeDays = 0;
-  let bingeHours: number | null = 0;
   // Episodes in seasons judged "as it aired", and in those that were.
   let judgedEps = 0;
   let asAiredEps = 0;
@@ -342,13 +341,12 @@ export function showStats(watches: StatWatch[], info: StatShowInfo): ShowStats {
     paceMs += span;
     const n = [...eps.values()].filter((t) => !Number.isNaN(t)).length;
     if (n >= BINGE_MIN_EPISODES) {
-      bingeEps += n;
+      bingeMinutes += n * (runtime || BINGE_STANDARD_EPISODE_MINUTES);
       bingeDays += Math.max(span / DAY, 1);
-      bingeHours = runtime && bingeHours !== null ? bingeHours + (n * runtime) / 60 : null;
     }
   }
 
-  const level = bingeLevel(bingeEps, bingeDays, bingeHours);
+  const level = bingeLevel(bingeMinutes, bingeDays);
   return {
     watched,
     specialsOnly,

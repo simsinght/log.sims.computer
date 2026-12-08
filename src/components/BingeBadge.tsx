@@ -3,12 +3,15 @@ import { bingeStage, type BingeLevel } from "@/lib/showStats";
 
 /**
  * The binge word on a Shows row's pace line, drawn as one fire growing
- * through three stages (bingeStage in src/lib/showStats.ts):
+ * through four stages (bingeStage in src/lib/showStats.ts):
  *  1 smoldering: the word glowing warm, one thin curl of smoke rising off
  *    it and dissolving, now and then a spark;
- *  2 kindling: a lopsided little fire under the word, building to the
+ *  2 flickering: the fire catching: a small bed of embers under the word's
+ *    right half and a couple of little tongues licking up its foot, the same
+ *    curl of smoke off the taller one;
+ *  3 kindling: a lopsided little fire under the word, building to the
  *    right, a curl of the same smoke off its tallest tongue;
- *  3 fire: the word on a drawn fire: a calm yellow field behind the letters,
+ *  4 fire: the word on a drawn fire: a calm yellow field behind the letters,
  *    flame tongues rising above and licking up the sides, a couple of loose
  *    droplets, one red outline around the lot. (Static, as it always was.)
  * No emoji, no icon library: the shapes are drawn here; the motion is CSS
@@ -22,8 +25,9 @@ import { bingeStage, type BingeLevel } from "@/lib/showStats";
 
 const LABEL: Record<Exclude<BingeLevel, 0>, string> = {
   1: "binged",
-  2: "binged hard",
-  3: "binged on fire",
+  2: "binged, catching fire",
+  3: "binged hard",
+  4: "binged on fire",
 };
 
 /** Whether the badge at `level` draws outside its line (every stage does). */
@@ -194,7 +198,7 @@ function Fire() {
 }
 
 /*
- * The two stages before the fire, in the same drawing space. Smoke is one
+ * The three stages before the fire, in the same drawing space. Smoke is one
  * thin ribbon drawn around a curling spine: a hairline where it leaves the
  * word, fullest low down, thinning to nothing as it rises and leans right
  * (away from the count line above, whose text mostly ends over the word's
@@ -291,6 +295,44 @@ const KINDLE_STOPS: [number, string][] = [
   [7.5, "#f97316"],
   [4, "#e2401b"],
   [0.5, "#dc2626"],
+];
+
+// Flickering: the fire catching. A short bed of embers under the end of the
+// word (where kindling builds) and three little tongues growing to the right,
+// the tallest licking up past the "d": two-thirds of the kindling's height and
+// none on the left half, so it is plainly less. Smaller tongues flicker faster.
+const FLICKER_FIELD =
+  "M22.2 15C22 14.2 22.9 13.8 24.2 13.8C26.6 13.7 28.8 13.4 31.6 13.3" +
+  "C34.2 13.2 36.4 13.1 37.9 13.8C38.9 14.3 39.1 15.2 38.7 15.9" +
+  "C38.3 16.6 37.2 16.8 35.6 16.7C33.2 16.6 31.4 16.9 28.8 16.7" +
+  "C26.6 16.5 25 16.7 23.6 16.5C22.6 16.4 22.3 15.7 22.2 15Z";
+const FLICKER_TONGUES: Tongue[] = [
+  [25.8, 14.2, 1.4, 3.4, 0.4, -0.7],
+  [31, 13.8, 1.8, 5.8, 1, 1.1],
+  [36.4, 14, 1.9, 8.4, 2.2, 1.4],
+];
+const FLICKER_FLICKER: [number, number][] = [
+  [0.83, -0.3],
+  [1.09, -0.7],
+  [0.91, -0.15],
+];
+const FLICKER_PATHS = FLICKER_TONGUES.map(tongue);
+// The kindling's colours over this smaller fire's height.
+const FLICKER_STOPS: [number, string][] = [
+  [16.8, "#fef9c3"],
+  [14.8, "#fde047"],
+  [13, "#fbbf24"],
+  [11, "#fb923c"],
+  [9, "#f97316"],
+  [7.2, "#e2401b"],
+  [5.6, "#dc2626"],
+];
+// The same curl of smoke, off the taller tongue's tip.
+const FLICKER_STRANDS: Strand[] = [[38.8, 5.8, 14, 4.5, 1.15, 1.2, 0.5]];
+const FLICKER_BEATS: [number, number][] = [[6, 8.4]];
+const FLICKER_SPARKS: Spark[] = [
+  [33, 9, 2.4, -13, 5.3, 1.1],
+  [27, 12, 1, -10, 7.1, 3.9],
 ];
 
 const v = (vars: Record<string, string | number>) => vars as CSSProperties;
@@ -406,35 +448,56 @@ function Smolder() {
   );
 }
 
-/** Stage 2: a lopsided little fire under the word, building to the right. */
-function Kindling() {
+/**
+ * A small fire under the word (stages 2 and 3), built like the fire:
+ * tongue() shapes over a field, one red edge around the union, the fire's
+ * colours over its own height, plus a glow, a curl of smoke and sparks.
+ */
+function SmallFire({
+  field,
+  tongues,
+  flicker,
+  stops,
+  glow,
+  strands,
+  beats,
+  sparks,
+  margin,
+  text,
+}: {
+  field: string;
+  tongues: string[];
+  flicker: [number, number][];
+  stops: [number, string][];
+  glow: { cx: number; cy: number; rx: number; ry: number; strength: number };
+  strands: Strand[];
+  beats: [number, number][];
+  sparks: Spark[];
+  margin: string;
+  text: CSSProperties;
+}) {
   const id = useId();
+  const top = stops[stops.length - 1][0];
+  const bottom = stops[0][0];
   return (
-    <span className="relative isolate ml-[0.45em] mr-[0.45em] inline-block">
+    <span className={`relative isolate inline-block ${margin}`}>
       <svg aria-hidden viewBox="0 0 36 16" overflow="visible" className={svgClass}>
         <defs>
           <linearGradient
             id={`${id}-flame`}
             gradientUnits="userSpaceOnUse"
             x1="0"
-            y1={KINDLE_STOPS[0][0]}
+            y1={bottom}
             x2="0"
-            y2={KINDLE_STOPS[KINDLE_STOPS.length - 1][0]}
+            y2={top}
           >
-            {KINDLE_STOPS.map(([y, c]) => (
-              <stop
-                key={y}
-                offset={r(
-                  (KINDLE_STOPS[0][0] - y) /
-                    (KINDLE_STOPS[0][0] - KINDLE_STOPS[KINDLE_STOPS.length - 1][0]),
-                )}
-                stopColor={c}
-              />
+            {stops.map(([y, c]) => (
+              <stop key={y} offset={r((bottom - y) / (bottom - top))} stopColor={c} />
             ))}
           </linearGradient>
         </defs>
-        <Glow id={id} cx={21} cy={15.5} rx={24} ry={7} strength={0.5} />
-        <Smoke id={id} strands={KINDLE_STRANDS} beats={KINDLE_BEATS} />
+        <Glow id={id} {...glow} />
+        <Smoke id={id} strands={strands} beats={beats} />
         {/* One red edge around the union: fat strokes under all the fills.
             A tongue's edge and fill flicker on the same beat. */}
         {(["#dc2626", `url(#${id}-flame)`] as const).map((fill, layer) => (
@@ -445,24 +508,57 @@ function Kindling() {
               ? { stroke: "#dc2626", strokeWidth: 1.1, strokeLinejoin: "round" as const }
               : {})}
           >
-            <path d={KINDLE_FIELD} />
-            {KINDLE_PATHS.map((d, i) => (
+            <path d={field} />
+            {tongues.map((d, i) => (
               <path
                 key={i}
                 d={d}
                 className="binge-tongue"
-                style={v({
-                  "--d": `${KINDLE_FLICKER[i][0]}s`,
-                  "--delay": `${KINDLE_FLICKER[i][1]}s`,
-                })}
+                style={v({ "--d": `${flicker[i][0]}s`, "--delay": `${flicker[i][1]}s` })}
               />
             ))}
           </g>
         ))}
-        <Sparks sparks={KINDLE_SPARKS} />
+        <Sparks sparks={sparks} />
       </svg>
-      <span style={{ color: "#fed7aa", textShadow: "0 0 2px rgb(69 10 10 / 0.9)" }}>binged</span>
+      <span style={text}>binged</span>
     </span>
+  );
+}
+
+/** Stage 2: the fire catching, two little tongues at the word's foot. */
+function Flickering() {
+  return (
+    <SmallFire
+      field={FLICKER_FIELD}
+      tongues={FLICKER_PATHS}
+      flicker={FLICKER_FLICKER}
+      stops={FLICKER_STOPS}
+      glow={{ cx: 28, cy: 14.5, rx: 20, ry: 6, strength: 0.5 }}
+      strands={FLICKER_STRANDS}
+      beats={FLICKER_BEATS}
+      sparks={FLICKER_SPARKS}
+      margin="ml-[0.15em] mr-[0.3em]"
+      text={{ color: "#fde68a", textShadow: "0 1px 3px rgb(234 88 12 / 0.75)" }}
+    />
+  );
+}
+
+/** Stage 3: a lopsided little fire under the word, building to the right. */
+function Kindling() {
+  return (
+    <SmallFire
+      field={KINDLE_FIELD}
+      tongues={KINDLE_PATHS}
+      flicker={KINDLE_FLICKER}
+      stops={KINDLE_STOPS}
+      glow={{ cx: 21, cy: 15.5, rx: 24, ry: 7, strength: 0.5 }}
+      strands={KINDLE_STRANDS}
+      beats={KINDLE_BEATS}
+      sparks={KINDLE_SPARKS}
+      margin="ml-[0.45em] mr-[0.45em]"
+      text={{ color: "#fed7aa", textShadow: "0 0 2px rgb(69 10 10 / 0.9)" }}
+    />
   );
 }
 
@@ -481,7 +577,15 @@ export default function BingeBadge({ level }: { level: BingeLevel }) {
   return (
     <>
       <span aria-hidden>
-        {stage === "smoldering" ? <Smolder /> : stage === "kindling" ? <Kindling /> : <Fire />}
+        {stage === "smoldering" ? (
+          <Smolder />
+        ) : stage === "flickering" ? (
+          <Flickering />
+        ) : stage === "kindling" ? (
+          <Kindling />
+        ) : (
+          <Fire />
+        )}
       </span>
       <span className="sr-only">{LABEL[level as Exclude<BingeLevel, 0>]}</span>
     </>
