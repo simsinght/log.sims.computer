@@ -9,6 +9,14 @@ import { historyPage } from "@/lib/appview/readers";
 import HistoryList, { HistorySkeleton } from "@/components/HistoryList";
 import HistoryTitle from "@/components/HistoryTitle";
 import { HistoryPanels, HistoryViewProvider } from "@/components/HistoryView";
+import HistoryControls from "@/components/HistoryControls";
+import {
+  filterQuery,
+  isFilterActive,
+  paramsFromRecord,
+  parseHistoryFilter,
+  type HistoryFilter,
+} from "@/lib/historyFilter";
 
 export const dynamic = "force-dynamic";
 
@@ -19,18 +27,22 @@ export const dynamic = "force-dynamic";
 // and, through resolveRouting, never falls back from a diary space to the
 // public repo. The Shows view is fetched by the browser from
 // GET /api/history/shows (the watch index) only when chosen, so this page
-// never waits on it.
+// never waits on it. A search/filter in the URL (?q=&tag=&binge=, see
+// src/lib/historyFilter.ts) is read here, so back and refresh land on the
+// same matching rows.
 async function FirstPage({
   agent,
   session,
+  filter,
 }: {
   agent: Agent & { did: string };
   session: AppSession;
+  filter: HistoryFilter;
 }) {
   let page: HistoryPage;
   try {
     const routing = await resolveRouting(agent, session);
-    page = await historyPage(agent, routing);
+    page = await historyPage(agent, routing, undefined, isFilterActive(filter) ? filter : undefined);
   } catch (err) {
     console.error("[history] first page failed; rendering error line", {
       did: agent.did,
@@ -40,22 +52,28 @@ async function FirstPage({
       <p className="text-sm text-gray-500">Couldn’t load your history.</p>
     );
   }
-  return <HistoryList initial={page} />;
+  return <HistoryList initial={page} initialQuery={filterQuery(filter)} />;
 }
 
-export default async function HistoryPage() {
+export default async function HistoryPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const agent = await requireAgent();
   const session = await getSession();
+  const filter = parseHistoryFilter(paramsFromRecord(await searchParams));
 
   return (
     <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
       <div className="container mx-auto max-w-3xl px-4 pb-12 pt-0 sm:pt-8">
-        <HistoryViewProvider>
+        <HistoryViewProvider initialFilter={filter}>
           <HistoryTitle />
+          <HistoryControls />
           <HistoryPanels
             episodes={
               <Suspense fallback={<HistorySkeleton />}>
-                <FirstPage agent={agent} session={session} />
+                <FirstPage agent={agent} session={session} filter={filter} />
               </Suspense>
             }
           />

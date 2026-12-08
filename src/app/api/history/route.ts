@@ -5,15 +5,20 @@ import { resolveRouting } from "@/lib/atproto/routing";
 import { errFields } from "@/lib/atproto/spaces";
 import { historyPage } from "@/lib/appview/readers";
 import { upstreamError } from "@/lib/apiErrors";
+import { isFilterActive, parseHistoryFilter } from "@/lib/historyFilter";
+import { isValidFilteredCursor } from "@/lib/historySearch";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-// GET /api/history?cursor=<cursor> — the next page of /history plus TMDB
+// GET /api/history?cursor=<cursor>[&q=&tag=&binge=] — the next page of /history plus TMDB
 // lookups for that page only. The cursor names the path that served page 1:
 // "ix:…" is an appview keyset position (true watched order, no PDS request);
 // anything else is the PDS's opaque listRecords cursor, passed straight back
 // to it (ONE diary listRecords request).
+// With a search or filter (src/lib/historyFilter.ts) the page is of the
+// matching logs only, matched over the whole history (src/lib/historySearch.ts),
+// and the cursor is that walk's "<ms>:<rkey>".
 // Routing goes through resolveRouting, so an allowlisted spaces account whose
 // diary space can't be confirmed gets an error, never its public repo.
 export async function GET(request: NextRequest) {
@@ -27,9 +32,14 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Bad cursor" }, { status: 400 });
   }
 
+  const filter = parseHistoryFilter(request.nextUrl.searchParams);
+  if (cursor !== undefined && isFilterActive(filter) && !isValidFilteredCursor(cursor)) {
+    return NextResponse.json({ error: "Bad cursor" }, { status: 400 });
+  }
+
   try {
     const routing = await resolveRouting(agent, await getSession());
-    const page = await historyPage(agent as typeof agent & { did: string }, routing, cursor);
+    const page = await historyPage(agent as typeof agent & { did: string }, routing, cursor, filter);
     return NextResponse.json(page, {
       headers: { "Cache-Control": "private, no-store" },
     });

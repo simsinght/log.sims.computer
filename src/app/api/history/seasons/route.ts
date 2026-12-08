@@ -6,6 +6,7 @@ import { errFields } from "@/lib/atproto/spaces";
 import { isValidSeasonsCursor } from "@/lib/historySeasons";
 import { historySeasonsPage } from "@/lib/appview/readers";
 import { upstreamError } from "@/lib/apiErrors";
+import { parseHistoryFilter } from "@/lib/historyFilter";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -17,6 +18,8 @@ export const dynamic = "force-dynamic";
 // one cached TMDB show detail per distinct show and one cached season listing
 // per row. Through resolveRouting, so a spaces account whose diary space
 // can't be confirmed gets an error, never its public repo.
+// With ?q=&tag=&binge= (src/lib/historyFilter.ts) only the rows with a
+// matching log, matched over the whole history (src/lib/historySearch.ts).
 export async function GET(request: NextRequest) {
   const agent = await getAuthedAgent();
   if (!agent || !agent.did) {
@@ -28,9 +31,11 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Bad cursor" }, { status: 400 });
   }
 
+  const filter = parseHistoryFilter(request.nextUrl.searchParams);
+
   try {
     const routing = await resolveRouting(agent, await getSession());
-    const page = await historySeasonsPage(agent as typeof agent & { did: string }, routing, cursor);
+    const page = await historySeasonsPage(agent as typeof agent & { did: string }, routing, cursor, filter);
     return NextResponse.json(page, {
       headers: { "Cache-Control": "private, no-store" },
     });

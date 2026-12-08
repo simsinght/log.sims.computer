@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import EpisodeArt from "@/components/EpisodeArt";
 import type { HistoryEntry, HistoryPage } from "@/lib/history";
 import { episodeHref } from "@/lib/routes";
 import { UNDATED_LABEL, groupByTimeBucket } from "@/lib/timeBuckets";
+import { useHistoryView } from "@/components/HistoryView";
 
 const dayHeading =
   "text-xs font-semibold uppercase tracking-wide text-gray-500";
@@ -54,6 +55,47 @@ function RowBody({ entry, time }: { entry: HistoryEntry; time: string }) {
 }
 
 const rowClass = "flex min-h-14 items-center gap-3 py-2";
+
+// After this long waiting on a new search/filter, say what's happening (a
+// cold TMDB cache can take seconds: every watched season's listing).
+const SLOW_FILTER_MS = 1500;
+
+/**
+ * The line above a view's rows while its page for a new search/filter is
+ * on the way (after SLOW_FILTER_MS), or when that page failed.
+ */
+export function FilterStatus({
+  stale,
+  failed,
+  onRetry,
+}: {
+  stale: boolean;
+  failed: boolean;
+  onRetry: () => void;
+}) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    setSlow(false);
+    if (!stale) return;
+    const id = setTimeout(() => setSlow(true), SLOW_FILTER_MS);
+    return () => clearTimeout(id);
+  }, [stale]);
+  if (!stale || (!failed && !slow)) return null;
+  return (
+    <p role="status" className="-mt-1 mb-3 text-sm text-gray-500">
+      {failed ? (
+        <>
+          Couldn’t search your history.{" "}
+          <button type="button" onClick={onRetry} className="text-gray-300 hover:text-white">
+            Try again
+          </button>
+        </>
+      ) : (
+        "Looking through everything you’ve watched…"
+      )}
+    </p>
+  );
+}
 // Phones: the "History" title sits in the app header's row (HistoryTitle) and
 // its three-label switch hangs 27px below that row at the right, so the list
 // starts a little lower (the first heading sits beside the lowest label, and
@@ -82,40 +124,79 @@ export function HistorySkeleton({ rows = 8 }: { rows?: number }) {
 }
 
 /**
- * The /history list: the first page arrives server-rendered as props; "Load
- * more" fetches the next one from GET /api/history with the page's cursor. An
- * explicit button rather than infinite scroll, so a scroll to the bottom never
- * walks the diary by itself — each page is one deliberate request.
+ * The /history list: the first page arrives server-rendered as props (for
+ * the search/filters in the URL then, `initialQuery`); "Load more" fetches
+ * the next one from GET /api/history with the page's cursor. An explicit
+ * button rather than infinite scroll, so a scroll to the bottom never walks
+ * the diary by itself — each page is one deliberate request. When the
+ * search/filters change (HistoryView), page 1 is fetched again for them, the
+ * rows already up staying (dimmed) until it lands.
  */
-export default function HistoryList({ initial }: { initial: HistoryPage }) {
+export default function HistoryList({
+  initial,
+  initialQuery = "",
+}: {
+  initial: HistoryPage;
+  initialQuery?: string;
+}) {
+  const { query } = useHistoryView();
   const [entries, setEntries] = useState(initial.entries);
   const [cursor, setCursor] = useState(initial.cursor);
+  // The query the rows on screen are for.
+  const [shownQuery, setShownQuery] = useState(initialQuery);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
   const [mounted, setMounted] = useState(false);
+  // Only the newest request may land.
+  const seq = useRef(0);
 
   // Days are the viewer's (timezone), so the list renders after mount.
   useEffect(() => setMounted(true), []);
 
-  async function loadMore() {
-    if (!cursor || loading) return;
+  async function load(q: string, from?: string) {
+    const mine = ++seq.current;
     setLoading(true);
     setFailed(false);
     try {
-      const res = await fetch(`/api/history?cursor=${encodeURIComponent(cursor)}`);
+      const params = new URLSearchParams(q);
+      if (from) params.set("cursor", from);
+      const qs = params.toString();
+      const res = await fetch(`/api/history${qs ? `?${qs}` : ""}`);
       if (!res.ok) throw new Error(String(res.status));
       const page = (await res.json()) as HistoryPage;
-      setEntries((have) => merge(have, page));
+      if (mine !== seq.current) return;
+      setEntries((have) => (from ? merge(have, page) : merge([], page)));
+      setShownQuery(q);
       setCursor(page.cursor);
     } catch {
-      setFailed(true);
+      if (mine === seq.current) setFailed(true);
     } finally {
-      setLoading(false);
+      if (mine === seq.current) setLoading(false);
     }
   }
 
+  useEffect(() => {
+    if (query !== shownQuery) void load(query);
+    // shownQuery is left out on purpose: a landed page must not start another.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query]);
+
+  function loadMore() {
+    if (!cursor || loading) return;
+    void load(shownQuery, cursor);
+  }
+
+  const stale = shownQuery !== query;
+  const status = <FilterStatus stale={stale} failed={failed} onRetry={() => void load(query)} />;
   if (entries.length === 0 && !cursor) {
-    return <p className="text-sm text-gray-500">Nothing watched yet.</p>;
+    return (
+      <div className={listTop}>
+        {status}
+        <p className={`text-sm text-gray-500 ${stale ? "opacity-50" : ""}`}>
+          {shownQuery ? "No episodes match." : "Nothing watched yet."}
+        </p>
+      </div>
+    );
   }
   if (!mounted) return <HistorySkeleton />;
 
@@ -127,47 +208,50 @@ export default function HistoryList({ initial }: { initial: HistoryPage }) {
   const groups = groupByTimeBucket(entries, (e) => e, new Date(), UNDATED_LABEL);
   return (
     <div className={listTop}>
-      {groups.map(({ bucket, rows }) => (
-        <section key={bucket.key} className="mt-6 first:mt-0">
-          <div className="flex items-center justify-between">
-            <h2 className={dayHeading}>{bucket.label}</h2>
-          </div>
-          <ul className="mt-1 divide-y divide-gray-900">
-            {rows.map(({ item: entry, stamp: time }) => (
-              <li key={entry.uri}>
-                <Link
-                  href={episodeHref(entry.tmdbId, entry.season, entry.episode)}
-                  prefetch={false}
-                  className={rowClass}
-                >
-                  <RowBody entry={entry} time={time} />
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ))}
+      {status}
+      <div className={`transition-opacity ${stale ? "opacity-50" : ""}`} aria-busy={stale}>
+        {groups.map(({ bucket, rows }) => (
+          <section key={bucket.key} className="mt-6 first:mt-0">
+            <div className="flex items-center justify-between">
+              <h2 className={dayHeading}>{bucket.label}</h2>
+            </div>
+            <ul className="mt-1 divide-y divide-gray-900">
+              {rows.map(({ item: entry, stamp: time }) => (
+                <li key={entry.uri}>
+                  <Link
+                    href={episodeHref(entry.tmdbId, entry.season, entry.episode)}
+                    prefetch={false}
+                    className={rowClass}
+                  >
+                    <RowBody entry={entry} time={time} />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
 
-      <div className="mt-8">
-        {cursor ? (
-          <>
-            <button
-              type="button"
-              onClick={loadMore}
-              disabled={loading}
-              className="flex min-h-11 w-full items-center justify-center rounded-full border border-gray-800 bg-[#141414] text-sm font-medium text-gray-200 transition-colors hover:bg-gray-800 disabled:opacity-60"
-            >
-              {loading ? "Loading…" : "Load more"}
-            </button>
-            {failed && (
-              <p role="status" className="mt-3 text-center text-sm text-gray-500">
-                Couldn’t load more. Try again.
-              </p>
-            )}
-          </>
-        ) : (
-          <p className="text-center text-sm text-gray-600">That’s everything.</p>
-        )}
+        <div className="mt-8">
+          {cursor ? (
+            <>
+              <button
+                type="button"
+                onClick={loadMore}
+                disabled={loading || stale}
+                className="flex min-h-11 w-full items-center justify-center rounded-full border border-gray-800 bg-[#141414] text-sm font-medium text-gray-200 transition-colors hover:bg-gray-800 disabled:opacity-60"
+              >
+                {loading ? "Loading…" : "Load more"}
+              </button>
+              {failed && !stale && (
+                <p role="status" className="mt-3 text-center text-sm text-gray-500">
+                  Couldn’t load more. Try again.
+                </p>
+              )}
+            </>
+          ) : (
+            <p className="text-center text-sm text-gray-600">That’s everything.</p>
+          )}
+        </div>
       </div>
     </div>
   );

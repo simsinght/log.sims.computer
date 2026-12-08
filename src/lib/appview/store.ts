@@ -412,6 +412,13 @@ function makeStore(db: DatabaseSync, file: string) {
     return s;
   };
 
+  // Per account, a counter bumped by every record write in this process
+  // (live, backfill, purge), so in-process caches over an account's rows
+  // (src/lib/historySearch.ts) can tell they are stale without a query.
+  // Not persisted: a new process starts every account at 0 with empty caches.
+  const generations = new Map<string, number>();
+  const bump = (did: string) => generations.set(did, (generations.get(did) ?? 0) + 1);
+
   let depth = 0;
   function tx<T>(fn: () => T): T {
     if (depth > 0) return fn();
@@ -556,6 +563,7 @@ function makeStore(db: DatabaseSync, file: string) {
       "SELECT cid, source FROM records WHERE did = ? AND collection = ? AND rkey = ?",
     ).get(did, collection, rkey) as { cid: string; source: string } | undefined;
     if (prev && prev.cid === cid && prev.source === source) return "unchanged";
+    bump(did);
     q(
       `INSERT INTO records (did, collection, rkey, cid, source, json, indexed_at)
        VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -575,6 +583,7 @@ function makeStore(db: DatabaseSync, file: string) {
       rkey,
     );
     deleteDerived(did, collection, rkey);
+    if (Number(res.changes) > 0) bump(did);
     return Number(res.changes) > 0;
   }
 
@@ -771,6 +780,7 @@ function makeStore(db: DatabaseSync, file: string) {
      * that rkey. Returns the number of raw records removed.
      */
     purgeRenamed(did: string, renames: Record<string, string>): number {
+      bump(did);
       return tx(() => {
         let n = 0;
         for (const [oldName, newName] of Object.entries(renames)) {
@@ -1501,6 +1511,56 @@ function makeStore(db: DatabaseSync, file: string) {
           watchedAtPrecision: precisionOf(r.watched_precision),
         };
       }
+    },
+
+    /** See `generations` above: changes whenever any of the account's records does. */
+    changeGeneration(did: string): number {
+      return generations.get(did) ?? 0;
+    },
+
+    /**
+     * Every TV episode watch of the account (rewatches too), light columns
+     * plus note and tags, in /history's Episodes order (newest first, undated
+     * last). What /history's search and filters match over
+     * (src/lib/historySearch.ts); ~5,000 rows for the largest account.
+     */
+    episodeWatchFacts(did: string): {
+      rkey: string;
+      tmdbId: string;
+      season: number;
+      episode: number;
+      watchedAt: string;
+      watchedAtPrecision: WatchRow["watchedAtPrecision"];
+      note: string | null;
+      tags: string[];
+    }[] {
+      return (
+        q(
+          `SELECT rkey, tmdb_id, season, episode, watched_at, watched_ms, watched_precision, note, tags
+           FROM watches
+           WHERE did = ? AND media_type = 'tv' AND season IS NOT NULL AND episode IS NOT NULL
+           ORDER BY watched_ms DESC, rkey DESC`,
+        ).all(did) as {
+          rkey: string;
+          tmdb_id: string;
+          season: number;
+          episode: number;
+          watched_at: string;
+          watched_ms: number;
+          watched_precision: string | null;
+          note: string | null;
+          tags: string;
+        }[]
+      ).map((r) => ({
+        rkey: r.rkey,
+        tmdbId: r.tmdb_id,
+        season: r.season,
+        episode: r.episode,
+        watchedAt: r.watched_ms === 0 ? "" : r.watched_at,
+        watchedAtPrecision: r.watched_ms === 0 ? null : precisionOf(r.watched_precision),
+        note: r.note,
+        tags: JSON.parse(r.tags || "[]") as string[],
+      }));
     },
 
     /** EXPLAIN QUERY PLAN for a statement (diagnostics/checks only). */
