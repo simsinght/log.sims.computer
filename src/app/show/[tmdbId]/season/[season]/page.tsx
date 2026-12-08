@@ -3,13 +3,13 @@ import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
-  getSeasonCast,
+  getSeasonCredits,
   getSeasonEpisodes,
   getShowDetail,
   isConfigured,
   isSlowDown,
   tmdbImageUrl,
-  type TmdbPerson,
+  type ShowCredits,
 } from "@/lib/tmdb";
 import PeopleRow from "@/components/PeopleRow";
 import SlowDown from "@/components/SlowDown";
@@ -69,18 +69,18 @@ export default async function SeasonPage({
     firstWatchedAt(ws.filter((w) => w.season === seasonNumber)),
   );
 
-  // The season's cast, started alongside the episodes and not awaited: it
-  // streams into its own Suspense boundary, so it never holds up the list.
-  // Never rejects; nothing (no section) when TMDB has no cast or fails.
-  const cast = getSeasonCast(tmdbId, seasonNumber).catch((err): TmdbPerson[] => {
+  // The season's cast and crew, started alongside the episodes and not
+  // awaited: they stream into their own Suspense boundary, so they never hold
+  // up the list. Never rejects; no section when TMDB has neither or fails.
+  const credits = getSeasonCredits(tmdbId, seasonNumber).catch((err): ShowCredits => {
     if (!isSlowDown(err)) {
-      console.error("[season] cast failed; rendering without it", {
+      console.error("[season] credits failed; rendering without them", {
         tmdbId,
         season: seasonNumber,
         ...errFields(err),
       });
     }
-    return [];
+    return { cast: [], crew: [] };
   });
 
   let slowedDown = false;
@@ -206,7 +206,7 @@ export default async function SeasonPage({
 
         {/* Above the episodes, below the header; the show page's row. */}
         <Suspense fallback={null}>
-          <SeasonCast cast={cast} />
+          <SeasonPeople credits={credits} />
         </Suspense>
 
         <div className="mt-6">
@@ -271,11 +271,15 @@ export default async function SeasonPage({
   );
 }
 
-async function SeasonCast({ cast }: { cast: Promise<TmdbPerson[]> }) {
+async function SeasonPeople({ credits }: { credits: Promise<ShowCredits> }) {
+  const { cast, crew } = await credits;
   return (
     <PeopleRow
       idPrefix="season-people"
-      groups={[{ id: "cast", label: "Cast", people: await cast }]}
+      groups={[
+        { id: "cast", label: "Cast", people: cast },
+        { id: "crew", label: "Crew", people: crew },
+      ]}
     />
   );
 }

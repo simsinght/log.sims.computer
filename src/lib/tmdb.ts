@@ -901,7 +901,7 @@ export async function getShowCredits(
  * The head of an aggregate_credits cast list, in TMDB's order (by episode
  * count; see getShowCredits), each with the role they played most.
  */
-export function aggregateCast(raw: TmdbAggregateCastRaw[] | undefined): TmdbPerson[] {
+function aggregateCast(raw: TmdbAggregateCastRaw[] | undefined): TmdbPerson[] {
   return (raw ?? [])
     .filter((p) => typeof p.id === "number" && p.name)
     .slice(0, SHOW_CAST_LIMIT)
@@ -920,23 +920,28 @@ export function aggregateCast(raw: TmdbAggregateCastRaw[] | undefined): TmdbPers
     });
 }
 
-const seasonCastCache = new Map<string, Hot<TmdbPerson[]>>();
+const seasonCreditsCache = new Map<string, Hot<ShowCredits>>();
 
 /**
- * One season's cast from the season's own aggregate_credits (everyone in
- * that season, episode counts within it), the same head and order as the
- * show page's cast row. /season/<n>/credits is only TMDB's latest-episode
- * billing, without episode counts.
+ * One season's cast and crew from the season's own aggregate_credits
+ * (everyone in that season, episode counts within it), one request, mapped,
+ * capped and ordered exactly like the show page's (deriveShowCredits), minus
+ * the show's creators, who aren't a season's credit. /season/<n>/credits is
+ * only TMDB's latest-episode billing, without episode counts.
  */
-export async function getSeasonCast(
+export async function getSeasonCredits(
   showId: number,
   seasonNumber: number,
-): Promise<TmdbPerson[]> {
+): Promise<ShowCredits> {
   return cached(
-    seasonCastCache,
+    seasonCreditsCache,
     `${showId}:${seasonNumber}`,
     `/tv/${showId}/season/${seasonNumber}/aggregate_credits`,
-    (r) => aggregateCast((r as { cast?: TmdbAggregateCastRaw[] }).cast),
+    (r) =>
+      deriveShowCredits(
+        r as { cast?: TmdbAggregateCastRaw[]; crew?: TmdbAggregateCrewRaw[] },
+        [],
+      ),
   );
 }
 
