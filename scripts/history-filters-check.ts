@@ -118,7 +118,7 @@ console.log("URL form");
   check("canonical query string", F.filterQuery(f) === "q=the+office&tag=at-home&tag=with-alex&binge=kindling", F.filterQuery(f));
   check("round trip", eq(F.parseHistoryFilter(params(F.filterQuery(f))), f));
   check("unknown binge dropped", F.parseHistoryFilter(params("binge=inferno")).binge === null);
-  for (const b of ["any", "smoldering", "kindling", "fire"]) {
+  for (const b of ["any", "smoldering", "flickering", "kindling", "fire"]) {
     check(`binge=${b} accepted`, F.parseHistoryFilter(params(`binge=${b}`)).binge === b);
   }
   check("q cut at Q_MAX", F.parseHistoryFilter(params(`q=${"a".repeat(500)}`)).q.length === F.Q_MAX);
@@ -129,8 +129,12 @@ console.log("URL form");
   check("page searchParams object", eq(rec, { q: "x", tags: ["a", "b"], binge: "fire" }), rec);
   check("normalize: case and accents", F.normalizeText("  Pokémon  ÉCOLE ") === "pokemon ecole");
   check("tokens: distinct words", eq(F.queryTokens("The  the office"), ["the", "office"]));
-  check("bingeMatches: any", F.bingeMatches(1, "any") && F.bingeMatches(3, "any") && !F.bingeMatches(0, "any"));
-  check("bingeMatches: exact stage", F.bingeMatches(2, "kindling") && !F.bingeMatches(3, "kindling") && !F.bingeMatches(1, "kindling"));
+  check("bingeMatches: any", F.bingeMatches(1, "any") && F.bingeMatches(4, "any") && !F.bingeMatches(0, "any"));
+  check("bingeMatches: exact stage", F.bingeMatches(3, "kindling") && !F.bingeMatches(4, "kindling") && !F.bingeMatches(2, "kindling"));
+  check("bingeMatches: flickering is level 2", F.bingeMatches(2, "flickering") && !F.bingeMatches(1, "flickering") && !F.bingeMatches(3, "flickering"));
+  // Links from before the fourth level keep their picture: ?binge=kindling
+  // is still the lopsided small fire, ?binge=fire the big one.
+  check("old links keep their picture", F.bingeMatches(3, "kindling") && F.bingeMatches(4, "fire") && !F.bingeMatches(3, "fire"));
   check("bingeMatches: none set passes all", F.bingeMatches(0, null));
 }
 
@@ -150,13 +154,14 @@ function eps(tmdbId: number, season: number, n: number, overDays: number, startD
   }));
 }
 const history: EpisodeWatch[] = [
+  // (The stub's runtime is 45 minutes, a standard episode, except show 7's.)
   ...eps(1, 1, 10, 30, 0), // The Office S1: 10 over 30 days: no binge
   ...eps(1, 2, 9, 3, 40), // S2: 9 over 3 days: kindling (3/day)
   ...eps(2, 1, 10, 2, 60, { tags: ["with-alex"] }), // Breaking Bad S1: 10 in 2 days: fire
-  ...eps(3, 1, 8, 4, 80, { tags: ["At-Home", "with-alex"] }), // Pokémon S1: 2/day: smoldering
+  ...eps(3, 1, 8, 4, 80, { tags: ["At-Home", "with-alex"] }), // Pokémon S1: 2/day: flickering
   ...eps(4, 1, 4, 10, 100, { note: "Lumon is weird; the goats!" }), // Severance: slow
   ...eps(5, 1, 3, 1, 120), // Slow Burn: 3 eps (< BINGE_MIN_EPISODES): never a binge
-  ...eps(7, 1, 8, 2, 130), // Short Stuff: 22-min eps, 4/day weighted 2/day: smoldering
+  ...eps(7, 1, 8, 2, 130), // Short Stuff: 22-min eps, 4/day is 1.96 standard: smoldering
   { rkey: rk(), tmdbId: "5", season: 1, episode: 9, watchedAt: "" }, // undated
 ];
 
@@ -217,18 +222,20 @@ const levels = await S.computeBingeLevels(history);
     }
   }
   // And the hand-made paces land where docs/badges.md says.
-  const hand: [string, number][] = [["1:1", 0], ["1:2", 2], ["2:1", 3], ["3:1", 1], ["4:1", 0], ["5:1", 0], ["7:1", 1]];
+  const hand: [string, number][] = [["1:1", 0], ["1:2", 3], ["2:1", 4], ["3:1", 2], ["4:1", 0], ["5:1", 0], ["7:1", 1]];
   for (const [k, lv] of hand) check(`season ${k} is stage ${lv}`, levels.seasons.get(k) === lv, levels.seasons.get(k));
   // Pooled: 19 episodes over 33 days of season spans, under one a day.
   check("The Office pooled: S2's kindling drowned by slow S1", levels.shows.get("1") === 0, levels.shows.get("1"));
 
-  const pick = (binge: "any" | "smoldering" | "kindling" | "fire", view: "episodes" | "seasons" | "shows") =>
+  const pick = (binge: "any" | "smoldering" | "flickering" | "kindling" | "fire", view: "episodes" | "seasons" | "shows") =>
     [...new Set(S.matchWatches(history, { q: "", tags: [], binge }, { binge: levels }, view).map((w) => (view === "shows" ? w.tmdbId : `${w.tmdbId}:${w.season}`)))].sort();
   check("Shows, any", eq(pick("any", "shows"), ["2", "3", "7"]), pick("any", "shows"));
-  check("Shows, smoldering", eq(pick("smoldering", "shows"), ["3", "7"]), pick("smoldering", "shows"));
+  check("Shows, smoldering", eq(pick("smoldering", "shows"), ["7"]), pick("smoldering", "shows"));
+  check("Shows, flickering", eq(pick("flickering", "shows"), ["3"]), pick("flickering", "shows"));
   check("Shows, kindling (none: The Office pools down)", eq(pick("kindling", "shows"), []));
   check("Shows, fire", eq(pick("fire", "shows"), ["2"]));
   check("Seasons, kindling", eq(pick("kindling", "seasons"), ["1:2"]));
+  check("Seasons, flickering", eq(pick("flickering", "seasons"), ["3:1"]));
   check("Seasons, any", eq(pick("any", "seasons"), ["1:2", "2:1", "3:1", "7:1"]));
   check("Episodes use the season's level", S.matchWatches(history, { q: "", tags: [], binge: "kindling" }, { binge: levels }, "episodes").length === 9);
   check("binge + text", eq([...new Set(S.matchWatches(history, { q: "office", tags: [], binge: "any" }, { titles, binge: levels }, "seasons").map((w) => w.season))], [2]));
