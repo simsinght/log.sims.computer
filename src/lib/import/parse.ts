@@ -223,6 +223,129 @@ export function watchlistGroup(entry: WatchlistEntry): WorkGroup {
 }
 
 // ---------------------------------------------------------------------------
+// Custom lists: lists-lists.json (each list's name, privacy, ids) and one
+// lists-list-<traktId>-<slug>.json per list (its entries). Entries are mixed:
+// shows are kept; a season or an episode stands for its show (counted); a
+// movie, a person, or anything without a TMDB id is left out (counted).
+// ---------------------------------------------------------------------------
+
+interface TraktCustomListEntry {
+  type?: string;
+  listed_at?: string;
+  rank?: number;
+  show?: { ids?: TraktIds; title?: string };
+  movie?: { ids?: TraktIds; title?: string };
+}
+
+interface TraktListMeta {
+  name?: string;
+  privacy?: string;
+  ids?: { trakt?: number; slug?: string };
+}
+
+export interface TraktCustomList {
+  traktId: string;
+  name: string;
+  // Trakt's privacy ("private", "friends", "public", ...); "" unknown.
+  privacy: string;
+  shows: WatchlistEntry[];
+  // Entries left out or mapped, by what they were.
+  movies: number;
+  // Season and episode entries taken as their show.
+  mappedToShow: number;
+  // People, and entries without a TMDB id.
+  other: number;
+}
+
+const CUSTOM_LIST_FILE = /(^|\/)lists-list-(\d+)-(.*)\.json$/;
+
+function nameFromSlug(slug: string): string {
+  const words = slug.replace(/-+/g, " ").trim();
+  return words ? words[0].toUpperCase() + words.slice(1) : "Untitled list";
+}
+
+/** The export's custom lists, in lists-lists.json order (pure over the source). */
+export function parseCustomLists(source: Source, entries: string[]): TraktCustomList[] {
+  const meta = new Map<string, TraktListMeta>();
+  const order: string[] = [];
+  const metaFile = entries.find((e) => /(^|\/)lists-lists\.json$/.test(e));
+  if (metaFile) {
+    try {
+      const raw = readJson<TraktListMeta[]>(source, metaFile);
+      if (Array.isArray(raw)) {
+        for (const m of raw) {
+          const id = m?.ids?.trakt;
+          if (typeof id !== "number") continue;
+          meta.set(String(id), m);
+          order.push(String(id));
+        }
+      }
+    } catch {
+      // names fall back to the file's slug
+    }
+  }
+
+  const files = new Map<string, { file: string; slug: string }>();
+  for (const e of entries) {
+    const m = CUSTOM_LIST_FILE.exec(e);
+    if (m) files.set(m[2], { file: e, slug: m[3] });
+  }
+  const ids = [...order.filter((id) => files.has(id)), ...[...files.keys()].filter((id) => !meta.has(id)).sort()];
+
+  const out: TraktCustomList[] = [];
+  for (const id of ids) {
+    const { file, slug } = files.get(id)!;
+    let raw: TraktCustomListEntry[];
+    try {
+      raw = readJson<TraktCustomListEntry[]>(source, file);
+    } catch {
+      continue;
+    }
+    if (!Array.isArray(raw)) continue;
+    // Trakt's own order (rank), then when listed.
+    const sorted = [...raw].sort(
+      (a, b) =>
+        (a.rank ?? Number.MAX_SAFE_INTEGER) - (b.rank ?? Number.MAX_SAFE_INTEGER) ||
+        String(a.listed_at ?? "").localeCompare(String(b.listed_at ?? "")),
+    );
+    const list: TraktCustomList = {
+      traktId: id,
+      name: meta.get(id)?.name?.trim() || nameFromSlug(slug),
+      privacy: meta.get(id)?.privacy ?? "",
+      shows: [],
+      movies: 0,
+      mappedToShow: 0,
+      other: 0,
+    };
+    const seen = new Set<number>();
+    for (const e of sorted) {
+      if (e?.type === "movie") {
+        list.movies++;
+        continue;
+      }
+      const isShow = e?.type === "show";
+      const standsForShow = e?.type === "season" || e?.type === "episode";
+      const tmdb = e?.show?.ids?.tmdb;
+      if (!(isShow || standsForShow) || typeof tmdb !== "number" || tmdb <= 0) {
+        list.other++;
+        continue;
+      }
+      if (standsForShow) list.mappedToShow++;
+      if (seen.has(tmdb)) continue;
+      seen.add(tmdb);
+      list.shows.push({
+        tmdbId: tmdb,
+        imdbId: e.show?.ids?.imdb,
+        title: e.show?.title ?? "",
+        listedAt: e.listed_at ?? new Date().toISOString(),
+      });
+    }
+    out.push(list);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
 // Full parse pipeline
 // ---------------------------------------------------------------------------
 
@@ -238,6 +361,8 @@ export interface MoviesSkipped {
   // Distinct movies among those plays.
   titles: number;
   watchlist: number;
+  // Movie entries on the export's custom lists.
+  lists: number;
 }
 
 export interface ParsedExport {
@@ -245,6 +370,7 @@ export interface ParsedExport {
   rewatchFlags: boolean[];
   works: WorkGroup[];
   watchlistEntries: WatchlistEntry[];
+  customLists: TraktCustomList[];
   skippedNoTmdb: number;
   historyFileCount: number;
   moviesSkipped: MoviesSkipped;
@@ -300,6 +426,7 @@ export function parseExport(
     plays: moviePlays.length,
     titles: new Set(moviePlays.map((m) => m.movie)).size,
     watchlist: 0,
+    lists: 0,
   };
   if (moviesSkipped.plays > 0)
     log(`Leaving out ${moviesSkipped.plays} movie plays (${moviesSkipped.titles} movies): tvlog is TV only.`);
@@ -328,11 +455,19 @@ export function parseExport(
     log(`--limit ${opts.limit}: ${watchlistEntries.length} watchlist items`);
   }
 
+  const customLists = parseCustomLists(source, entries);
+  moviesSkipped.lists = customLists.reduce((n, l) => n + l.movies, 0);
+  log(
+    `Parsed ${customLists.length} custom lists (${customLists.filter((l) => l.shows.length > 0).length} with shows).`,
+  );
+  if (moviesSkipped.lists > 0) log(`Leaving out ${moviesSkipped.lists} movies on custom lists.`);
+
   return {
     events,
     rewatchFlags,
     works,
     watchlistEntries,
+    customLists,
     skippedNoTmdb,
     historyFileCount: historyFiles.length,
     moviesSkipped,
@@ -369,12 +504,9 @@ export function reportSideChannels(
     countJson(source, entries, /ratings-seasons.*\.json$/) +
     countJson(source, entries, /ratings-episodes.*\.json$/);
   const favorites = countJson(source, entries, /lists-favorites\.json$/);
-  const customLists = entries.filter((e) =>
-    /lists-list-.*\.json$/.test(e),
-  ).length;
   log(
-    `\nOther sections (import deferred, out of scope for this slice):\n` +
-      `  ratings: ${ratings}   favorites: ${favorites}   custom lists: ${customLists}`,
+    `\nOther sections (not imported):\n` +
+      `  ratings: ${ratings}   favorites: ${favorites}`,
   );
 }
 

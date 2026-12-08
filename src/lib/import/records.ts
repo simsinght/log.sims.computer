@@ -7,7 +7,8 @@
 import type { Agent } from "@atproto/api";
 import type { WorkGroup, WatchedEpisode, PlayEvent } from "./parse.ts";
 import { traktWatchedAt, workKey } from "./parse.ts";
-import { TV, TV_SHOW_WORK_TYPE, isTvShowItem } from "../mediaType.ts";
+import { TV, TV_SHOW_WORK_TYPE } from "../mediaType.ts";
+import { isShelfItem } from "../lists.ts";
 import type { WorkDetail } from "./tmdb.ts";
 import {
   PUBLIC_REPO,
@@ -254,15 +255,17 @@ export function mergeEpisodes(
   return [...out.values()];
 }
 
-// Index the existing TV show listItems by workKey ("tv:<tmdbId>") for the
-// create/update diff. Other items (a movie an earlier import shelved, whose
-// TMDB id can equal a show's) are left out: never matched, never rewritten.
+// Index the existing TV show SHELF listItems by workKey ("tv:<tmdbId>") for
+// the create/update diff. Other items are left out, never matched, never
+// rewritten: a movie an earlier import shelved (whose TMDB id can equal a
+// show's), and a show's item on a custom list (src/lib/lists.ts), which the
+// shelf phases must never move onto a shelf.
 export function indexExistingItems(
   existingItems: RepoRecord[],
 ): Map<string, RepoRecord> {
   const itemByTmdb = new Map<string, RepoRecord>();
   for (const it of existingItems) {
-    if (!isTvShowItem(it.value)) continue;
+    if (!isShelfItem(it.value)) continue;
     const ids = (it.value.identifiers ?? {}) as Record<string, unknown>;
     const t = ids.tmdbId ?? ids.tmdbTvSeriesId;
     if (t) itemByTmdb.set(workKey(t as string), it);

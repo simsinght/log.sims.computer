@@ -4,8 +4,9 @@
  *
  *   computePlan  — reads existing records for idempotency and diffs the export
  *                  against them (create/update/skip counts). Pure read side.
- *   executeImport — the three write phases (listItems, watch diary via batched
- *                  applyWrites, watchlist), driven off the plan.
+ *   executeImport — the write phases (listItems, watch diary via batched
+ *                  applyWrites, watchlist, custom lists), driven off the plan;
+ *                  scope "lists" runs only the last.
  *
  * Idempotency is a property of the diff, not of any persisted job state: both
  * functions re-read the account's records every run, so a re-upload after a
@@ -19,11 +20,23 @@ import type {
   MoviesSkipped,
   ParsedExport,
   PlayEvent,
+  TraktCustomList,
   WatchlistEntry,
   WatchedEpisode,
 } from "./parse.ts";
 import { watchlistGroup, workKey } from "./parse.ts";
 import { isTvMediaType } from "../mediaType.ts";
+import {
+  MAX_CUSTOM_LISTS,
+  MAX_LIST_ITEMS,
+  clampListName,
+  customListItemRecord,
+  customListRecord,
+  isCustomListRecord,
+  isShelfListType,
+  itemTmdbId,
+  listNameKey,
+} from "../lists.ts";
 import {
   getCachedDetail,
   getTmdbCallCount,
@@ -76,8 +89,50 @@ export interface ImportCounts {
   watchlistParsed: number;
   watchlistToCreate: number;
   watchlistSkipped: number;
+  // The export's custom lists (src/lib/lists.ts): what would be created/added.
+  lists: ListCounts;
   tmdbCallsNeeded: number;
 }
+
+/** The custom-list side of the plan, in counts (the preview's "N lists, M shows"). */
+export interface ListCounts {
+  // Custom lists in the export, and how many hold at least one show.
+  found: number;
+  withShows: number;
+  // Lists to create, and lists the account already has (same name): reused.
+  toCreate: number;
+  existing: number;
+  // Shows to add across all lists, and shows already on their list.
+  showsToAdd: number;
+  showsAlready: number;
+  // Lists with no show at all (only movies, people...): not created.
+  moviesOnly: number;
+  // Entries: movies left out; seasons/episodes taken as their show; other
+  // (people, no TMDB id) left out.
+  movies: number;
+  mappedToShow: number;
+  other: number;
+  // Lists with shows that are private on Trakt (tvlog lists are public).
+  private: number;
+  // Lists not created because the account would pass MAX_CUSTOM_LISTS, and
+  // shows not added because a list would pass MAX_LIST_ITEMS.
+  overLimit: number;
+  showsOverLimit: number;
+}
+
+/** One custom list as the import will write it. */
+export interface ListPlan {
+  name: string;
+  // Trakt's privacy for the list ("private", "public", ...).
+  privacy: string;
+  // The account's existing custom list of this name (reused), or null: created.
+  uri: string | null;
+  toAdd: WatchlistEntry[];
+  already: number;
+}
+
+/** What to write: everything, or only the custom lists (no plays, shelves, watchlist). */
+export type ImportScope = "all" | "lists";
 
 export interface ImportPlan {
   parsed: ParsedExport;
@@ -85,6 +140,7 @@ export interface ImportPlan {
   existingWatchKeys: Set<string>;
   existingLists: RepoRecord[];
   watchlistToCreate: WatchlistEntry[];
+  listPlans: ListPlan[];
   counts: ImportCounts;
   // Where the diary (at.stim.tv.log) records live: read for
   // idempotency here and written to by executeImport. The Popfeed shelf
@@ -181,6 +237,12 @@ export async function computePlan(
   );
   const watchlistSkipped = watchlistEntries.length - watchlistToCreate.length;
 
+  const { plans: listPlans, counts: listCounts } = planCustomLists(
+    parsed.customLists ?? [],
+    existingLists,
+    existingItems,
+  );
+
   const counts: ImportCounts = {
     events: events.length,
     shows: works.length,
@@ -192,6 +254,7 @@ export async function computePlan(
     watchlistParsed: watchlistEntries.length,
     watchlistToCreate: watchlistToCreate.length,
     watchlistSkipped,
+    lists: listCounts,
     tmdbCallsNeeded: agent && opts.prefetch ? getTmdbCallCount() : tmdbNeeded,
   };
 
@@ -201,9 +264,112 @@ export async function computePlan(
     existingWatchKeys,
     existingLists,
     watchlistToCreate,
+    listPlans,
     counts,
     diary,
   };
+}
+
+/**
+ * The export's custom lists against the account's (pure). A Trakt list with
+ * at least one show becomes a tvlog custom list of the same name; one the
+ * account already has (same name, case-insensitive: listNameKey) is reused,
+ * and only its missing shows are added, so a re-import adds nothing twice.
+ * Two Trakt lists with one name merge. Lists without a show are not created.
+ * Shelf items are never consulted: a show on a shelf can be on a list too.
+ */
+export function planCustomLists(
+  lists: TraktCustomList[],
+  existingLists: RepoRecord[],
+  existingItems: RepoRecord[],
+): { plans: ListPlan[]; counts: ListCounts } {
+  const counts: ListCounts = {
+    found: lists.length,
+    withShows: 0,
+    toCreate: 0,
+    existing: 0,
+    showsToAdd: 0,
+    showsAlready: 0,
+    moviesOnly: 0,
+    movies: 0,
+    mappedToShow: 0,
+    other: 0,
+    private: 0,
+    overLimit: 0,
+    showsOverLimit: 0,
+  };
+  const custom = existingLists.filter((l) => isCustomListRecord(l.value));
+  const byKey = new Map<string, RepoRecord>();
+  for (const l of custom) {
+    const name = typeof l.value.name === "string" ? l.value.name : "";
+    const key = listNameKey(name);
+    // The oldest of same-named lists (another client may allow duplicates).
+    if (key && !byKey.has(key)) byKey.set(key, l);
+  }
+  const onList = new Map<string, Set<number>>();
+  for (const it of existingItems) {
+    const uri = it.value.listUri;
+    if (typeof uri !== "string" || isShelfListType(it.value.listType)) continue;
+    const id = itemTmdbId(it.value);
+    if (id === null) continue;
+    let set = onList.get(uri);
+    if (!set) onList.set(uri, (set = new Set()));
+    set.add(id);
+  }
+
+  const plans = new Map<string, ListPlan>();
+  let listsAfter = custom.length;
+  for (const l of lists) {
+    counts.movies += l.movies;
+    counts.mappedToShow += l.mappedToShow;
+    counts.other += l.other;
+    if (l.shows.length === 0) {
+      counts.moviesOnly++;
+      continue;
+    }
+    counts.withShows++;
+    if (l.privacy === "private") counts.private++;
+    const name = clampListName(l.name) || "Untitled list";
+    const key = listNameKey(name);
+    let plan = plans.get(key);
+    if (!plan) {
+      const match = byKey.get(key) ?? null;
+      if (!match) {
+        if (listsAfter >= MAX_CUSTOM_LISTS) {
+          counts.overLimit++;
+          continue;
+        }
+        listsAfter++;
+      }
+      plan = { name, privacy: l.privacy, uri: match?.uri ?? null, toAdd: [], already: 0 };
+      plans.set(key, plan);
+    } else if (l.privacy === "private") {
+      plan.privacy = "private";
+    }
+    const have = plan.uri ? (onList.get(plan.uri) ?? new Set<number>()) : new Set<number>();
+    const planned = new Set(plan.toAdd.map((e) => e.tmdbId));
+    for (const show of l.shows) {
+      if (have.has(show.tmdbId)) {
+        plan.already++;
+        continue;
+      }
+      if (planned.has(show.tmdbId)) continue;
+      if (have.size + plan.toAdd.length >= MAX_LIST_ITEMS) {
+        counts.showsOverLimit++;
+        continue;
+      }
+      planned.add(show.tmdbId);
+      plan.toAdd.push(show);
+    }
+  }
+  const out = [...plans.values()];
+  for (const p of out) {
+    if (p.uri) counts.existing++;
+    else counts.toCreate++;
+    counts.showsToAdd += p.toAdd.length;
+    counts.showsAlready += p.already;
+  }
+  return { plans: out, counts };
 }
 
 /**
@@ -230,24 +396,33 @@ export function planListTypes(plan: Pick<ImportPlan, "counts" | "watchlistToCrea
  * plays), and up to one create per shelf list the plan writes into that is
  * not there yet.
  */
-export function planPoints(plan: Pick<ImportPlan, "counts" | "existingLists" | "watchlistToCreate">): number {
+export function planPoints(
+  plan: Pick<ImportPlan, "counts" | "existingLists" | "watchlistToCreate">,
+  scope: ImportScope = "all",
+): number {
   const c = plan.counts;
+  const lists = c.lists ? (c.lists.toCreate + c.lists.showsToAdd) * POINTS.create : 0;
+  if (scope === "lists") return lists;
   const existing = new Set(plan.existingLists.map((l) => l.value.listType));
   const listsMissing = [...planListTypes(plan)].filter((t) => !existing.has(t)).length;
   return (
     (c.watchesToWrite + c.listItemsToCreate + c.watchlistToCreate + listsMissing) * POINTS.create +
-    c.listItemsToUpdate * POINTS.update
+    c.listItemsToUpdate * POINTS.update +
+    lists
   );
 }
 
 export interface ImportProgress {
-  phase: "listItems" | "watches" | "watchlist" | "done";
+  phase: "listItems" | "watches" | "watchlist" | "lists" | "done";
   listItemsDone: number;
   listItemsTotal: number;
   watchesWritten: number;
   watchesTotal: number;
   watchlistWritten: number;
   watchlistTotal: number;
+  // Custom lists: shows added to them (and lists created along the way).
+  listsWritten: number;
+  listsTotal: number;
   // While waiting for the account's write budget (src/lib/atproto/writeBudget):
   // when writing resumes (epoch ms) and which limit it waits on.
   rateLimitedUntil: number | null;
@@ -258,6 +433,9 @@ export interface ImportResult {
   listItemsProcessed: number;
   watchesWritten: number;
   watchlistWritten: number;
+  // Custom lists created, and shows added to custom lists.
+  listsCreated: number;
+  listShowsWritten: number;
   watchesSkipped: number;
   missingSubject: number;
   failures: number;
@@ -278,6 +456,9 @@ export interface ImportPace {
 }
 
 export interface ExecuteOptions {
+  // "lists": only the custom lists (phases 1-3 are skipped: no plays, shelf
+  // items or watchlist are read from TMDB or written). Default "all".
+  scope?: ImportScope;
   log?: Logger;
   onProgress?: (progress: ImportProgress) => void;
   pace?: ImportPace;
@@ -300,15 +481,19 @@ export async function executeImport(
     plan;
 
   const listUriCache = new Map<ListType, string>();
+  const listsOnly = opts.scope === "lists";
+  const listShowsTotal = plan.listPlans.reduce((n, p) => n + p.toAdd.length, 0);
 
   const progress: ImportProgress = {
-    phase: "listItems",
+    phase: listsOnly ? "lists" : "listItems",
     listItemsDone: 0,
-    listItemsTotal: works.length,
+    listItemsTotal: listsOnly ? 0 : works.length,
     watchesWritten: 0,
-    watchesTotal: plan.counts.watchesToWrite,
+    watchesTotal: listsOnly ? 0 : plan.counts.watchesToWrite,
     watchlistWritten: 0,
-    watchlistTotal: watchlistToCreate.length,
+    watchlistTotal: listsOnly ? 0 : watchlistToCreate.length,
+    listsWritten: 0,
+    listsTotal: listShowsTotal,
     rateLimitedUntil: null,
     pausedReason: null,
   };
@@ -345,196 +530,332 @@ export async function executeImport(
   let failures = 0;
   emit();
 
-  // TMDB details drive the target list + display fields; cache-guarded so the
-  // CLI's earlier prefetch is a no-op and the web route (which skips prefetch in
-  // computePlan) fetches here.
-  await prefetchDetails(works, {
-    log,
-    onError: (m) => log(`  ! ${m}`),
-    concurrency: pace.tmdbConcurrency,
-    pauseMs: pace.tmdbPauseMs,
-  });
+  let written = 0;
+  let missingSubject = 0;
+  let wlWritten = 0;
+  if (!listsOnly) {
+    // TMDB details drive the target list + display fields; cache-guarded so the
+    // CLI's earlier prefetch is a no-op and the web route (which skips prefetch in
+    // computePlan) fetches here.
+    await prefetchDetails(works, {
+      log,
+      onError: (m) => log(`  ! ${m}`),
+      concurrency: pace.tmdbConcurrency,
+      pauseMs: pace.tmdbPauseMs,
+    });
 
-  // --- phase 1: listItems (individual writes -> strongRef per work) ---
-  log("\nPhase 1: upserting listItems...");
-  const subjectByWork = new Map<string, StrongRef>();
-  let done = 0;
-  for (const g of works) {
-    done++;
-    const detail = getCachedDetail(g.tmdbId);
-    const existing = itemByTmdb.get(g.key);
-    // A show already on the account's watchlist stays there: its plays add
-    // watchedEpisodes to the same item, never move it (finishing an old
-    // season doesn't mean the new one was watched; moved, the show would sit
-    // caught up in Currently Watching, on no list the owner looks at). Any
-    // other show goes where its episodes say (targetListType), as before.
-    const keepWatchlist = existing?.value.listType === "tv_show_watchlist";
-    const listType: ListType = keepWatchlist ? "tv_show_watchlist" : targetListType(g, detail);
-    const listUri =
-      keepWatchlist && typeof existing.value.listUri === "string"
-        ? existing.value.listUri
-        : await ensureList(agent, did, listType, existingLists, listUriCache);
-    const newEps = [...g.episodes.values()];
+    // --- phase 1: listItems (individual writes -> strongRef per work) ---
+    log("\nPhase 1: upserting listItems...");
+    const subjectByWork = new Map<string, StrongRef>();
+    let done = 0;
+    for (const g of works) {
+      done++;
+      const detail = getCachedDetail(g.tmdbId);
+      const existing = itemByTmdb.get(g.key);
+      // A show already on the account's watchlist stays there: its plays add
+      // watchedEpisodes to the same item, never move it (finishing an old
+      // season doesn't mean the new one was watched; moved, the show would sit
+      // caught up in Currently Watching, on no list the owner looks at). Any
+      // other show goes where its episodes say (targetListType), as before.
+      const keepWatchlist = existing?.value.listType === "tv_show_watchlist";
+      const listType: ListType = keepWatchlist ? "tv_show_watchlist" : targetListType(g, detail);
+      const listUri =
+        keepWatchlist && typeof existing.value.listUri === "string"
+          ? existing.value.listUri
+          : await ensureList(agent, did, listType, existingLists, listUriCache);
+      const newEps = [...g.episodes.values()];
 
-    try {
-      if (!existing) {
-        const value = buildListItemValue(
-          g,
-          detail,
-          listUri,
-          listType,
-          new Date().toISOString(),
-          newEps,
-        );
-        await budget(POINTS.create);
-        const created = await withRateLimit(
-          () =>
-            writeCreate(agent, PUBLIC_REPO, {
-              repo: did,
-              collection: LIST_ITEM_COLLECTION,
-              record: value,
-              validate: false,
-            }),
-          { onWait },
-        );
-        clearWait();
-        subjectByWork.set(g.key, { uri: created.uri, cid: created.cid });
-      } else {
-        const prevEps =
-          (existing.value.watchedEpisodes as WatchedEpisode[] | undefined) ?? [];
-        const merged = mergeEpisodes(prevEps, newEps);
-        const hasNew = merged.length > prevEps.length;
-        const rkey = existing.uri.split("/").pop() as string;
-        if (!hasNew) {
-          // nothing new to merge; reuse the existing strongRef, skip the write
-          subjectByWork.set(g.key, { uri: existing.uri, cid: existing.cid });
-        } else {
+      try {
+        if (!existing) {
           const value = buildListItemValue(
             g,
             detail,
             listUri,
             listType,
-            typeof existing.value.addedAt === "string"
-              ? existing.value.addedAt
-              : new Date().toISOString(),
-            merged,
+            new Date().toISOString(),
+            newEps,
           );
-          await budget(POINTS.update);
-          const put = await withRateLimit(
+          await budget(POINTS.create);
+          const created = await withRateLimit(
             () =>
-              writePut(agent, PUBLIC_REPO, {
+              writeCreate(agent, PUBLIC_REPO, {
                 repo: did,
                 collection: LIST_ITEM_COLLECTION,
-                rkey,
                 record: value,
                 validate: false,
               }),
             { onWait },
           );
           clearWait();
-          subjectByWork.set(g.key, { uri: put.uri, cid: put.cid });
+          subjectByWork.set(g.key, { uri: created.uri, cid: created.cid });
+        } else {
+          const prevEps =
+            (existing.value.watchedEpisodes as WatchedEpisode[] | undefined) ?? [];
+          const merged = mergeEpisodes(prevEps, newEps);
+          const hasNew = merged.length > prevEps.length;
+          const rkey = existing.uri.split("/").pop() as string;
+          if (!hasNew) {
+            // nothing new to merge; reuse the existing strongRef, skip the write
+            subjectByWork.set(g.key, { uri: existing.uri, cid: existing.cid });
+          } else {
+            const value = buildListItemValue(
+              g,
+              detail,
+              listUri,
+              listType,
+              typeof existing.value.addedAt === "string"
+                ? existing.value.addedAt
+                : new Date().toISOString(),
+              merged,
+            );
+            await budget(POINTS.update);
+            const put = await withRateLimit(
+              () =>
+                writePut(agent, PUBLIC_REPO, {
+                  repo: did,
+                  collection: LIST_ITEM_COLLECTION,
+                  rkey,
+                  record: value,
+                  validate: false,
+                }),
+              { onWait },
+            );
+            clearWait();
+            subjectByWork.set(g.key, { uri: put.uri, cid: put.cid });
+          }
         }
+      } catch (err) {
+        failures++;
+        log(`  ! listItem failed for ${g.key}: ${(err as Error).message}`);
       }
-    } catch (err) {
-      failures++;
-      log(`  ! listItem failed for ${g.key}: ${(err as Error).message}`);
-    }
-    progress.listItemsDone = done;
-    emit();
-    await pause(pace.writePauseMs);
-    if (done % 50 === 0 || done === works.length)
-      log(`  listItems: ${done}/${works.length}`);
-  }
-
-  // --- phase 2: watch records (applyWrites, batched) ---
-  progress.phase = "watches";
-  emit();
-  log("\nPhase 2: writing watch diary records...");
-  const writes: BatchCreate[] = [];
-  let missingSubject = 0;
-  const keys = eventWatchKeys(events, rewatchFlags);
-  for (let i = 0; i < events.length; i++) {
-    const ev = events[i];
-    const subject = subjectByWork.get(workKey(ev.workTmdbId));
-    const planned = !existingWatchKeys.has(keys[i]);
-    if (!subject) {
-      if (planned) missingSubject++; // its listItem failed; can't write the diary entry
-      continue;
-    }
-    if (!planned) continue;
-    const value = buildWatchValue(ev, rewatchFlags[i], subject);
-    writes.push({
-      collection: WATCH_COLLECTION,
-      value,
-    });
-  }
-
-  // Batches sized to the budget: never more than the points the reserve
-  // leaves (src/lib/atproto/writeBudget), never more than WRITE_BATCH.
-  let written = 0;
-  for (let i = 0; i < writes.length; ) {
-    const allowed = await budget(POINTS.create);
-    const n = Math.max(1, Math.min(WRITE_BATCH, Math.floor(allowed / POINTS.create)));
-    const batch = writes.slice(i, i + n);
-    i += batch.length;
-    try {
-      await withRateLimit(
-        () =>
-          applyWritesCreate(agent, plan.diary, {
-            repo: did,
-            validate: false,
-            creates: batch,
-          }),
-        { onWait },
-      );
-      clearWait();
-      written += batch.length;
-      progress.watchesWritten = written;
+      progress.listItemsDone = done;
       emit();
-      log(`  watches: ${written}/${writes.length}`);
-      await pause(pace.batchPauseMs ?? 250);
-    } catch (err) {
-      failures += batch.length;
-      log(`  ! batch failed: ${(err as Error).message}`);
+      await pause(pace.writePauseMs);
+      if (done % 50 === 0 || done === works.length)
+        log(`  listItems: ${done}/${works.length}`);
+    }
+
+    // --- phase 2: watch records (applyWrites, batched) ---
+    progress.phase = "watches";
+    emit();
+    log("\nPhase 2: writing watch diary records...");
+    const writes: BatchCreate[] = [];
+    const keys = eventWatchKeys(events, rewatchFlags);
+    for (let i = 0; i < events.length; i++) {
+      const ev = events[i];
+      const subject = subjectByWork.get(workKey(ev.workTmdbId));
+      const planned = !existingWatchKeys.has(keys[i]);
+      if (!subject) {
+        if (planned) missingSubject++; // its listItem failed; can't write the diary entry
+        continue;
+      }
+      if (!planned) continue;
+      const value = buildWatchValue(ev, rewatchFlags[i], subject);
+      writes.push({
+        collection: WATCH_COLLECTION,
+        value,
+      });
+    }
+
+    // Batches sized to the budget: never more than the points the reserve
+    // leaves (src/lib/atproto/writeBudget), never more than WRITE_BATCH.
+    for (let i = 0; i < writes.length; ) {
+      const allowed = await budget(POINTS.create);
+      const n = Math.max(1, Math.min(WRITE_BATCH, Math.floor(allowed / POINTS.create)));
+      const batch = writes.slice(i, i + n);
+      i += batch.length;
+      try {
+        await withRateLimit(
+          () =>
+            applyWritesCreate(agent, plan.diary, {
+              repo: did,
+              validate: false,
+              creates: batch,
+            }),
+          { onWait },
+        );
+        clearWait();
+        written += batch.length;
+        progress.watchesWritten = written;
+        emit();
+        log(`  watches: ${written}/${writes.length}`);
+        await pause(pace.batchPauseMs ?? 250);
+      } catch (err) {
+        failures += batch.length;
+        log(`  ! batch failed: ${(err as Error).message}`);
+      }
+    }
+
+    // --- phase 3: watchlist listItems (create-only; idempotent via skip) ---
+    progress.phase = "watchlist";
+    emit();
+    if (watchlistToCreate.length > 0) {
+      log("\nPhase 3: writing watchlist listItems...");
+      log(
+        `  fetching TMDB details for ${watchlistToCreate.length} watchlist works...`,
+      );
+      await prefetchDetails(watchlistToCreate.map(watchlistGroup), {
+        log,
+        onError: (m) => log(`  ! ${m}`),
+        concurrency: pace.tmdbConcurrency,
+        pauseMs: pace.tmdbPauseMs,
+      });
+      for (const entry of watchlistToCreate) {
+        const g = watchlistGroup(entry);
+        const detail = getCachedDetail(g.tmdbId);
+        const listType: ListType = "tv_show_watchlist";
+        const listUri = await ensureList(
+          agent,
+          did,
+          listType,
+          existingLists,
+          listUriCache,
+        );
+        try {
+          const value = buildListItemValue(
+            g,
+            detail,
+            listUri,
+            listType,
+            entry.listedAt,
+            [],
+          );
+          await budget(POINTS.create);
+          await withRateLimit(
+            () =>
+              writeCreate(agent, PUBLIC_REPO, {
+                repo: did,
+                collection: LIST_ITEM_COLLECTION,
+                record: value,
+                validate: false,
+              }),
+            { onWait },
+          );
+          clearWait();
+          wlWritten++;
+        } catch (err) {
+          failures++;
+          log(`  ! watchlist item failed for ${g.key}: ${(err as Error).message}`);
+        }
+        progress.watchlistWritten = wlWritten;
+        emit();
+        await pause(pace.writePauseMs);
+        if (wlWritten % 50 === 0 || wlWritten === watchlistToCreate.length)
+          log(`  watchlist: ${wlWritten}/${watchlistToCreate.length}`);
+      }
     }
   }
 
-  // --- phase 3: watchlist listItems (create-only; idempotent via skip) ---
-  progress.phase = "watchlist";
+  // --- phase 4: custom lists (create-only; idempotent via the plan) ---
+  const lists = await writeCustomLists(agent, did, plan.listPlans, {
+    log,
+    pace,
+    budget,
+    onWait,
+    clearWait,
+    onItem: (n) => {
+      progress.listsWritten = n;
+      emit();
+    },
+    onStart: () => {
+      progress.phase = "lists";
+      emit();
+    },
+  });
+  failures += lists.failures;
+
+  progress.phase = "done";
   emit();
-  let wlWritten = 0;
-  if (watchlistToCreate.length > 0) {
-    log("\nPhase 3: writing watchlist listItems...");
-    log(
-      `  fetching TMDB details for ${watchlistToCreate.length} watchlist works...`,
-    );
-    await prefetchDetails(watchlistToCreate.map(watchlistGroup), {
-      log,
-      onError: (m) => log(`  ! ${m}`),
-      concurrency: pace.tmdbConcurrency,
-      pauseMs: pace.tmdbPauseMs,
-    });
-    for (const entry of watchlistToCreate) {
-      const g = watchlistGroup(entry);
-      const detail = getCachedDetail(g.tmdbId);
-      const listType: ListType = "tv_show_watchlist";
-      const listUri = await ensureList(
-        agent,
-        did,
-        listType,
-        existingLists,
-        listUriCache,
+
+  return {
+    listItemsProcessed: listsOnly ? 0 : works.length,
+    watchesWritten: written,
+    watchlistWritten: wlWritten,
+    listsCreated: lists.created,
+    listShowsWritten: lists.written,
+    watchesSkipped: listsOnly ? 0 : plan.counts.watchesSkipped,
+    missingSubject,
+    failures,
+    elapsedMs: Date.now() - started,
+  };
+}
+
+/**
+ * Phase 4: each planned custom list, created when the account has none of
+ * that name, then its missing shows added (one listItem each, addedAt =
+ * when it was put on the Trakt list). Display fields come from TMDB (the
+ * import's cache); a show TMDB can't describe is still added with the
+ * export's title.
+ */
+async function writeCustomLists(
+  agent: Agent,
+  did: string,
+  plans: ListPlan[],
+  io: {
+    log: Logger;
+    pace: ImportPace;
+    budget: (minPoints: number) => Promise<number>;
+    onWait: (waitMs: number) => void;
+    clearWait: () => void;
+    onItem: (written: number) => void;
+    onStart: () => void;
+  },
+): Promise<{ created: number; written: number; failures: number }> {
+  const out = { created: 0, written: 0, failures: 0 };
+  const todo = plans.filter((p) => p.toAdd.length > 0 || p.uri === null);
+  if (todo.length === 0) return out;
+  io.onStart();
+  io.log(`\nPhase 4: writing ${todo.length} custom lists...`);
+  const shows = todo.flatMap((p) => p.toAdd);
+  await prefetchDetails(shows.map(watchlistGroup), {
+    log: io.log,
+    onError: (m) => io.log(`  ! ${m}`),
+    concurrency: io.pace.tmdbConcurrency,
+    pauseMs: io.pace.tmdbPauseMs,
+  });
+  for (const p of todo) {
+    let uri = p.uri;
+    if (!uri) {
+      try {
+        await io.budget(POINTS.create);
+        const created = await withRateLimit(
+          () =>
+            writeCreate(agent, PUBLIC_REPO, {
+              repo: did,
+              collection: LIST_COLLECTION,
+              record: customListRecord(p.name, did, new Date().toISOString()),
+              validate: false,
+            }),
+          { onWait: io.onWait },
+        );
+        io.clearWait();
+        uri = created.uri;
+        out.created++;
+      } catch (err) {
+        out.failures += 1 + p.toAdd.length;
+        io.log(`  ! list failed: ${(err as Error).message}`);
+        continue;
+      }
+    }
+    for (const entry of p.toAdd) {
+      const detail = getCachedDetail(entry.tmdbId);
+      const value = customListItemRecord(
+        uri,
+        {
+          tmdbId: entry.tmdbId,
+          title: entry.title || detail?.title || "",
+          imdbId: entry.imdbId,
+          posterUrl: detail?.posterUrl,
+          backdropUrl: detail?.backdropUrl,
+          releaseDate: detail?.releaseDate,
+          genres: detail?.genres,
+          mainCredit: detail?.mainCredit,
+          mainCreditRole: detail?.mainCreditRole,
+        },
+        entry.listedAt,
       );
       try {
-        const value = buildListItemValue(
-          g,
-          detail,
-          listUri,
-          listType,
-          entry.listedAt,
-          [],
-        );
-        await budget(POINTS.create);
+        await io.budget(POINTS.create);
         await withRateLimit(
           () =>
             writeCreate(agent, PUBLIC_REPO, {
@@ -543,32 +864,18 @@ export async function executeImport(
               record: value,
               validate: false,
             }),
-          { onWait },
+          { onWait: io.onWait },
         );
-        clearWait();
-        wlWritten++;
+        io.clearWait();
+        out.written++;
+        io.onItem(out.written);
       } catch (err) {
-        failures++;
-        log(`  ! watchlist item failed for ${g.key}: ${(err as Error).message}`);
+        out.failures++;
+        io.log(`  ! list item failed for tv:${entry.tmdbId}: ${(err as Error).message}`);
       }
-      progress.watchlistWritten = wlWritten;
-      emit();
-      await pause(pace.writePauseMs);
-      if (wlWritten % 50 === 0 || wlWritten === watchlistToCreate.length)
-        log(`  watchlist: ${wlWritten}/${watchlistToCreate.length}`);
+      await pause(io.pace.writePauseMs);
     }
+    io.log(`  list done: ${p.toAdd.length} shows`);
   }
-
-  progress.phase = "done";
-  emit();
-
-  return {
-    listItemsProcessed: works.length,
-    watchesWritten: written,
-    watchlistWritten: wlWritten,
-    watchesSkipped: plan.counts.watchesSkipped,
-    missingSubject,
-    failures,
-    elapsedMs: Date.now() - started,
-  };
+  return out;
 }

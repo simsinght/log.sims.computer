@@ -21,6 +21,7 @@ import { SpaceCredentialManager } from "@/lib/atproto/space-credentials";
 import { episodeAlreadyWatched } from "@/lib/nextEpisode";
 import { setWhen, withPrecision, type WatchPrecision } from "@/lib/watchDate";
 import { TV, TV_SHOW_WORK_TYPE, isTvMediaType, isTvShowItem } from "@/lib/mediaType";
+import { isShelfItem } from "@/lib/lists";
 import { spaceMemberDids } from "@/lib/atproto/spaces";
 import {
   invalidateListItems,
@@ -166,12 +167,17 @@ export async function ensureList(
   return created.uri;
 }
 
-/** Whether a listItem is the TV show `idStr` (a TMDB id). Movie items never match. */
+/**
+ * Whether a listItem is the SHELF item for TV show `idStr` (a TMDB id): on
+ * one of the three built-in TV shelves. Movie items never match, and neither
+ * does a show's item on a custom list (src/lib/lists.ts): the shelf machinery
+ * (log, watchlist, watched episodes) must never move or rewrite those.
+ */
 export function matchesWork(
   value: Record<string, unknown>,
   idStr: string,
 ): boolean {
-  if (!isTvShowItem(value)) return false;
+  if (!isShelfItem(value)) return false;
   const identifiers = value.identifiers as Record<string, unknown> | undefined;
   if (!identifiers) return false;
   // Match on tmdbId; also honor the legacy tmdbTvSeriesId key so pre-migration

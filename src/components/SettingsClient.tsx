@@ -15,17 +15,39 @@ interface Summary {
   // How long the import takes against the account's write limits.
   estimate?: string | null;
   // What the (TV-only) import left out of the export: "N movie plays skipped."
-  moviesSkipped?: { plays: number; titles: number; watchlist: number } | null;
+  moviesSkipped?: { plays: number; titles: number; watchlist: number; lists?: number } | null;
+  // The export's custom lists (src/lib/import/importer.ts ListCounts).
+  lists?: ListCounts | null;
+  // What the confirmed import writes.
+  scope?: "all" | "lists";
+}
+
+interface ListCounts {
+  found: number;
+  withShows: number;
+  toCreate: number;
+  existing: number;
+  showsToAdd: number;
+  showsAlready: number;
+  moviesOnly: number;
+  movies: number;
+  mappedToShow: number;
+  other: number;
+  private: number;
+  overLimit: number;
+  showsOverLimit: number;
 }
 
 interface Progress {
-  subPhase: "listItems" | "watches" | "watchlist" | "done";
+  subPhase: "listItems" | "watches" | "watchlist" | "lists" | "done";
   listItemsDone: number;
   listItemsTotal: number;
   watchesWritten: number;
   watchesTotal: number;
   watchlistWritten: number;
   watchlistTotal: number;
+  listsWritten?: number;
+  listsTotal?: number;
   rateLimitedUntil: number | null;
   // What the import waits on: the hourly or daily write limit, or a refusal.
   pausedReason?: "hour" | "day" | "server" | null;
@@ -35,11 +57,14 @@ interface Result {
   watchesWritten: number;
   watchlistWritten: number;
   watchesSkipped: number;
+  listsCreated?: number;
+  listShowsWritten?: number;
   failures: number;
 }
 
 interface Status {
-  phase: "idle" | "parsing" | "queued" | "importing" | "done" | "error" | "interrupted";
+  // "ready": parsed and planned, waiting for the user's go (the preview).
+  phase: "idle" | "parsing" | "ready" | "queued" | "importing" | "done" | "error" | "interrupted";
   // phase "interrupted": tvlog restarted mid-import; plays written of total.
   interrupted?: { written: number; total: number } | null;
   // While queued: guest imports ahead of this one (0 = next).
@@ -83,13 +108,73 @@ function isPaused(p: Progress | null | undefined): boolean {
 }
 
 function countsLine(s: Summary): string {
+  // A re-upload: nothing in the history is new. Say that, not "0 plays · 600 shows".
+  if (s.toImport === 0 && s.alreadyPresent > 0) {
+    const all = `All ${count(s.alreadyPresent, "play")} already imported`;
+    return s.watchlistToImport > 0 ? `${all} · ${fmt(s.watchlistToImport)} watchlist` : all;
+  }
   const parts = [count(s.toImport, "play"), count(s.shows, "show")];
   if (s.watchlistToImport > 0) parts.push(`${fmt(s.watchlistToImport)} watchlist`);
   if (s.alreadyPresent > 0) parts.push(`${fmt(s.alreadyPresent)} already imported`);
   return parts.join(" · ");
 }
 
+// "3 lists · 39 shows": what the import adds to the account's lists.
+function listsLine(l: ListCounts): string | null {
+  if (l.withShows === 0) return null;
+  if (l.toCreate === 0 && l.showsToAdd === 0) {
+    return `${count(l.existing, "list")} already imported`;
+  }
+  const lists = l.toCreate + l.existing;
+  const parts = [count(lists, "list"), count(l.showsToAdd, "show")];
+  if (l.showsAlready > 0) parts.push(`${fmt(l.showsAlready)} already on them`);
+  return parts.join(" · ");
+}
+
+// Everything in the export that isn't TV, said before anything is written.
+function notTvLine(s: Summary): string | null {
+  const m = s.moviesSkipped;
+  const l = s.lists;
+  const parts: string[] = [];
+  if (m?.plays) parts.push(count(m.plays, "movie play"));
+  if (m?.watchlist) parts.push(count(m.watchlist, "watchlist movie"));
+  if (l?.movies) parts.push(`${count(l.movies, "movie")} on lists`);
+  if (l?.other) parts.push(`${fmt(l.other)} other list ${l.other === 1 ? "entry" : "entries"}`);
+  if (parts.length === 0) return null;
+  let line = `Not TV, left out: ${parts.join(", ")}.`;
+  if (l?.moviesOnly) {
+    line += ` ${count(l.moviesOnly, "list has", "lists have")} no show and won't be made.`;
+  }
+  return line;
+}
+
+function listNotes(l: ListCounts | null | undefined): string[] {
+  if (!l) return [];
+  const out: string[] = [];
+  if (l.mappedToShow > 0) {
+    out.push(`${count(l.mappedToShow, "season or episode", "seasons or episodes")} on lists added as the show.`);
+  }
+  if (l.private > 0) {
+    out.push(`${count(l.private, "list is", "lists are")} private on Trakt; lists here are public.`);
+  }
+  if (l.overLimit + l.showsOverLimit > 0) {
+    out.push("Some lists are past tvlog's limits and are left out.");
+  }
+  return out;
+}
+
+function hasListWork(s: Summary | null): boolean {
+  const l = s?.lists;
+  return Boolean(l && (l.toCreate > 0 || l.showsToAdd > 0));
+}
+
+function hasOtherWork(s: Summary | null): boolean {
+  return Boolean(s && (s.toImport > 0 || s.watchlistToImport > 0));
+}
+
 function phaseLabel(p: Progress): string {
+  if (p.subPhase === "lists" && !isPaused(p))
+    return `Adding to lists ${fmt(p.listsWritten ?? 0)} of ${fmt(p.listsTotal ?? 0)}`;
   if (isPaused(p)) {
     const at = `${fmt(p.watchesWritten)} of ${fmt(p.watchesTotal)}`;
     const resumes = `Resumes in ${aboutDuration((p.rateLimitedUntil ?? 0) - Date.now())}.`;
@@ -113,16 +198,22 @@ function progressFraction(p: Progress): number {
   if (p.subPhase === "watches") return ratio(p.watchesWritten, p.watchesTotal);
   if (p.subPhase === "watchlist")
     return ratio(p.watchlistWritten, p.watchlistTotal);
+  if (p.subPhase === "lists") return ratio(p.listsWritten ?? 0, p.listsTotal ?? 0);
   return 1;
 }
 
 function doneLine(r: Result): string {
-  if (r.watchesWritten === 0 && r.watchlistWritten === 0) return "Nothing new to import.";
+  const listShows = r.listShowsWritten ?? 0;
+  const listsMade = r.listsCreated ?? 0;
+  if (r.watchesWritten === 0 && r.watchlistWritten === 0 && listShows === 0 && listsMade === 0)
+    return "Nothing new to import.";
   const parts = [];
   if (r.watchesWritten > 0) parts.push(count(r.watchesWritten, "play"));
   if (r.watchlistWritten > 0)
     parts.push(count(r.watchlistWritten, "watchlist item"));
-  return `Imported ${parts.join(" and ")}.`;
+  if (listsMade > 0 || listShows > 0)
+    parts.push(listsMade > 0 ? `${count(listsMade, "list")} (${count(listShows, "show")})` : `${count(listShows, "show")} on lists`);
+  return `Imported ${parts.join(", ")}.`;
 }
 
 export interface NotesSetting {
@@ -335,7 +426,8 @@ function ImportSection({ sampleEnabled }: { sampleEnabled: boolean }) {
         data.phase === "done" ||
         data.phase === "error" ||
         data.phase === "idle" ||
-        data.phase === "interrupted"
+        data.phase === "interrupted" ||
+        data.phase === "ready"
       )
         return null;
       if (data.phase === "queued") return WAITING_POLL_MS;
@@ -391,6 +483,7 @@ function ImportSection({ sampleEnabled }: { sampleEnabled: boolean }) {
         setStatus(data);
         startPolling();
       } else if (data.phase !== "idle") {
+        // "ready": a preview left waiting; it shows again with its buttons.
         setStatus(data);
       }
     })();
@@ -405,7 +498,7 @@ function ImportSection({ sampleEnabled }: { sampleEnabled: boolean }) {
       // An error page from the server or the CDN is not JSON: say which
       // status came back instead of blaming the connection.
       const text = await res.text();
-      let data: { error?: string; started?: boolean };
+      let data: { error?: string; ready?: boolean; summary?: Summary };
       try {
         data = JSON.parse(text) as typeof data;
       } catch {
@@ -417,12 +510,12 @@ function ImportSection({ sampleEnabled }: { sampleEnabled: boolean }) {
         startPolling();
         return;
       }
-      if (!res.ok || !data.started) {
+      if (!res.ok || !data.ready || !data.summary) {
         setError(data.error ?? "Import failed to start.");
         return;
       }
-      setStartedHere(true);
-      startPolling();
+      // The preview: nothing is written until Import (or Lists only).
+      setStatus({ phase: "ready", summary: data.summary, progress: null, result: null, error: null });
     } catch {
       setError("Upload failed. Check your connection and try again.");
     } finally {
@@ -450,6 +543,37 @@ function ImportSection({ sampleEnabled }: { sampleEnabled: boolean }) {
     void submit({ body });
   }
 
+  async function start(scope: "all" | "lists") {
+    setError(null);
+    setUploading(true);
+    try {
+      const res = await fetch("/api/import/start", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ scope }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string; started?: boolean };
+      if (!res.ok || !data.started) {
+        setError(data.error ?? "Import failed to start.");
+        if (res.status === 409) setStatus(null);
+        return;
+      }
+      setStartedHere(true);
+      setFile(null);
+      startPolling();
+    } catch {
+      setError("Couldn't start the import. Check your connection and try again.");
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function cancel() {
+    setStatus(null);
+    setError(null);
+    await fetch("/api/import/start", { method: "DELETE" }).catch(() => {});
+  }
+
   function onLoadSample() {
     void submit({
       headers: { "content-type": "application/json" },
@@ -460,6 +584,7 @@ function ImportSection({ sampleEnabled }: { sampleEnabled: boolean }) {
   const phase = status?.phase;
   const summary = status?.summary ?? null;
   const queued = phase === "queued";
+  const ready = phase === "ready";
   const running = phase === "importing" || phase === "parsing" || queued;
   const skipped = summary?.moviesSkipped?.plays ?? 0;
 
@@ -517,7 +642,46 @@ function ImportSection({ sampleEnabled }: { sampleEnabled: boolean }) {
         </div>
       )}
 
-      {!running && (
+      {ready && summary && (
+        <div className="mt-3" data-import-preview>
+          {hasOtherWork(summary) || summary.alreadyPresent > 0 ? (
+            <p className="text-sm tabular-nums text-gray-300">{countsLine(summary)}</p>
+          ) : null}
+          {summary.lists && listsLine(summary.lists) && (
+            <p className="text-sm tabular-nums text-gray-300">Lists: {listsLine(summary.lists)}</p>
+          )}
+          {notTvLine(summary) && <p className="mt-2 text-sm text-gray-400">{notTvLine(summary)}</p>}
+          {listNotes(summary.lists).map((n) => (
+            <p key={n} className="text-sm text-gray-500">
+              {n}
+            </p>
+          ))}
+          {summary.estimate && hasOtherWork(summary) && (
+            <p className="mt-2 text-sm text-gray-500">{summary.estimate}</p>
+          )}
+          <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1">
+            {hasOtherWork(summary) || !hasListWork(summary) ? (
+              <button onClick={() => void start("all")} disabled={uploading} className={primaryClass}>
+                Import
+              </button>
+            ) : (
+              <button onClick={() => void start("lists")} disabled={uploading} className={primaryClass}>
+                Import lists
+              </button>
+            )}
+            {hasOtherWork(summary) && hasListWork(summary) && (
+              <button onClick={() => void start("lists")} disabled={uploading} className={textButtonClass}>
+                Lists only
+              </button>
+            )}
+            <button onClick={() => void cancel()} disabled={uploading} className={textButtonClass}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {!running && !ready && (
         <>
           {phase === "done" && status?.result && (
             <div className="mt-3">

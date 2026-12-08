@@ -270,9 +270,10 @@ function parsedShow(plays: number, showId = 1399): ParsedExport {
     rewatchFlags: events.map(() => false),
     works: groupWorks(events),
     watchlistEntries: [],
+    customLists: [],
     skippedNoTmdb: 0,
     historyFileCount: 1,
-    moviesSkipped: { plays: 0, titles: 0, watchlist: 0 },
+    moviesSkipped: { plays: 0, titles: 0, watchlist: 0, lists: 0 },
   };
 }
 

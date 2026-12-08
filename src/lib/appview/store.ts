@@ -1284,6 +1284,33 @@ function makeStore(db: DatabaseSync, file: string) {
         .map(toRaw);
     },
 
+    /**
+     * Popfeed listItems that are NOT on a built-in shelf (custom-list items:
+     * src/lib/lists.ts), optionally only those on one list (its at:// URI),
+     * newest rkey first. Custom items carry no listType (list_type ''), so
+     * this is a range of list_items_by_list in practice; the NOT IN keeps an
+     * item another client gave some other listType.
+     */
+    customListItemRecords(did: string, listUri?: string): RawRecord[] {
+      const args: string[] = [did];
+      let where = `li.did = ? AND li.collection = '${LIST_ITEM}'
+        AND li.list_type NOT IN ('currently_watching_tv_shows', 'watched_tv_shows', 'tv_show_watchlist')`;
+      if (listUri !== undefined) {
+        where += " AND li.list_uri = ?";
+        args.push(listUri);
+      }
+      return (
+        q(
+          `SELECT li.rkey AS rkey, r.cid AS cid, r.json AS json
+           FROM list_items li CROSS JOIN records r
+             ON r.did = li.did AND r.collection = li.collection AND r.rkey = li.rkey
+           WHERE ${where}`,
+        ).all(...args) as { rkey: string; cid: string; json: string }[]
+      )
+        .sort(byRkeyDesc)
+        .map(toRaw);
+    },
+
     /** The account's Popfeed list containers as raw values, newest rkey first. */
     listRecordsRaw(did: string): RawRecord[] {
       return (

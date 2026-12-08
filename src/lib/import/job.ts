@@ -30,7 +30,7 @@
  * Web-only (never strip-typed by the CLI), so ordinary TS is fine here.
  */
 import type { Agent } from "@atproto/api";
-import type { ImportCounts, ImportPlan, ImportProgress, ImportResult } from "./importer.ts";
+import type { ImportCounts, ImportPlan, ImportProgress, ImportResult, ImportScope } from "./importer.ts";
 import { executeImport, planPoints, type ImportPace } from "./importer.ts";
 import { agentHost } from "@/lib/atproto/write";
 import { importEstimateMessage, isBlueskyHost, reportsLimits } from "@/lib/atproto/writeBudget";
@@ -47,7 +47,13 @@ import { invalidateWatchIndex } from "@/lib/watchIndex";
 import { invalidateListItems } from "@/lib/atproto/listItemCache";
 import { count } from "@/lib/metrics/counters";
 
-export type JobPhase = "parsing" | "queued" | "importing" | "done" | "error";
+// "ready": parsed and planned, waiting for the user to confirm (the preview);
+// nothing has been written. The plan (the parsed export) is held in memory
+// for READY_TTL_MS, like a queued job's.
+export type JobPhase = "parsing" | "ready" | "queued" | "importing" | "done" | "error";
+
+/** How long a previewed import waits for its confirmation. */
+export const READY_TTL_MS = 30 * 60 * 1000;
 export type JobTier = "friend" | "guest";
 
 /** How a guest's import runs: one TMDB fetch at a time, with pauses. */
@@ -69,6 +75,11 @@ export interface ImportJobState {
   error: string | null;
   startedAt: number;
   finishedAt: number | null;
+  // What the confirmed import writes ("all", or only the custom lists).
+  scope: ImportScope;
+  // Phase "ready" only: the plan to run on confirmation, and the tier decided
+  // at upload.
+  pending: { plan: ImportPlan; tier: JobTier; readyAt: number } | null;
 }
 
 /** What survives a restart of a running import: counts only. */
@@ -135,7 +146,7 @@ export function importQueueHealth() {
  * endpoint). `moviesSkipped` is what the (TV-only) import left out of the
  * export, for "520 movie plays skipped."
  */
-export function summaryFields(c: ImportCounts, estimate: string | null) {
+export function summaryFields(c: ImportCounts, estimate: string | null, scope: ImportScope = "all") {
   return {
     eventsFound: c.events,
     alreadyPresent: c.watchesSkipped,
@@ -143,12 +154,21 @@ export function summaryFields(c: ImportCounts, estimate: string | null) {
     shows: c.shows,
     watchlistToImport: c.watchlistToCreate,
     moviesSkipped: c.moviesSkipped,
+    // The export's custom lists (src/lib/import/importer.ts ListCounts).
+    lists: c.lists,
+    scope,
     estimate,
   };
 }
 
 export function getJob(did: string): ImportJobState | undefined {
-  return jobs.get(did);
+  const job = jobs.get(did);
+  // An unconfirmed preview past its time is dropped with the export it held.
+  if (job?.phase === "ready" && job.pending && Date.now() - job.pending.readyAt > READY_TTL_MS) {
+    jobs.delete(did);
+    return undefined;
+  }
+  return job;
 }
 
 export function isActive(did: string): boolean {
@@ -172,6 +192,8 @@ export function beginJob(did: string): ImportJobState {
     error: null,
     startedAt: Date.now(),
     finishedAt: null,
+    scope: "all",
+    pending: null,
   };
   jobs.set(did, job);
   // A new upload supersedes an interrupted one.
@@ -192,6 +214,45 @@ export function failJob(job: ImportJobState, message: string): void {
   job.finishedAt = Date.now();
 }
 
+/**
+ * Parks a planned import for the user's confirmation (phase "ready"): the
+ * preview reads its summary; startPrepared runs it. Nothing is written yet.
+ */
+export function prepareJob(
+  job: ImportJobState,
+  agent: Agent,
+  did: string,
+  plan: ImportPlan,
+  tier: JobTier,
+): void {
+  job.summary = plan.counts;
+  job.estimate = estimateFor(agent, did, plan);
+  job.pending = { plan, tier, readyAt: Date.now() };
+  job.phase = "ready";
+}
+
+/**
+ * Starts the account's previewed import with the chosen scope. Answers false
+ * when there is none to start (expired, already started, never previewed).
+ */
+export function startPrepared(agent: Agent, did: string, scope: ImportScope): boolean {
+  const job = getJob(did);
+  if (!job || job.phase !== "ready" || !job.pending) return false;
+  const { plan, tier } = job.pending;
+  job.pending = null;
+  job.startedAt = Date.now();
+  runJobInBackground(job, agent, did, plan, tier, scope);
+  return true;
+}
+
+/** Drops an unconfirmed preview (and the export it held). */
+export function cancelPrepared(did: string): boolean {
+  const job = jobs.get(did);
+  if (!job || job.phase !== "ready") return false;
+  jobs.delete(did);
+  return true;
+}
+
 // Hands the job to the import queue and returns without awaiting it — the
 // request returns immediately with the summary while the import continues
 // in-process. A friend's starts now; a guest's may wait ("queued") for the
@@ -202,14 +263,16 @@ export function runJobInBackground(
   did: string,
   plan: ImportPlan,
   tier: JobTier,
+  scope: ImportScope = "all",
 ): void {
   job.summary = plan.counts;
-  job.estimate = estimateFor(agent, did, plan);
+  job.scope = scope;
+  job.estimate = estimateFor(agent, did, plan, scope);
   job.phase = "queued";
   queue.submit({
     id: did,
     tier,
-    run: () => runJob(job, agent, did, plan, tier === "guest" ? GUEST_PACE : undefined),
+    run: () => runJob(job, agent, did, plan, tier === "guest" ? GUEST_PACE : undefined, scope),
   });
 }
 
@@ -217,9 +280,9 @@ export function runJobInBackground(
  * The up-front duration estimate. Bluesky-hosted accounts, and servers seen
  * reporting limits, get the limited estimate; other servers, unknown.
  */
-export function estimateFor(agent: Agent, did: string, plan: ImportPlan): string {
+export function estimateFor(agent: Agent, did: string, plan: ImportPlan, scope: ImportScope = "all"): string {
   const limited = isBlueskyHost(agentHost(agent)) || reportsLimits(did) ? true : null;
-  return importEstimateMessage(planPoints(plan), limited);
+  return importEstimateMessage(planPoints(plan, scope), limited);
 }
 
 function runJob(
@@ -228,16 +291,20 @@ function runJob(
   did: string,
   plan: ImportPlan,
   pace: ImportPace | undefined,
+  scope: ImportScope,
 ): Promise<void> {
+  const listsOnly = scope === "lists";
   job.phase = "importing";
   job.progress = {
-    phase: "listItems",
+    phase: listsOnly ? "lists" : "listItems",
     listItemsDone: 0,
-    listItemsTotal: plan.parsed.works.length,
+    listItemsTotal: listsOnly ? 0 : plan.parsed.works.length,
     watchesWritten: 0,
-    watchesTotal: plan.counts.watchesToWrite,
+    watchesTotal: listsOnly ? 0 : plan.counts.watchesToWrite,
     watchlistWritten: 0,
-    watchlistTotal: plan.counts.watchlistToCreate,
+    watchlistTotal: listsOnly ? 0 : plan.counts.watchlistToCreate,
+    listsWritten: 0,
+    listsTotal: plan.counts.lists.showsToAdd,
     rateLimitedUntil: null,
     pausedReason: null,
   };
@@ -251,8 +318,9 @@ function runJob(
       markers.set(did, {
         startedAt: job.startedAt,
         updatedAt: t,
-        written: job.progress?.watchesWritten ?? 0,
-        total: plan.counts.watchesToWrite,
+        // A lists-only import counts list shows, not plays.
+        written: (listsOnly ? job.progress?.listsWritten : job.progress?.watchesWritten) ?? 0,
+        total: listsOnly ? plan.counts.lists.showsToAdd : plan.counts.watchesToWrite,
       });
     } catch {
       // never fail an import over the marker
@@ -262,6 +330,7 @@ function runJob(
   count("import.started");
 
   return executeImport(agent, did, plan, {
+    scope,
     pace,
     onProgress: (p: ImportProgress) => {
       const pausing = p.rateLimitedUntil !== null && job.progress?.rateLimitedUntil === null;
@@ -274,12 +343,15 @@ function runJob(
       job.phase = "done";
       job.finishedAt = Date.now();
       count("import.finished");
-      count("import.recordsWritten", result.watchesWritten + result.watchlistWritten + result.listItemsProcessed);
+      count(
+        "import.recordsWritten",
+        result.watchesWritten + result.watchlistWritten + result.listItemsProcessed + result.listsCreated + result.listShowsWritten,
+      );
     })
     .catch((err: unknown) => {
       count("import.failed");
       const p = job.progress;
-      if (p) count("import.recordsWritten", p.watchesWritten + p.watchlistWritten + p.listItemsDone);
+      if (p) count("import.recordsWritten", p.watchesWritten + p.watchlistWritten + p.listItemsDone + p.listsWritten);
       failJob(job, err instanceof Error ? err.message : "Import failed");
     })
     // The import wrote diary records and listItems behind the Notes index's

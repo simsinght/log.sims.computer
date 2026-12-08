@@ -13,14 +13,19 @@ import { computePlan } from "@/lib/import/importer";
 import {
   beginJob,
   isActive,
+  prepareJob,
   removeJob,
-  runJobInBackground,
   summaryFields,
 } from "@/lib/import/job";
 import { tierFor } from "@/lib/tiers/server";
 import { GUEST_IMPORT_MAX_BYTES } from "@/lib/tiers/limits";
 
 export const runtime = "nodejs";
+// Upload + preview: the export is parsed and planned against the account
+// (nothing written) and parked for confirmation (job phase "ready"); the
+// client shows the summary, including everything that isn't TV, and starts
+// it with POST /api/import/start { scope: "all" | "lists" }.
+//
 // The read-side plan (listing existing records for idempotency) can run a while
 // on a large account; the import itself continues in the background after we
 // respond, so this only bounds the parse + plan.
@@ -143,13 +148,12 @@ export async function POST(request: NextRequest) {
       diary: routing.diary,
     });
 
-    // Background write phase; the request returns immediately with the summary.
-    // A guest's may wait its turn first (phase "queued").
-    runJobInBackground(job, agent, did, plan, tier);
+    // Parked until the user confirms (POST /api/import/start); a guest's may
+    // then wait its turn (phase "queued").
+    prepareJob(job, agent, did, plan, tier);
 
     return NextResponse.json({
-      started: true,
-      queued: job.phase === "queued",
+      ready: true,
       summary: {
         ...summaryFields(plan.counts, job.estimate),
         listItemsToCreate: plan.counts.listItemsToCreate,

@@ -72,6 +72,17 @@ import { overlayNotes } from "@/lib/atproto/privateNotes";
 import { privateNotesFor } from "@/lib/privateNotesIndex";
 import type { RawRecord, Store } from "./store";
 import { listFavorites } from "@/lib/atproto/favorites";
+import { getCustomList, getCustomLists, getMemberships } from "@/lib/atproto/lists";
+import {
+  LIST_COLLECTION,
+  toCustomListDetail,
+  toCustomLists,
+  toMemberships,
+  type CustomList,
+  type CustomListDetail,
+  type ListMembership,
+  type ListRecordIn,
+} from "@/lib/lists";
 import type { Favorite } from "@/lib/favorites";
 
 type Caller = Agent & { did: string };
@@ -525,4 +536,71 @@ export function watchlistFromIndex(store: Store, did: string): WatchlistShow[] {
 /** For /api/appview/status: the caller's readiness, as the readers see it. */
 export function readinessFor(did: string, routing: RecordRouting) {
   return indexReadiness(did, routing);
+}
+
+// --- custom lists (src/lib/lists.ts) ----------------------------------------
+// Readiness without a routing check, like showListItem: lists and their items
+// live in the public repo under either routing.
+
+function listIn(did: string, collection: string, records: RawRecord[]): ListRecordIn[] {
+  return records.map((r) => ({ uri: `at://${did}/${collection}/${r.rkey}`, value: r.value }));
+}
+
+/**
+ * The account's custom lists (name, count, the tile's posters), by name.
+ * Index: the stored list containers and non-shelf listItems through the same
+ * transform (toCustomLists). PDS: a listRecords walk of both collections.
+ */
+export async function customLists(agent: Caller): Promise<CustomList[]> {
+  const did = agent.did;
+  return indexOrPds(
+    "lists",
+    readyStore(did),
+    (store) => customListsFromIndex(store, did),
+    () => getCustomLists(agent, did),
+  );
+}
+
+export function customListsFromIndex(store: Store, did: string): CustomList[] {
+  return toCustomLists(
+    listIn(did, LIST_COLLECTION, store.listRecordsRaw(did)),
+    listIn(did, LIST_ITEM_COLLECTION, store.customListItemRecords(did)),
+  );
+}
+
+/** One custom list with its shows, or null (no such list, or not a custom one). */
+export async function customList(agent: Caller, rkey: string): Promise<CustomListDetail | null> {
+  const did = agent.did;
+  return indexOrPds(
+    "list",
+    readyStore(did),
+    (store) => customListFromIndex(store, did, rkey),
+    () => getCustomList(agent, did, rkey),
+  );
+}
+
+export function customListFromIndex(store: Store, did: string, rkey: string): CustomListDetail | null {
+  const list = store.listRecordsRaw(did).find((r) => r.rkey === rkey);
+  if (!list) return null;
+  const uri = `at://${did}/${LIST_COLLECTION}/${rkey}`;
+  return toCustomListDetail(
+    { uri, value: list.value },
+    listIn(did, LIST_ITEM_COLLECTION, store.customListItemRecords(did, uri)),
+  );
+}
+
+/** For the add-to-list sheet: every custom list and whether the show is on it. */
+export async function listMemberships(agent: Caller, tmdbId: number): Promise<ListMembership[]> {
+  const did = agent.did;
+  return indexOrPds(
+    "list-memberships",
+    readyStore(did),
+    (store) =>
+      toMemberships(
+        listIn(did, LIST_COLLECTION, store.listRecordsRaw(did)),
+        listIn(did, LIST_ITEM_COLLECTION, store.customListItemRecords(did)),
+        tmdbId,
+      ),
+    () => getMemberships(agent, did, tmdbId),
+  );
 }

@@ -32,7 +32,7 @@ export async function GET() {
     phase: job.phase,
     // Guest imports waiting for the guest slot: how many are ahead (0 = next).
     queuePosition: job.phase === "queued" ? queuePosition(agent.did) : null,
-    summary: job.summary ? summaryFields(job.summary, job.estimate) : null,
+    summary: job.summary ? summaryFields(job.summary, job.estimate, job.scope) : null,
     progress: job.progress
       ? {
           subPhase: job.progress.phase,
@@ -42,6 +42,8 @@ export async function GET() {
           watchesTotal: job.progress.watchesTotal,
           watchlistWritten: job.progress.watchlistWritten,
           watchlistTotal: job.progress.watchlistTotal,
+          listsWritten: job.progress.listsWritten,
+          listsTotal: job.progress.listsTotal,
           rateLimitedUntil: job.progress.rateLimitedUntil,
           pausedReason: job.progress.pausedReason,
         }
@@ -51,6 +53,8 @@ export async function GET() {
           watchesWritten: job.result.watchesWritten,
           watchlistWritten: job.result.watchlistWritten,
           watchesSkipped: job.result.watchesSkipped,
+          listsCreated: job.result.listsCreated,
+          listShowsWritten: job.result.listShowsWritten,
           failures: job.result.failures,
         }
       : null,

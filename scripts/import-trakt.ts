@@ -6,7 +6,10 @@
  *   - one social.popfeed.feed.listItem per show, carrying all watched
  *     episodes and the TMDB-derived display fields,
  *   - one at.stim.tv.log diary entry per play event, and
- *   - one social.popfeed.feed.listItem per watchlist show.
+ *   - one social.popfeed.feed.listItem per watchlist show, and
+ *   - each custom Trakt list that holds a show as a tvlog custom list (a
+ *     social.popfeed.feed.list + one listItem per show; src/lib/lists.ts).
+ *     --lists-only writes just those.
  *
  * TV only, like the web importer: movie plays and movie watchlist entries are
  * always left out (and counted).
@@ -54,15 +57,17 @@ interface Args {
   since?: string;
   dryRun: boolean;
   yes: boolean;
+  listsOnly: boolean;
 }
 
 function parseArgs(argv: string[]): Args {
-  const args: Args = { input: "", dryRun: false, yes: false };
+  const args: Args = { input: "", dryRun: false, yes: false, listsOnly: false };
   const positional: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--dry-run") args.dryRun = true;
     else if (a === "--yes" || a === "-y") args.yes = true;
+    else if (a === "--lists-only") args.listsOnly = true;
     else if (a === "--handle") args.handle = argv[++i];
     else if (a === "--password") args.password = argv[++i];
     else if (a === "--limit") args.limit = Number(argv[++i]);
@@ -130,6 +135,18 @@ function printPlan(counts: ImportCounts): void {
   console.log(`  watchlist items parsed:        ${counts.watchlistParsed}`);
   console.log(`  watchlist shows to add:        ${counts.watchlistToCreate}`);
   console.log(`  watchlist already tracked:     ${counts.watchlistSkipped}`);
+  const l = counts.lists;
+  console.log(
+    `  custom lists:                  ${l.found} found, ${l.withShows} with shows (${l.moviesOnly} without a show: not created)`,
+  );
+  console.log(`  custom lists to create:        ${l.toCreate} (+${l.existing} already here)`);
+  console.log(`  list shows to add:             ${l.showsToAdd} (+${l.showsAlready} already on their list)`);
+  console.log(
+    `  list entries left out:         ${l.movies} movies, ${l.other} other; ${l.mappedToShow} seasons/episodes taken as their show`,
+  );
+  if (l.private > 0) console.log(`  private on Trakt:              ${l.private} (tvlog lists are public)`);
+  if (l.overLimit + l.showsOverLimit > 0)
+    console.log(`  over the limits:               ${l.overLimit} lists, ${l.showsOverLimit} shows`);
   console.log(`  TMDB detail calls:             ${counts.tmdbCallsNeeded}`);
 }
 
@@ -142,7 +159,7 @@ async function run(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   if (!args.input) {
     throw new Error(
-      "Usage: node scripts/import-trakt.ts <zip-or-dir> --handle <h> --password <p> [--limit N] [--since ISO] [--dry-run] [--yes]",
+      "Usage: node scripts/import-trakt.ts <zip-or-dir> --handle <h> --password <p> [--limit N] [--since ISO] [--lists-only] [--dry-run] [--yes]",
     );
   }
   const handle = args.handle ?? process.env.ATP_TEST_HANDLE;
@@ -191,7 +208,8 @@ async function run(): Promise<void> {
   }
 
   const plan = await computePlan(agent, did, parsed, {
-    prefetch: true,
+    // --lists-only never looks the history's shows up.
+    prefetch: !args.listsOnly,
     log: (m) => console.log(m),
   });
   printPlan(plan.counts);
@@ -212,6 +230,7 @@ async function run(): Promise<void> {
   }
 
   const result = await executeImport(agent, did, plan, {
+    scope: args.listsOnly ? "lists" : "all",
     log: (m) => console.log(m),
   });
 
@@ -220,6 +239,7 @@ async function run(): Promise<void> {
   console.log(`  listItems processed: ${result.listItemsProcessed}`);
   console.log(`  watch records written: ${result.watchesWritten}`);
   console.log(`  watchlist items written: ${result.watchlistWritten}`);
+  console.log(`  custom lists created: ${result.listsCreated}; shows added to lists: ${result.listShowsWritten}`);
   console.log(
     `  watch records skipped (already present): ${result.watchesSkipped}`,
   );

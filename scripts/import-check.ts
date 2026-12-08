@@ -182,8 +182,8 @@ console.log("TV only: movies leave the plan, always");
   check("no movie works", tv.works.length === 1 && tv.works[0].key === "tv:1396", tv.works.map((w) => w.key));
   check("no movie watchlist entries", tv.watchlistEntries.length === 1 && tv.watchlistEntries[0].tmdbId === 1399);
   check(
-    "moviesSkipped: 4 plays of 2 movies, 2 watchlist",
-    JSON.stringify(tv.moviesSkipped) === JSON.stringify({ plays: 4, titles: 2, watchlist: 2 }),
+    "moviesSkipped: 4 plays of 2 movies, 2 watchlist, none on lists",
+    JSON.stringify(tv.moviesSkipped) === JSON.stringify({ plays: 4, titles: 2, watchlist: 2, lists: 0 }),
     tv.moviesSkipped,
   );
   const tvPlan = await computePlan(fakeAgent([]), "did:plc:check", tv);
