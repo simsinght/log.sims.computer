@@ -51,10 +51,12 @@ function RollupItem({
   const progress = s.aired ? Math.min(1, s.airedWatched / s.aired) : null;
   // Older cached pages may carry only the boolean.
   const level = s.bingeLevel ?? (s.binged ? 1 : 0);
+  // Every binge stage draws outside its line (embers below, smoke and
+  // flames above).
   const fire = drawsOutside(level);
-  // "As it aired" shares the pace line with a plain binge badge; the fire
-  // takes the room for itself.
-  const aired = Boolean(s.asAired) && !fire;
+  // "As it aired" shares the pace line with the smaller stages; the full
+  // fire takes the room for itself.
+  const aired = Boolean(s.asAired) && level < 3;
   return (
     <li>
       <Link href={row.href} prefetch={false} className={rowClass}>
@@ -67,14 +69,14 @@ function RollupItem({
           <p className="truncate text-sm font-medium" title={row.title}>
             {row.title}
           </p>
-          {/* The fire on the line below may rise into this one: the count
-              stays on top of it. */}
+          {/* The binge drawing on the line below may rise into this one: the
+              count stays on top of it. */}
           <p className={`truncate text-xs text-gray-400 ${fire ? "relative z-10" : ""}`}>
             {row.season && <span className="text-gray-300">{row.season} · </span>}
             {countLabel(s)}
           </p>
           {s.paceMs !== null && (
-            // The fire rises above its line, so that line can't clip; it is
+            // The binge drawing leaves its line, so that line can't clip; it is
             // short enough never to need truncating, and it never wraps.
             <p className={`${fire ? "whitespace-nowrap" : "truncate"} text-xs text-gray-500`}>
               {paceLabel(s.paceMs)}

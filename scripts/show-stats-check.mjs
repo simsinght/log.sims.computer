@@ -2,7 +2,7 @@
 // accounts. Imports the EXACT pure functions the view uses (src/lib/showStats.ts,
 // loaded via Node's native type-stripping) and runs them against hand-built
 // watches. Run: node scripts/show-stats-check.mjs
-import { countLabel, paceLabel, showStats } from "../src/lib/showStats.ts";
+import { BINGE_STAGES, bingeLevel, bingeStage, countLabel, paceLabel, showStats } from "../src/lib/showStats.ts";
 import { watchRangeLines } from "../src/lib/watchRange.ts";
 import { UNDATED_LABEL, groupByTimeBucket } from "../src/lib/timeBuckets.ts";
 
@@ -403,6 +403,38 @@ eq("fmt coarse: day precision is a day", wr(Dy(2026, 10, 16), Dy(2026, 10, 27)),
   eq("groups: dated ones keep their buckets", g.slice(0, 2).map((x) => x.rows.map((r) => r.item.id)), [["d1"], ["d2"]]);
   eq("groups: without a label undated rows are dropped", groupByTimeBucket(rows, (r) => r.at, NOW).flatMap((x) => x.rows.map((r) => r.item.id)), ["d1", "d2"]);
   eq("groups: only undated", groupByTimeBucket([{ at: "" }], (r) => r.at, NOW, UNDATED_LABEL).map((x) => x.bucket.label), ["Date unknown"]);
+}
+
+// Binge stages: the picture each level gets, one fire growing (BingeBadge).
+eq("stages: one per level", [0, 1, 2, 3].map(bingeStage), [null, "smoldering", "kindling", "fire"]);
+eq("stages: no level, no stage", [undefined, null, NaN, -1, 0.5].map(bingeStage), [null, null, null, null, null]);
+eq("stages: past the top is still the fire", bingeStage(7), "fire");
+eq("stages: the fire is the top stage", BINGE_STAGES[BINGE_STAGES.length - 1], "fire");
+// The docs' worked examples, as stages (episodes, days, hours).
+eq("stages: worked examples",
+  [
+    bingeLevel(10, 20, 10), // 0.5 a day
+    bingeLevel(10, 5, 10), // 2 a day, hour-long
+    bingeLevel(10, 3, 7.5), // 3.3 a day, 2.5 h a day
+    bingeLevel(8, 2, 8), // 4 a day
+    bingeLevel(10, 2, (10 * 22) / 60), // sitcom, 5 a day weighted to 2.5
+    bingeLevel(12, 2, (12 * 22) / 60), // sitcom, 6 a day weighted to 3
+    bingeLevel(6, 2, 6), // 3 a day but 3 h a day: the hours rule
+  ].map(bingeStage),
+  [null, "smoldering", "kindling", "fire", "smoldering", "kindling", "fire"]);
+// The stage never shrinks as the rate grows, with or without runtimes.
+{
+  const order = (st) => (st === null ? 0 : BINGE_STAGES.indexOf(st) + 1);
+  let bad = [];
+  for (const minutes of [null, 22, 45, 60]) {
+    let prev = 0;
+    for (let eps = 4; eps <= 40; eps++) {
+      const st = order(bingeStage(bingeLevel(eps, 4, minutes === null ? null : (eps * minutes) / 60)));
+      if (st < prev) bad.push([minutes, eps]);
+      prev = st;
+    }
+  }
+  eq("stages: grow with the rate", bad, []);
 }
 
 console.log(failed ? `\n${failed} FAILED` : "\nall passed");

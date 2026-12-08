@@ -1,7 +1,8 @@
 # Badges: what counts as "binged"
 
-The /history Shows view marks a show with a badge when it was binged: amber
-"binged", red "binged", or the word on a small fire. This page is for anyone
+The /history Shows view marks a show with a badge when it was binged: the
+word "binged" drawn as one fire growing through three stages: smoldering
+embers, kindling flames, then the full fire. This page is for anyone
 who looks at a badge (or a missing one) and disagrees. The code is
 `src/lib/showStats.ts`; `scripts/show-stats-check.mjs` pins every rule below
 with cases.
@@ -46,15 +47,19 @@ runtime over the same days (only when the runtime is known).
 
 **A season's level.**
 
-| level | look | rule |
-|---|---|---|
-| 0 | none | rate <= `BINGE_L1_PER_DAY` (1) |
-| 1 | amber "binged" | rate > 1 |
-| 2 | red "binged" | rate >= `BINGE_L2_PER_DAY` (3) |
-| 3 | fire | rate >= `BINGE_L3_PER_DAY` (4), or >= `BINGE_L3_HOURS_PER_DAY` (3) hours a day |
+| level | stage (`bingeStage`) | look | rule |
+|---|---|---|---|
+| 0 | none | none | rate <= `BINGE_L1_PER_DAY` (1) |
+| 1 | smoldering | a heap of embers under the word, a wisp of smoke, now and then a spark | rate > 1 |
+| 2 | kindling | a low band of flame under the word, licking up its sides | rate >= `BINGE_L2_PER_DAY` (3) |
+| 3 | fire | the word on a fire | rate >= `BINGE_L3_PER_DAY` (4), or >= `BINGE_L3_HOURS_PER_DAY` (3) hours a day |
 
 With the short-episode weight, a sitcom season needs more than 2 a day for
-level 1, 6 for level 2, 8 for level 3 (or 3 hours a day).
+level 1, 6 for level 2, 8 for level 3 (or 3 hours a day). The stages are only
+pictures of the levels: they add no thresholds. The embers glow and dim, the
+smoke rises, the kindling flickers; under `prefers-reduced-motion` they hold
+still and the sparks stay hidden. The fire itself is static, as it always
+was.
 
 **A show's level.** The same table, applied once to the qualifying seasons
 pooled: their episodes over their spans summed (each season's own span, a
@@ -74,7 +79,7 @@ first watched within `AS_AIRED_WINDOW_DAYS` (7) days after their air date (or
 up to `AS_AIRED_EARLY_DAYS`, 1, before it, for time zones; air dates are
 calendar days compared in UTC). A bulk-marked season never qualifies. The
 show gets it when qualifying seasons hold at least `AS_AIRED_SHARE` (0.5) of
-the episodes of the seasons that could be judged. Next to a plain "binged" it
+the episodes of the seasons that could be judged. Next to the smoldering or kindling stage it
 shows too; next to the fire it is left off.
 
 ## Why it works this way
@@ -82,7 +87,7 @@ shows too; next to the fire it is left off.
 - **Levels settle an argument.** A friend's position: bingeing is watching a
   bunch at once, and 8 one-hour episodes in 2 days clearly is one. The
   owner's: people have jobs, so averaging more than one episode a day should
-  earn a badge. Both are kept: the lenient bar earns the plain badge, the
+  earn a badge. Both are kept: the lenient bar earns the smoldering embers, the
   friend's kind of binge earns the fire.
 - **Short episodes weigh less.** One 22-minute episode a day is not bingeing,
   so two short episodes count as one. The hours-per-day route to the top level
@@ -119,22 +124,22 @@ shows too; next to the fire it is left off.
 ## Worked examples (round numbers)
 
 - **None:** 10 episodes over 20 days (0.5 a day).
-- **Amber:** 10 one-hour episodes over 5 days (2 a day).
-- **Red:** 10 forty-five-minute episodes over 3 days (3.3 a day, 2.5 hours a
+- **Smoldering:** 10 one-hour episodes over 5 days (2 a day).
+- **Kindling:** 10 forty-five-minute episodes over 3 days (3.3 a day, 2.5 hours a
   day).
 - **Fire:** 8 one-hour episodes over 2 days (4 a day, 4 hours a day).
 - **Sitcom:** 10 twenty-two-minute episodes over 2 days is 5 a day, weighted
-  to 2.5: amber, not red.
+  to 2.5: smoldering, not kindling.
 - **Two short seasons (Adults):** 22-minute episodes, season 1 nine over
   about 5 days, season 2 eight over about 2 days. Pooled: 17 over 7 days is
-  2.4 a day, weighted to 1.2: amber. In the Seasons view season 1 alone is
-  0.9 a day weighted (no badge) and season 2 is 1.9 (amber).
+  2.4 a day, weighted to 1.2: smoldering. In the Seasons view season 1 alone is
+  0.9 a day weighted (no badge) and season 2 is 1.9 (smoldering).
 - **Fast carries slow:** season 1 ten episodes in a day, season 2 ten over 9
-  days: 20 over 10 days is 2 a day, amber, though season 2 on its own is
+  days: 20 over 10 days is 2 a day, smoldering, though season 2 on its own is
   barely over the line.
-- **Slow drags fast:** four 10-episode seasons, each in 3 days (red on their
+- **Slow drags fast:** four 10-episode seasons, each in 3 days (kindling on their
   own), then a fifth over 70 days: 50 over 82 days is 0.6 a day, no show
-  badge. The Seasons view still shows the four red seasons.
+  badge. The Seasons view still shows the four kindling seasons.
 
 ## Ideas for later
 

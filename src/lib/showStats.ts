@@ -31,14 +31,14 @@
  *    (only when every pooled season's runtime is known). Gaps between
  *    seasons never count. Level:
  *      0  rate <= BINGE_L1_PER_DAY (1)                 no badge
- *      1  rate >  BINGE_L1_PER_DAY                      "binged"
- *      2  rate >= BINGE_L2_PER_DAY (3)                  red
+ *      1  rate >  BINGE_L1_PER_DAY                      smoldering
+ *      2  rate >= BINGE_L2_PER_DAY (3)                  kindling
  *      3  rate >= BINGE_L3_PER_DAY (4), or a binge at
- *         >= BINGE_L3_HOURS_PER_DAY (3) hours a day     fiery
+ *         >= BINGE_L3_HOURS_PER_DAY (3) hours a day     fire
  *    Short episodes count for less: when the pooled episodes' average
  *    runtime is known and under SHORT_EPISODE_MINUTES (30), each counts as
  *    SHORT_EPISODE_WEIGHT (half) an episode toward the rate, so a sitcom
- *    needs > 2 a day to be binged, 6 for red, 8 for fiery (the hours rule
+ *    needs > 2 a day to smolder, 6 to kindle, 8 for the fire (the hours rule
  *    is unchanged). Pooling lets one fast season carry a slow one (and the
  *    reverse); the Seasons view, which runs this per season, shows each
  *    season's own level.
@@ -95,7 +95,7 @@ export interface ShowStats {
   // Their precision when coarse (watchedAtPrecision); absent when exact.
   firstWatchedPrecision?: WatchPrecision;
   lastWatchedPrecision?: WatchPrecision;
-  // 0 none, 1 binged, 2 hard (red), 3 fiery; see BINGE_* below.
+  // 0 none, 1 smoldering, 2 kindling, 3 fire; see BINGE_* and bingeStage below.
   bingeLevel: BingeLevel;
   // bingeLevel >= 1.
   binged: boolean;
@@ -106,7 +106,8 @@ export interface ShowStats {
 export type BingeLevel = 0 | 1 | 2 | 3;
 
 export const BINGE_MIN_EPISODES = 4;
-// Episodes per day of span: above L1 is a binge, from L2 red, from L3 fiery.
+// Episodes per day of span: above L1 is a binge (smoldering), from L2
+// kindling, from L3 on fire.
 export const BINGE_L1_PER_DAY = 1;
 export const BINGE_L2_PER_DAY = 3;
 export const BINGE_L3_PER_DAY = 4;
@@ -259,6 +260,25 @@ export function bingeLevel(episodes: number, days: number, hours: number | null)
   if (hours !== null && hours / days >= BINGE_L3_HOURS_PER_DAY) return 3;
   if (rate >= BINGE_L2_PER_DAY) return 2;
   return 1;
+}
+
+/**
+ * How a binge level is drawn: the same fire at three sizes, so the ladder
+ * reads as one fire growing (src/components/BingeBadge.tsx draws them).
+ *   1 smoldering  embers under the word, a wisp of smoke, now and then a spark
+ *   2 kindling    low flames under the word, licking up its sides
+ *   3 fire        the word on a fire (the top stage)
+ * The thresholds are the levels' (BINGE_L*_PER_DAY above); this only names
+ * the picture. Anything else (0, a missing level on an old cached page) has
+ * no stage and draws nothing.
+ */
+export type BingeStage = "smoldering" | "kindling" | "fire";
+
+export const BINGE_STAGES: readonly BingeStage[] = ["smoldering", "kindling", "fire"];
+
+export function bingeStage(level: number | null | undefined): BingeStage | null {
+  if (typeof level !== "number" || !Number.isFinite(level) || level < 1) return null;
+  return BINGE_STAGES[Math.min(Math.floor(level), BINGE_STAGES.length) - 1];
 }
 
 export function showStats(watches: StatWatch[], info: StatShowInfo): ShowStats {
