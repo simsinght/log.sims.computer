@@ -20,10 +20,11 @@ This is the single reference for every record and space type tvlog touches: the 
 | `at.stim.tv.settings` | ours | record | *(all optional)* `diaryLocation` (open: `repo`, `space`), `noteVisibility` (open: `public`, `private`) | `literal:self` | **public repo, always** — says where the diary and notes live, never their content (see §8) |
 | `at.stim.tv.watchlistItem` | ours | record | `tmdbId*`, `mediaType*` (open: `movie`, `tv`), `title*`, `addedAt*` / `posterUrl`, `year` | `any` (code uses `tmdb-<id>`) | **shared watchlist space only** — never written to the public repo (see §2) |
 | `at.stim.tv.favorite` | ours | record | `tmdbId*`, `createdAt*` / `season` (≥0), `episode` (≥0, needs `season`), `title`, `posterUrl` | `any` (code uses `<tmdbId>`, `<tmdbId>-s<season>`, `<tmdbId>-s<season>e<episode>`) | **public repo, always** — also for a space-diary account (see §9) |
+| `at.stim.tv.follow` | ours | record | `subject*` (did), `createdAt*` | `any` (code uses the subject's DID with `%` → `~`) | **public repo, always** (see §12) |
 | `at.stim.tv.diary` | ours | space type | `collections: [at.stim.tv.log, at.stim.tv.note]`, `key: literal:diary` | skey `diary` (one per owner) | space definition; published as a schema record on the authority repo |
 | `at.stim.tv.watchlist` | ours | space type | `collections: [at.stim.tv.watchlistItem]`, `key: literal:watchlist` | skey `watchlist` (one per owner) | space definition; published as a schema record on the authority repo |
 | `at.stim.tv.permissions` | ours | permission-set | 2 `space` permissions (diary + watchlist) | rkey = the NSID when published | authority repo, collection `com.atproto.lexicon.schema` (see §3) |
-| `at.stim.tv.authApp` | ours | permission-set | 1 `repo` permission: the five public-repo collections | rkey = the NSID when published | authority repo; requested only with `TVLOG_OAUTH_INCLUDE=on` (§11) |
+| `at.stim.tv.authApp` | ours | permission-set | 1 `repo` permission: the six public-repo collections (`follow` since §12) | rkey = the NSID when published | authority repo; requested only with `TVLOG_OAUTH_INCLUDE=on` (§11, §12) |
 | `at.stim.tv.party` | ours | space type | *(planned — not yet in `lexicons/`)* | skey = per-party `tid` | **planned**, see §3 and [watch-parties-v1](./plans/watch-parties-v1.md) |
 
 ### How routing decides "where it lives"
@@ -34,6 +35,7 @@ The public-repo vs space decision is made in exactly one place — `src/lib/atpr
 - **Diary** (`at.stim.tv.log`) → the **diary space** iff the mode's `diaryLocation` is `space` (today: accounts on `pds.sims.computer`, by the host-list fallback), failing closed (`SpacesUnavailableError`) when spaces can't be confirmed; otherwise the public repo. A space-diary account's diary space is auto-ensured at sign-in (`initSpacesForSession` → `ensureDiarySpace`).
 - **Notes** (`routing.notes`) → inside the log (`inline`), or, with `noteVisibility: private` on a public-repo diary, an `at.stim.tv.note` in the diary space (`private`); `unavailable` (note writes refused) when the mode couldn't be read and nothing was known before. See §8.
 - **Favorites** (`at.stim.tv.favorite`) → **always the public repo**, whatever the diary mode (`src/lib/atproto/favorites.ts` hardcodes `PUBLIC_REPO`, like the shelf).
+- **Follows** (`at.stim.tv.follow`) → **always the public repo** too (`src/lib/atproto/follows.ts`; §12).
 - **Watchlist** → the **shared watchlist space** iff `spacesCapable === true` **and** the watchlist space exists (`watchlistSpaceExists` probe). The watchlist space is opt-in — the owner creates it — so its existence gates routing. A probe failure falls back to public rather than breaking the request.
 
 ## 2. The public/private taxonomy
@@ -102,7 +104,7 @@ Both clients' scope strings live in `src/lib/atproto/scopes.ts` and are checked 
 
 | Client | Scope |
 |---|---|
-| default (`client-metadata.json`) | `atproto repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:at.stim.tv.list repo:at.stim.tv.listItem` |
+| default (`client-metadata.json`) | `atproto repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:at.stim.tv.list repo:at.stim.tv.listItem repo:at.stim.tv.follow` |
 | spaces (`spaces-client-metadata.json`) | the same plus `include:at.stim.tv.permissions` |
 | default, `TVLOG_OAUTH_INCLUDE=on` | asks for `atproto include:at.stim.tv.authApp` (metadata declares both forms; falls back to the explicit string on `invalid_scope`) |
 | spaces, `TVLOG_OAUTH_INCLUDE=on` | asks for `atproto include:at.stim.tv.permissions include:at.stim.tv.authApp` (same fallback) |
@@ -112,7 +114,7 @@ Both clients' scope strings live in `src/lib/atproto/scopes.ts` and are checked 
 - No `blob` grant: tvlog uploads nothing. Shelf posters are TMDB URLs (`posterUrl`, w500); the copy from Popfeed carries no blob (§11).
 - No read grants (public repo reads aren't scope-gated) and no `rpc:` grant (profiles and follows are read from the public appview without the user's token).
 - The authorization server only accepts requested tokens that appear verbatim in the client metadata's `scope`, and the SDK requests exactly that string. A changed string applies to new sign-ins only; a refresh keeps the scope of the original grant.
-- `PREVIOUS_OAUTH_SCOPE` / `PREVIOUS_SPACES_OAUTH_SCOPE` hold what the previous release's metadata declared (now the Popfeed-grant strings). Right after a deploy an authorization server may still serve that metadata from its cache (10 minutes on the reference provider) and refuse the new scope with `invalid_scope`; `authorizeWithFallback` walks `clientScopes(tag)`: the request, then its fallbacks (the explicit scopes when the include form was refused, then the previous string, which only that old metadata declares). A token from the previous-string retry lacks the list grants, so the app asks that user to sign in again once the cache has moved on. Set them to the live strings whenever a scope changes.
+- `PREVIOUS_OAUTH_SCOPE` / `PREVIOUS_SPACES_OAUTH_SCOPE` hold what the previous release's metadata declared (since §12: the five-collection strings, without `repo:at.stim.tv.follow`; before that, the Popfeed-grant strings). Right after a deploy an authorization server may still serve that metadata from its cache (10 minutes on the reference provider) and refuse the new scope with `invalid_scope`; `authorizeWithFallback` walks `clientScopes(tag)`: the request, then its fallbacks (the explicit scopes when the include form was refused, then the previous string, which only that old metadata declares). A token from the previous-string retry lacks the newest grant (now: follows), and the app asks for a fresh sign-in where that grant is needed (now: the Follow button only). Set them to the live strings whenever a scope changes. Note that since §12 only *added* a token, the previous string is no longer undeclared by the new metadata (the retry could also succeed against it); that is acceptable only because a token without the follow grant is handled at the button and the previous string is tried last (`scripts/oauth-scope-check.ts` pins this).
 - Identity on the consent screen: the metadata declares `client_name: "tvlog"` and `logo_uri` (the 192px app icon on the same host), but the reference consent UI shows them only for clients the server marks trusted; otherwise the title is the client_id URL (just the host when the client_id is the conventional `https://<host>/oauth-client-metadata.json`), and "Technical details" always shows the full client_id. No `tos_uri`/`policy_uri`: the "terms of service and privacy policy" line then renders as plain unlinked text.
 
 ### The resolution chain
@@ -145,7 +147,7 @@ tvlog moved from the 13 Nov alpha SDK builds to the spaces **public beta** (anno
    - **Re-consent required** for changes to the **permission set that affect granted scope** — new/changed space permissions, collections, actions, or `manage` ops. A token carries the permissions *resolved at issuance*, so existing sessions keep the old grants until the user re-authorizes through the spaces client. Republish the set (and any new space-type lexicon) **before** the next spaces login: an unresolvable permission set hard-fails the authorization request.
    - **No re-consent** for changes that are documentation only — edits to the **record-shape lexicons** (`at.stim.tv.log`, `.watchlistItem`). Spaces don't validate lexicons, so these files never gate a runtime write; they exist for humans and codegen. Editing them changes nothing users have consented to.
 
-> Note: the script publishes **all** `at.stim.tv.*` files it finds — currently eleven (eight before `list`, `listItem` and `authApp`), including the record-shape lexicons — but OAuth resolution only *consumes* the permission sets (`permissions`, and `authApp` when `TVLOG_OAUTH_INCLUDE=on`) and the `diary`/`watchlist` space types. Publishing the record-shape schemas is harmless (extra, unreferenced schema records), just broader than the resolver needs.
+> Note: the script publishes **all** `at.stim.tv.*` files it finds — currently twelve (eight before `list`, `listItem` and `authApp`; `follow` since §12), including the record-shape lexicons — but OAuth resolution only *consumes* the permission sets (`permissions`, and `authApp` when `TVLOG_OAUTH_INCLUDE=on`) and the `diary`/`watchlist` space types. Publishing the record-shape schemas is harmless (extra, unreferenced schema records), just broader than the resolver needs.
 
 ## 5. Accuracy notes (code vs docs)
 
@@ -372,3 +374,27 @@ How it runs:
 1. **Publish the lexicons** (`scripts/publish-lexicons.mjs`): `at.stim.tv.list`, `.listItem` (documentation only: nothing validates against them) and `at.stim.tv.authApp`. Only the permission set is load-bearing, and only once `TVLOG_OAUTH_INCLUDE=on`; publishing before the deploy is safe and simplest.
 2. **Deploy** with `TVLOG_OAUTH_INCLUDE` unset. New sign-ins get the explicit at.stim.tv scopes; existing sessions see the card. The appview migrates its database to schema v7 on start (drops the Popfeed rows, re-reads each account on its next request).
 3. **Optional:** test `include:at.stim.tv.authApp` against bsky.social with the test account, then set `TVLOG_OAUTH_INCLUDE=on` and restart.
+
+
+## 12. Follows (December 2026)
+
+People follow each other **on tvlog**, apart from Bluesky: following someone's TV diary is not following their posts, and nothing here ever writes `app.bsky.graph.follow` (or anything in `app.bsky.*` / `social.popfeed.*`). `lexicons/at.stim.tv.follow.json`:
+
+```json
+{ "lexicon": 1, "id": "at.stim.tv.follow", "defs": { "main": { "type": "record", "key": "any", "record": {
+  "type": "object", "required": ["subject", "createdAt"], "properties": {
+    "subject":   { "type": "string", "format": "did" },
+    "createdAt": { "type": "string", "format": "datetime" } } } } } }
+```
+
+- **Record key = the subject's DID, made rkey-safe.** A DID's characters are `[A-Za-z0-9._:%-]`, a record key's `[A-Za-z0-9._:~-]`; the one that doesn't carry over is `%` (only in a percent-encoded did:web port or path), so the key is the DID with every `%` replaced by `~`, which no DID contains: one-to-one and reversible (`src/lib/follows.ts` `followRkey` / `didFromFollowRkey`). `did:plc:abc…` is its own key; `did:web:example.com%3A8443` is `did:web:example.com~3A8443`. So following is a `putRecord` at that key (idempotent: one record per subject, whatever is tapped), unfollowing a `deleteRecord`, and "does A follow B" one `getRecord` on A's repo. Readers ignore a record whose key isn't its subject's, and a self-follow.
+- **Always public**, in the follower's public repo, whatever the diary mode: who you follow is public (like Bluesky follows). A follow says nothing about the diary; a followed account whose diary is in a private space still shows nothing on its profile.
+- **No mutual record.** "Friends" (both follow each other) is computed: A's record for B and B's for A.
+- **Scopes.** Both clients' explicit scopes gain `repo:at.stim.tv.follow`, and so does the `at.stim.tv.authApp` permission set (its `detail` now names follows). `PREVIOUS_*` moved to the five-collection strings (see §3).
+- **Existing sessions** lack the grant and keep working for everything else. There is **no global card** for this: `/api/auth/scope` (which drives `ReauthPrompt`) asks only about the lists. Only when the user taps **Follow** and the write is refused for scope (`scopeCanFollow` on the granted scope before writing, or the PDS's own "Missing required scope") does `/api/follow` answer **403 `{ reauth: true }` without the `X-Tvlog-Reauth` header**, and the button shows "Sign in again to follow. **Sign in**". That goes through `/api/auth/login?handle=<their DID>&next=<this profile>` (the consent screen once, then back to the same profile), and the follow is finished there once (the subject is kept in session storage, never in the URL, so a link can't make anyone follow anyone). If it is refused again right after signing in (e.g. include consent against a permission set that wasn't republished), the button says "Couldn't follow yet. Try again later." instead of looping.
+- **Index** (appview schema v8): `tv_follows` holds every indexed account's follows (backfill, the DID-filtered Jetstream socket, write-through), so "who I follow", "who follows me" (among accounts that have signed in here) and mutuals are local queries. See [Architecture → Profiles and follows](./architecture.md#profiles-and-follows).
+
+### Deploy order
+
+1. **Publish the lexicons** (`scripts/publish-lexicons.mjs`): `at.stim.tv.follow` (documentation only) and the changed `at.stim.tv.authApp`. With `TVLOG_OAUTH_INCLUDE` unset (the default) nothing depends on it, so publishing before or after the deploy both work; **with `TVLOG_OAUTH_INCLUDE=on`, publish `authApp` before deploying**, or include sign-ins (and the Follow button's sign-in) get a token without the follow grant (the button then says "Couldn't follow yet").
+2. **Deploy.** The appview migrates to schema v8 on start (new table, `follows.via`, every account re-read on its next request or reconcile tick). New sign-ins get the follow grant; existing sessions see nothing new until they tap Follow.
