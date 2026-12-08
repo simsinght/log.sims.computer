@@ -17,6 +17,7 @@ const NO_FLOATING_NAV = new Set(["/search", "/login", "/install"]);
 function floatingNavPage(pathname: string): FloatingNavPage | null {
   if (pathname === "/") return "home";
   if (pathname === "/profile") return "profile";
+  if (pathname === "/history") return "history";
   if (NO_FLOATING_NAV.has(pathname)) return null;
   return "other";
 }

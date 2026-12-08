@@ -4,12 +4,14 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
   getSeasonCredits,
+  seasonGuestRow,
   getSeasonEpisodes,
   getShowDetail,
   isConfigured,
   isSlowDown,
   tmdbImageUrl,
   type ShowCredits,
+  type TmdbPerson,
 } from "@/lib/tmdb";
 import PeopleRow from "@/components/PeopleRow";
 import SlowDown from "@/components/SlowDown";
@@ -206,7 +208,10 @@ export default async function SeasonPage({
 
         {/* Above the episodes, below the header; the show page's row. */}
         <Suspense fallback={null}>
-          <SeasonPeople credits={credits} />
+          <SeasonPeople
+            credits={credits}
+            guests={(cast) => seasonGuestRow(show.tmdbId, seasonNumber, cast)}
+          />
         </Suspense>
 
         <div className="mt-6">
@@ -271,7 +276,14 @@ export default async function SeasonPage({
   );
 }
 
-async function SeasonPeople({ credits }: { credits: Promise<ShowCredits> }) {
+async function SeasonPeople({
+  credits,
+  guests,
+}: {
+  credits: Promise<ShowCredits>;
+  // The season's guest stars minus the cast as shown.
+  guests: (cast: TmdbPerson[]) => TmdbPerson[];
+}) {
   const { cast, crew } = await credits;
   return (
     <PeopleRow
@@ -279,6 +291,7 @@ async function SeasonPeople({ credits }: { credits: Promise<ShowCredits> }) {
       groups={[
         { id: "cast", label: "Cast", people: cast },
         { id: "crew", label: "Crew", people: crew },
+        { id: "guests", label: "Guests", people: guests(cast) },
       ]}
     />
   );

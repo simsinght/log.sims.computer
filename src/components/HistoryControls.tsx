@@ -11,7 +11,13 @@ import {
   type BingeFilter,
   type HistoryFilter,
 } from "@/lib/historyFilter";
-import type { BingeLevel } from "@/lib/showStats";
+import {
+  BINGE_L1_PER_DAY,
+  BINGE_L2_PER_DAY,
+  BINGE_L3_HOURS_PER_DAY,
+  BINGE_L3_PER_DAY,
+  type BingeLevel,
+} from "@/lib/showStats";
 
 // Typing settles this long before the views ask the server.
 const DEBOUNCE_MS = 300;
@@ -19,9 +25,10 @@ const DEBOUNCE_MS = 300;
 const DRAG_START_PX = 8;
 const DISMISS_PX = 90;
 
-// Phones: the view switch hangs from the title row at the right edge (112px
-// wide, 27px below the row), so this row keeps clear of it on the right.
-const rowClass = "flex h-11 items-center pr-[104px] sm:pr-0";
+// Desktop widths only: phones have the bottom bar (HistoryBar) instead.
+const rowClass = "hidden h-11 items-center sm:flex";
+// How much of the layout viewport the keyboard must cover to count as up.
+const KEYBOARD_THRESHOLD = 80;
 const quietButton =
   "flex min-h-11 items-center text-sm transition-colors disabled:opacity-50";
 
@@ -72,18 +79,121 @@ const STAGE_LEVEL: Record<Exclude<BingeFilter, "any">, BingeLevel> = {
   fire: 3,
 };
 
+// A funnel, drawn like FloatingNav's glass-button icons (24 grid, 2px stroke).
+function FiltersIcon({ className = "" }: { className?: string }) {
+  return (
+    <svg
+      aria-hidden
+      viewBox="0 0 24 24"
+      className={className}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M4 5h16l-6.25 7.5V19l-3.5 1.75V12.5L4 5z" />
+    </svg>
+  );
+}
+
+function InfoIcon() {
+  return (
+    <svg
+      aria-hidden
+      viewBox="0 0 20 20"
+      className="h-4 w-4"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.5}
+      strokeLinecap="round"
+    >
+      <circle cx="10" cy="10" r="7.25" />
+      <path d="M10 9v4.5" />
+      <circle cx="10" cy="6.4" r="0.4" fill="currentColor" />
+    </svg>
+  );
+}
+
+const fieldClass =
+  "glass-float flex h-12 min-w-0 flex-1 items-center rounded-full pl-4";
+const roundClass =
+  "glass-float relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full";
+
 /** Holds the controls' place while /history loads (loading.tsx), so nothing moves when it lands. */
 export function HistoryControlsPlaceholder() {
-  return <div aria-hidden className={rowClass} />;
+  return (
+    <>
+      <div aria-hidden className={rowClass} />
+      <div aria-hidden className="history-bar flex gap-2 sm:hidden">
+        <div className={fieldClass}>
+          <SearchIcon className="shrink-0 text-gray-400" />
+          <span className="pl-2 text-base text-gray-500">Search</span>
+        </div>
+        <div className={roundClass}>
+          <FiltersIcon className="h-5 w-5" />
+        </div>
+      </div>
+      <div aria-hidden className="history-fade sm:hidden" />
+    </>
+  );
 }
 
 /**
- * /history's search and filters, under the title row: a small search glyph
- * that opens into a field (it stays open while it holds text), and "Filter",
- * which opens a bottom sheet of binge stages and the account's tags. Active
- * sheet filters read back as one plain line with "Clear". Everything is
- * matched on the server over the whole history (src/lib/historySearch.ts);
- * the URL carries it (HistoryView).
+ * Lifts the phone bar above the iOS keyboard: `--kb` = layout viewport height
+ * − (visual viewport height + offsetTop), i.e. how much of the layout
+ * viewport the keyboard covers, written straight to the bar (no React state),
+ * once a frame at most (SearchView's approach). Only while `on` (the field
+ * has focus).
+ */
+function useKeyboardLift(
+  ref: React.RefObject<HTMLElement | null>,
+  on: boolean
+) {
+  useEffect(() => {
+    const el = ref.current;
+    const vv = window.visualViewport;
+    if (!el || !on || !vv) return;
+    let frame = 0;
+    const measure = () => {
+      frame = 0;
+      // Pinch-zoomed: leave it where it is rather than chase the zoom.
+      if (vv.scale > 1.01) return;
+      const kb = Math.max(
+        0,
+        Math.round(window.innerHeight - (vv.height + vv.offsetTop))
+      );
+      el.style.setProperty("--kb", `${kb}px`);
+      el.toggleAttribute("data-keyboard", kb > KEYBOARD_THRESHOLD);
+    };
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(measure);
+    };
+    vv.addEventListener("resize", schedule);
+    vv.addEventListener("scroll", schedule);
+    window.addEventListener("resize", schedule);
+    schedule();
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      vv.removeEventListener("resize", schedule);
+      vv.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", schedule);
+      el.removeAttribute("data-keyboard");
+    };
+  }, [ref, on]);
+}
+
+/**
+ * /history's search and filters. Phones: a bar floating at the bottom, iOS
+ * Notes style (HistoryBar): a wide glass search field and a round Filters
+ * button (a funnel) at the right edge; no Home button here, the header
+ * wordmark goes home. Desktop widths: under the title row, a small search
+ * glyph that opens into a field (it stays open while it holds text), and the
+ * funnel. Both open a bottom sheet of binge stages and the account's tags.
+ * Active sheet filters read back as one plain line with "Clear" (and a dot on
+ * the funnel). Everything is matched on
+ * the server over the whole history (src/lib/historySearch.ts); the URL
+ * carries it (HistoryView).
  */
 export default function HistoryControls() {
   const { filter, setFilter } = useHistoryView();
@@ -178,15 +288,25 @@ export default function HistoryControls() {
           type="button"
           onClick={() => setSheet(true)}
           aria-haspopup="dialog"
-          className={`${quietButton} shrink-0 ${open ? "pl-4" : "pl-1"} ${
+          aria-label={sheetActive ? "Filters (on)" : "Filters"}
+          title="Filters"
+          className={`${quietButton} relative w-11 shrink-0 justify-center ${
             sheetActive ? "text-[#ededed]" : "text-gray-400 hover:text-gray-200"
           }`}
         >
-          Filter
+          <FiltersIcon className="h-[18px] w-[18px]" />
+          {sheetActive && (
+            <span
+              aria-hidden
+              className="absolute right-2 top-[11px] h-1.5 w-1.5 rounded-full bg-[#ededed]"
+            />
+          )}
         </button>
       </div>
       {sheetActive && (
-        <div className="-mt-1 flex items-baseline justify-between gap-4 text-[13px]">
+        // Phones: under the title row, clear of the view switch hanging at
+        // the right edge (112px wide).
+        <div className="mb-2 mt-3 flex items-baseline gap-4 pr-[104px] sm:justify-between text-[13px] sm:-mt-1 sm:mb-0 sm:pr-0">
           {/* Tags as text; a binge stage as its own artwork ("Binged" for
               any), which draws above the line into the row's air. */}
           <p
@@ -195,9 +315,13 @@ export default function HistoryControls() {
             aria-label={activeLabel(filter)}
           >
             {filter.tags.length > 0 && (
-              <span className="min-w-0 truncate">{filter.tags.join(" · ")}</span>
+              <span className="min-w-0 truncate">
+                {filter.tags.join(" · ")}
+              </span>
             )}
-            {filter.binge && filter.tags.length > 0 && <span aria-hidden>·</span>}
+            {filter.binge && filter.tags.length > 0 && (
+              <span aria-hidden>·</span>
+            )}
             {filter.binge === "any" && <span>Binged</span>}
             {filter.binge && filter.binge !== "any" && (
               <span aria-hidden className="shrink-0 whitespace-nowrap text-xs">
@@ -214,16 +338,150 @@ export default function HistoryControls() {
           </button>
         </div>
       )}
+      <HistoryBar
+        text={text}
+        setText={setText}
+        onClear={() => {
+          setText("");
+          setFilter({ ...filterRef.current, q: "" });
+        }}
+        onFilters={() => setSheet(true)}
+        filtersActive={sheetActive}
+      />
       {sheet && <FilterSheet onClose={() => setSheet(false)} />}
     </>
   );
 }
 
-const STAGES: { b: BingeFilter; label: string; level: BingeLevel | null }[] = [
-  { b: "any", label: "Any binge", level: null },
+/**
+ * The phone's bottom bar: a real <input> (a tap on it focuses it inside the
+ * gesture, so iOS raises the keyboard), lifted above the keyboard while it
+ * has focus; a clear (x) while it holds text; and the round Filters button,
+ * with a dot while a sheet filter is set. Dragging the page while typing
+ * puts the keyboard away, as iOS lists do.
+ */
+function HistoryBar({
+  text,
+  setText,
+  onClear,
+  onFilters,
+  filtersActive,
+}: {
+  text: string;
+  setText: (t: string) => void;
+  onClear: () => void;
+  onFilters: () => void;
+  filtersActive: boolean;
+}) {
+  const barRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [focused, setFocused] = useState(false);
+  useKeyboardLift(barRef, focused);
+
+  useEffect(() => {
+    if (!focused) return;
+    const onTouchMove = (e: TouchEvent) => {
+      if (!barRef.current?.contains(e.target as Node)) inputRef.current?.blur();
+    };
+    document.addEventListener("touchmove", onTouchMove, { passive: true });
+    return () => document.removeEventListener("touchmove", onTouchMove);
+  }, [focused]);
+
+  return (
+    <>
+      <div ref={barRef} className="history-bar flex gap-2 sm:hidden">
+        <label className={fieldClass}>
+          <SearchIcon className="shrink-0 text-gray-400" />
+          <input
+            ref={inputRef}
+            type="search"
+            enterKeyHint="search"
+            value={text}
+            maxLength={Q_MAX}
+            onChange={(e) => setText(e.target.value)}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                if (text) onClear();
+                else e.currentTarget.blur();
+              }
+              if (e.key === "Enter") e.currentTarget.blur();
+            }}
+            placeholder="Search"
+            aria-label="Search your history"
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            // 16px: iOS zooms the page into any smaller field.
+            className="h-full min-w-0 flex-1 bg-transparent pl-2 pr-3 text-base text-[#f5f5f7] placeholder-gray-400 outline-none [&::-webkit-search-cancel-button]:hidden"
+          />
+          {text && (
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                onClear();
+                inputRef.current?.focus();
+              }}
+              aria-label="Clear search"
+              className="flex h-12 w-11 shrink-0 items-center justify-center"
+            >
+              <span
+                aria-hidden
+                className="flex h-[18px] w-[18px] items-center justify-center rounded-full bg-white/30 text-[13px] leading-none text-[#1c1c1e]"
+              >
+                &times;
+              </span>
+            </button>
+          )}
+        </label>
+        <button
+          type="button"
+          onClick={onFilters}
+          aria-haspopup="dialog"
+          aria-label={filtersActive ? "Filters (on)" : "Filters"}
+          className={`${roundClass} active:scale-95`}
+        >
+          <FiltersIcon className="h-5 w-5" />
+          {filtersActive && (
+            <span
+              aria-hidden
+              className="absolute right-[9px] top-[9px] h-2 w-2 rounded-full bg-[#f5f5f7]"
+            />
+          )}
+        </button>
+      </div>
+      <div aria-hidden className="history-fade sm:hidden" />
+    </>
+  );
+}
+
+// "Any" is no binge filter (null): the sheet's default, drawn selected.
+// (`?binge=any`, binged at any stage, still works from a URL; the sheet then
+// selects nothing and the active line reads "Binged".)
+const STAGES: {
+  b: BingeFilter | null;
+  label: string;
+  level: BingeLevel | null;
+}[] = [
+  { b: null, label: "Any", level: null },
   { b: "smoldering", label: "Smoldering", level: 1 },
   { b: "kindling", label: "Kindling", level: 2 },
   { b: "fire", label: "Fire", level: 3 },
+];
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+// What each stage means, from the thresholds themselves (showStats).
+const STAGE_RULES: { level: BingeLevel; text: string }[] = [
+  { level: 1, text: `More than ${plural(BINGE_L1_PER_DAY, "episode")} a day` },
+  { level: 2, text: `${BINGE_L2_PER_DAY}+ episodes a day` },
+  {
+    level: 3,
+    text: `${BINGE_L3_PER_DAY}+ episodes or ${BINGE_L3_HOURS_PER_DAY}+ hours a day`,
+  },
 ];
 
 type Tags = { tag: string; count: number }[];
@@ -234,6 +492,7 @@ function FilterSheet({ onClose }: { onClose: () => void }) {
   const { filter, setFilter } = useHistoryView();
   const [tags, setTags] = useState<Tags | null>(tagsMemo);
   const [failed, setFailed] = useState(false);
+  const [info, setInfo] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
   const drag = useRef<{ id: number; y: number; dy: number } | null>(null);
   useScrollLock(true, panelRef);
@@ -347,10 +606,45 @@ function FilterSheet({ onClose }: { onClose: () => void }) {
         </div>
 
         <div className="hf-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-2">
-          <h3 className={`${heading} mt-2`}>Binge</h3>
+          <div className="mt-2 flex items-center gap-1">
+            <h3 className={heading}>Binge</h3>
+            <button
+              type="button"
+              onClick={() => setInfo((v) => !v)}
+              aria-expanded={info}
+              aria-controls="binge-info"
+              aria-label="What the binge levels mean"
+              className={`-my-3 flex h-11 w-9 items-center justify-center transition-colors ${
+                info ? "text-gray-300" : "text-gray-500 hover:text-gray-300"
+              }`}
+            >
+              <InfoIcon />
+            </button>
+          </div>
+          {info && (
+            // The stages' thresholds, each beside its artwork (whose smoke
+            // and flames rise into the line above: rows are tall enough).
+            <ul
+              id="binge-info"
+              className="mb-1 mt-1 space-y-1 text-[13px] text-gray-400"
+            >
+              {STAGE_RULES.map(({ level, text }) => (
+                <li key={level} className="flex h-7 items-end gap-3 pb-1">
+                  <span
+                    aria-hidden
+                    className="w-14 shrink-0 whitespace-nowrap text-xs"
+                  >
+                    <BingeBadge level={level} />
+                  </span>
+                  <span>{text}</span>
+                </li>
+              ))}
+            </ul>
+          )}
           {/* One segmented control (the episode page's Guest stars / Cast /
-              Crew track): "Any", then the three stages as their own artwork,
-              level 1-2-3. Tapping the selected one clears it. The selected
+              Crew track): "Any" (no binge filter, selected by default), then
+              the three stages as their own artwork, level 1-2-3. Tapping the
+              selected stage goes back to "Any". The selected
               segment is a lighter fill, not the white one there: the badges
               are drawn for a dark ground. A compact track: the smoke and flames
               draw above the word and overflow it. */}
@@ -363,7 +657,7 @@ function FilterSheet({ onClose }: { onClose: () => void }) {
               const on = filter.binge === b;
               return (
                 <button
-                  key={b}
+                  key={b ?? "none"}
                   type="button"
                   role="radio"
                   aria-checked={on}
@@ -394,6 +688,25 @@ function FilterSheet({ onClose }: { onClose: () => void }) {
             </p>
           ) : (
             <ul className="mt-1 divide-y divide-white/[0.06]">
+              {/* No tag filter, the default: drawn chosen, as "Any" above. */}
+              <li>
+                <button
+                  type="button"
+                  role="checkbox"
+                  aria-checked={filter.tags.length === 0}
+                  onClick={() => setFilter({ ...filter, tags: [] })}
+                  className={row}
+                >
+                  <span
+                    className={`min-w-0 flex-1 truncate ${filter.tags.length === 0 ? "text-[#ededed]" : "text-gray-300"}`}
+                  >
+                    All
+                  </span>
+                  <span className="w-[18px] shrink-0">
+                    {filter.tags.length === 0 && <Check />}
+                  </span>
+                </button>
+              </li>
               {tags.map(({ tag, count }) => {
                 const on = filter.tags.includes(tag);
                 return (

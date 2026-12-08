@@ -61,6 +61,11 @@ dissolves, the kindling flickers; under `prefers-reduced-motion` they hold
 still, the smoke as a faint curl, and the sparks stay hidden. The fire itself is static, as it always
 was.
 
+/history's filter sheet explains the levels behind the (i) beside "Binge":
+one line per stage, written from the `BINGE_L*` constants (HistoryControls'
+`STAGE_RULES`), so they follow any change here. They leave out the
+short-episode weight and the 4-episode season minimum, to stay three lines.
+
 **A show's level.** The same table, applied once to the qualifying seasons
 pooled: their episodes over their spans summed (each season's own span, a
 span under a day counting as one day; the time between seasons never
