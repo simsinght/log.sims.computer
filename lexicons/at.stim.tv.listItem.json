@@ -1,0 +1,107 @@
+{
+  "lexicon": 1,
+  "id": "at.stim.tv.listItem",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "any",
+      "description": "One TV show on one at.stim.tv.list. Field names and shapes follow social.popfeed.feed.listItem where they mean the same thing (identifiers, creativeWorkType, listUri, listType, display fields, watchedEpisodes), so a mapping between the two is mechanical. Record keys are derived from the subject so adds, moves and removes are idempotent and need no search: '<tmdbId>' for a show's shelf item (one per show across the three shelves; moving between shelves rewrites the same record), '<listRkey>-<tmdbId>' for a show on a user-made list.",
+      "record": {
+        "type": "object",
+        "required": ["identifiers", "creativeWorkType", "listUri", "addedAt"],
+        "properties": {
+          "identifiers": {
+            "type": "ref",
+            "ref": "#identifiers",
+            "description": "External identifiers of the show."
+          },
+          "creativeWorkType": {
+            "type": "string",
+            "knownValues": ["tv_show"],
+            "description": "What kind of work this is. Always 'tv_show' today; readers should skip an item of a type they don't know."
+          },
+          "listUri": {
+            "type": "string",
+            "format": "at-uri",
+            "description": "The at.stim.tv.list this item is on."
+          },
+          "listType": {
+            "type": "string",
+            "maxLength": 50,
+            "description": "For a shelf item, the shelf it is on (the list's listType, repeated so a reader can tell the shelves apart from the item alone). Absent on an item of a user-made list."
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 1000,
+            "description": "Title of the show, for display."
+          },
+          "posterUrl": {
+            "type": "string",
+            "format": "uri",
+            "description": "Poster image URL, for display."
+          },
+          "backdropUrl": {
+            "type": "string",
+            "format": "uri",
+            "description": "Backdrop image URL, for display."
+          },
+          "releaseDate": {
+            "type": "string",
+            "description": "First air date of the show (ISO 8601 date or datetime), for display."
+          },
+          "genres": {
+            "type": "array",
+            "items": { "type": "string", "maxLength": 50 },
+            "description": "Genres, for display."
+          },
+          "mainCredit": {
+            "type": "string",
+            "maxLength": 1000,
+            "description": "Main credit for display (for a TV show, its network)."
+          },
+          "mainCreditRole": {
+            "type": "string",
+            "maxLength": 50,
+            "description": "The role of mainCredit ('network' for a TV show)."
+          },
+          "watchedEpisodes": {
+            "type": "array",
+            "items": { "type": "ref", "ref": "#watchedEpisode" },
+            "description": "The episodes of the show the user has marked watched (on a shelf item). The diary (at.stim.tv.log) holds each play; this is the set of episodes seen, kept on the item so progress can be read from one record."
+          },
+          "addedAt": {
+            "type": "string",
+            "format": "datetime",
+            "description": "When the show was put on this list."
+          }
+        }
+      }
+    },
+    "identifiers": {
+      "type": "object",
+      "required": ["tmdbId"],
+      "properties": {
+        "tmdbId": {
+          "type": "string",
+          "description": "TMDB id of the TV show (the same identifier at.stim.tv.log and at.stim.tv.favorite use)."
+        },
+        "imdbId": {
+          "type": "string",
+          "description": "IMDb id of the show, when known."
+        }
+      }
+    },
+    "watchedEpisode": {
+      "type": "object",
+      "required": ["seasonNumber", "episodeNumber"],
+      "properties": {
+        "seasonNumber": { "type": "integer" },
+        "episodeNumber": { "type": "integer" },
+        "tmdbId": {
+          "type": "string",
+          "description": "TMDB id of the episode, when known."
+        }
+      }
+    }
+  }
+}

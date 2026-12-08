@@ -17,8 +17,8 @@ import { FAVORITE_COLLECTION, toFavorite, type Favorite } from "../favorites.ts"
 // src/lib/atproto/records.ts on purpose (that module pulls in TMDB and the
 // SDK); scripts/appview-check.ts asserts they stay equal.
 export const WATCH = "at.stim.tv.log";
-export const LIST_ITEM = "social.popfeed.feed.listItem";
-export const LIST = "social.popfeed.feed.list";
+export const LIST_ITEM = "at.stim.tv.listItem";
+export const LIST = "at.stim.tv.list";
 export const WATCHLIST_ITEM = "at.stim.tv.watchlistItem";
 // Favorites: always public-repo records, even for a space-diary account.
 export const FAVORITE = FAVORITE_COLLECTION;
@@ -62,9 +62,9 @@ export interface ListItemEpisode {
 
 export interface ListItemRow {
   rkey: string;
-  // "popfeed" for social.popfeed.feed.listItem, "shared" for the shared
-  // watchlist's at.stim.tv.watchlistItem.
-  kind: "popfeed" | "shared";
+  // "list" for at.stim.tv.listItem (shelves and custom lists), "shared" for
+  // the shared watchlist's at.stim.tv.watchlistItem.
+  kind: "list" | "shared";
   listType: string;
   listUri: string | null;
   creativeWorkType: string;
@@ -164,7 +164,7 @@ function episodesOf(v: unknown): ListItemEpisode[] {
   return out;
 }
 
-/** A social.popfeed.feed.listItem record (one work on one list). */
+/** An at.stim.tv.listItem record (one show on one list; Popfeed's field names). */
 export function deriveListItem(rkey: string, value: unknown): ListItemRow | null {
   if (!rkey || !isObj(value)) return null;
   const ids = isObj(value.identifiers) ? value.identifiers : {};
@@ -172,7 +172,7 @@ export function deriveListItem(rkey: string, value: unknown): ListItemRow | null
   const rawId = ids.tmdbId ?? ids.tmdbTvSeriesId;
   return {
     rkey,
-    kind: "popfeed",
+    kind: "list",
     listType: str(value.listType) ?? "",
     listUri: str(value.listUri),
     creativeWorkType: str(value.creativeWorkType) ?? "",
@@ -212,7 +212,7 @@ export function deriveWatchlistItem(rkey: string, value: unknown): ListItemRow |
   };
 }
 
-/** A social.popfeed.feed.list record (the list container). */
+/** An at.stim.tv.list record (the list container). */
 export function deriveList(rkey: string, value: unknown): ListRow | null {
   if (!rkey || !isObj(value)) return null;
   return {

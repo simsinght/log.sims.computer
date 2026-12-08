@@ -39,10 +39,11 @@ function check(name: string, cond: boolean, detail?: unknown): void {
 }
 
 // Collection names must match the app's (records.ts can't load standalone).
-const recordsSrc = fs.readFileSync(
-  new URL("../src/lib/atproto/records.ts", import.meta.url),
-  "utf8",
-);
+// The list collections are defined in src/lib/lists.ts (records.ts
+// re-exports them); the diary and shared-watchlist ones in records.ts.
+const recordsSrc =
+  fs.readFileSync(new URL("../src/lib/atproto/records.ts", import.meta.url), "utf8") +
+  fs.readFileSync(new URL("../src/lib/lists.ts", import.meta.url), "utf8");
 for (const [name, value] of [
   ["WATCH_COLLECTION", WATCH],
   ["LIST_ITEM_COLLECTION", LIST_ITEM],
@@ -552,7 +553,7 @@ check("reopen keeps data + version", reopened.countAccounts() === 1 && reopened.
 reopened.close();
 fs.rmSync(dir, { recursive: true, force: true });
 
-console.log("store: schema ladder (v3 watched_precision, v4 private_notes, v5 network index, v6 favorites)");
+console.log("store: schema ladder (v3 watched_precision, v4 private_notes, v5 network index, v6 favorites, v7 own lists)");
 {
   const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite");
   const tables = (file: string) => {
@@ -568,14 +569,14 @@ console.log("store: schema ladder (v3 watched_precision, v4 private_notes, v5 ne
       favorites: names.includes("favorites") && accountCols.includes("favorites_indexed_at"),
     };
   };
-  check("ladder ends at v6", SCHEMA_VERSION === 6, SCHEMA_VERSION);
+  check("ladder ends at v7", SCHEMA_VERSION === 7, SCHEMA_VERSION);
 
   // A fresh database runs every step.
   {
     const fdir = fs.mkdtempSync(path.join(os.tmpdir(), "appview-fresh-"));
     const ffile = path.join(fdir, "appview.sqlite");
     const fresh = openStore(ffile);
-    check("fresh database ends at v6", fresh.schemaVersion() === 6, fresh.schemaVersion());
+    check("fresh database ends at v7", fresh.schemaVersion() === 7, fresh.schemaVersion());
     fresh.close();
     const t = tables(ffile);
     check("fresh: watched_precision + private_notes + network + favorites tables", t.precision && t.privateNotes && t.network && t.favorites, t);
@@ -610,7 +611,7 @@ console.log("store: schema ladder (v3 watched_precision, v4 private_notes, v5 ne
     const { mdir, mfile, M } = older(from);
     const mig = openStore(mfile);
     const got = mig.watchesPage(M, { limit: 10 }).watches.map((x) => `${x.rkey}:${x.watchedAtPrecision ?? "-"}`).sort();
-    check(`v${from} migrates to v6`, mig.schemaVersion() === 6, mig.schemaVersion());
+    check(`v${from} migrates to v7`, mig.schemaVersion() === 7, mig.schemaVersion());
     check(`v${from}: watched_precision filled (unknown value / no watchedAt -> NULL)`, got.join() === "3m1:-,3m2:year,3m3:-,3m4:-", got);
     mig.setPrivateNote(M, "3m1", "p", 1);
     check(`v${from}: private_notes usable, apart from watches.note`, mig.privateNotes(M).get("3m1") === "p" && mig.derivedCounts(M).notes === 0);
@@ -618,10 +619,44 @@ console.log("store: schema ladder (v3 watched_precision, v4 private_notes, v5 ne
     const t = tables(mfile);
     check(`v${from}: every step applied`, t.precision && t.privateNotes && t.network && t.favorites, t);
     const again = openStore(mfile);
-    check(`v${from}: reopen at v6 keeps the private note`, again.schemaVersion() === 6 && again.privateNotes(M).get("3m1") === "p");
+    check(`v${from}: reopen at v7 keeps the private note`, again.schemaVersion() === 7 && again.privateNotes(M).get("3m1") === "p");
     again.close();
     fs.rmSync(mdir, { recursive: true, force: true });
   }
+}
+
+console.log("store: v6 -> v7 drops the Popfeed list rows, keeps the rest");
+{
+  const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite");
+  const mdir = fs.mkdtempSync(path.join(os.tmpdir(), "appview-v7-"));
+  const mfile = path.join(mdir, "appview.sqlite");
+  const M = "did:plc:v7check";
+  const st = openStore(mfile);
+  st.upsertAccount({ did: M, handle: null, pds: null, routing: "public", diarySpace: null, watchlistSpace: null });
+  st.applyUpsert(M, WATCH, "3w1", "c1", "repo", { tmdbId: "9", mediaType: "tv", season: 1, episode: 1, watchedAt: "2026-11-01T20:00:00Z" });
+  st.applyUpsert(M, WATCHLIST_ITEM, "tmdb-5", "c2", "space", { tmdbId: "5", mediaType: "tv", title: "S", addedAt: "2026-11-01T00:00:00Z" });
+  st.close();
+  // As a v6 build left it: Popfeed list rows indexed under their own names.
+  const raw = new DatabaseSync(mfile);
+  const pfItem = JSON.stringify({ identifiers: { tmdbId: "7" }, creativeWorkType: "tv_show", listType: "watched_tv_shows", listUri: "x", addedAt: "2026-01-01T00:00:00Z", watchedEpisodes: [{ seasonNumber: 1, episodeNumber: 1 }] });
+  raw.prepare("INSERT INTO records (did, collection, rkey, cid, source, json, indexed_at) VALUES (?, ?, ?, ?, 'repo', ?, 0)").run(M, "social.popfeed.feed.listItem", "3p1", "c3", pfItem);
+  raw.prepare("INSERT INTO records (did, collection, rkey, cid, source, json, indexed_at) VALUES (?, ?, ?, ?, 'repo', ?, 0)").run(M, "social.popfeed.feed.list", "3l1", "c4", JSON.stringify({ name: "Watched Shows", listType: "watched_tv_shows" }));
+  raw.prepare("INSERT INTO list_items (did, collection, rkey, kind, list_type, list_uri, creative_work_type, tmdb_id, added_at, added_ms, episode_count) VALUES (?, 'social.popfeed.feed.listItem', '3p1', 'popfeed', 'watched_tv_shows', 'x', 'tv_show', '7', '', 0, 1)").run(M);
+  raw.prepare("INSERT INTO list_item_episodes (did, rkey, season, episode) VALUES (?, '3p1', 1, 1)").run(M);
+  raw.prepare("INSERT INTO lists (did, rkey, list_type, name) VALUES (?, '3l1', 'watched_tv_shows', 'Watched Shows')").run(M);
+  raw.prepare("UPDATE accounts SET last_reconcile_at = 123 WHERE did = ?").run(M);
+  raw.exec("PRAGMA user_version = 6;");
+  raw.close();
+  const mig = openStore(mfile);
+  check("v6 -> v7", mig.schemaVersion() === 7, mig.schemaVersion());
+  check("v7: Popfeed list items gone", mig.listItemRecords(M, {}).length === 0 && mig.listItemsByType(M, "watched_tv_shows").length === 0);
+  check("v7: Popfeed lists gone; no own lists yet", mig.listRecordsRaw(M).length === 0 && mig.lists(M).length === 0 && !mig.hasOwnLists(M));
+  check("v7: diary and shared watchlist kept", mig.derivedCounts(M).watches === 1 && mig.listItemsByType(M, "shared_watchlist").length === 1);
+  check("v7: account re-reads", mig.getAccount(M)?.lastReconcileAt == null, mig.getAccount(M));
+  mig.applyUpsert(M, LIST, "tv_show_watchlist", "c5", "repo", { name: "TV Watchlist", listType: "tv_show_watchlist", createdAt: "2026-12-08T00:00:00Z" });
+  check("v7: an own list makes hasOwnLists true", mig.hasOwnLists(M));
+  mig.close();
+  fs.rmSync(mdir, { recursive: true, force: true });
 }
 
 console.log(failures ? `\n${failures} FAILED` : "\nall ok");

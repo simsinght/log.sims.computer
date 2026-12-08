@@ -200,7 +200,9 @@ console.log("TV only: movies leave the plan, always");
     JSON.stringify(tvLists) === JSON.stringify(["currently_watching_tv_shows", "tv_show_watchlist", "watched_tv_shows"]),
     tvLists,
   );
-  check("estimate: 4 plays + 1 show + 1 watchlist + 3 lists", planPoints(tvPlan) === (4 + 1 + 1 + 3) * 3, planPoints(tvPlan));
+  // The three shelf lists are not the import's to write: the account's
+  // one-time copy (src/lib/atproto/listCopy.ts) writes them before it runs.
+  check("estimate: 4 plays + 1 show + 1 watchlist (shelves come with the copy)", planPoints(tvPlan) === (4 + 1 + 1) * 3, planPoints(tvPlan));
 
   // TV plays keep their idempotency keys (and rewatch flags) whether or not
   // the export had movies in it.
@@ -246,13 +248,15 @@ console.log("TV only: movies leave the plan, always");
   );
 }
 
-console.log("a watchlisted show stays on the watchlist");
+console.log("a watchlisted show stays on the watchlist (an account still on Popfeed records: the import copies first)");
 {
   // A small in-memory PDS for executeImport: listRecords, createRecord,
   // putRecord and applyWrites over collection -> rkey -> value.
   const DID = "did:plc:watchlist";
-  const LIST = "social.popfeed.feed.list";
+  const LIST = "at.stim.tv.list";
   const ITEM = LIST_ITEM_COLLECTION;
+  const PF_LIST = "social.popfeed.feed.list";
+  const PF_ITEM = "social.popfeed.feed.listItem";
   const headers = {
     "ratelimit-limit": "5000",
     "ratelimit-remaining": "4000",
@@ -285,8 +289,8 @@ console.log("a watchlisted show stays on the watchlist");
                     .map(([rkey, value]) => ({ uri: self.uri(p.collection, rkey), cid: "c", value })),
                 },
               }),
-              createRecord: async (p: { collection: string; record: Record<string, unknown> }) => {
-                const rkey = `3n${String(++self.seq).padStart(6, "0")}`;
+              createRecord: async (p: { collection: string; rkey?: string; record: Record<string, unknown> }) => {
+                const rkey = p.rkey ?? `3n${String(++self.seq).padStart(6, "0")}`;
                 self.coll(p.collection).set(rkey, p.record);
                 return { data: { uri: self.uri(p.collection, rkey), cid: `c${self.seq}` }, headers };
               },
@@ -295,9 +299,9 @@ console.log("a watchlisted show stays on the watchlist");
                 self.coll(p.collection).set(p.rkey, p.record);
                 return { data: { uri: self.uri(p.collection, p.rkey), cid: `c${++self.seq}` }, headers };
               },
-              applyWrites: async (p: { writes: { collection: string; value?: Record<string, unknown> }[] }) => {
+              applyWrites: async (p: { writes: { collection: string; rkey?: string; value?: Record<string, unknown> }[] }) => {
                 const results = p.writes.map((w) => {
-                  const rkey = `3w${String(++self.seq).padStart(6, "0")}`;
+                  const rkey = w.rkey ?? `3w${String(++self.seq).padStart(6, "0")}`;
                   self.coll(w.collection).set(rkey, w.value ?? {});
                   return { uri: self.uri(w.collection, rkey), cid: "c" };
                 });
@@ -323,29 +327,36 @@ console.log("a watchlisted show stays on the watchlist");
   const parsedWl = parseExport(src, src.listEntries());
 
   const pds = new Pds();
-  pds.coll(LIST).set("Ltw", { $type: LIST, listType: "tv_show_watchlist", name: "TV Watchlist" });
+  // The account as tvlog left it before the move: Popfeed records.
+  pds.coll(PF_LIST).set("Ltw", { $type: PF_LIST, listType: "tv_show_watchlist", name: "TV Watchlist", createdAt: "2026-08-01T00:00:00.000Z" });
   const watchlisted = {
-    $type: ITEM,
+    $type: PF_ITEM,
     creativeWorkType: "tv_show",
     identifiers: { tmdbId: "241609" },
     listType: "tv_show_watchlist",
-    listUri: `at://${DID}/${LIST}/Ltw`,
+    listUri: `at://${DID}/${PF_LIST}/Ltw`,
     title: "The Hunting Wives",
     addedAt: "2026-11-01T00:00:00.000Z",
   };
-  pds.coll(ITEM).set("3hw", { ...watchlisted });
+  pds.coll(PF_ITEM).set("3hw", { ...watchlisted });
+  const popfeedSnapshot = () => JSON.stringify([...pds.coll(PF_LIST).entries(), ...pds.coll(PF_ITEM).entries()]);
+  const popfeedBefore = popfeedSnapshot();
+  const HW = "241609"; // the show's shelf item key
+  const ownWatchlist = `at://${DID}/${LIST}/tv_show_watchlist`;
 
   resetBudgets();
   const plan = await computePlan(pds.agent, DID, parsedWl);
-  check("plan: one update (the watchlisted show), one create", plan.counts.listItemsToUpdate === 1 && plan.counts.listItemsToCreate === 1, plan.counts);
+  check("plan (from what the copy will write): one update (the watchlisted show), one create", plan.counts.listItemsToUpdate === 1 && plan.counts.listItemsToCreate === 1, plan.counts);
+  check("planning wrote nothing", pds.coll(ITEM).size === 0 && pds.coll(LIST).size === 0);
   const res = await executeImport(pds.agent, DID, plan, { pace: { batchPauseMs: 0 } });
   check("import ran clean", res.failures === 0 && res.watchesWritten === 4, res);
-  const hw = pds.coll(ITEM).get("3hw")!;
+  const hw = pds.coll(ITEM).get(HW)!;
   check(
-    "the watchlisted show is still on the watchlist (same item, same list)",
-    hw.listType === "tv_show_watchlist" && hw.listUri === watchlisted.listUri,
-    { listType: hw.listType, listUri: hw.listUri },
+    "the watchlisted show is still on the watchlist (its copied item, the watchlist shelf)",
+    hw?.listType === "tv_show_watchlist" && hw.listUri === ownWatchlist,
+    hw && { listType: hw.listType, listUri: hw.listUri },
   );
+  check("no Popfeed record was changed or added", popfeedSnapshot() === popfeedBefore);
   const eps = (v: Record<string, unknown>) =>
     ((v.watchedEpisodes as { seasonNumber: number; episodeNumber: number }[] | undefined) ?? [])
       .map((e) => `${e.seasonNumber}x${e.episodeNumber}`)
@@ -361,8 +372,15 @@ console.log("a watchlisted show stays on the watchlist");
     bb?.listType === "currently_watching_tv_shows" && eps(bb) === "1x1",
     bb && { listType: bb.listType },
   );
-  const lists = [...pds.coll(LIST).values()].map((l) => l.listType).sort();
-  check("no list created for the watchlisted show", JSON.stringify(lists) === JSON.stringify(["currently_watching_tv_shows", "tv_show_watchlist"]), lists);
+  const lists = [...pds.coll(LIST).entries()].map(([k, l]) => `${k}=${l.listType}`).sort();
+  check(
+    "the three shelves (from the copy), at their fixed keys, and no other list",
+    JSON.stringify(lists) === JSON.stringify(["currently_watching_tv_shows=currently_watching_tv_shows", "tv_show_watchlist=tv_show_watchlist", "watched_tv_shows=watched_tv_shows"]),
+    lists,
+  );
+  check("Breaking Bad's item at its key", pds.coll(ITEM).has("1396"));
+  const subjects = [...pds.coll(WATCH_COLLECTION).values()].map((v) => (v.subject as { uri: string }).uri);
+  check("the logs point at the new items", subjects.every((u) => u.startsWith(`at://${DID}/${ITEM}/`)), subjects);
 
   // Re-upload: nothing new, nothing rewritten, still on the watchlist.
   const putsBefore = pds.puts.length;
@@ -373,7 +391,7 @@ console.log("a watchlisted show stays on the watchlist");
   check(
     "re-upload is idempotent (no write, still on the watchlist)",
     res2.watchesWritten === 0 && pds.puts.length === putsBefore && pds.coll(WATCH_COLLECTION).size === logsBefore &&
-      pds.coll(ITEM).get("3hw")!.listType === "tv_show_watchlist",
+      pds.coll(ITEM).get(HW)!.listType === "tv_show_watchlist",
     { puts: pds.puts.length - putsBefore, res2 },
   );
 
@@ -382,7 +400,7 @@ console.log("a watchlisted show stays on the watchlist");
   const srcLater: Source = { listEntries: () => ["watched-history-1.json"], read: () => JSON.stringify(later) };
   resetBudgets();
   await executeImport(pds.agent, DID, await computePlan(pds.agent, DID, parseExport(srcLater, srcLater.listEntries())), { pace: { batchPauseMs: 0 } });
-  const hw2 = pds.coll(ITEM).get("3hw")!;
+  const hw2 = pds.coll(ITEM).get(HW)!;
   check("a later import merges more episodes, still on the watchlist", hw2.listType === "tv_show_watchlist" && eps(hw2) === "1x1,1x2,1x3,2x1", eps(hw2));
 }
 

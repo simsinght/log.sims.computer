@@ -6,11 +6,12 @@ import {
   type WatchedEpisode,
 } from "@/lib/atproto/records";
 import { PUBLIC_REPO, getRecord, putRecord } from "@/lib/atproto/write";
+import { ensureOwnLists } from "@/lib/atproto/listCopy";
 
 /**
  * The exact reverse of what logging an episode does to the shelf: logging
- * adds `{seasonNumber, episodeNumber, tmdbId?}` to the show's Popfeed
- * listItem `watchedEpisodes` (records.ts upsertListItemWithHistory); this
+ * adds `{seasonNumber, episodeNumber, tmdbId?}` to the show's shelf
+ * listItem `watchedEpisodes` (at.stim.tv.listItem) (records.ts upsertListItemWithHistory); this
  * takes that entry out again, read-modify-write on the same record, keeping
  * every other field. The list the item sits on is left as it is: logging may
  * have moved it off the watchlist, but the record doesn't say where it came
@@ -26,6 +27,7 @@ export async function unwatchEpisode(
   season: number,
   episode: number,
 ): Promise<boolean> {
+  await ensureOwnLists(agent, did);
   const item = await getShowListItem(agent, did, tmdbId);
   if (!item) return false;
   const rkey = item.uri.split("/").pop() ?? "";

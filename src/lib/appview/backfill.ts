@@ -4,7 +4,7 @@
  *
  * Where each collection is read from follows the account's routing, exactly as
  * the app reads it: the diary (at.stim.tv.log) from the public repo or
- * the user's diary space; Popfeed lists/listItems and favorites always from
+ * the user's diary space; lists/listItems (at.stim.tv.list*) and favorites always from
  * the public repo;
  * the user's OWN shared-watchlist entries from the watchlist space when it
  * exists. Public-repo reads are unauthenticated (listRecords is public), so a

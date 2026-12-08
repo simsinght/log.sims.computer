@@ -5,6 +5,7 @@ import AppChrome from "@/components/AppChrome";
 import { getSession } from "@/lib/session";
 import ServiceWorkerRegister from "@/components/ServiceWorkerRegister";
 import RememberAccount from "@/components/RememberAccount";
+import ReauthPrompt from "@/components/ReauthPrompt";
 import Toaster from "@/components/Toaster";
 import OfflineIndicator from "@/components/OfflineIndicator";
 import { accountKey } from "@/lib/offlineHeaders";
@@ -58,6 +59,7 @@ export default async function RootLayout({
             avatar={session.avatar}
           />
         )}
+        {session.did && session.method === "oauth" && <ReauthPrompt did={session.did} />}
         <Toaster />
         <OfflineIndicator />
       </body>

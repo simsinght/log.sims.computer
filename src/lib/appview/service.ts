@@ -21,17 +21,17 @@ import { dataDir } from "@/lib/durableStore";
 import { resolveIdentity } from "@/lib/atproto/identity";
 import { setWriteListener, type WriteEvent } from "@/lib/atproto/writeObserver";
 import type { RecordRouting } from "@/lib/atproto/routing";
-import { scopeCanDeleteLegacy } from "@/lib/atproto/scopes";
 import { DRIVER, openStore, type AccountRow, type Store } from "./store";
 import { PUBLIC_COLLECTIONS, WATCH, isIndexedCollection } from "./derive";
 import { runBackfill } from "./backfill";
 import { createJetstream, jetstreamHealth, type JetEvent, type Jetstream } from "./jetstream";
 import { count } from "@/lib/metrics/counters";
 import {
-  LEXICON_MIGRATION,
-  RENAMED_COLLECTIONS,
-  migrateAccount,
-} from "@/lib/atproto/lexiconMigration";
+  LIST_COPY_MIGRATION,
+  copyListsFromPopfeed,
+  noteCopied,
+  sessionCanWriteLists,
+} from "@/lib/atproto/listCopy";
 
 const DB_FILE = "appview.sqlite";
 const CURSOR_KEY = "jetstream.cursor_us";
@@ -47,9 +47,9 @@ const SPACE_RESYNC_MS = 15 * MINUTE;
 // Don't retry a failed backfill more often than this.
 const RETRY_FAILED_MS = 5 * MINUTE;
 const RECONCILE_TICK_MS = 30 * MINUTE;
-// Don't retry a failed lexicon migration more often than this. A migration
-// paused for the write budget (an hourly window, usually) goes again at the
-// time it names instead (S.migrationNotBefore).
+// Don't retry a failed list copy more often than this. A copy paused for the
+// write budget (an hourly window, usually) goes again at the time it names
+// instead (S.migrationNotBefore).
 const RETRY_MIGRATION_MS = 15 * MINUTE;
 // Readers stop trusting a public account's index once the stream has been
 // down this long (writes from other clients would be missing).
@@ -83,8 +83,9 @@ interface AppviewGlobal {
   dids: Set<string>;
   routingByDid: Map<string, AccountRow["routing"]>;
   gapRepairing: boolean;
-  // Lexicon-rename migration (see migrateLexicon): in flight, last attempt,
-  // and — only when there is no store to record it in — done this process.
+  // The one-time list copy from Popfeed (see migrateLists): in flight, last
+  // attempt, and — only when there is no store to record it in — done this
+  // process.
   migrating: Set<string>;
   migrationAttempt: Map<string, number>;
   migrationNotBefore: Map<string, number>;
@@ -419,48 +420,27 @@ async function reconcileDue(): Promise<void> {
   }
 }
 
-// --- lexicon-rename migration ---------------------------------------------
+// --- the list copy from Popfeed --------------------------------------------
 
 /**
- * Whether this agent's token may delete the pre-rename diary records, from
- * the scope the token was granted (not the client it came from): a
- * transition:generic token and any token since the narrow scopes can; a
- * spaces-client token from before them can't. An app-password agent has no
- * OAuth scope and full repo access. Reads the stored token without
- * refreshing; a token that can't be read answers no (the move is skipped
- * and retried).
+ * Copies the account's Popfeed TV shelves and tvlog-made custom lists into
+ * at.stim.tv.list / .listItem (src/lib/atproto/listCopy) once, in the
+ * background, then re-reads the account so the index holds them. Only for a
+ * session whose token may write the new collections: one granted before the
+ * move skips it quietly (no PDS call, nothing recorded) and its pages read
+ * the Popfeed records through the same plan meanwhile, until the user signs
+ * in again (the app asks; src/components/ReauthPrompt.tsx). The first list
+ * write runs the same copy itself if this hasn't (ensureOwnLists).
+ * Completion is recorded per account in the store (in memory when the
+ * appview is off), so later requests skip it. A failure is logged and
+ * retried on a later request. Never throws.
  */
-async function canDeleteLegacy(agent: Agent): Promise<boolean> {
-  const manager = (agent as unknown as { sessionManager?: unknown }).sessionManager as
-    | { getTokenInfo?: (refresh?: boolean) => Promise<{ scope?: string }> }
-    | undefined;
-  if (typeof manager?.getTokenInfo !== "function") return true;
-  try {
-    return scopeCanDeleteLegacy((await manager.getTokenInfo(false)).scope);
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Moves the account's diary records from computer.sims.log.watch and the
- * short-lived at.stim.tv.watch to at.stim.tv.log
- * (src/lib/atproto/lexiconMigration) once, in the background, then drops the
- * old-collection rows from the index and re-reads the account so the index
- * holds the new-collection records. Completion is recorded per account in the
- * store (in memory when the appview is off), so later sign-ins skip it. A
- * failure is logged and retried on a later request — until then the account
- * just shows the diary entries already moved. Never throws.
- */
-function migrateLexicon(
-  agent: Agent,
-  routing: RecordRouting,
-  store: Store | null,
-): void {
+function migrateLists(agent: Agent, routing: RecordRouting, store: Store | null): void {
   const did = routing.ownerDid;
   try {
     if (S.migrating.has(did)) return;
-    if (store ? store.migrationCompletedAt(did, LEXICON_MIGRATION) !== null : S.migratedNoStore.has(did)) {
+    if (store ? store.migrationCompletedAt(did, LIST_COPY_MIGRATION) !== null : S.migratedNoStore.has(did)) {
+      noteCopied(did);
       return;
     }
     const now = Date.now();
@@ -469,59 +449,55 @@ function migrateLexicon(
     S.migrationAttempt.set(did, now);
     S.migrating.add(did);
   } catch (err) {
-    logError("lexicon migration check failed", err);
+    logError("list copy check failed", err);
     return;
   }
   void detached(async () => {
     try {
-      const canWriteOld = await canDeleteLegacy(agent);
-      if (!canWriteOld && routing.diary.kind === "publicRepo") {
-        // Neither OAuth client asks for delete rights on the old collections
-        // any more, so the move can't run for this token: stop here, quietly,
-        // with no PDS call and nothing recorded (a transition:generic
-        // session could still run it). Records under the old names stay in
-        // the repo, unread: the app reads only at.stim.tv.log.
+      // A token from before the move can't write the new collections: stop
+      // here, quietly, and let it try again after the user signs in again.
+      if (!(await sessionCanWriteLists(agent))) {
+        S.migrationAttempt.delete(did);
         return;
       }
-      const r = await migrateAccount(agent, did, routing.diary, { canWriteOld });
+      const r = await copyListsFromPopfeed(agent, did);
       if (r.status === "paused") {
         // The account's write budget is down to the reserve kept for
-        // interactive logging (src/lib/atproto/writeBudget). Go on after the
+        // interactive writes (src/lib/atproto/writeBudget). Go on after the
         // reset, on a later request; never sooner than the usual retry.
         S.migrationNotBefore.set(did, r.until);
-        log("lexicon migration paused for the write budget", {
-          moved: r.moved,
+        log("list copy paused for the write budget", {
+          written: r.written,
           pending: r.pending,
           resumeInSeconds: Math.max(0, Math.ceil((r.until - Date.now()) / 1000)),
         });
         return;
       }
-      if (r.status === "skipped") {
-        // Not done; retried (RETRY_MIGRATION_MS). Unreachable from here
-        // (a token without the grants returns above); kept for the
-        // migration's own contract.
-        log("lexicon migration skipped; this token can't write the old collections", {
-          pending: r.pending,
-        });
-        return;
-      }
-      const detail = JSON.stringify({ where: r.where, moved: r.moved, alreadyMoved: r.alreadyMoved });
-      let purged = 0;
-      if (store) {
-        purged = store.purgeRenamed(did, RENAMED_COLLECTIONS);
-        store.markMigrationDone(did, LEXICON_MIGRATION, Date.now(), detail);
-      } else {
-        S.migratedNoStore.add(did);
-      }
-      log("lexicon migration complete", { where: r.where, moved: r.moved, alreadyMoved: r.alreadyMoved, purged });
-      // Re-read so the index has the moved records (joins a running backfill,
-      // which then goes again because of the stale mark).
-      if (store && S.dids.has(did) && (r.moved > 0 || purged > 0)) {
+      noteCopied(did);
+      const detail = JSON.stringify({
+        already: r.already,
+        lists: r.lists,
+        items: r.items,
+        itemsAlreadyThere: r.itemsAlreadyThere,
+        skipped: r.skipped,
+      });
+      if (store) store.markMigrationDone(did, LIST_COPY_MIGRATION, Date.now(), detail);
+      else S.migratedNoStore.add(did);
+      log("list copy complete", {
+        already: r.already,
+        lists: r.lists,
+        items: r.items,
+        itemsAlreadyThere: r.itemsAlreadyThere,
+        skipped: r.skipped,
+      });
+      // Re-read so the index has the copied records (joins a running
+      // backfill, which then goes again because of the stale mark).
+      if (store && S.dids.has(did) && !r.already) {
         markStale(did);
-        void backfill(did, agent, "lexicon-migration");
+        void backfill(did, agent, "list-copy");
       }
     } catch (err) {
-      logError("lexicon migration failed; will retry", err);
+      logError("list copy failed; will retry", err);
     } finally {
       S.migrating.delete(did);
     }
@@ -555,7 +531,7 @@ export function noteRouting(
   try {
     const store = getStore();
     // Once per account, before (and independent of) indexing it.
-    migrateLexicon(agent, routing, store);
+    migrateLists(agent, routing, store);
     if (!store) return;
     // Write-through and the stream need a running appview; dev without
     // instrumentation, or a module reload, starts it here.
@@ -627,7 +603,7 @@ export type Readiness =
         | "no-account"
         | "backfill-not-complete"
         | "stale"
-        | "migrating"
+        | "lists-not-copied"
         | "routing-mismatch"
         | "spaces-not-served"
         | "space-not-fresh"
@@ -642,7 +618,6 @@ export type Readiness =
  *  - the appview is enabled and the account is registered;
  *  - a full backfill has completed at least once (a later re-read swaps in
  *    atomically, so the index stays readable while one runs);
- *  - the account's lexicon-rename migration has completed (migrateLexicon);
  *  - nothing has marked it stale since (a #sync, a batch write without
  *    results, a failed write-through or live apply, a stream gap, a routing
  *    change) — cleared by a re-read that started after the mark;
@@ -683,11 +658,6 @@ export function indexReadiness(did: string, routing?: RecordRouting): Readiness 
       return { ready: false, reason: "backfill-not-complete" };
     }
     if (S.stale.has(did) || S.dirty.has(did)) return { ready: false, reason: "stale" };
-    // Until the lexicon-rename migration has finished, the index can still
-    // hold old-collection rows; the PDS path reads only the new collection.
-    if (store.migrationCompletedAt(did, LEXICON_MIGRATION) === null) {
-      return { ready: false, reason: "migrating" };
-    }
     if (routing) {
       const kind = routing.diary.kind === "space" ? "space" : "public";
       const diarySpace = routing.diary.kind === "space" ? routing.diary.spaceUri : null;
@@ -722,6 +692,29 @@ export function indexReadiness(did: string, routing?: RecordRouting): Readiness 
 /** The store when `did`'s index is ready to answer reads (indexReadiness), else null. */
 export function readyStore(did: string, routing?: RecordRouting): Store | null {
   return indexReadiness(did, routing).ready ? S.store : null;
+}
+
+/** indexReadiness for list reads: also needs the account's own lists indexed. */
+export function listReadiness(did: string, routing?: RecordRouting): Readiness {
+  const r = indexReadiness(did, routing);
+  if (!r.ready) return r;
+  try {
+    return S.store?.hasOwnLists(did) ? r : { ready: false, reason: "lists-not-copied" };
+  } catch (err) {
+    noteIndexReadFailure(err);
+    return { ready: false, reason: "read-failed" };
+  }
+}
+
+/**
+ * The store when `did`'s LIST reads may come from the index: readyStore,
+ * and the account's own lists (at.stim.tv.list) are in it, i.e. its copy
+ * from Popfeed has finished and been indexed. Until then list readers take
+ * the PDS path, which shows what the copy would write (listCopy
+ * readListRecords), so nothing reads empty in between.
+ */
+export function readyListStore(did: string, routing?: RecordRouting): Store | null {
+  return listReadiness(did, routing).ready ? S.store : null;
 }
 
 // --- status -----------------------------------------------------------------

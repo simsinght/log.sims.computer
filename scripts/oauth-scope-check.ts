@@ -4,29 +4,51 @@
  * (@atproto/oauth-scopes, the package the PDS and its authorization server
  * use), no transition:* or appview (rpc:) grant is asked for, every
  * collection the app writes is covered (or is a space-only collection the
- * permission set covers), the legacy grants are delete-only, and the
- * granted-scope helper agrees with the library. No network. Run with
+ * permission set covers), nothing outside at.stim.tv.* is written or granted
+ * (the lists moved off Popfeed's collections), the app permission set
+ * (at.stim.tv.authApp, TVLOG_OAUTH_INCLUDE=on) expands to exactly the
+ * explicit grants under the reference provider's rules, the fallback chain
+ * is right, and the granted-scope helpers (scopeAllowsRepo,
+ * scopeCanWriteLists: who must sign in again) agree with the library. No network. Run with
  * `node scripts/oauth-scope-check.ts` (Node >= 22.18). Exits non-zero on any
  * failed check.
  */
 import fs from "node:fs";
 import path from "node:path";
 import {
+  IncludeScope,
   ScopePermissions,
   ScopePermissionsTransition,
   isAtprotoOauthScope,
 } from "@atproto/oauth-scopes";
 import {
-  LEGACY_DELETE_COLLECTIONS,
+  APP_INCLUDE_SCOPE,
+  APP_PERMISSION_SET,
+  INCLUDE_OAUTH_SCOPE,
+  INCLUDE_SPACES_OAUTH_SCOPE,
+  LIST_COLLECTIONS,
   OAUTH_SCOPE,
   PERMISSION_SET_SCOPE,
   PREVIOUS_OAUTH_SCOPE,
   PREVIOUS_SPACES_OAUTH_SCOPE,
   PUBLIC_REPO_COLLECTIONS,
+  ReauthRequiredError,
   SPACES_OAUTH_SCOPE,
-  scopeAllowsRepoDelete,
-  scopeCanDeleteLegacy,
+  clientScopes,
+  includeEnabled,
+  isReauthError,
+  scopeAllowsRepo,
+  scopeCanWriteLists,
 } from "../src/lib/atproto/scopes.ts";
+
+// Collections tvlog wrote before (Popfeed's, the pre-rename diary): never
+// granted, never written.
+const NOT_OURS = [
+  "social.popfeed.feed.list",
+  "social.popfeed.feed.listItem",
+  "computer.sims.log.watch",
+  "at.stim.tv.watch",
+];
 
 let failures = 0;
 function check(name: string, cond: boolean, detail?: unknown): void {
@@ -50,7 +72,14 @@ function walk(dir: string): string[] {
   return out;
 }
 
-const CLIENTS = { default: OAUTH_SCOPE, spaces: SPACES_OAUTH_SCOPE } as const;
+const CLIENTS = {
+  default: OAUTH_SCOPE,
+  spaces: SPACES_OAUTH_SCOPE,
+  "default (include)": INCLUDE_OAUTH_SCOPE,
+  "spaces (include)": INCLUDE_SPACES_OAUTH_SCOPE,
+  "default metadata (include on)": clientScopes("default", true).metadata,
+  "spaces metadata (include on)": clientScopes("spaces", true).metadata,
+} as const;
 const ACTIONS = ["create", "update", "delete"] as const;
 
 console.log("grammar");
@@ -65,9 +94,11 @@ for (const [name, scope] of Object.entries(CLIENTS)) {
   check(`${name}: no rpc/account/identity grant`, !tokens.some((t) => /^(rpc|account|identity)\b/.test(t)), tokens);
   check(`${name}: no wildcard repo grant`, !tokens.some((t) => /^repo(:\*|\?.*collection=\*)/.test(t)), tokens);
   check(`${name}: no blob grant (tvlog uploads nothing)`, !tokens.some((t) => /^blob\b/.test(t)), tokens);
-  check(`${name}: no legacy-collection grant`, !LEGACY_DELETE_COLLECTIONS.some((c) => tokens.some((t) => t.includes(c))), tokens);
+  check(`${name}: nothing outside at.stim.tv (no Popfeed, no pre-rename grant)`, !NOT_OURS.some((c) => tokens.some((t) => t.includes(c))), tokens);
+  check(`${name}: every repo grant is an at.stim.tv collection`, tokens.filter((t) => t.startsWith("repo")).every((t) => /^repo:at\.stim\.tv\.[a-zA-Z]+$/.test(t)), tokens);
 }
-check("default: no permission set (no space grants)", !OAUTH_SCOPE.split(" ").some((t) => t.startsWith("include:")));
+check("default: no space permission set", !OAUTH_SCOPE.split(" ").some((t) => t.startsWith("include:")) && !INCLUDE_OAUTH_SCOPE.includes(PERMISSION_SET_SCOPE));
+check("lists are granted: at.stim.tv.list and .listItem", LIST_COLLECTIONS.every((c) => OAUTH_SCOPE.split(" ").includes(`repo:${c}`)));
 check("spaces: carries include:at.stim.tv.permissions", SPACES_OAUTH_SCOPE.split(" ").includes(PERMISSION_SET_SCOPE));
 check(
   "spaces = default + the permission set",
@@ -75,15 +106,15 @@ check(
     OAUTH_SCOPE.split(" ").sort().join(" "),
 );
 
-console.log("what the PDS would allow");
-for (const [name, scope] of Object.entries(CLIENTS)) {
+console.log("what the PDS would allow (explicit scopes)");
+for (const [name, scope] of Object.entries({ default: OAUTH_SCOPE, spaces: SPACES_OAUTH_SCOPE })) {
   // A granular token is checked with the transition-aware class on the PDS;
   // with no transition:* token it reduces to the plain one.
   const p = new ScopePermissionsTransition(scope);
   for (const c of PUBLIC_REPO_COLLECTIONS) {
     check(`${name}: ${c} create/update/delete`, ACTIONS.every((action) => p.allowsRepo({ collection: c, action })));
   }
-  for (const c of LEGACY_DELETE_COLLECTIONS) {
+  for (const c of NOT_OURS) {
     check(`${name}: no write at all on ${c}`, !ACTIONS.some((action) => p.allowsRepo({ collection: c, action })));
   }
   for (const c of ["app.bsky.feed.post", "app.bsky.graph.follow", "app.bsky.actor.profile", "app.bsky.feed.like"]) {
@@ -120,10 +151,13 @@ console.log("every collection the app writes is granted");
       if (nsid) writes.add(nsid);
     }
   }
-  // The lexicon migration's batch writes (applyWrites with op objects).
-  const mig = src("src/lib/atproto/lexiconMigration.ts");
-  for (const m of mig.matchAll(/op: "create", collection: ([A-Z_]+)/g)) writes.add(consts.get(m[1]) ?? m[1]);
+  // The list copy's batch writes (applyWrites with op objects).
+  const copy = src("src/lib/atproto/listCopy.ts");
+  const copyWrites = [...copy.matchAll(/op: "create", collection: ([A-Z_]+)/g)].map((m) => consts.get(m[1]) ?? m[1]);
+  check("the list copy writes the two list collections", copyWrites.sort().join() === "at.stim.tv.list,at.stim.tv.listItem", copyWrites);
+  for (const c of copyWrites) writes.add(c);
   check("the scan found the app's writes", writes.size >= 5, [...writes]);
+  check("no write names a collection outside at.stim.tv", [...writes].every((c) => c.startsWith("at.stim.tv.")), [...writes]);
 
   const perms = JSON.parse(src("lexicons/at.stim.tv.permissions.json"));
   const spaceCollections = new Set<string>(
@@ -138,7 +172,9 @@ console.log("every collection the app writes is granted");
   // Batch creates build their write objects away from the call, so also:
   // every collection the code names anywhere (`collection: CONST`) is either
   // granted, a space-only collection, a legacy delete, or only ever read.
-  const READ_ONLY = new Set<string>([]);
+  // Popfeed's list collections: read (the one-time copy, the fallback
+  // before it), never written.
+  const READ_ONLY = new Set<string>(["social.popfeed.feed.list", "social.popfeed.feed.listItem"]);
   const named = new Set<string>();
   for (const f of files) {
     for (const m of src(f).matchAll(/\bcollection:\s*([A-Z_]+)\b/g)) {
@@ -150,7 +186,6 @@ console.log("every collection the app writes is granted");
     const covered =
       ACTIONS.every((action) => defaultPerms.allowsRepo({ collection: c, action })) ||
       spaceCollections.has(c) ||
-      (LEGACY_DELETE_COLLECTIONS as readonly string[]).includes(c) ||
       READ_ONLY.has(c);
     check(`named collection ${c} is covered`, covered);
   }
@@ -161,8 +196,9 @@ console.log("every collection the app writes is granted");
 console.log("names match the app's");
 {
   const consts = (f: string) => src(f);
-  check("records.ts collections are granted", ["LIST_COLLECTION", "LIST_ITEM_COLLECTION", "WATCH_COLLECTION"].every((n) => {
-    const v = new RegExp(`${n} = "([^"]+)"`).exec(consts("src/lib/atproto/records.ts"))?.[1];
+  const named = consts("src/lib/atproto/records.ts") + consts("src/lib/lists.ts");
+  check("records.ts / lists.ts collections are granted", ["LIST_COLLECTION", "LIST_ITEM_COLLECTION", "WATCH_COLLECTION"].every((n) => {
+    const v = new RegExp(`\\b${n} = "([^"]+)"`).exec(named)?.[1];
     return !!v && (PUBLIC_REPO_COLLECTIONS as readonly string[]).includes(v);
   }));
   check(
@@ -171,17 +207,16 @@ console.log("names match the app's");
       /SETTINGS_COLLECTION = "([^"]+)"/.exec(consts("src/lib/atproto/diaryMode.ts"))?.[1] ?? "",
     ),
   );
-  const mig = consts("src/lib/atproto/lexiconMigration.ts");
-  const old = [/OLD_WATCH = "([^"]+)"/.exec(mig)?.[1], /INTERIM_WATCH = "([^"]+)"/.exec(mig)?.[1]];
-  check("LEGACY_DELETE_COLLECTIONS = the migration's old collections", old.sort().join() === [...LEGACY_DELETE_COLLECTIONS].sort().join(), old);
-  check("favorites collection requested ahead of the feature", (PUBLIC_REPO_COLLECTIONS as readonly string[]).includes("at.stim.tv.favorite"));
+  check("favorites collection granted", (PUBLIC_REPO_COLLECTIONS as readonly string[]).includes("at.stim.tv.favorite"));
+  check("the rename migration is gone", !fs.existsSync(path.join(root, "src/lib/atproto/lexiconMigration.ts")));
 }
 
 console.log("client metadata and authorize");
 {
   const oauth = src("src/lib/atproto/oauth.ts");
-  check("metadata: spaces client declares SPACES_OAUTH_SCOPE", /"spaces-client-metadata\.json", scope: SPACES_OAUTH_SCOPE/.test(oauth));
-  check("metadata: default client declares OAUTH_SCOPE", /"client-metadata\.json", scope: OAUTH_SCOPE/.test(oauth));
+  check("metadata: spaces client declares clientScopes(spaces)", /"spaces-client-metadata\.json", scope: clientScopes\("spaces"\)\.metadata/.test(oauth));
+  check("metadata: default client declares clientScopes(default)", /"client-metadata\.json", scope: clientScopes\("default"\)\.metadata/.test(oauth));
+  check("authorize asks for clientScopes' request, then its fallbacks", /const \{ request, fallbacks \} = clientScopes\(tag\)/.test(oauth) && /client\.authorize\(input, \{ scope: attempts\[i\] \}\)/.test(oauth));
   check("oauth.ts defines no scope literal of its own", !/"atproto[ "]/.test(oauth));
   const direct = walk("src/app").filter((f) => /\.authorize\(/.test(src(f)));
   check("routes authorize only through authorizeWithFallback", direct.length === 0, direct);
@@ -195,6 +230,8 @@ console.log("client metadata and authorize");
   for (const [label, prev, cur] of [
     ["default", PREVIOUS_OAUTH_SCOPE, OAUTH_SCOPE],
     ["spaces", PREVIOUS_SPACES_OAUTH_SCOPE, SPACES_OAUTH_SCOPE],
+    ["default (include metadata)", PREVIOUS_OAUTH_SCOPE, clientScopes("default", true).metadata],
+    ["spaces (include metadata)", PREVIOUS_SPACES_OAUTH_SCOPE, clientScopes("spaces", true).metadata],
   ] as const) {
     check(`previous ${label} scope parses`, prev.split(" ").every((t) => isAtprotoOauthScope(t)));
     check(`previous ${label} scope differs from the current one`, prev !== cur);
@@ -204,6 +241,46 @@ console.log("client metadata and authorize");
     );
     check(`previous ${label} scope has no transition:*`, !prev.includes("transition:"));
   }
+  check(
+    "previous strings = what the release before declared (Popfeed list grants)",
+    PREVIOUS_OAUTH_SCOPE === "atproto repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:social.popfeed.feed.list repo:social.popfeed.feed.listItem" &&
+      PREVIOUS_SPACES_OAUTH_SCOPE === "atproto include:at.stim.tv.permissions repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:social.popfeed.feed.list repo:social.popfeed.feed.listItem",
+  );
+  for (const tag of ["default", "spaces"] as const) {
+    const off = clientScopes(tag, false);
+    const on = clientScopes(tag, true);
+    const explicit = tag === "spaces" ? SPACES_OAUTH_SCOPE : OAUTH_SCOPE;
+    check(`${tag}, include off: declares and asks for the explicit scopes, then the previous`, off.metadata === explicit && off.request === explicit && off.fallbacks.join("|") === (tag === "spaces" ? PREVIOUS_SPACES_OAUTH_SCOPE : PREVIOUS_OAUTH_SCOPE));
+    check(`${tag}, include on: asks for the include form first`, on.request === (tag === "spaces" ? INCLUDE_SPACES_OAUTH_SCOPE : INCLUDE_OAUTH_SCOPE));
+    check(`${tag}, include on: falls back to explicit, then previous`, on.fallbacks[0] === explicit && on.fallbacks.length === 2);
+    const declared = new Set(on.metadata.split(" "));
+    check(`${tag}, include on: metadata declares every token of the request and the explicit fallback`, [on.request, explicit].every((sc) => sc.split(" ").every((t) => declared.has(t))));
+  }
+  check("include is off unless TVLOG_OAUTH_INCLUDE=on", !includeEnabled({}) && !includeEnabled({ TVLOG_OAUTH_INCLUDE: "off" }) && includeEnabled({ TVLOG_OAUTH_INCLUDE: " ON " }));
+}
+
+console.log("the app permission set (lexicons/at.stim.tv.authApp.json) under the reference rules");
+{
+  const set = JSON.parse(src(`lexicons/${APP_PERMISSION_SET}.json`));
+  check("it is a permission-set with a title and detail", set.id === APP_PERMISSION_SET && set.defs.main.type === "permission-set" && !!set.defs.main.title && !!set.defs.main.detail);
+  const inc = IncludeScope.fromString(APP_INCLUDE_SCOPE);
+  check("include scope parses", !!inc);
+  const expanded = inc!.toScopes(set.defs.main);
+  const perms = new ScopePermissions(["atproto", ...expanded].join(" "));
+  check("expands to grants (none dropped by the authority rule)", expanded.length === set.defs.main.permissions.length, expanded);
+  for (const c of PUBLIC_REPO_COLLECTIONS) {
+    check(`expanded: ${c} create/update/delete`, ACTIONS.every((action) => perms.allowsRepo({ collection: c, action })));
+  }
+  for (const c of [...NOT_OURS, "app.bsky.feed.post"]) {
+    check(`expanded: nothing on ${c}`, !ACTIONS.some((action) => perms.allowsRepo({ collection: c, action })));
+  }
+  // The authority rule, as the provider applies it: a set may only grant its
+  // own namespace, so Popfeed's collections could never ride in it.
+  const foreign = inc!.toScopes({ type: "permission-set", permissions: [{ type: "permission", resource: "repo", collection: ["social.popfeed.feed.list"] }] } as never);
+  check("a foreign collection in the set would be dropped", foreign.length === 0, foreign);
+  check("expanded token(s) grant the lists: no sign-in prompt for such a token", scopeCanWriteLists(["atproto", ...expanded].join(" ")), expanded);
+  const spacesSet = JSON.parse(src("lexicons/at.stim.tv.permissions.json"));
+  check("the spaces set holds only space grants (unchanged)", spacesSet.defs.main.permissions.every((p: { resource: string }) => p.resource === "space"));
 }
 
 console.log("granted-scope helper agrees with @atproto/oauth-scopes");
@@ -217,25 +294,36 @@ console.log("granted-scope helper agrees with @atproto/oauth-scopes");
     "",
     "atproto repo:*",
     "atproto repo?collection=*&action=delete",
-    "atproto repo:computer.sims.log.watch?action=create&action=update",
-    "atproto repo?collection=computer.sims.log.watch&collection=at.stim.tv.watch&action=delete",
-    "atproto repo:computer.sims.log.watch",
+    "atproto repo:at.stim.tv.list?action=create&action=update",
+    "atproto repo?collection=at.stim.tv.list&collection=at.stim.tv.listItem",
+    "atproto repo?collection=at.stim.tv.log&collection=at.stim.tv.list&collection=at.stim.tv.listItem&action=delete",
     "atproto transition:chat.bsky repo:at.stim.tv.log",
     "atproto transition:generic",
   ];
-  const collections = [...LEGACY_DELETE_COLLECTIONS, "at.stim.tv.log", "app.bsky.feed.post"];
+  const collections = [...LIST_COLLECTIONS, "at.stim.tv.log", "social.popfeed.feed.listItem", "app.bsky.feed.post"];
   for (const g of granted) {
     const lib = new ScopePermissionsTransition(g || null);
     for (const c of collections) {
-      const want = lib.allowsRepo({ collection: c, action: "delete" });
-      check(`"${g}" delete ${c}: ${want}`, scopeAllowsRepoDelete(g, c) === want);
+      for (const action of ACTIONS) {
+        const want = lib.allowsRepo({ collection: c, action });
+        check(`"${g}" ${action} ${c}: ${want}`, scopeAllowsRepo(g, c, action) === want);
+      }
     }
   }
-  check("transition:generic sessions can run the migration", scopeCanDeleteLegacy("atproto transition:generic"));
-  check("previous-release sessions can run the migration", scopeCanDeleteLegacy(PREVIOUS_OAUTH_SCOPE) && scopeCanDeleteLegacy(PREVIOUS_SPACES_OAUTH_SCOPE));
-  check("new default sessions skip it", !scopeCanDeleteLegacy(OAUTH_SCOPE));
-  check("new spaces sessions skip it", !scopeCanDeleteLegacy(SPACES_OAUTH_SCOPE));
-  check("no scope: skip", !scopeCanDeleteLegacy(undefined));
+}
+
+console.log("who must sign in again (scopeCanWriteLists)");
+{
+  check("a session from before the move (default): yes", !scopeCanWriteLists(PREVIOUS_OAUTH_SCOPE));
+  check("a session from before the move (spaces): yes", !scopeCanWriteLists(PREVIOUS_SPACES_OAUTH_SCOPE));
+  check("a new default session: no", scopeCanWriteLists(OAUTH_SCOPE));
+  check("a new spaces session: no", scopeCanWriteLists(SPACES_OAUTH_SCOPE));
+  check("transition:generic: no", scopeCanWriteLists("atproto transition:generic"));
+  check("create/update only on the lists: yes (delete needed)", !scopeCanWriteLists("atproto repo:at.stim.tv.list?action=create&action=update repo:at.stim.tv.listItem?action=create&action=update"));
+  check("no scope: yes", !scopeCanWriteLists("") && !scopeCanWriteLists(undefined));
+  check("the gate's refusal is a reauth error", isReauthError(new ReauthRequiredError()));
+  check("the PDS's missing-scope refusal is a reauth error", isReauthError(Object.assign(new Error("Missing required scope \"repo:at.stim.tv.list?action=create\""), { status: 403 })) && isReauthError({ error: "ScopeMissingError" }));
+  check("other errors are not", !isReauthError(new Error("boom")) && !isReauthError(null) && !isReauthError({ error: "RateLimitExceeded" }));
 }
 
 console.log(failures === 0 ? "\nall checks passed" : `\n${failures} check(s) FAILED`);

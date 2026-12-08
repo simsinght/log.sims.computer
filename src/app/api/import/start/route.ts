@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAuthedAgent } from "@/lib/atproto/agent";
 import { cancelPrepared, isActive, startPrepared } from "@/lib/import/job";
 import type { ImportScope } from "@/lib/import/importer";
+import { sessionCanWriteLists } from "@/lib/atproto/listCopy";
+import { REAUTH_HEADER, REAUTH_MESSAGE } from "@/lib/apiErrors";
 
 export const runtime = "nodejs";
 
@@ -25,6 +27,14 @@ export async function POST(request: NextRequest) {
     }
   } catch {
     // no body: everything
+  }
+  // An import writes shelf items and lists: a session from before the lists
+  // moved must sign in again first (the job would fail at its first write).
+  if (!(await sessionCanWriteLists(agent))) {
+    return NextResponse.json(
+      { error: REAUTH_MESSAGE, reauth: true },
+      { status: 403, headers: { [REAUTH_HEADER]: "1" } },
+    );
   }
   if (isActive(agent.did)) {
     return NextResponse.json(

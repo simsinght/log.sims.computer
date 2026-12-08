@@ -18,11 +18,20 @@
  *   - the PDS limiting this account's writes (RateLimitedError from
  *     src/lib/atproto/write.ts): 429, the plain message the UI shows
  *     verbatim, and Retry-After when the reset time is known;
+ *   - a write this session's token isn't granted (signed in before the lists
+ *     moved to tvlog's own records, src/lib/atproto/scopes.ts
+ *     ReauthRequiredError, or the PDS's own scope refusal): 403 with
+ *     `reauth: true` and the X-Tvlog-Reauth header, which the app turns
+ *     into its one-tap "sign in again" prompt (ReauthPrompt);
  *   - anything else upstream: 503 "unavailable, try again" with the message.
  */
+
+export const REAUTH_HEADER = "X-Tvlog-Reauth";
+export const REAUTH_MESSAGE = "tvlog was updated. Sign in again to keep your lists in sync.";
 // A plain web Response (what NextResponse extends; route handlers take
 // either), and a relative .ts import, so scripts/rate-limit-check.ts can load
 // this module under Node.
+import { isReauthError } from "./atproto/scopes.ts";
 import {
   isRateLimitedError,
   rateLimitMessage,
@@ -42,7 +51,14 @@ export interface UpstreamErrorOptions {
 export function upstreamErrorBody(
   err: unknown,
   opts: UpstreamErrorOptions = {},
-): { status: 429 | 503; body: { error: string; retryAfter?: number }; retryAfter: number | null } {
+): {
+  status: 403 | 429 | 503;
+  body: { error: string; retryAfter?: number; reauth?: true };
+  retryAfter: number | null;
+} {
+  if (isReauthError(err)) {
+    return { status: 403, body: { error: REAUTH_MESSAGE, reauth: true }, retryAfter: null };
+  }
   const resetAt = rateLimitResetAt(err);
   if (resetAt !== undefined || isRateLimitedError(err)) {
     const reset = resetAt ?? null;
@@ -61,8 +77,8 @@ export function upstreamErrorBody(
 /** The response for an upstream failure: 429 for a rate limit, else 503. */
 export function upstreamError(err: unknown, opts: UpstreamErrorOptions = {}): Response {
   const { status, body, retryAfter } = upstreamErrorBody(err, opts);
-  return Response.json(body, {
-    status,
-    headers: retryAfter !== null ? { "Retry-After": String(retryAfter) } : undefined,
-  });
+  const headers: Record<string, string> = {};
+  if (retryAfter !== null) headers["Retry-After"] = String(retryAfter);
+  if (body.reauth) headers[REAUTH_HEADER] = "1";
+  return Response.json(body, { status, headers });
 }

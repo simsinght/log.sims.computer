@@ -1,0 +1,24 @@
+{
+  "lexicon": 1,
+  "id": "at.stim.tv.authApp",
+  "defs": {
+    "main": {
+      "type": "permission-set",
+      "title": "tvlog",
+      "detail": "Log what you watch, and keep your watchlist, lists, favorites and settings",
+      "permissions": [
+        {
+          "type": "permission",
+          "resource": "repo",
+          "collection": [
+            "at.stim.tv.log",
+            "at.stim.tv.settings",
+            "at.stim.tv.favorite",
+            "at.stim.tv.list",
+            "at.stim.tv.listItem"
+          ]
+        }
+      ]
+    }
+  }
+}
