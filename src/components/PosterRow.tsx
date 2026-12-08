@@ -1,0 +1,163 @@
+import type { ReactNode } from "react";
+import Link from "next/link";
+import { Poster, sectionHeading } from "@/components/ProfileRows";
+import EpisodeArt from "@/components/EpisodeArt";
+
+/**
+ * The home's compact poster rows (Discover, and Friends under it): a heading,
+ * then one tight horizontal row of 2:3 posters, about 4.3 visible at a 402pt
+ * phone width (or, shape="still", 16:9 episode stills for Friends: 146 wide,
+ * 82 tall, same gap, radius and heading). Sized so two of them (one with a two-line caption) fit in the
+ * top half of an 874pt-tall screen, header included.
+ *
+ * Spacing, top to bottom: heading (20) + HEADING_GAP 8 + poster 123
+ * (+ an optional caption) — then the next section starts SECTION_GAP below.
+ */
+
+// Poster width; height follows at 2:3 (82 → 123).
+export const POSTER_ROW_CARD_WIDTH = "w-[82px]";
+export const POSTER_ROW_IMAGE_SIZES = "82px";
+// shape="still" (the Friends row: items are episodes): a 16:9 episode still,
+// 146 wide → 82 tall, about 2.6 visible at 402pt.
+export const POSTER_ROW_STILL_WIDTH = "w-[146px]";
+export const POSTER_ROW_STILL_SIZES = "146px";
+
+export type PosterRowShape = "poster" | "still";
+// Between a section's heading and its row, and between home sections.
+export const POSTER_ROW_HEADING_GAP = "mb-2";
+export const POSTER_ROW_SECTION_GAP = "mt-5";
+
+// The page's 16px gutter as the row's starting inset; it bleeds to the edges
+// when scrolled (as rowClass in ProfileRows, with an 8px gap).
+export const posterRowClass =
+  "no-scrollbar -mx-4 flex snap-x snap-proximity scroll-pl-4 gap-2 overflow-x-auto overscroll-x-contain pl-4";
+
+export interface PosterRowItem {
+  key: string | number;
+  href: string;
+  posterUrl: string | null;
+  // The link's accessible name (the show's title); never drawn.
+  label: string;
+  // Optional lines under the poster (Discover has none). Kept short: the
+  // Friends row's budget is two text-xs lines (32px).
+  caption?: ReactNode;
+  // shape="still" only: the episode still, then the show's backdrop, then
+  // posterUrl shown whole (EpisodeArt's fallbacks).
+  stillUrl?: string | null;
+  backdropUrl?: string | null;
+}
+
+/** A section heading + row; renders nothing when there are no items. */
+export function PosterRowSection({
+  id,
+  heading,
+  items,
+  eager = 5,
+  className = "",
+  shape = "poster",
+  ...rest
+}: {
+  // Prefix for the heading id ("discover" → "discover-heading").
+  id: string;
+  heading: ReactNode;
+  items: PosterRowItem[];
+  // How many posters load eagerly (the first screenful).
+  eager?: number;
+  className?: string;
+  shape?: PosterRowShape;
+  // data-* attributes for the section (e.g. data-discover).
+  [data: `data-${string}`]: string | boolean | undefined;
+}) {
+  if (items.length === 0) return null;
+  const headingId = `${id}-heading`;
+  return (
+    <section aria-labelledby={headingId} className={className} {...rest}>
+      <h2 id={headingId} className={`${POSTER_ROW_HEADING_GAP} ${sectionHeading}`}>
+        {heading}
+      </h2>
+      <PosterRow items={items} labelledBy={headingId} eager={eager} shape={shape} />
+    </section>
+  );
+}
+
+/** Just the scrolling row (for a section that draws its own heading). */
+export default function PosterRow({
+  items,
+  labelledBy,
+  eager = 5,
+  shape = "poster",
+}: {
+  items: PosterRowItem[];
+  labelledBy?: string;
+  eager?: number;
+  shape?: PosterRowShape;
+}) {
+  const still = shape === "still";
+  return (
+    <ul
+      // Focusable so the row can be scrolled with the arrow keys.
+      tabIndex={0}
+      aria-labelledby={labelledBy}
+      className={`${posterRowClass} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/40`}
+    >
+      {items.map((item, i) => (
+        <li key={item.key} className={`${still ? POSTER_ROW_STILL_WIDTH : POSTER_ROW_CARD_WIDTH} shrink-0 snap-start`}>
+          <Link
+            href={item.href}
+            prefetch={false}
+            aria-label={item.label}
+            className="block"
+          >
+            {still ? (
+              <EpisodeArt
+                stillUrl={item.stillUrl ?? null}
+                backdropUrl={item.backdropUrl ?? null}
+                posterUrl={item.posterUrl}
+                sizes={POSTER_ROW_STILL_SIZES}
+                priority={i < eager}
+                className="rounded-md"
+              />
+            ) : (
+              <Poster url={item.posterUrl} sizes={POSTER_ROW_IMAGE_SIZES} priority={i < eager} />
+            )}
+            {item.caption && <div className="mt-1">{item.caption}</div>}
+          </Link>
+        </li>
+      ))}
+      {/* With the 8px gap, restores the 16px right inset at the end of the
+          row (end padding on a scroller is unreliable in Safari). */}
+      <li aria-hidden className="w-2 shrink-0" />
+    </ul>
+  );
+}
+
+/** The row's loading placeholder: heading bar + posters (+ caption lines). */
+export function PosterRowSkeleton({
+  captionLines = 0,
+  className = "",
+}: {
+  captionLines?: 0 | 1 | 2;
+  className?: string;
+}) {
+  return (
+    <div aria-hidden className={`animate-pulse ${className}`}>
+      <div className={`${POSTER_ROW_HEADING_GAP} h-5 w-20 rounded bg-[#1c1c1c]`} />
+      <ul className={`${posterRowClass} overflow-hidden`}>
+        {Array.from({ length: 5 }).map((_, i) => (
+          <li key={i} className={`${POSTER_ROW_CARD_WIDTH} shrink-0`}>
+            <div className="aspect-[2/3] w-full rounded-md bg-[#1c1c1c]" />
+            {captionLines > 0 && (
+              <div className="mt-1 flex flex-col">
+                {Array.from({ length: captionLines }).map((_, j) => (
+                  <div key={j} className="flex h-4 items-center">
+                    <div className="h-2.5 w-4/5 rounded bg-[#1c1c1c]" />
+                  </div>
+                ))}
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}

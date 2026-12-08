@@ -11,6 +11,10 @@ import {
 } from "@/components/watchingGrid";
 import { episodeHref } from "@/lib/routes";
 import { sectionHeading } from "@/components/ProfileRows";
+import {
+  POSTER_ROW_HEADING_GAP,
+  POSTER_ROW_SECTION_GAP,
+} from "@/components/PosterRow";
 import { emptyKind, emptyLine, type EmptyPart } from "@/lib/homeEmpty";
 import type { WatchingShow } from "@/lib/watching";
 
@@ -151,17 +155,17 @@ export default function Watching({
     <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
       {/* Phones: room at the bottom so the last cards scroll clear of the
           floating profile + search buttons (AppChrome). */}
-      <div className="container mx-auto max-w-3xl px-4 pb-36 pt-6 sm:pb-12">
+      <div className="container mx-auto max-w-3xl px-4 pb-36 pt-3 sm:pb-12">
         {discover}
         {friends}
         <section
           aria-labelledby={headed ? "next-up-heading" : undefined}
-          className={headed ? "mt-8" : undefined}
+          className={headed ? POSTER_ROW_SECTION_GAP : undefined}
         >
           {/* Headed only under a row, so the grid doesn't read as more of
               that row; on its own it is the page, as before. */}
           {headed && (
-            <h2 id="next-up-heading" className={`mb-3 ${sectionHeading}`}>
+            <h2 id="next-up-heading" className={`${POSTER_ROW_HEADING_GAP} ${sectionHeading}`}>
               Next up
             </h2>
           )}

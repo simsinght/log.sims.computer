@@ -1,26 +1,21 @@
 import { WATCHING_GRID_CLASS } from "@/components/watchingGrid";
-import { rowClass } from "@/components/ProfileRows";
+import {
+  POSTER_ROW_HEADING_GAP,
+  POSTER_ROW_SECTION_GAP,
+  PosterRowSkeleton,
+} from "@/components/PosterRow";
 
 export default function Loading() {
   return (
     <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
-      <div className="container mx-auto max-w-3xl px-4 pb-12 pt-6">
-        <div aria-hidden className="animate-pulse">
-          {/* Discover: heading, then the poster row (DiscoverRow's sizes). */}
-          <div className="mb-3 h-5 w-20 rounded bg-[#1c1c1c]" />
-          <ul className={`${rowClass} overflow-hidden`}>
-            {Array.from({ length: 4 }).map((_, i) => (
-              <li key={i} className="w-[108px] shrink-0">
-                <div className="aspect-[2/3] w-full rounded-md bg-[#1c1c1c]" />
-                <div className="mt-2 h-10">
-                  <div className="h-3.5 w-4/5 rounded bg-[#1c1c1c]" />
-                </div>
-              </li>
-            ))}
-          </ul>
-          {/* Next up */}
-          <div className="mb-3 mt-8 h-5 w-16 rounded bg-[#1c1c1c]" />
-          <div className={WATCHING_GRID_CLASS}>
+      <div className="container mx-auto max-w-3xl px-4 pb-12 pt-3">
+        <div aria-hidden>
+          {/* Discover (PosterRow's sizes), then the Next up heading. */}
+          <PosterRowSkeleton />
+          <div
+            className={`${POSTER_ROW_SECTION_GAP} ${POSTER_ROW_HEADING_GAP} h-5 w-16 animate-pulse rounded bg-[#1c1c1c]`}
+          />
+          <div className={`animate-pulse ${WATCHING_GRID_CLASS}`}>
             {Array.from({ length: 6 }).map((_, i) => (
               <div
                 key={i}
