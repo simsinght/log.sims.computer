@@ -1,9 +1,11 @@
 "use client";
 
 import { Suspense, useEffect, useRef, useState } from "react";
-import { flushSync } from "react-dom";
 import { useSearchParams } from "next/navigation";
-import HandleTypeahead from "@/components/HandleTypeahead";
+import HandleTypeahead, {
+  SuggestionAvatar,
+  type Suggestion,
+} from "@/components/HandleTypeahead";
 import TvlogMark from "@/components/TvlogMark";
 import { safeNextPath } from "@/lib/authGate";
 import { CLOSED_MESSAGE } from "@/lib/tiers/messages";
@@ -176,6 +178,24 @@ const COMPACT_BELOW_PX = 620;
 const fieldClass =
   "w-full rounded-xl border border-gray-800 bg-[#141414] px-4 py-3.5 text-base text-[#ededed] placeholder-gray-600 outline-none transition-colors focus:border-gray-600";
 
+function Spinner() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      className="h-4 w-4 shrink-0 animate-spin text-gray-500"
+    >
+      <circle cx="12" cy="12" r="9" stroke="currentColor" strokeOpacity="0.25" strokeWidth="2.5" />
+      <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+// How long a sign-in may look pending before the page gives up waiting for
+// the navigation (offline, or a navigation the browser dropped) and resets.
+const PENDING_RESET_MS = 20_000;
+
 function LoginForm() {
   const searchParams = useSearchParams();
   const errorCode = searchParams.get("error");
@@ -184,9 +204,10 @@ function LoginForm() {
   // Where to land after sign-in (set by the auth gate); same-origin paths only.
   const next = safeNextPath(searchParams.get("next"));
 
-  const formRef = useRef<HTMLFormElement>(null);
   const [oauthHandle, setOauthHandle] = useState("");
   const [pending, setPending] = useState(false);
+  // The suggestion being signed in with: it replaces the field and button.
+  const [chosen, setChosen] = useState<Suggestion | null>(null);
   const [pwHandle, setPwHandle] = useState("");
   const [password, setPassword] = useState("");
   const [pwLoading, setPwLoading] = useState(false);
@@ -204,18 +225,36 @@ function LoginForm() {
   // cache still "Signing in…"; reset it.
   useEffect(() => {
     const reset = (e: PageTransitionEvent) => {
-      if (e.persisted) setPending(false);
+      if (e.persisted) {
+        setPending(false);
+        setChosen(null);
+      }
     };
     window.addEventListener("pageshow", reset);
     return () => window.removeEventListener("pageshow", reset);
   }, []);
+  useEffect(() => {
+    if (!pending) return;
+    const timer = setTimeout(() => {
+      setPending(false);
+      setChosen(null);
+    }, PENDING_RESET_MS);
+    return () => clearTimeout(timer);
+  }, [pending]);
 
   const visibleHeight = useVisibleHeight();
   const compact = visibleHeight !== null && visibleHeight < COMPACT_BELOW_PX;
 
-  function signInAs(handle: string) {
-    flushSync(() => setOauthHandle(handle));
-    formRef.current?.requestSubmit();
+  // A picked suggestion: show it as the sign-in in progress and navigate at
+  // once (the same GET the form sends; the handle, which the guest check and
+  // the authorization page's login hint use).
+  function signInAs(account: Suggestion) {
+    setChosen(account);
+    setPending(true);
+    const params = new URLSearchParams();
+    if (next) params.set("next", next);
+    params.set("handle", account.handle);
+    window.location.assign(`/api/auth/login?${params}`);
   }
 
   function openOther() {
@@ -310,43 +349,66 @@ function LoginForm() {
           </section>
         )}
 
-        <form
-          ref={formRef}
-          action="/api/auth/login"
-          method="get"
-          onSubmit={() => setPending(true)}
-          className="flex flex-col gap-3"
-        >
-          {next && <input type="hidden" name="next" value={next} />}
-          <HandleTypeahead
-            value={oauthHandle}
-            onChange={setOauthHandle}
-            onPick={signInAs}
-            disabled={pending}
-          />
-          {message && (
-            <p
-              role={isNotice ? "status" : "alert"}
-              className={`text-center text-sm ${isNotice ? "text-gray-400" : "text-red-300/90"}`}
-            >
-              {message}
-            </p>
-          )}
-          <button
-            type="submit"
-            disabled={pending}
-            className="rounded-xl bg-gray-100 px-4 py-3.5 text-base font-medium text-black transition-colors hover:bg-white disabled:opacity-60"
+        {chosen ? (
+          <div
+            role="status"
+            className="flex min-h-[116px] flex-col justify-center"
           >
-            {pending ? "Signing in…" : "Sign in"}
-          </button>
-        </form>
-        <p className="mt-4 text-center text-[13px] text-gray-500">
-          On Bluesky, what you log is public.
-        </p>
+            <p className="px-2 text-sm text-gray-500">Signing in</p>
+            <div className="mt-2 flex min-h-[52px] items-center gap-3 rounded-lg bg-white/[0.06] px-2 py-1.5">
+              <SuggestionAvatar s={chosen} size={44} />
+              <span className="min-w-0 flex-1 leading-tight">
+                {chosen.displayName && (
+                  <span className="block truncate text-[15px] text-gray-100">
+                    {chosen.displayName}
+                  </span>
+                )}
+                <span className="block truncate text-sm text-gray-500">
+                  {chosen.handle}
+                </span>
+              </span>
+              <Spinner />
+            </div>
+          </div>
+        ) : (
+          <form
+            action="/api/auth/login"
+            method="get"
+            onSubmit={() => setPending(true)}
+            className="flex flex-col gap-3"
+          >
+            {next && <input type="hidden" name="next" value={next} />}
+            <HandleTypeahead
+              value={oauthHandle}
+              onChange={setOauthHandle}
+              onPick={signInAs}
+              pending={pending}
+            />
+            {message && !pending && (
+              <p
+                role={isNotice ? "status" : "alert"}
+                className={`text-center text-sm ${isNotice ? "text-gray-400" : "text-red-300/90"}`}
+              >
+                {message}
+              </p>
+            )}
+            <button
+              type="submit"
+              disabled={pending}
+              className="flex items-center justify-center gap-2 rounded-xl bg-gray-100 px-4 py-3.5 text-base font-medium text-black transition-colors hover:bg-white disabled:bg-gray-100/70"
+            >
+              {pending && <Spinner />}
+              {pending ? "Signing in…" : "Sign in"}
+            </button>
+          </form>
+        )}
 
         <div className="min-h-10 flex-[4]" />
 
-        <div ref={otherRef} className="text-center">
+        <div
+          ref={otherRef}
+          className={`text-center ${pending ? "invisible" : ""}`}
+        >
           <button
             type="button"
             onClick={otherOpen ? () => setOtherOpen(false) : openOther}

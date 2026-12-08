@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 // The sign-in field with account suggestions. As a handle is typed, Bluesky's
 // public, unauthenticated actor typeahead (CORS-open, so the browser calls it
@@ -75,25 +75,44 @@ function useSuggestions(value: string): Suggestion[] {
   return q && results.q === q ? results.list : [];
 }
 
-function SuggestionAvatar({ s }: { s: Suggestion }) {
+// Warm the server's identity + OAuth-metadata caches for an account the user
+// is likely to pick, so the sign-in after the tap skips those lookups
+// (/api/auth/prewarm: did:plc only, no state, rate-limited). Fire and forget,
+// once per account per page.
+const prewarmed = new Set<string>();
+function prewarm(did: string) {
+  if (prewarmed.has(did) || !/^did:plc:[a-z2-7]{24}$/.test(did)) return;
+  prewarmed.add(did);
+  fetch(`/api/auth/prewarm?did=${encodeURIComponent(did)}`, {
+    credentials: "omit",
+  }).catch(() => {});
+}
+
+export function SuggestionAvatar({
+  s,
+  size = 36,
+}: {
+  s: Suggestion;
+  size?: 36 | 44;
+}) {
+  const box = size === 44 ? "h-11 w-11" : "h-9 w-9";
   if (s.avatar) {
     return (
       // eslint-disable-next-line @next/next/no-img-element -- a small third-party avatar; no optimizer round trip
       <img
         src={s.avatar}
         alt=""
-        width={36}
-        height={36}
-        loading="lazy"
+        width={size}
+        height={size}
         referrerPolicy="no-referrer"
-        className="h-9 w-9 shrink-0 rounded-full bg-gray-800 object-cover"
+        className={`${box} shrink-0 rounded-full bg-gray-800 object-cover`}
       />
     );
   }
   return (
     <span
       aria-hidden="true"
-      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#1c1c1c] text-sm font-semibold uppercase text-gray-400"
+      className={`${box} flex shrink-0 items-center justify-center rounded-full bg-[#1c1c1c] text-sm font-semibold uppercase text-gray-400`}
     >
       {(s.displayName || s.handle).charAt(0)}
     </span>
@@ -104,12 +123,14 @@ export default function HandleTypeahead({
   value,
   onChange,
   onPick,
-  disabled,
+  pending,
 }: {
   value: string;
   onChange: (value: string) => void;
-  onPick: (handle: string) => void;
-  disabled?: boolean;
+  onPick: (account: Suggestion) => void;
+  // A typed sign-in is under way: the field stays (its value is submitted)
+  // but is read-only and dimmed, with no list.
+  pending?: boolean;
 }) {
   const listId = useId();
   const suggestions = useSuggestions(value);
@@ -118,8 +139,28 @@ export default function HandleTypeahead({
   const [dismissedFor, setDismissedFor] = useState<string | null>(null);
   const [active, setActive] = useState(-1);
   const open =
-    focused && !disabled && suggestions.length > 0 && dismissedFor !== value;
+    focused && !pending && suggestions.length > 0 && dismissedFor !== value;
   const current = open && active < suggestions.length ? active : -1;
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  // Prewarm the top suggestion once the list has settled, and whichever row
+  // is highlighted.
+  const top = open ? suggestions[0]?.did : undefined;
+  useEffect(() => {
+    if (!top) return;
+    const timer = setTimeout(() => prewarm(top), 400);
+    return () => clearTimeout(timer);
+  }, [top]);
+  const highlighted = current >= 0 ? suggestions[current]?.did : undefined;
+  useEffect(() => {
+    if (highlighted) prewarm(highlighted);
+  }, [highlighted]);
+
+  function pick(s: Suggestion) {
+    // Let the keyboard go so the pending state shows in full.
+    inputRef.current?.blur();
+    onPick(s);
+  }
 
   function onKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
     if (!open) return;
@@ -131,7 +172,7 @@ export default function HandleTypeahead({
       setActive((i) => (i <= 0 ? suggestions.length - 1 : i - 1));
     } else if (e.key === "Enter" && current >= 0) {
       e.preventDefault();
-      onPick(suggestions[current].handle);
+      pick(suggestions[current]);
     } else if (e.key === "Escape") {
       setDismissedFor(value);
       setActive(-1);
@@ -141,6 +182,7 @@ export default function HandleTypeahead({
   return (
     <div className="relative">
       <input
+        ref={inputRef}
         id="oauth-handle"
         name="handle"
         type="text"
@@ -165,8 +207,9 @@ export default function HandleTypeahead({
         onKeyDown={onKeyDown}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
+        readOnly={pending}
         placeholder="you.bsky.social"
-        className="w-full rounded-xl border border-gray-800 bg-[#141414] px-4 py-3.5 text-base text-[#ededed] placeholder-gray-600 outline-none transition-colors focus:border-gray-600"
+        className="w-full rounded-xl read-only:opacity-60 border border-gray-800 bg-[#141414] px-4 py-3.5 text-base text-[#ededed] placeholder-gray-600 outline-none transition-colors focus:border-gray-600"
       />
       <ul
         id={listId}
@@ -181,12 +224,16 @@ export default function HandleTypeahead({
             id={`${listId}-${i}`}
             role="option"
             aria-selected={i === current}
-            // Keep focus in the field (and the keyboard up) through the tap.
-            onPointerDown={(e) => e.preventDefault()}
+            // Keep focus in the field through the tap (no blur closing the
+            // list before the click lands); highlight the row at once.
+            onPointerDown={(e) => {
+              e.preventDefault();
+              setActive(i);
+            }}
             onMouseDown={(e) => e.preventDefault()}
-            onClick={() => onPick(s.handle)}
+            onClick={() => pick(s)}
             onMouseEnter={() => setActive(i)}
-            className={`flex min-h-[52px] cursor-pointer items-center gap-3 rounded-lg px-2 py-1.5 transition-colors ${
+            className={`flex min-h-[52px] cursor-pointer select-none items-center gap-3 rounded-lg px-2 py-1.5 active:bg-white/[0.12] ${
               i === current ? "bg-white/[0.08]" : ""
             }`}
           >

@@ -1,4 +1,10 @@
-import { NodeOAuthClient } from "@atproto/oauth-client-node";
+import {
+  NodeOAuthClient,
+  type AuthorizationServerMetadataCache,
+  type DidCache,
+  type HandleCache,
+  type ProtectedResourceMetadataCache,
+} from "@atproto/oauth-client-node";
 import { JoseKey } from "@atproto/jwk-jose";
 import { APP_ORIGINS, PRIMARY_ORIGIN } from "@/config/hosts";
 import path from "node:path";
@@ -85,8 +91,55 @@ export function spacesClientMetadata(baseUrl: string = PRIMARY_ORIGIN) {
   return buildMetadata("spaces", baseUrl);
 }
 
+// A small in-memory TTL map, the shape the OAuth client's caches take
+// (@atproto-labs/simple-store's SimpleStore: get/set/del).
+class TtlStore<K, V> {
+  private map = new Map<K, { value: V; expires: number }>();
+  constructor(
+    private ttlMs: number,
+    private max: number,
+  ) {}
+  get(key: K): V | undefined {
+    const hit = this.map.get(key);
+    if (!hit) return undefined;
+    if (hit.expires <= Date.now()) {
+      this.map.delete(key);
+      return undefined;
+    }
+    return hit.value;
+  }
+  set(key: K, value: V): void {
+    this.map.delete(key);
+    if (this.map.size >= this.max) {
+      // Oldest insertion first (Map keeps insertion order).
+      const oldest = this.map.keys().next();
+      if (!oldest.done) this.map.delete(oldest.value);
+    }
+    this.map.set(key, { value, expires: Date.now() + this.ttlMs });
+  }
+  del(key: K): void {
+    this.map.delete(key);
+  }
+  clear(): void {
+    this.map.clear();
+  }
+}
+
+// Resolver caches shared by every client instance (each host x tag is its
+// own NodeOAuthClient, and the login route resolves through the default one
+// before authorizing with whichever it picks), so a sign-in's identity and
+// server metadata are fetched once, not once per client. TTLs: the library's
+// own for DIDs (1 h) and handles (10 min); metadata 5 min (library: 60 s).
+interface ResolverCaches {
+  didCache: DidCache;
+  handleCache: HandleCache;
+  protectedResourceMetadataCache: ProtectedResourceMetadataCache;
+  authorizationServerMetadataCache: AuthorizationServerMetadataCache;
+}
+
 interface OAuthGlobals {
   keyPromise?: Promise<JoseKey>;
+  caches?: ResolverCaches;
   // Keyed by `${origin} ${tag}`.
   clientPromises?: Record<string, Promise<NodeOAuthClient>>;
 }
@@ -96,6 +149,14 @@ const globals = globalThis as typeof globalThis & {
 };
 globals.__atprotoOAuth ??= {};
 const store = globals.__atprotoOAuth;
+
+store.caches ??= {
+  didCache: new TtlStore(60 * 60e3, 1000),
+  handleCache: new TtlStore(10 * 60e3, 1000),
+  protectedResourceMetadataCache: new TtlStore(5 * 60e3, 200),
+  authorizationServerMetadataCache: new TtlStore(5 * 60e3, 200),
+};
+const caches = store.caches;
 
 const SIGNING_KID = "log-sims-oauth";
 const SIGNING_KEY_FILE = "oauth-signing-key.json";
@@ -156,6 +217,7 @@ async function buildClient(
       tag === "spaces" ? spacesClientMetadata(origin) : clientMetadata(origin),
     keyset: [key],
     handleResolver: HANDLE_RESOLVER,
+    ...caches,
     // Every client shares ONE underlying state map and ONE session map (via
     // the globalThis singletons in ./oauth-store). Both are wrapped per client:
     // the state store records this flow's nonce -> (origin, tag) so the
@@ -185,6 +247,15 @@ export function getOAuthClient(
   const id = `${origin} ${tag}`;
   store.clientPromises[id] ??= buildClient(tag, origin);
   return store.clientPromises[id];
+}
+
+/**
+ * Identity and OAuth-metadata resolution through the shared caches above, so
+ * what the login route looks up before authorizing is what authorize() then
+ * finds cached. No authorization request or state is created.
+ */
+export async function oauthResolverFor(origin: string = PRIMARY_ORIGIN) {
+  return (await getOAuthClient("default", origin)).oauthResolver;
 }
 
 /**

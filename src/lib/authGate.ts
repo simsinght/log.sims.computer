@@ -39,7 +39,7 @@ const PUBLIC_EXACT = new Set<string>([
 ]);
 
 const PUBLIC_PREFIXES = [
-  // OAuth + sign-in endpoints: login, callback, password-login, test-login,
+  // OAuth + sign-in endpoints: login, prewarm, callback, password-login, test-login,
   // logout, session probe, expired, both client metadata documents and jwks.
   // The atproto authorization server fetches the metadata/jwks without
   // cookies; gating them would break sign-in for everyone.

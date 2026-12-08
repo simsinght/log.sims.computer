@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { authorizeWithFallback, type OAuthClientTag } from "@/lib/atproto/oauth";
-import { resolveIdentity } from "@/lib/atproto/identity";
+import {
+  authorizeWithFallback,
+  oauthResolverFor,
+  type OAuthClientTag,
+} from "@/lib/atproto/oauth";
 import { isSpacesHost } from "@/lib/atproto/spaces-hosts";
 import {
   modeFromRecord,
@@ -31,34 +34,54 @@ export const runtime = "nodejs";
 // spaces-capable. Capability is only knowable with a token, which the callback's
 // detectSpacesCapability handles.
 
-// Resolve the target account's PDS host and settings record, then choose the
-// client (see above). Also returns the account's DID when the identifier
-// resolved to one (not for a PDS URL), for the guest-ceiling check.
-async function chooseClientTag(
+// The PDS endpoint in a DID document, or null.
+function pdsFromDidDoc(doc: {
+  service?: { id: string; serviceEndpoint: unknown }[];
+}): string | null {
+  const svc = doc.service?.find(
+    (s) => s.id.endsWith("#atproto_pds") && typeof s.serviceEndpoint === "string"
+  );
+  return (svc?.serviceEndpoint as string | undefined) ?? null;
+}
+
+type Resolver = Awaited<ReturnType<typeof oauthResolverFor>>;
+
+// Resolve the target account's identity (through the OAuth clients' shared
+// caches, so authorize() below finds it cached). Returns the DID and PDS when
+// the identifier resolved to an account (not for a PDS URL).
+async function resolveTarget(
+  resolver: Resolver,
   identifier: string
-): Promise<{ tag: OAuthClientTag; did: string | null; handle: string | null }> {
-  let pdsHost: string | null = null;
-  let pdsUrl: string | null = null;
-  let did: string | null = null;
-  let handle: string | null = null;
+): Promise<{ did: string | null; handle: string | null; pdsUrl: string | null; pdsHost: string | null }> {
   if (/^https?:\/\//i.test(identifier)) {
     try {
-      pdsHost = new URL(identifier).host;
+      return { did: null, handle: null, pdsUrl: null, pdsHost: new URL(identifier).host };
     } catch {
-      pdsHost = null;
-    }
-  } else {
-    try {
-      const id = await resolveIdentity(identifier);
-      did = id.did;
-      // Only a handle the user typed (and that resolved) is trusted here.
-      handle = identifier.startsWith("did:") ? null : identifier;
-      pdsUrl = id.pdsUrl;
-      pdsHost = new URL(id.pdsUrl).host;
-    } catch {
-      pdsHost = null;
+      return { did: null, handle: null, pdsUrl: null, pdsHost: null };
     }
   }
+  try {
+    const id = await resolver.resolveIdentity(identifier);
+    const pdsUrl = pdsFromDidDoc(id.didDoc);
+    return {
+      did: id.did,
+      // Only a handle the user typed (and that resolved) is trusted here.
+      handle: identifier.startsWith("did:") ? null : identifier,
+      pdsUrl,
+      pdsHost: pdsUrl ? new URL(pdsUrl).host : null,
+    };
+  } catch {
+    return { did: null, handle: null, pdsUrl: null, pdsHost: null };
+  }
+}
+
+// Choose the client from the account's settings record, else its host (see
+// above).
+async function chooseClientTag(
+  did: string | null,
+  pdsUrl: string | null,
+  pdsHost: string | null
+): Promise<OAuthClientTag> {
   const hostListed = !!pdsHost && isSpacesHost(pdsHost);
   let spaces = hostListed;
   if (did && pdsUrl) {
@@ -71,8 +94,7 @@ async function chooseClientTag(
       });
     }
   }
-  const tag: OAuthClientTag = spaces ? "spaces" : "default";
-  return { tag, did, handle };
+  return spaces ? "spaces" : "default";
 }
 
 // The early guest-ceiling check, before the consent screen: a new guest past
@@ -127,8 +149,18 @@ async function startLogin(identifier: string | null, next: string | null) {
 
   const value = identifier.trim();
   try {
-    const { tag, did, handle } = await chooseClientTag(value);
-    if (did && (await refusedAsNewGuest(did, handle))) {
+    // Latency: identity first (one cached resolution, shared with authorize),
+    // then the settings read, the guest check and the OAuth server metadata
+    // all at once, so authorize() is left with little more than the PAR.
+    const resolver = await oauthResolverFor(origin);
+    const { did, handle, pdsUrl, pdsHost } = await resolveTarget(resolver, value);
+    const warmMetadata = resolver.resolve(value).catch(() => null);
+    const [tag, refused] = await Promise.all([
+      chooseClientTag(did, pdsUrl, pdsHost),
+      did ? refusedAsNewGuest(did, handle) : Promise.resolve(false),
+      warmMetadata,
+    ]);
+    if (refused) {
       console.info("[login] new guest refused: guest ceiling reached");
       return loginError("closed", origin);
     }
