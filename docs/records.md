@@ -38,6 +38,10 @@ tvlog's own lexicons live in `lexicons/at.stim.tv.*.json` and are published from
 
 Following someone on tvlog is an `at.stim.tv.follow` record in the follower's public repo: `subject` (their DID) and `createdAt`, at the record key = the subject's DID with `%` written as `~` (reversible: a DID never contains `~`). One record per followed account; following again rewrites the same key, unfollowing deletes it, "do I follow X" is one `getRecord`. "Friends" are two follows, one each way; there is no mutual record. Never `app.bsky.graph.follow`: following a diary isn't following someone's posts. Details: [lexicons §12](./lexicons.md#12-follows-december-2026).
 
+## Friends-only notes
+
+A note can be kept for the author's tvlog friends: an `at.stim.tv.note` (same shape as a private note) in the author's `at.stim.tv.friends` space (skey `friends`), under the log's own rkey; the public log has no `note`. The space's members are the author's mutual follows (read-only), kept in step by tvlog. `noteVisibility: "friends"` in `at.stim.tv.settings/self` makes it the default for new notes. A note lives in exactly one home (log, diary space, friends space). See [Lexicons §13](./lexicons.md#13-friends-only-notes-december-2026).
+
 ## Custom lists
 
 A user's own lists ("Comfort rewatch", an imported Trakt list) are `at.stim.tv.list` records with `listType: "default"`, and one `at.stim.tv.listItem` per show on them at key `<listRkey>-<tmdbId>`, with `listUri` set and **no `listType`**. A show on a shelf can also be on any number of custom lists; the shelf code matches only items whose `listType` is a shelf type, so a list item is never moved or rewritten by logging or the watchlist. Details: [lexicons §10](./lexicons.md#10-custom-lists-december-2026).
