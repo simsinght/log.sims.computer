@@ -17,7 +17,7 @@ import {
 import { getAuthedAgent } from "@/lib/atproto/agent";
 import { getSession } from "@/lib/session";
 import { friendsRouteFor } from "@/lib/friendsNotes/access";
-import { friendNotesForPage } from "@/lib/friendsNotes/server";
+import { friendNotesForPage, friendsActivity } from "@/lib/friendsNotes/server";
 import { currentTier, takeGuestProfileRead } from "@/lib/tiers/server";
 
 // "S2 · E4 — Title" (just "S2 · E4" when TMDB has no title for it).
@@ -136,6 +136,8 @@ export async function FriendNotes({
     if (!agent || !viewer) return null;
     const session = await getSession();
     const route = await friendsRouteFor(agent, session);
+    // The viewer may be an author too: their member list, when due.
+    if (route?.access === "ok") friendsActivity(agent, viewer);
     const tier = await currentTier();
     const result = await friendNotesForPage({
       agent,
@@ -147,16 +149,6 @@ export async function FriendNotes({
     if (result.needsGrant) return <FriendNotesGrant />;
     if (result.items.length === 0) return null;
     const onEpisode = episode !== undefined;
-    const names = new Map<string, string>();
-    if (!onEpisode) {
-      const seasons = [...new Set(result.items.map((i) => i.season).filter((n): n is number => n !== null))];
-      await Promise.all(
-        seasons.map(async (sn) => {
-          const eps = await getSeasonEpisodes(tmdbId, sn).catch(() => []);
-          for (const e of eps) names.set(`${sn}-${e.episodeNumber}`, e.name);
-        }),
-      );
-    }
     const items: FriendNoteEntry[] = result.items.map((it) => ({
       key: `${it.did}/${it.rkey}`,
       name: it.name,
@@ -166,7 +158,8 @@ export async function FriendNotes({
       at: new Date(it.updatedMs || Date.now()).toISOString(),
       ...(!onEpisode && it.season !== null && it.episode !== null
         ? {
-            label: episodeLabel(it.season, it.episode, names.get(`${it.season}-${it.episode}`)),
+            // Short: the author's name comes first on the same line.
+            label: episodeLabel(it.season, it.episode),
             href: episodeHref(tmdbId, it.season, it.episode),
           }
         : {}),

@@ -57,7 +57,7 @@ export const NOTES_MESSAGES: Record<string, string> = {
   "friends-unavailable": "Friends-only notes aren't available yet. Notes stay as they were.",
   "friends-declined": "Friends-only notes weren't turned on: access wasn't granted.",
   on: "Notes are private now. Logs and earlier notes stay public.",
-  off: "New notes are public. Private ones stay private.",
+  off: "New notes are public. Earlier notes stay where they are.",
   declined: "Private notes weren't turned on: access wasn't granted.",
   unsupported: "Your PDS can't keep private notes, so notes stay public.",
   unauthorized: "Your PDS didn't give tvlog access, so notes stay public.",

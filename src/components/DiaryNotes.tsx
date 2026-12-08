@@ -330,11 +330,11 @@ const metaLine = "block pb-1 pt-3 text-xs text-gray-500";
 
 // A small grey word after the date for a note kept in the private space
 // ("Private") or the friends space ("Friends").
-function PrivateMark({ show, friends }: { show?: boolean; friends?: boolean }) {
+function PrivateMark({ show, friends, lead = true }: { show?: boolean; friends?: boolean; lead?: boolean }) {
   if (!show && !friends) return null;
   return (
     <>
-      <span className="text-gray-600"> · </span>
+      {lead && <span className="text-gray-600"> · </span>}
       <span className="text-gray-600">{show ? "Private" : "Friends"}</span>
     </>
   );
@@ -434,10 +434,10 @@ export function EpisodeNotes({
             <div className={metaLine}>
               {w.watchedAt ? (
                 <WatchDate iso={w.watchedAt} precision={w.watchedAtPrecision} />
-              ) : (
+              ) : w.notePrivate || w.noteFriends ? null : (
                 "\u00a0"
               )}
-              <PrivateMark show={w.notePrivate} friends={w.noteFriends} />
+              <PrivateMark show={w.notePrivate} friends={w.noteFriends} lead={!!w.watchedAt} />
             </div>
           }
           onChange={(note) => update(w.rkey, note)}
@@ -575,7 +575,7 @@ export function FriendNotesSection({ items, more }: { items: FriendNoteEntry[]; 
                     <Link
                       href={it.href}
                       prefetch={false}
-                      className="min-w-0 truncate transition-colors hover:text-gray-300"
+                      className="shrink-0 transition-colors hover:text-gray-300"
                     >
                       {it.label}
                     </Link>

@@ -527,6 +527,15 @@ async function fetchAuthor(viewerAgent: Agent, viewer: string, author: string): 
   }
 }
 
+function accountHandle(st: NonNullable<ReturnType<typeof store>>, did: string): string | null {
+  try {
+    const h = st.getAccount(did)?.handle;
+    return h && h !== did ? h : null;
+  } catch {
+    return null;
+  }
+}
+
 export interface FriendNoteItem {
   did: string;
   rkey: string;
@@ -581,6 +590,9 @@ export async function friendNotesForPage(opts: {
       isMutual,
       cached: (did) => cachedText(opts.viewer, did) !== null,
     });
+    // Names and avatars in parallel with the fetches (cached Bluesky profiles).
+    const authors = [...new Set(pick.rows.map((r) => r.did))];
+    const profilesP = within(profilesFor(authors, 800), 900, new Map());
     const fetchable: string[] = [];
     for (const did of pick.fetch) {
       if (opts.guest && !(await opts.guest())) {
@@ -592,8 +604,7 @@ export async function friendNotesForPage(opts: {
     await Promise.all(
       fetchable.map((did) => S.gate.run(() => fetchAuthor(opts.agent, opts.viewer, did))),
     );
-    const authors = [...new Set(pick.rows.map((r) => r.did))];
-    const profiles = await within(profilesFor(authors, 800), 900, new Map());
+    const profiles = await profilesP;
     const items: FriendNoteItem[] = [];
     for (const r of pick.rows) {
       // Again, now: an unfollow while the fetch ran hides it too.
@@ -601,6 +612,9 @@ export async function friendNotesForPage(opts: {
       const text = cachedText(opts.viewer, r.did)?.texts.get(r.rkey);
       if (!text) continue;
       const p = profiles.get(r.did) ?? null;
+      // No Bluesky profile (an account only on its own PDS): the handle it
+      // signed in to tvlog with.
+      const handle = p?.handle ?? accountHandle(st, r.did);
       items.push({
         did: r.did,
         rkey: r.rkey,
@@ -608,8 +622,8 @@ export async function friendNotesForPage(opts: {
         episode: r.episode,
         text,
         updatedMs: r.updatedMs,
-        name: friendName(p) ?? p?.handle ?? "Friend",
-        handle: p?.handle ?? null,
+        name: friendName(p) ?? handle ?? "Friend",
+        handle,
         avatar: p?.avatar ?? null,
       });
     }
