@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import AppHeader from "@/components/AppHeader";
 import InstallPrompt from "@/components/InstallPrompt";
 import ProfileLink from "@/components/ProfileLink";
+import SearchOverlay, { useOpenSearch } from "@/components/SearchOverlay";
 
 // The phone home screen's floating pair, bottom-right: the search button
 // (56px, 1.5rem in from the edges) with the profile icon (40px) up and to the
@@ -17,27 +18,19 @@ const PROFILE_OFFSET_BOTTOM = "calc(90px + env(safe-area-inset-bottom))";
 
 function SearchFab() {
   const router = useRouter();
+  // Opens the search overlay and focuses its field inside this tap, so iOS
+  // raises the keyboard (see SearchOverlay).
+  const openSearch = useOpenSearch();
 
-  function onSearch() {
-    // iOS Safari only opens the keyboard for a focus() that happens inside a
-    // user gesture, so focus a throwaway field here and let the header input
-    // take over on arrival — focus moving input-to-input keeps the keyboard up.
-    const probe = document.createElement("input");
-    probe.type = "text";
-    probe.setAttribute("aria-hidden", "true");
-    probe.tabIndex = -1;
-    probe.style.cssText =
-      "position:fixed;top:0;left:0;height:1px;width:1px;padding:0;border:0;opacity:0;font-size:16px;";
-    document.body.appendChild(probe);
-    probe.focus();
-    router.push("/search");
-    setTimeout(() => probe.remove(), 1500);
-  }
+  // Fetch /search's (empty) payload ahead of the tap so the URL lands fast.
+  useEffect(() => {
+    router.prefetch("/search");
+  }, [router]);
 
   return (
     <button
       type="button"
-      onClick={onSearch}
+      onClick={openSearch}
       aria-label="Search"
       className="fixed bottom-6 right-6 z-50 flex h-14 w-14 items-center justify-center rounded-full bg-white text-black shadow-lg transition-transform hover:scale-105 active:scale-95"
       style={{
@@ -92,6 +85,7 @@ export default function AppChrome({ signedIn }: { signedIn: boolean }) {
       )}
       {hasFab && <SearchFab />}
       <InstallPrompt hasFab={hasFab} />
+      <SearchOverlay />
     </>
   );
 }
