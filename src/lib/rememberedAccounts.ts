@@ -2,7 +2,7 @@
 //
 // localStorage, not a cookie: the server never needs it, it survives sign-out
 // (which only clears the session cookie), and it can hold a small cached
-// avatar so the signed-out login page loads no third-party image. Each
+// avatar so remembered tiles load no third-party image. Each
 // installed PWA / browser profile has its own copy. Non-secret only: handle,
 // DID, display name, avatar, and which sign-in path the account used — never a
 // token or password. Every access is wrapped: storage can be missing or throw
