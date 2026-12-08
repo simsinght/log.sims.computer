@@ -14,7 +14,7 @@ export interface TrendingShow {
   posterUrl: string;
 }
 
-// Discover posters are ~108 CSS px wide; w342 stays sharp on a 3x phone.
+// Discover posters are 82 CSS px wide (246 device px on a 3x phone): w342.
 const POSTER_BASE = "https://image.tmdb.org/t/p/w342";
 
 /** At most this many posters in the row, after filtering. */
