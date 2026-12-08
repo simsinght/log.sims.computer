@@ -137,7 +137,8 @@ const MIGRATIONS: string[] = [
   ) WITHOUT ROWID;
   CREATE INDEX watch_tags_by_tag ON watch_tags (did, tag);
 
-  -- social.popfeed.feed.listItem + computer.sims.log.watchlistItem.
+  -- list items: at.stim.tv.listItem (was social.popfeed.feed.listItem until
+  -- migration 7) + the shared watchlist's at.stim.tv.watchlistItem.
   CREATE TABLE list_items (
     did TEXT NOT NULL,
     collection TEXT NOT NULL,
@@ -223,7 +224,7 @@ const MIGRATIONS: string[] = [
   // from watches.note on purpose: only privateNotes()/privateNoteSync() read
   // them, for the signed-in owner's own pages (src/lib/privateNotesIndex.ts).
   // No reader that could answer for another viewer touches this table, and
-  // backfill/commitStage/purgeRenamed never do either.
+  // backfill/commitStage never do either.
   `
   CREATE TABLE private_notes (
     did TEXT NOT NULL,
@@ -318,6 +319,26 @@ const MIGRATIONS: string[] = [
   ) WITHOUT ROWID;
   CREATE INDEX favorites_by_time ON favorites (did, created_ms DESC);
   ALTER TABLE accounts ADD COLUMN favorites_indexed_at INTEGER;
+  UPDATE accounts SET last_reconcile_at = NULL;
+  `,
+  // 7: the lists moved to tvlog's own at.stim.tv.list / .listItem
+  // (src/lib/lists.ts, December 2026). The index stops holding Popfeed's
+  // social.popfeed.feed.list / .listItem and the pre-rename diary
+  // collections (whose one-time move, and its purge, were retired with
+  // this). Every derived list row came from Popfeed (the shared watchlist's
+  // rows stay), so lists and list_item_episodes empty out; clearing
+  // last_reconcile_at re-reads each account (now the new collections) on its
+  // next request or reconcile tick. Until an account has its own lists in
+  // the index, list readers answer from the PDS (service.ts readyListStore).
+  `
+  DELETE FROM records WHERE collection IN (
+    'social.popfeed.feed.list', 'social.popfeed.feed.listItem',
+    'computer.sims.log.watch', 'at.stim.tv.watch', 'computer.sims.log.watchlistItem');
+  DELETE FROM list_items WHERE collection IN (
+    'social.popfeed.feed.listItem', 'computer.sims.log.watchlistItem');
+  DELETE FROM list_item_episodes;
+  DELETE FROM lists;
+  DELETE FROM backfill_stage;
   UPDATE accounts SET last_reconcile_at = NULL;
   `,
 ];
@@ -773,42 +794,6 @@ function makeStore(db: DatabaseSync, file: string) {
       ).run(did, name, at, detail);
     },
 
-    /**
-     * Drops the account's indexed rows for collections that were renamed
-     * (old name -> new name). Derived rows are shared by rkey with the new
-     * name's, so they are only removed when the new collection doesn't hold
-     * that rkey. Returns the number of raw records removed.
-     */
-    purgeRenamed(did: string, renames: Record<string, string>): number {
-      bump(did);
-      return tx(() => {
-        let n = 0;
-        for (const [oldName, newName] of Object.entries(renames)) {
-          const rows = q("SELECT rkey FROM records WHERE did = ? AND collection = ?").all(
-            did,
-            oldName,
-          ) as { rkey: string }[];
-          for (const { rkey } of rows) {
-            q("DELETE FROM records WHERE did = ? AND collection = ? AND rkey = ?").run(
-              did,
-              oldName,
-              rkey,
-            );
-            n++;
-            const kept = q("SELECT 1 FROM records WHERE did = ? AND collection = ? AND rkey = ?").get(
-              did,
-              newName,
-              rkey,
-            );
-            if (!kept) deleteDerived(did, newName, rkey);
-          }
-          // list_items rows carry the collection name itself.
-          q("DELETE FROM list_items WHERE did = ? AND collection = ?").run(did, oldName);
-        }
-        return n;
-      });
-    },
-
     // --- ingest state ------------------------------------------------------
 
     getState(key: string): string | null {
@@ -1080,7 +1065,7 @@ function makeStore(db: DatabaseSync, file: string) {
      */
     /**
      * For the home's empty Next up line: whether the account has any TV log,
-     * and any TV show on its watchlist (the Popfeed TV Watchlist, or its own
+     * and any TV show on its watchlist (the TV Watchlist shelf, or its own
      * entries in a shared one). Index-only lookups, LIMIT 1 each.
      */
     homeFlags(did: string): { hasLogs: boolean; hasWatchlist: boolean } {
@@ -1267,8 +1252,8 @@ function makeStore(db: DatabaseSync, file: string) {
     },
 
     /**
-     * Popfeed listItem records (social.popfeed.feed.listItem only, never the
-     * shared watchlist's), by list type and/or work id, newest rkey first —
+     * List items (at.stim.tv.listItem only, never the shared watchlist's),
+     * by list type and/or work id, newest rkey first —
      * the order a listRecords scan meets them in.
      */
     listItemRecords(did: string, by: { listType?: string; tmdbId?: number | string }): RawRecord[] {
@@ -1295,7 +1280,7 @@ function makeStore(db: DatabaseSync, file: string) {
     },
 
     /**
-     * Popfeed listItems that are NOT on a built-in shelf (custom-list items:
+     * List items that are NOT on a built-in shelf (custom-list items:
      * src/lib/lists.ts), optionally only those on one list (its at:// URI),
      * newest rkey first. Custom items carry no listType (list_type ''), so
      * this is a range of list_items_by_list in practice; the NOT IN keeps an
@@ -1321,7 +1306,16 @@ function makeStore(db: DatabaseSync, file: string) {
         .map(toRaw);
     },
 
-    /** The account's Popfeed list containers as raw values, newest rkey first. */
+    /**
+     * Whether the account has any at.stim.tv.list record in the index: its
+     * copy from Popfeed has finished (src/lib/atproto/listCopy.ts writes the
+     * list records last), so list readers may answer from the index.
+     */
+    hasOwnLists(did: string): boolean {
+      return !!q("SELECT 1 FROM lists WHERE did = ? LIMIT 1").get(did);
+    },
+
+    /** The account's list containers (at.stim.tv.list) as raw values, newest rkey first. */
     listRecordsRaw(did: string): RawRecord[] {
       return (
         q(
@@ -1570,7 +1564,7 @@ function makeStore(db: DatabaseSync, file: string) {
       );
     },
 
-    /** The account's Popfeed list containers. */
+    /** The account's list containers (at.stim.tv.list). */
     lists(did: string): { rkey: string; listType: string; name: string; createdAt: string | null }[] {
       return (
         q("SELECT rkey, list_type, name, created_at FROM lists WHERE did = ? ORDER BY list_type, rkey").all(

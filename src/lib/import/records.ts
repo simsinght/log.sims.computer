@@ -8,34 +8,34 @@ import type { Agent } from "@atproto/api";
 import type { WorkGroup, WatchedEpisode, PlayEvent } from "./parse.ts";
 import { traktWatchedAt, workKey } from "./parse.ts";
 import { TV, TV_SHOW_WORK_TYPE } from "../mediaType.ts";
-import { isShelfItem } from "../lists.ts";
+import {
+  LIST_COLLECTION,
+  LIST_ITEM_COLLECTION,
+  SHELF_NAMES,
+  isShelfItem,
+  listUriFor,
+  shelfListRkey,
+} from "../lists.ts";
 import type { WorkDetail } from "./tmdb.ts";
 import {
   PUBLIC_REPO,
-  createRecord as writeCreate,
   listRecords as seamListRecords,
   type WriteDestination,
 } from "../atproto/write.ts";
-import { POINTS, rateLimitResetAt, now as budgetNow, sleep as budgetSleep, waitForBulkBudget } from "../atproto/writeBudget.ts";
+import { rateLimitResetAt, now as budgetNow, sleep as budgetSleep } from "../atproto/writeBudget.ts";
 
-export const LIST_COLLECTION = "social.popfeed.feed.list";
-export const LIST_ITEM_COLLECTION = "social.popfeed.feed.listItem";
+export { LIST_COLLECTION, LIST_ITEM_COLLECTION };
 export const WATCH_COLLECTION = "at.stim.tv.log";
 export const IMPORT_TAG = "trakt-import";
 export const WRITE_BATCH = 200;
 
-// The shelf lists the import writes into: TV only (it never creates
-// Popfeed's movie lists).
+// The shelf lists the import writes into: TV only.
 export type ListType =
   | "currently_watching_tv_shows"
   | "watched_tv_shows"
   | "tv_show_watchlist";
 
-export const LIST_NAMES: Record<ListType, string> = {
-  currently_watching_tv_shows: "Currently Watching",
-  watched_tv_shows: "Watched Shows",
-  tv_show_watchlist: "TV Watchlist",
-};
+export const LIST_NAMES: Record<ListType, string> = SHELF_NAMES as Record<ListType, string>;
 
 export interface RepoRecord {
   uri: string;
@@ -114,39 +114,13 @@ export function targetListType(
   return "currently_watching_tv_shows";
 }
 
-export async function ensureList(
-  agent: Agent,
-  did: string,
-  listType: ListType,
-  existingLists: RepoRecord[],
-  cache: Map<ListType, string>,
-): Promise<string> {
-  const cached = cache.get(listType);
-  if (cached) return cached;
-  const existing = existingLists.find((r) => r.value.listType === listType);
-  if (existing) {
-    cache.set(listType, existing.uri);
-    return existing.uri;
-  }
-  await waitForBulkBudget(did, POINTS.create);
-  const created = await withRateLimit(() =>
-    writeCreate(agent, PUBLIC_REPO, {
-      repo: did,
-      collection: LIST_COLLECTION,
-      record: {
-        $type: LIST_COLLECTION,
-        name: LIST_NAMES[listType],
-        listType,
-        authorDid: did,
-        description: "",
-        createdAt: new Date().toISOString(),
-      },
-      validate: false,
-    }),
-  );
-  existingLists.push({ uri: created.uri, cid: created.cid, value: {} });
-  cache.set(listType, created.uri);
-  return created.uri;
+/**
+ * A shelf's list URI: fixed record keys (src/lib/lists.ts), and the import
+ * runs after ensureOwnLists (../atproto/listCopy), whose copy writes the
+ * three shelf records, so there is nothing to create.
+ */
+export function ensureList(did: string, listType: ListType): string {
+  return listUriFor(did, shelfListRkey(listType));
 }
 
 export function buildListItemValue(

@@ -34,9 +34,13 @@ import {
   customListRecord,
   isCustomListRecord,
   isShelfListType,
+  customItemRkey,
   itemTmdbId,
   listNameKey,
+  rkeyOf,
+  shelfItemRkey,
 } from "../lists.ts";
+import { ensureOwnLists, readListRecords } from "../atproto/listCopy.ts";
 import {
   getCachedDetail,
   getTmdbCallCount,
@@ -143,7 +147,7 @@ export interface ImportPlan {
   listPlans: ListPlan[];
   counts: ImportCounts;
   // Where the diary (at.stim.tv.log) records live: read for
-  // idempotency here and written to by executeImport. The Popfeed shelf
+  // idempotency here and written to by executeImport. The shelf
   // (lists/listItems) always stays on the public repo.
   diary: WriteDestination;
 }
@@ -179,8 +183,11 @@ export async function computePlan(
   const existingWatchKeys = new Set<string>();
   if (agent) {
     log("Reading existing records for idempotency...");
-    existingItems = await listAllRecords(agent, did, LIST_ITEM_COLLECTION);
-    existingLists = await listAllRecords(agent, did, LIST_COLLECTION);
+    // The account's own lists, or (before its copy from Popfeed has run)
+    // what that copy will write: executeImport runs the copy first.
+    const current = await readListRecords(agent, did);
+    existingItems = current.items;
+    existingLists = current.lists;
     const watches = await listAllRecords(agent, did, WATCH_COLLECTION, diary);
     // Only TV logs are plays this import could have written; a movie log an
     // earlier import left is never mistaken for one (src/lib/mediaType.ts).
@@ -477,10 +484,15 @@ export async function executeImport(
   const log = opts.log ?? noop;
   const pace = opts.pace ?? {};
   const { events, rewatchFlags, works } = plan.parsed;
-  const { itemByTmdb, existingWatchKeys, existingLists, watchlistToCreate } =
-    plan;
+  const { existingWatchKeys, watchlistToCreate } = plan;
 
-  const listUriCache = new Map<ListType, string>();
+  // The account's lists move to at.stim.tv first (a no-op once done; refused
+  // for a session that must sign in again), then the shelf items are read
+  // again: the plan may have been made from what the copy would write.
+  await ensureOwnLists(agent, did);
+  const current = await readListRecords(agent, did);
+  const itemByTmdb = indexExistingItems(current.items);
+
   const listsOnly = opts.scope === "lists";
   const listShowsTotal = plan.listPlans.reduce((n, p) => n + p.toAdd.length, 0);
 
@@ -562,7 +574,7 @@ export async function executeImport(
       const listUri =
         keepWatchlist && typeof existing.value.listUri === "string"
           ? existing.value.listUri
-          : await ensureList(agent, did, listType, existingLists, listUriCache);
+          : ensureList(did, listType);
       const newEps = [...g.episodes.values()];
 
       try {
@@ -581,6 +593,7 @@ export async function executeImport(
               writeCreate(agent, PUBLIC_REPO, {
                 repo: did,
                 collection: LIST_ITEM_COLLECTION,
+                rkey: shelfItemRkey(g.tmdbId),
                 record: value,
                 validate: false,
               }),
@@ -704,13 +717,7 @@ export async function executeImport(
         const g = watchlistGroup(entry);
         const detail = getCachedDetail(g.tmdbId);
         const listType: ListType = "tv_show_watchlist";
-        const listUri = await ensureList(
-          agent,
-          did,
-          listType,
-          existingLists,
-          listUriCache,
-        );
+        const listUri = ensureList(did, listType);
         try {
           const value = buildListItemValue(
             g,
@@ -726,6 +733,7 @@ export async function executeImport(
               writeCreate(agent, PUBLIC_REPO, {
                 repo: did,
                 collection: LIST_ITEM_COLLECTION,
+                rkey: shelfItemRkey(g.tmdbId),
                 record: value,
                 validate: false,
               }),
@@ -823,7 +831,7 @@ async function writeCustomLists(
             writeCreate(agent, PUBLIC_REPO, {
               repo: did,
               collection: LIST_COLLECTION,
-              record: customListRecord(p.name, did, new Date().toISOString()),
+              record: customListRecord(p.name, new Date().toISOString()),
               validate: false,
             }),
           { onWait: io.onWait },
@@ -856,11 +864,13 @@ async function writeCustomLists(
       );
       try {
         await io.budget(POINTS.create);
+        const listUri = uri;
         await withRateLimit(
           () =>
             writeCreate(agent, PUBLIC_REPO, {
               repo: did,
               collection: LIST_ITEM_COLLECTION,
+              rkey: customItemRkey(rkeyOf(listUri), entry.tmdbId),
               record: value,
               validate: false,
             }),

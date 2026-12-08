@@ -33,6 +33,8 @@ const STUBS: Record<string, string> = {
   ),
   "@/lib/appview/service": stub(
     `export function readyStore() { return null; }
+     export function readyListStore() { return null; }
+     export function listReadiness() { return "off"; }
      export function getStore() { return null; }
      export function noteIndexReadFailure() {}
      export function indexReadiness() { return "off"; }

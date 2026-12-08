@@ -26,9 +26,8 @@ import {
 } from "@/lib/atproto/oauth-store";
 import {
   OAUTH_SCOPE,
-  PREVIOUS_OAUTH_SCOPE,
-  PREVIOUS_SPACES_OAUTH_SCOPE,
   SPACES_OAUTH_SCOPE,
+  clientScopes,
 } from "@/lib/atproto/scopes";
 
 export type { OAuthClientTag, OAuthClientRef };
@@ -45,10 +44,13 @@ const HANDLE_RESOLVER = "https://bsky.social";
 // re-exported above. It records which client a session was created with, so
 // getAuthedAgent restores with the same client_id the token was issued to.
 
+// The metadata declares every scope a sign-in may ask for (with
+// TVLOG_OAUTH_INCLUDE=on, both the include form and the explicit form:
+// ./scopes clientScopes); authorizeWithFallback picks which to request.
 function metadataFor(tag: OAuthClientTag): { path: string; scope: string } {
   return tag === "spaces"
-    ? { path: "spaces-client-metadata.json", scope: SPACES_OAUTH_SCOPE }
-    : { path: "client-metadata.json", scope: OAUTH_SCOPE };
+    ? { path: "spaces-client-metadata.json", scope: clientScopes("spaces").metadata }
+    : { path: "client-metadata.json", scope: clientScopes("default").metadata };
 }
 
 function buildMetadata(tag: OAuthClientTag, baseUrl: string) {
@@ -296,15 +298,19 @@ function isInvalidScope(err: unknown): boolean {
 }
 
 /**
- * client.authorize(input) for the given client, retried once with the scope
- * that client asked for before the narrow scopes when the authorization
- * server refuses the request with invalid_scope. An authorization server
- * caches client metadata (the reference provider for 10 minutes, per
- * process), so for a while after a deploy it can still hold the previous
- * metadata and reject the new tokens as undeclared; the previous scope is
- * exactly what that metadata declared. Only invalid_scope is retried, and
- * the retry's own failure is what the caller sees. `origin` is the host the
- * sign-in started on (each host is its own client).
+ * client.authorize(input) for the given client, asking for the client's
+ * scope (./scopes clientScopes: the permission-set include when
+ * TVLOG_OAUTH_INCLUDE=on, else the explicit repo: scopes), and retried with
+ * the next scope in line when the authorization server refuses the request
+ * with invalid_scope:
+ *  - include refused (the set can't be resolved: DNS or lexicon publishing
+ *    broken, or a server that doesn't take includes) -> the explicit scopes;
+ *  - explicit refused (the server still holds the previous release's
+ *    metadata in its cache, 10 minutes on the reference provider) -> the
+ *    previous release's scope, which only that old metadata declares.
+ * Only invalid_scope is retried; the last attempt's failure is what the
+ * caller sees. `origin` is the host the sign-in started on (each host is its
+ * own client).
  */
 export async function authorizeWithFallback(
   tag: OAuthClientTag,
@@ -312,15 +318,18 @@ export async function authorizeWithFallback(
   origin: string = PRIMARY_ORIGIN,
 ): Promise<URL> {
   const client = await getOAuthClient(tag, origin);
-  try {
-    return await client.authorize(input);
-  } catch (err) {
-    if (!isInvalidScope(err)) throw err;
-    console.warn("[oauth] scope refused; retrying with the previous scope", {
-      tag,
-      description: (err as { errorDescription?: unknown }).errorDescription,
-    });
-    const scope = tag === "spaces" ? PREVIOUS_SPACES_OAUTH_SCOPE : PREVIOUS_OAUTH_SCOPE;
-    return client.authorize(input, { scope });
+  const { request, fallbacks } = clientScopes(tag);
+  const attempts = [request, ...fallbacks];
+  for (let i = 0; ; i++) {
+    try {
+      return await client.authorize(input, { scope: attempts[i] });
+    } catch (err) {
+      if (!isInvalidScope(err) || i === attempts.length - 1) throw err;
+      console.warn("[oauth] scope refused; retrying with the next scope", {
+        tag,
+        attempt: i + 1,
+        description: (err as { errorDescription?: unknown }).errorDescription,
+      });
+    }
   }
 }

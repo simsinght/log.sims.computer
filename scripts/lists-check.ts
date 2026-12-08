@@ -4,8 +4,9 @@
  * readers):
  *
  *  - naming and validation (normalized, capped, no two lists one name);
- *  - the records' shapes (Popfeed's user-made list: listType "default";
- *    items with no listType) and the shelf/custom split: the shelf machinery
+ *  - the records' shapes (at.stim.tv.list with listType "default"; items
+ *    with no listType, keyed "<listRkey>-<tmdbId>") and the shelf/custom
+ *    split: the shelf machinery
  *    (watchlist, the show's shelf item, the importer's shelf phases) never
  *    sees or moves a custom list's item;
  *  - the app's writes: create, rename, add (idempotent), remove, delete (items
@@ -60,6 +61,9 @@ const { indexExistingItems } = await import("../src/lib/import/records.ts");
 const { openStore } = await import("../src/lib/appview/store.ts");
 const readers = await import("../src/lib/appview/readers.ts");
 const { resetBudgets } = await import("../src/lib/atproto/writeBudget.ts");
+// The write gate remembers per process which accounts' lists have moved;
+// each fresh in-memory repo below is a new account state for the same DID.
+const { resetListGate } = await import("../src/lib/atproto/listCopy.ts");
 
 const DID = "did:plc:listscheck";
 const LIST = L.LIST_COLLECTION;
@@ -161,12 +165,17 @@ console.log("naming and validation");
 
 console.log("record shapes and the shelf/custom split");
 {
-  const list = L.customListRecord("Comfort", DID, "2026-12-01T00:00:00.000Z");
+  const list = L.customListRecord("Comfort", "2026-12-01T00:00:00.000Z");
   check(
-    "list: Popfeed's user-made shape (listType default, no itemOrder)",
-    list.$type === LIST && list.listType === "default" && list.name === "Comfort" && list.authorDid === DID &&
-      Array.isArray(list.tags) && list.ordered === false && !("itemOrder" in list),
+    "list: at.stim.tv.list, listType default (Popfeed's value), name, createdAt and nothing else",
+    list.$type === LIST && LIST === "at.stim.tv.list" && list.listType === "default" && list.name === "Comfort" &&
+      list.createdAt === "2026-12-01T00:00:00.000Z" && Object.keys(list).sort().join() === "$type,createdAt,listType,name",
     list,
+  );
+  check(
+    "keys: a shelf list by its listType, a shelf item by tmdbId, a custom item by list + show",
+    L.shelfListRkey("tv_show_watchlist") === "tv_show_watchlist" && L.shelfItemRkey(1396) === "1396" &&
+      L.customItemRkey("3mabc", 1396) === "3mabc-1396",
   );
   const item = L.customListItemRecord("at://x/l/1", { tmdbId: 1396, title: "BB", posterUrl: "https://img/p.jpg", imdbId: "tt1" }, "2026-12-01T00:00:00.000Z");
   check(
@@ -200,11 +209,12 @@ console.log("app writes (src/lib/atproto/lists.ts)");
 {
   const repo = new Repo();
   const agent = asAgent(repo);
-  // A shelf: show 999 is on the watchlist already.
-  repo.coll(LIST).set("3lwatchlist22", { $type: LIST, name: "TV Watchlist", listType: "tv_show_watchlist" });
-  repo.coll(ITEM).set("3lwlitem22222", {
+  // A shelf: show 999 is on the watchlist already (the account's lists have
+  // moved: its own shelf records exist).
+  repo.coll(LIST).set("tv_show_watchlist", L.shelfListRecord("tv_show_watchlist", "2026-01-01T00:00:00.000Z"));
+  repo.coll(ITEM).set("999", {
     $type: ITEM, creativeWorkType: "tv_show", identifiers: { tmdbId: "999" }, listType: "tv_show_watchlist",
-    listUri: `at://${DID}/${LIST}/3lwatchlist22`, title: "Show 999", addedAt: "2026-01-01T00:00:00.000Z",
+    listUri: `at://${DID}/${LIST}/tv_show_watchlist`, title: "Show 999", addedAt: "2026-01-01T00:00:00.000Z",
   });
 
   const a = await lists.createList(agent, DID, "  Comfort  ");
@@ -222,8 +232,9 @@ console.log("app writes (src/lib/atproto/lists.ts)");
   await lists.addShowToList(agent, DID, a.rkey, { tmdbId: 999, title: "Show 999" });
   const items = repo.values(ITEM).filter((v) => v.listUri === a.uri);
   check("two items on the list, display from TMDB", items.length === 2 && items.some((v) => v.posterUrl === "https://image.tmdb.org/t/p/w500/p1396.jpg"), items);
-  const wl = repo.coll(ITEM).get("3lwlitem22222")!;
-  check("the watchlist item was not touched", wl.listType === "tv_show_watchlist" && wl.listUri === `at://${DID}/${LIST}/3lwatchlist22`);
+  check("items keyed <listRkey>-<tmdbId>", repo.coll(ITEM).has(`${a.rkey}-1396`) && repo.coll(ITEM).has(`${a.rkey}-999`));
+  const wl = repo.coll(ITEM).get("999")!;
+  check("the watchlist item was not touched", wl.listType === "tv_show_watchlist" && wl.listUri === `at://${DID}/${LIST}/tv_show_watchlist`);
   check("the show's shelf item is still the watchlist one", (await records.getShowListItem(agent, DID, 999))?.state === "watchlist");
   check("a show only on a custom list has no shelf item", (await records.getShowListItem(agent, DID, 1396)) === null);
 
@@ -252,14 +263,14 @@ console.log("app writes (src/lib/atproto/lists.ts)");
   check("rename onto another list's name refused", clash instanceof lists.ListError);
   let shelf: unknown = null;
   try {
-    await lists.renameList(agent, DID, "3lwatchlist22", "Mine");
+    await lists.renameList(agent, DID, "tv_show_watchlist", "Mine");
   } catch (err) {
     shelf = err;
   }
   check("a shelf is not a custom list (404)", shelf instanceof lists.ListError && (shelf as { status: number }).status === 404);
 
   const rm = await lists.removeShowFromList(agent, DID, a.rkey, 999);
-  check("remove: one item gone, the watchlist item kept", rm.removed === 1 && repo.coll(ITEM).has("3lwlitem22222"));
+  check("remove: one item gone, the watchlist item kept", rm.removed === 1 && repo.coll(ITEM).has("999") && !repo.coll(ITEM).has(`${a.rkey}-999`));
 
   const detail = await lists.getCustomList(agent, DID, a.rkey);
   check("the list page's read: name, one show", detail?.name === "Cozy" && detail.shows.map((s) => s.tmdbId).join() === "1396", detail);
@@ -274,8 +285,9 @@ console.log("app writes (src/lib/atproto/lists.ts)");
   check("delete order: item before list", order.join() === `delete ${ITEM},delete ${LIST}`, order);
 
   // The list cap.
+  resetListGate();
   const full = new Repo();
-  for (let i = 0; i < L.MAX_CUSTOM_LISTS; i++) full.coll(LIST).set(tid(), L.customListRecord(`L${i}`, DID, "2026-01-01T00:00:00.000Z"));
+  for (let i = 0; i < L.MAX_CUSTOM_LISTS; i++) full.coll(LIST).set(tid(), L.customListRecord(`L${i}`, "2026-01-01T00:00:00.000Z"));
   let capped: unknown = null;
   try {
     await lists.createList(asAgent(full), DID, "One more");
@@ -295,7 +307,7 @@ console.log("app writes (src/lib/atproto/lists.ts)");
     "one list: index = PDS",
     JSON.stringify(readers.customListFromIndex(s, DID, b.rkey)) === JSON.stringify(await lists.getCustomList(agent, DID, b.rkey)),
   );
-  check("a shelf by rkey is no custom list (index)", readers.customListFromIndex(s, DID, "3lwatchlist22") === null);
+  check("a shelf by rkey is no custom list (index)", readers.customListFromIndex(s, DID, "tv_show_watchlist") === null);
   const custom = s.customListItemRecords(DID);
   check("index: shelf items are not custom-list items", custom.length === 1 && custom.every((r) => !L.isShelfListType(r.value.listType)), custom.length);
   const only = [...repo.coll(ITEM).entries()].find(([, v]) => v.listUri === b.uri)![0];
@@ -342,6 +354,7 @@ console.log("Trakt import of custom lists");
   check("Films: no shows, 2 movies", films.shows.length === 0 && films.movies === 2);
   check("moviesSkipped counts the lists' movies", parsed.moviesSkipped.lists === 3 && parsed.moviesSkipped.watchlist === 1);
 
+  resetListGate();
   const repo = new Repo();
   const agent = asAgent(repo);
   const plan = await computePlan(agent, DID, parsed);
@@ -357,8 +370,9 @@ console.log("Trakt import of custom lists");
   const r1 = await executeImport(agent, DID, plan, { scope: "lists" });
   check("lists only: 1 list, 2 shows, no plays, no watchlist", r1.listsCreated === 1 && r1.listShowsWritten === 2 && r1.watchesWritten === 0 && r1.watchlistWritten === 0, r1);
   check("lists only: no log and no shelf item written", repo.values(LOG).length === 0 && repo.values(ITEM).every((v) => !("listType" in v)));
-  const made = repo.values(LIST);
-  check("the list: Popfeed's custom shape, the Trakt name", made.length === 1 && made[0].name === "My Shows" && made[0].listType === "default", made);
+  const made = repo.values(LIST).filter((v) => !L.isShelfListType(v.listType));
+  check("the list: a custom list, the Trakt name", made.length === 1 && made[0].name === "My Shows" && made[0].listType === "default", made);
+  check("the copy (run first) wrote the three shelves, nothing else", repo.values(LIST).filter((v) => L.isShelfListType(v.listType)).length === 3);
   const listItems = repo.values(ITEM);
   check(
     "its items: TV shows with TMDB display and Trakt's listed_at",
@@ -394,8 +408,9 @@ console.log("Trakt import of custom lists");
   );
 
   // A list the account already has, named differently in case: reused.
+  resetListGate();
   const other = new Repo();
-  other.coll(LIST).set("3labcdefghijk", L.customListRecord("my SHOWS", DID, "2026-01-01T00:00:00.000Z"));
+  other.coll(LIST).set("3labcdefghijk", L.customListRecord("my SHOWS", "2026-01-01T00:00:00.000Z"));
   other.coll(ITEM).set("3labcdefghijl", L.customListItemRecord(`at://${DID}/${LIST}/3labcdefghijk`, { tmdbId: 1100, title: "x" }, "2026-01-01T00:00:00.000Z"));
   const p4 = await computePlan(asAgent(other), DID, parsed);
   check(

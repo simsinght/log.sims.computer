@@ -11,6 +11,9 @@
  *    stays put; a show already there is not written;
  *  - removeFromWatchlist moves an item with watched episodes back to
  *    Currently Watching instead of deleting it; one without is deleted.
+ * The account's lists are tvlog's own records (at.stim.tv.list / .listItem):
+ * shelves keyed by their listType, a show's shelf item keyed by its tmdbId,
+ * so every move is a putRecord at the same key.
  * No network, no accounts: an in-memory PDS behind a fake agent. Run: node
  * scripts/watchlist-check.ts (Node >= 22.18). Exits non-zero on any failure.
  */
@@ -28,8 +31,8 @@ function check(name: string, cond: boolean, detail?: unknown): void {
 globalThis.fetch = (async () => new Response("offline", { status: 503 })) as typeof fetch;
 
 const DID = "did:plc:watchlistcheck";
-const LIST = "social.popfeed.feed.list";
-const ITEM = "social.popfeed.feed.listItem";
+const LIST = "at.stim.tv.list";
+const ITEM = "at.stim.tv.listItem";
 const listUri = (rkey: string) => `at://${DID}/${LIST}/${rkey}`;
 
 const data = new Map<string, Map<string, Record<string, unknown>>>();
@@ -58,8 +61,8 @@ const agent = {
           if (!value) throw Object.assign(new Error("RecordNotFound"), { status: 400, error: "RecordNotFound" });
           return { data: { uri: uri(p.collection, p.rkey), cid: "c", value } };
         },
-        createRecord: async (p: { collection: string; record: Record<string, unknown> }) => {
-          const rkey = `3n${++seq}`;
+        createRecord: async (p: { collection: string; rkey?: string; record: Record<string, unknown> }) => {
+          const rkey = p.rkey ?? `3n${++seq}`;
           ops.push(`create ${p.collection}`);
           coll(p.collection).set(rkey, p.record);
           return { data: { uri: uri(p.collection, rkey), cid: `c${seq}` } };
@@ -81,12 +84,12 @@ const agent = {
 
 const records = await import("../src/lib/atproto/records.ts");
 
-for (const [rkey, listType] of [
-  ["Lcw", "currently_watching_tv_shows"],
-  ["Ltw", "tv_show_watchlist"],
-  ["Lws", "watched_tv_shows"],
-] as const) {
-  coll(LIST).set(rkey, { $type: LIST, listType, name: listType });
+// The shelves, at their fixed keys.
+const Lcw = "currently_watching_tv_shows";
+const Ltw = "tv_show_watchlist";
+const Lws = "watched_tv_shows";
+for (const listType of [Lcw, Ltw, Lws]) {
+  coll(LIST).set(listType, { $type: LIST, listType, name: listType, createdAt: "2026-01-01T00:00:00.000Z" });
 }
 const eps = (...pairs: [number, number][]) => pairs.map(([s, e]) => ({ seasonNumber: s, episodeNumber: e }));
 const item = (id: string, list: string, listType: string, extra: Record<string, unknown> = {}) => ({
@@ -100,16 +103,16 @@ const item = (id: string, list: string, listType: string, extra: Record<string, 
   ...extra,
 });
 // The import's result now: watchlisted, season 1 seen.
-coll(ITEM).set("i1", item("100", "Ltw", "tv_show_watchlist", { watchedEpisodes: eps([1, 1], [1, 2]) }));
+coll(ITEM).set("100", item("100", Ltw, "tv_show_watchlist", { watchedEpisodes: eps([1, 1], [1, 2]) }));
 // What an older import did: moved off the watchlist into Currently Watching.
-coll(ITEM).set("i2", item("200", "Lcw", "currently_watching_tv_shows", {
+coll(ITEM).set("200", item("200", Lcw, "currently_watching_tv_shows", {
   watchedEpisodes: eps([1, 1], [1, 2], [1, 3]),
   poster: { $type: "blob", ref: { $link: "bafy" }, mimeType: "image/jpeg", size: 1 },
   posterUrl: "https://cdn.bsky.app/img/x@jpeg",
   someOtherClientField: "kept",
 }));
-coll(ITEM).set("i3", item("300", "Ltw", "tv_show_watchlist"));
-coll(ITEM).set("i4", item("400", "Lws", "watched_tv_shows", { watchedEpisodes: eps([1, 1]) }));
+coll(ITEM).set("300", item("300", Ltw, "tv_show_watchlist"));
+coll(ITEM).set("400", item("400", Lws, "watched_tv_shows", { watchedEpisodes: eps([1, 1]) }));
 
 console.log("readers: a watchlisted show with watched episodes");
 {
@@ -126,11 +129,11 @@ console.log("readers: a watchlisted show with watched episodes");
 
 console.log("addToWatchlist: the way back");
 {
-  const before = coll(ITEM).get("i2")!;
+  const before = coll(ITEM).get("200")!;
   const r = await records.addToWatchlist(agent as never, DID, { tmdbId: 200, title: "Show 200" });
-  const after = coll(ITEM).get("i2")!;
-  check("a Currently Watching show moves onto the watchlist", r.state === "watchlist" && after.listType === "tv_show_watchlist" && after.listUri === listUri("Ltw"), after);
-  check("same record (no new item)", r.ref.uri.endsWith("/i2") && [...coll(ITEM).values()].filter((v) => (v.identifiers as { tmdbId: string }).tmdbId === "200").length === 1);
+  const after = coll(ITEM).get("200")!;
+  check("a Currently Watching show moves onto the watchlist", r.state === "watchlist" && after.listType === "tv_show_watchlist" && after.listUri === listUri(Ltw), after);
+  check("same record (no new item)", r.ref.uri.endsWith("/200") && [...coll(ITEM).values()].filter((v) => (v.identifiers as { tmdbId: string }).tmdbId === "200").length === 1);
   check("watchedEpisodes kept", JSON.stringify(after.watchedEpisodes) === JSON.stringify(before.watchedEpisodes));
   check(
     "poster blob and other fields kept",
@@ -143,21 +146,21 @@ console.log("addToWatchlist: the way back");
   const again = await records.addToWatchlist(agent as never, DID, { tmdbId: 200, title: "Show 200" });
   check("adding again writes nothing", again.state === "watchlist" && ops.length === 0, ops);
   const watched = await records.addToWatchlist(agent as never, DID, { tmdbId: 400, title: "Show 400" });
-  check("a fully watched show stays put", watched.state === "watched" && coll(ITEM).get("i4")!.listType === "watched_tv_shows" && ops.length === 0, ops);
+  check("a fully watched show stays put", watched.state === "watched" && coll(ITEM).get("400")!.listType === "watched_tv_shows" && ops.length === 0, ops);
 }
 
 console.log("removeFromWatchlist: never loses watched episodes");
 {
   ops.length = 0;
   const r = await records.removeFromWatchlist(agent as never, DID, 100);
-  const i1 = coll(ITEM).get("i1");
-  check("with watched episodes: moved to Currently Watching, not deleted", r.removed && r.state === "watching" && i1?.listType === "currently_watching_tv_shows" && i1.listUri === listUri("Lcw"), { r, i1 });
+  const i1 = coll(ITEM).get("100");
+  check("with watched episodes: moved to Currently Watching, not deleted", r.removed && r.state === "watching" && i1?.listType === "currently_watching_tv_shows" && i1.listUri === listUri(Lcw), { r, i1 });
   check("its episodes kept", (i1?.watchedEpisodes as unknown[] | undefined)?.length === 2);
   const r3 = await records.removeFromWatchlist(agent as never, DID, 300);
-  check("without: deleted, as before", r3.removed && r3.state === "none" && !coll(ITEM).has("i3"), r3);
+  check("without: deleted, as before", r3.removed && r3.state === "none" && !coll(ITEM).has("300"), r3);
   const none = await records.removeFromWatchlist(agent as never, DID, 400);
-  check("a show not on the watchlist: nothing", !none.removed && coll(ITEM).has("i4"), none);
-  check("only those writes", ops.join() === `put ${ITEM}/i1,delete ${ITEM}/i3`, ops);
+  check("a show not on the watchlist: nothing", !none.removed && coll(ITEM).has("400"), none);
+  check("only those writes", ops.join() === `put ${ITEM}/100,delete ${ITEM}/300`, ops);
 }
 
 console.log("home, index path: the same items as the scan");
@@ -167,10 +170,10 @@ console.log("home, index path: the same items as the scan");
   const { watchingInputsFromIndex } = await import("../src/lib/appview/readers.ts");
   const st = openStore(":memory:");
   const values = {
-    a1: item("100", "Ltw", "tv_show_watchlist", { watchedEpisodes: eps([1, 1]) }),
-    a2: item("200", "Lcw", "currently_watching_tv_shows", { watchedEpisodes: eps([1, 1]) }),
-    a3: item("300", "Ltw", "tv_show_watchlist"),
-    a4: item("500", "Ltw", "tv_show_watchlist", { watchedEpisodes: eps([2, 1]) }),
+    "100": item("100", Ltw, "tv_show_watchlist", { watchedEpisodes: eps([1, 1]) }),
+    "200": item("200", Lcw, "currently_watching_tv_shows", { watchedEpisodes: eps([1, 1]) }),
+    "300": item("300", Ltw, "tv_show_watchlist"),
+    "500": item("500", Ltw, "tv_show_watchlist", { watchedEpisodes: eps([2, 1]) }),
   };
   for (const [rkey, v] of Object.entries(values)) st.applyUpsert(DID, LIST_ITEM, rkey, `c-${rkey}`, "repo", v);
   const fromIndex = watchingInputsFromIndex(st, DID).items.map((i) => i.tmdbId);
@@ -178,6 +181,20 @@ console.log("home, index path: the same items as the scan");
     .toCurrentlyWatching(Object.entries(values).sort(([a], [b]) => (a < b ? 1 : -1)).map(([, value]) => ({ value })))
     .map((i) => i.tmdbId);
   check("index and scan agree, in listRecords order", fromIndex.join() === "500,200,100" && fromIndex.join() === fromScan.join(), { fromIndex, fromScan });
+}
+
+console.log("a new watchlist add: at the show's key, nothing else written");
+{
+  globalThis.fetch = (async () =>
+    new Response(JSON.stringify({ id: 600, name: "Show 600", first_air_date: "2020-01-01", genres: [], networks: [] }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    })) as typeof fetch;
+  ops.length = 0;
+  const r = await records.addToWatchlist(agent as never, DID, { tmdbId: 600, title: "Show 600" });
+  const v = coll(ITEM).get("600");
+  check("put at key 600 on the watchlist shelf", r.state === "watchlist" && v?.listType === "tv_show_watchlist" && v.listUri === listUri(Ltw), v);
+  check("one write (a create), no list created, no Popfeed collection touched", ops.join() === `create ${ITEM}` && coll(ITEM).has("600") && ![...data.keys()].some((c) => c.startsWith("social.popfeed")), ops);
 }
 
 console.log(failures ? `\n${failures} FAILED` : "\nall ok");

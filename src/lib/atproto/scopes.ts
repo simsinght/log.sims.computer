@@ -1,5 +1,5 @@
 /**
- * The OAuth scopes both tvlog clients ask for, and the one question the app
+ * The OAuth scopes both tvlog clients ask for, and the questions the app
  * asks of a granted scope. Standalone (no imports) so the check scripts can
  * load it: `node scripts/oauth-scope-check.ts` verifies these strings against
  * the reference grammar in @atproto/oauth-scopes and against every collection
@@ -26,79 +26,132 @@
 
 // Every collection the app writes to the user's PUBLIC repo, under either
 // client (a spaces-client token replaces the default one for that DID, so
-// it needs them all too).
+// it needs them all too). All of them are tvlog's own (at.stim.tv.*): since
+// the lists moved to at.stim.tv.list / .listItem (December 2026) tvlog writes
+// nothing in another app's namespace.
 //   at.stim.tv.log       the diary (logs, catch-up, Trakt import)
 //   at.stim.tv.settings  the settings record (Settings' Notes row)
-//   at.stim.tv.favorite  favourite shows (requested ahead of the feature so
-//                        nobody has to consent again when it ships)
-//   social.popfeed.feed.list / .listItem  the public shelf cards (watchlist,
-//                        watching, watched), written for every account
+//   at.stim.tv.favorite  favourite shows, seasons, episodes
+//   at.stim.tv.list / .listItem  the shelves (watchlist, watching, watched)
+//                        and the user's own lists
 // putRecord needs create AND update on its collection, delete removes logs
-// and cards, so each gets every action (a bare repo:<nsid>).
+// and items, so each gets every action (a bare repo:<nsid>).
 export const PUBLIC_REPO_COLLECTIONS = [
   "at.stim.tv.log",
   "at.stim.tv.settings",
   "at.stim.tv.favorite",
-  "social.popfeed.feed.list",
-  "social.popfeed.feed.listItem",
+  "at.stim.tv.list",
+  "at.stim.tv.listItem",
 ] as const;
 
-// Pre-rename diary collections. The one-time lexicon migration
-// (lexiconMigration.ts) re-creates their records as at.stim.tv.log and
-// deletes the old copies in one applyWrites. NOT requested any more (no real
-// account has records there, only test accounts): a token from either client
-// can't delete in them, so the appview never starts the move for it
-// (scopeCanDeleteLegacy). A transition:generic session still can.
-export const LEGACY_DELETE_COLLECTIONS = [
-  "computer.sims.log.watch",
-  "at.stim.tv.watch",
-] as const;
+// The collections a session must be able to write before tvlog touches its
+// lists (src/lib/atproto/listGate.ts). A session from before the move was
+// granted the Popfeed collections instead and is asked to sign in again.
+export const LIST_COLLECTIONS = ["at.stim.tv.list", "at.stim.tv.listItem"] as const;
 
-// The published permission set (lexicons/at.stim.tv.permissions.json): the
-// diary and shared-watchlist SPACE grants. Spaces client only: resolving it
-// is a network step that hard-fails authorization when it can't be resolved,
-// and only accounts that keep something in a space need it.
+// The published permission set holding the SPACE grants
+// (lexicons/at.stim.tv.permissions.json): diary and shared watchlist. Spaces
+// client only.
 export const PERMISSION_SET_SCOPE = "include:at.stim.tv.permissions";
+
+// The published permission set holding the public-repo grants
+// (lexicons/at.stim.tv.authApp.json): the five collections above, under the
+// set's own authority (an include may only grant collections in its own
+// namespace, @atproto/oauth-scopes IncludeScope.isParentAuthorityOf). With
+// it the consent screen shows one "tvlog" entry (the set's title and
+// detail) instead of a row per collection. Resolving it is a network step
+// (DNS _lexicon.tv.stim.at -> the authority repo) that hard-fails an
+// authorization (invalid_scope) when it can't be done, so it is OFF unless
+// TVLOG_OAUTH_INCLUDE=on, and a refused include falls back to the explicit
+// repo: scopes (oauth.ts authorizeWithFallback).
+export const APP_PERMISSION_SET = "at.stim.tv.authApp";
+export const APP_INCLUDE_SCOPE = `include:${APP_PERMISSION_SET}`;
 
 const REPO_SCOPES = PUBLIC_REPO_COLLECTIONS.map((c) => `repo:${c}`);
 
-/** The default client: tvlog's public-repo collections. */
+/** The default client, explicit form: tvlog's public-repo collections. */
 export const OAUTH_SCOPE = ["atproto", ...REPO_SCOPES].join(" ");
 
-/** The spaces client: the same, plus the space grants of the permission set. */
+/** The spaces client, explicit form: the same, plus the space grants. */
 export const SPACES_OAUTH_SCOPE = [
   "atproto",
   PERMISSION_SET_SCOPE,
   ...REPO_SCOPES,
 ].join(" ");
 
+/** The default client, include form: one permission set. */
+export const INCLUDE_OAUTH_SCOPE = ["atproto", APP_INCLUDE_SCOPE].join(" ");
+
+/** The spaces client, include form: the space set and the app set. */
+export const INCLUDE_SPACES_OAUTH_SCOPE = ["atproto", PERMISSION_SET_SCOPE, APP_INCLUDE_SCOPE].join(" ");
+
 // What each client's metadata declared in the release before this one (the
-// first narrow scopes, with the legacy delete grants and the blob grant).
-// Only used to retry an authorization the server refused with invalid_scope
+// Popfeed collections, before the lists moved to at.stim.tv). Only used to
+// retry an authorization the server refused with invalid_scope
 // (oauth.ts authorizeWithFallback): an authorization server caches client
 // metadata (the reference provider for 10 minutes), so right after a deploy
 // it may still hold the old metadata and refuse a token it doesn't declare.
 // The old metadata declared exactly these strings, so the retry succeeds
 // there, and the new metadata declares neither, so the retry can't succeed
-// anywhere else. Update them to the live strings whenever a scope changes;
-// nothing else uses them.
+// anywhere else. A token from that retry lacks the list grants, so the app
+// asks for a fresh sign-in (listGate) once the cache has moved on. Update
+// them to the live strings whenever a scope changes; nothing else uses them.
 export const PREVIOUS_OAUTH_SCOPE =
-  "atproto repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:social.popfeed.feed.list repo:social.popfeed.feed.listItem repo:computer.sims.log.watch?action=delete repo:at.stim.tv.watch?action=delete blob?accept=image/jpeg&accept=image/png&accept=image/webp";
+  "atproto repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:social.popfeed.feed.list repo:social.popfeed.feed.listItem";
 export const PREVIOUS_SPACES_OAUTH_SCOPE =
-  "atproto include:at.stim.tv.permissions repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:social.popfeed.feed.list repo:social.popfeed.feed.listItem repo:computer.sims.log.watch?action=delete repo:at.stim.tv.watch?action=delete blob?accept=image/jpeg&accept=image/png&accept=image/webp";
+  "atproto include:at.stim.tv.permissions repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:social.popfeed.feed.list repo:social.popfeed.feed.listItem";
+
+export type ClientTag = "default" | "spaces";
+
+export interface ClientScopes {
+  // The client metadata's `scope`: every token any request below may ask
+  // for (the authorization server refuses a token the metadata doesn't
+  // declare).
+  metadata: string;
+  // What a sign-in asks for first.
+  request: string;
+  // What it asks for when that is refused with invalid_scope, in order.
+  fallbacks: string[];
+}
+
+/** Whether the permission-set consent is on (TVLOG_OAUTH_INCLUDE=on). */
+export function includeEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  return (env.TVLOG_OAUTH_INCLUDE ?? "").trim().toLowerCase() === "on";
+}
 
 /**
- * Whether a granted scope (a token's `scope`) may delete records in
- * `collection` of the user's own repo. Mirrors the PDS's check
+ * The scopes a client declares and requests. Include off (the default): the
+ * explicit repo: scopes, as before. Include on: the metadata declares both
+ * forms, a sign-in asks for the include form, and an invalid_scope refusal
+ * (the set couldn't be resolved, or the server doesn't take includes) is
+ * retried with the explicit form, then with the previous release's string.
+ */
+export function clientScopes(tag: ClientTag, include: boolean = includeEnabled()): ClientScopes {
+  const explicit = tag === "spaces" ? SPACES_OAUTH_SCOPE : OAUTH_SCOPE;
+  const previous = tag === "spaces" ? PREVIOUS_SPACES_OAUTH_SCOPE : PREVIOUS_OAUTH_SCOPE;
+  if (!include) return { metadata: explicit, request: explicit, fallbacks: [previous] };
+  const inc = tag === "spaces" ? INCLUDE_SPACES_OAUTH_SCOPE : INCLUDE_OAUTH_SCOPE;
+  const metadata = [...new Set([...inc.split(" "), ...explicit.split(" ")])].join(" ");
+  return { metadata, request: inc, fallbacks: [explicit, previous] };
+}
+
+type RepoAction = "create" | "update" | "delete";
+
+/**
+ * Whether a granted scope (a token's `scope`) may perform `action` on
+ * records in `collection` of the user's own repo. Mirrors the PDS's check
  * (@atproto/oauth-scopes ScopePermissionsTransition.allowsRepo) for the forms
  * a token can carry: `transition:generic` allows everything; a repo
  * permission allows it when it names the collection (positionally or as a
- * `collection` param) or `*`, and either names no action or includes
- * `delete`. scripts/oauth-scope-check.ts compares this with the library.
+ * `collection` param) or `*`, and either names no action or includes it. An
+ * `include:` is expanded by the authorization server before the token is
+ * issued, so a token never carries one. scripts/oauth-scope-check.ts
+ * compares this with the library.
  */
-export function scopeAllowsRepoDelete(
+export function scopeAllowsRepo(
   scope: string | undefined | null,
   collection: string,
+  action: RepoAction,
 ): boolean {
   if (!scope) return false;
   for (const token of scope.split(" ")) {
@@ -111,7 +164,7 @@ export function scopeAllowsRepoDelete(
     const actions = params.getAll("action");
     if (
       (collections.includes("*") || collections.includes(collection)) &&
-      (actions.length === 0 || actions.includes("delete"))
+      (actions.length === 0 || actions.includes(action))
     ) {
       return true;
     }
@@ -120,12 +173,40 @@ export function scopeAllowsRepoDelete(
 }
 
 /**
- * Whether a granted scope lets the lexicon migration delete the pre-rename
- * records (lexiconMigration.ts MigrationOpts.canWriteOld). True for a
- * transition:generic token (sessions from before the narrow scopes) and for
- * a token from the release that requested the delete grants; false for
- * every token issued since.
+ * Whether a granted scope lets tvlog keep the account's lists: create,
+ * update and delete in both list collections. False for every token issued
+ * before the lists moved (they name social.popfeed.feed.list/.listItem), so
+ * those sessions are asked to sign in again; true for transition:generic.
  */
-export function scopeCanDeleteLegacy(scope: string | undefined | null): boolean {
-  return LEGACY_DELETE_COLLECTIONS.every((c) => scopeAllowsRepoDelete(scope, c));
+export function scopeCanWriteLists(scope: string | undefined | null): boolean {
+  return LIST_COLLECTIONS.every((c) =>
+    (["create", "update", "delete"] as const).every((a) => scopeAllowsRepo(scope, c, a)),
+  );
+}
+
+/**
+ * A write this session's token can't make: it was granted before tvlog's
+ * lists moved to at.stim.tv.list / .listItem. API routes answer it with 403
+ * and `reauth: true` (src/lib/apiErrors.ts), and the app offers a one-tap
+ * sign-in for the same account (src/components/ReauthPrompt.tsx).
+ */
+export class ReauthRequiredError extends Error {
+  readonly reauth = true;
+  constructor() {
+    super("tvlog was updated. Sign in again to keep your lists in sync.");
+    this.name = "ReauthRequiredError";
+  }
+}
+
+/**
+ * Whether an error means "this token lacks a grant": tvlog's own refusal
+ * (ReauthRequiredError), or the PDS refusing a write for a missing scope
+ * (@atproto/oauth-scopes ScopeMissingError, 403 "Missing required scope").
+ */
+export function isReauthError(err: unknown): boolean {
+  const e = err as { name?: unknown; error?: unknown; message?: unknown; reauth?: unknown } | null;
+  if (!e) return false;
+  if (e.reauth === true || e.name === "ReauthRequiredError") return true;
+  if (e.error === "ScopeMissingError" || e.name === "ScopeMissingError") return true;
+  return typeof e.message === "string" && /Missing required scope/i.test(e.message);
 }

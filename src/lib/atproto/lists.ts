@@ -3,17 +3,16 @@
  * transforms): the PDS read paths the appview readers fall back to, and the
  * writes (create, rename, delete a list; add or remove a show).
  *
- * Every write goes through the write seam (src/lib/atproto/write.ts), so the
- * account's write budget applies (a guest's included) and the appview index
- * is written through at once. Lists and their items live in the public repo
- * only, like the shelves.
+ * Every write goes through ensureOwnLists first (./listCopy: a session
+ * that can't write at.stim.tv.list* is asked to sign in again, and an
+ * account's copy from Popfeed runs before its first list write), then the
+ * write seam (src/lib/atproto/write.ts), so the account's write budget
+ * applies (a guest's included) and the appview index is written through at
+ * once. Lists and their items live in the public repo only, like the shelves.
  *
- * Writes read the PDS for what they check (the list exists and is a custom
- * one; name clashes; the list count), with one exception: "is this show
- * already on the list" uses the index when it is ready. A miss there costs
- * at worst a second item for the same show on the same list, which every
- * reader collapses (listShowsOf) and a remove deletes along with the first;
- * the alternative was a full listItem scan on every add.
+ * Item keys are derived from (list, show) ("<listRkey>-<tmdbId>",
+ * customItemRkey), so "is this show on the list" is one getRecord, an add is
+ * idempotent, and a remove deletes that one key.
  */
 import type { Agent } from "@atproto/api";
 import { getWorkDetail } from "@/lib/tmdb";
@@ -25,13 +24,15 @@ import {
   deleteRecord as writeDelete,
   getRecord as seamGetRecord,
 } from "@/lib/atproto/write";
-import { listAllRecords, invalidateListItems } from "@/lib/atproto/records";
-import { noteIndexReadFailure, readyStore } from "@/lib/appview/service";
+import { invalidateListItems } from "@/lib/atproto/records";
+import { ensureOwnLists, readListRecords } from "@/lib/atproto/listCopy";
+import { noteIndexReadFailure, readyListStore } from "@/lib/appview/service";
 import {
   LIST_COLLECTION,
   LIST_ITEM_COLLECTION,
   MAX_CUSTOM_LISTS,
   MAX_LIST_ITEMS,
+  customItemRkey,
   customListItemRecord,
   customListRecord,
   isCustomListRecord,
@@ -68,18 +69,16 @@ export function isListRkey(raw: string): boolean {
 }
 
 // --- PDS reads (the readers' fallback) ---------------------------------------
+// The account's own records, or what its copy from Popfeed would write until
+// that has run (./listCopy readListRecords).
 
-async function pdsLists(agent: Agent, did: string): Promise<ListRecordIn[]> {
-  return listAllRecords(agent, did, LIST_COLLECTION);
-}
-
-async function pdsCustomItems(agent: Agent, did: string): Promise<ListRecordIn[]> {
-  const all = await listAllRecords(agent, did, LIST_ITEM_COLLECTION);
-  return all.filter((r) => !isShelfListType(r.value.listType));
+async function pdsListsAndItems(agent: Agent, did: string): Promise<{ lists: ListRecordIn[]; items: ListRecordIn[] }> {
+  const r = await readListRecords(agent, did);
+  return { lists: r.lists, items: r.items.filter((it) => !isShelfListType(it.value.listType)) };
 }
 
 export async function getCustomLists(agent: Agent, did: string): Promise<CustomList[]> {
-  const [lists, items] = await Promise.all([pdsLists(agent, did), pdsCustomItems(agent, did)]);
+  const { lists, items } = await pdsListsAndItems(agent, did);
   return toCustomLists(lists, items);
 }
 
@@ -88,14 +87,9 @@ export async function getCustomList(
   did: string,
   rkey: string,
 ): Promise<CustomListDetail | null> {
-  const list = await seamGetRecord(agent, PUBLIC_REPO, {
-    repo: did,
-    collection: LIST_COLLECTION,
-    rkey,
-  });
-  if (!list) return null;
-  const items = await pdsCustomItems(agent, did);
-  return toCustomListDetail({ uri: list.uri, value: list.value }, items);
+  const { lists, items } = await pdsListsAndItems(agent, did);
+  const list = lists.find((l) => rkeyOf(l.uri) === rkey) ?? null;
+  return toCustomListDetail(list, items);
 }
 
 export async function getMemberships(
@@ -103,8 +97,13 @@ export async function getMemberships(
   did: string,
   tmdbId: number,
 ): Promise<ListMembership[]> {
-  const [lists, items] = await Promise.all([pdsLists(agent, did), pdsCustomItems(agent, did)]);
+  const { lists, items } = await pdsListsAndItems(agent, did);
   return toMemberships(lists, items, tmdbId);
+}
+
+// The account's own records (after ensureOwnLists), for the writes' checks.
+async function ownLists(agent: Agent, did: string): Promise<ListRecordIn[]> {
+  return (await readListRecords(agent, did)).lists;
 }
 
 // --- writes --------------------------------------------------------------------
@@ -112,6 +111,7 @@ export async function getMemberships(
 /** The list record, refused unless it is one of the account's custom lists. */
 async function requireCustomList(agent: Agent, did: string, rkey: string) {
   if (!isListRkey(rkey)) throw new ListError("No such list.", 404);
+  await ensureOwnLists(agent, did);
   const list = await seamGetRecord(agent, PUBLIC_REPO, {
     repo: did,
     collection: LIST_COLLECTION,
@@ -132,7 +132,8 @@ export async function createList(
   did: string,
   rawName: unknown,
 ): Promise<{ rkey: string; uri: string; name: string }> {
-  const lists = await pdsLists(agent, did);
+  await ensureOwnLists(agent, did);
+  const lists = await ownLists(agent, did);
   const custom = lists.filter((l) => isCustomListRecord(l.value));
   const check = validateListName(rawName, namesOf(lists));
   if (!check.ok) throw new ListError(check.error, 400);
@@ -142,7 +143,7 @@ export async function createList(
   const created = await writeCreate(agent, PUBLIC_REPO, {
     repo: did,
     collection: LIST_COLLECTION,
-    record: customListRecord(check.name, did, new Date().toISOString()),
+    record: customListRecord(check.name, new Date().toISOString()),
     validate: false,
   });
   return { rkey: rkeyOf(created.uri), uri: created.uri, name: check.name };
@@ -155,7 +156,7 @@ export async function renameList(
   rawName: unknown,
 ): Promise<{ name: string }> {
   const list = await requireCustomList(agent, did, rkey);
-  const lists = await pdsLists(agent, did);
+  const lists = await ownLists(agent, did);
   const check = validateListName(rawName, namesOf(lists, list.uri));
   if (!check.ok) throw new ListError(check.error, 400);
   if (list.value.name === check.name) return { name: check.name };
@@ -182,7 +183,7 @@ export async function deleteList(
   rkey: string,
 ): Promise<{ itemsDeleted: number }> {
   const list = await requireCustomList(agent, did, rkey);
-  const items = (await pdsCustomItems(agent, did)).filter((r) => r.value.listUri === list.uri);
+  const items = (await readListRecords(agent, did)).items.filter((r) => r.value.listUri === list.uri);
   let itemsDeleted = 0;
   try {
     for (const it of items) {
@@ -200,9 +201,9 @@ export async function deleteList(
   return { itemsDeleted };
 }
 
-/** The list's items, from the index when it is ready for the account, else the PDS. */
+/** How many shows are on the list: the index when it is ready, else the PDS. */
 async function itemsOnList(agent: Agent, did: string, listUri: string): Promise<ListRecordIn[]> {
-  const store = readyStore(did);
+  const store = readyListStore(did);
   if (store) {
     try {
       return store
@@ -212,7 +213,7 @@ async function itemsOnList(agent: Agent, did: string, listUri: string): Promise<
       noteIndexReadFailure(err);
     }
   }
-  return (await pdsCustomItems(agent, did)).filter((r) => r.value.listUri === listUri);
+  return (await readListRecords(agent, did)).items.filter((r) => r.value.listUri === listUri);
 }
 
 /** Adds a TV show to a custom list; nothing is written when it is already on it. */
@@ -223,8 +224,14 @@ export async function addShowToList(
   show: { tmdbId: number; title: string },
 ): Promise<{ added: boolean }> {
   const list = await requireCustomList(agent, did, rkey);
+  const itemRkey = customItemRkey(rkey, show.tmdbId);
+  const already = await seamGetRecord(agent, PUBLIC_REPO, {
+    repo: did,
+    collection: LIST_ITEM_COLLECTION,
+    rkey: itemRkey,
+  });
+  if (already && itemTmdbId(already.value) === show.tmdbId) return { added: false };
   const items = await itemsOnList(agent, did, list.uri);
-  if (items.some((it) => itemTmdbId(it.value) === show.tmdbId)) return { added: false };
   if (listShowsOf(items, list.uri).length >= MAX_LIST_ITEMS) {
     throw new ListError(`A list holds up to ${MAX_LIST_ITEMS} shows.`, 409);
   }
@@ -258,6 +265,7 @@ export async function addShowToList(
     await writeCreate(agent, PUBLIC_REPO, {
       repo: did,
       collection: LIST_ITEM_COLLECTION,
+      rkey: itemRkey,
       record: customListItemRecord(list.uri, display, new Date().toISOString()),
       validate: false,
     });
@@ -267,7 +275,7 @@ export async function addShowToList(
   return { added: true };
 }
 
-/** Takes a show off a custom list (every item for it there). */
+/** Takes a show off a custom list (its one item there, at its key). */
 export async function removeShowFromList(
   agent: Agent,
   did: string,
@@ -276,32 +284,23 @@ export async function removeShowFromList(
 ): Promise<{ removed: number }> {
   const listUri = listUriFor(did, rkey);
   await requireCustomList(agent, did, rkey);
-  let found = (await itemsOnList(agent, did, listUri)).filter((it) => itemTmdbId(it.value) === tmdbId);
-  // The index located them; the PDS copy is what is deleted, and only if it
-  // still is this show on this list. Nothing located: the PDS decides.
-  if (found.length === 0) {
-    found = (await pdsCustomItems(agent, did)).filter(
-      (it) => it.value.listUri === listUri && itemTmdbId(it.value) === tmdbId,
-    );
+  const itemRkey = customItemRkey(rkey, tmdbId);
+  const fresh = await seamGetRecord(agent, PUBLIC_REPO, {
+    repo: did,
+    collection: LIST_ITEM_COLLECTION,
+    rkey: itemRkey,
+  });
+  if (!fresh || fresh.value.listUri !== listUri || itemTmdbId(fresh.value) !== tmdbId) {
+    return { removed: 0 };
   }
-  let removed = 0;
   try {
-    for (const it of found) {
-      const fresh = await seamGetRecord(agent, PUBLIC_REPO, {
-        repo: did,
-        collection: LIST_ITEM_COLLECTION,
-        rkey: rkeyOf(it.uri),
-      });
-      if (!fresh || fresh.value.listUri !== listUri || itemTmdbId(fresh.value) !== tmdbId) continue;
-      await writeDelete(agent, PUBLIC_REPO, {
-        repo: did,
-        collection: LIST_ITEM_COLLECTION,
-        rkey: rkeyOf(it.uri),
-      });
-      removed++;
-    }
+    await writeDelete(agent, PUBLIC_REPO, {
+      repo: did,
+      collection: LIST_ITEM_COLLECTION,
+      rkey: itemRkey,
+    });
   } finally {
     invalidateListItems(did);
   }
-  return { removed };
+  return { removed: 1 };
 }

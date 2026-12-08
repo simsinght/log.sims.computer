@@ -43,7 +43,6 @@ import {
 import { classifySpacesProbe, probeSpacesSupport } from "../src/lib/atproto/spaces-support.ts";
 import { PUBLIC_REPO, createRecord, deleteRecord, type WriteDestination } from "../src/lib/atproto/write.ts";
 import { formatSpaceUri } from "../src/lib/atproto/space-uri.ts";
-import { OLD_WATCH, migrateAccount } from "../src/lib/atproto/lexiconMigration.ts";
 import { SCHEMA_VERSION, openStore } from "../src/lib/appview/store.ts";
 import type { NotesRoute } from "../src/lib/atproto/routing.ts";
 import { setWhen, type WatchPrecision } from "../src/lib/watchDate.ts";
@@ -750,18 +749,6 @@ console.log("appview store: private_notes apart from watches.note");
   s.close();
 }
 
-console.log("lexicon migration under the spaces client");
-{
-  const pds = fakePds();
-  pds.coll("repo", OLD_WATCH).set("3m1", { $type: OLD_WATCH, tmdbId: "1", mediaType: "tv" });
-  // listRecords of the fake ignores space; movePublicDiary only lists repo.
-  const r = await migrateAccount(pds.agent, DID, PUBLIC_REPO, { canWriteOld: false });
-  check("old records + no grant: skipped cleanly, nothing written", r.status === "skipped" && !pds.ops.includes("repo.applyWrites"), r);
-  const empty = fakePds();
-  const r2 = await migrateAccount(empty.agent, DID, PUBLIC_REPO, { canWriteOld: false });
-  check("no old records: done, as before", r2.status === "done");
-}
-
 console.log("unauthenticated spaces check (classifier)");
 {
   check("beta server: InvalidRequest space-ref = supported",
@@ -793,7 +780,7 @@ console.log("lexicons, scope, names");
   check("diary space type: collections log + note, no mood", diary.defs.main.collections.includes(NOTE_COLLECTION) && !/mood/i.test(diary.defs.main.description));
   // The full scope checks are in scripts/oauth-scope-check.ts.
   const scope = SPACES_OAUTH_SCOPE;
-  for (const g of ["include:at.stim.tv.permissions", "repo:at.stim.tv.log", "repo:at.stim.tv.settings", "repo:social.popfeed.feed.list", "repo:social.popfeed.feed.listItem"]) {
+  for (const g of ["include:at.stim.tv.permissions", "repo:at.stim.tv.log", "repo:at.stim.tv.settings", "repo:at.stim.tv.list", "repo:at.stim.tv.listItem"]) {
     check(`spaces scope carries ${g}`, scope.split(" ").includes(g), scope);
   }
   check("LOG_COLLECTION = records.ts WATCH_COLLECTION", src("../src/lib/atproto/records.ts").includes(`WATCH_COLLECTION = "${LOG_COLLECTION}"`));

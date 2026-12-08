@@ -1,12 +1,12 @@
 # Record model
 
-How watch history is stored in the user's PDS. Interoperates with [Popfeed](https://popfeed.social); shapes were confirmed against live Popfeed repos, not just vendored lexicons (see SPEC.md → Lexicons).
+How watch history is stored in the user's PDS. Since December 2026 every record tvlog writes is its own (`at.stim.tv.*`); the shelves and lists keep Popfeed's field names so a mapping to [Popfeed](https://popfeed.social)'s records is mechanical ([lexicons §11](./lexicons.md#11-own-lists-december-2026)). Until then the shelves were Popfeed's own `social.popfeed.feed.list` / `.listItem` records, left in place as a snapshot.
 
 ```mermaid
 flowchart TB
   subgraph repo ["Records in the user's PDS repo"]
-    LIST["social.popfeed.feed.list<br/>currently_watching_tv_shows · watched_tv_shows<br/>tv_show_watchlist"]
-    ITEM["social.popfeed.feed.listItem — one per work<br/>identifiers (tmdbId/imdbId) · display fields (posterUrl, genres, credits)<br/>watchedEpisodes for TV"]
+    LIST["at.stim.tv.list — key = listType<br/>currently_watching_tv_shows · watched_tv_shows<br/>tv_show_watchlist"]
+    ITEM["at.stim.tv.listItem — one per show, key &lt;tmdbId&gt;<br/>identifiers (tmdbId/imdbId) · display fields (posterUrl, genres, credits)<br/>watchedEpisodes"]
     WATCH["at.stim.tv.log — one per play (the diary layer)<br/>watchedAt · tags · note · rewatch · season/episode"]
   end
   ITEM -->|listUri| LIST
@@ -15,12 +15,12 @@ flowchart TB
 
 ## Rules
 
-- Anything Popfeed's lexicon can express lives in Popfeed records; `at.stim.tv.log` adds only what it can't (per-watch tags and notes).
-- Watch status is **list membership** — there is no status field on listItems. Shows logged per-episode sit in `currently_watching_tv_shows` until fully watched. tvlog is TV only: it never writes Popfeed's `watched_movies` / `movie_watchlist` lists or a movie item, and skips any it finds (`src/lib/mediaType.ts`).
-- The **watchlist** is just another list: a show you mean to watch is a listItem in `tv_show_watchlist`. Since a listItem is upserted per work on `identifiers.tmdbId` regardless of which list it's in, logging a watchlisted show's first episode rewrites that same record's `listType`/`listUri` into `currently_watching_tv_shows` — it *migrates* out of the watchlist in place rather than leaving a duplicate.
+- The shelves are list membership on `at.stim.tv.list` / `.listItem` (Popfeed's model and field names); `at.stim.tv.log` adds the per-play diary (tags, notes, dates). Until December 2026 this read "anything Popfeed's lexicon can express lives in Popfeed records"; tvlog now keeps its own records instead ([lexicons §11](./lexicons.md#11-own-lists-december-2026)).
+- Watch status is **list membership** — there is no status field on listItems. Shows logged per-episode sit in `currently_watching_tv_shows` until fully watched. tvlog is TV only: it never writes a movie list or item, and skips any it finds (`src/lib/mediaType.ts`); the copy from Popfeed leaves movie shelves and items behind.
+- The **watchlist** is just another list: a show you mean to watch is a listItem in `tv_show_watchlist`. Since a show's shelf item has one key (`<tmdbId>`) whichever shelf it is on, logging a watchlisted show's first episode rewrites that same record's `listType`/`listUri` into `currently_watching_tv_shows` — it *moves* out of the watchlist in place (same record, same key) rather than leaving a duplicate.
 - A watchlisted show can also hold `watchedEpisodes`: the Trakt import never moves a show off the watchlist (a show you put there for season 2 may have season 1 in the export), it only adds the plays' episodes to that item. Readers treat it as both: it is on the Watchlist page (with "N episodes seen"), the show page shows its ticks, and the home's Watching grid takes it as in progress under the usual recency rule. Logging an episode in the app still moves it to `currently_watching_tv_shows` (you started watching). The plus-sign "Watchlist" button on a show in `currently_watching_tv_shows` moves that same item onto the watchlist with its episodes; removing a watchlisted show that has watched episodes moves it to `currently_watching_tv_shows` instead of deleting it, so no episode is lost.
-- Records store ids and Popfeed display fields, never other resolved metadata; titles are resolved via TMDB at read time.
-- One SHELF listItem per work (upserted on `identifiers.tmdbId`, among items whose `listType` is a TV shelf type); one watch record per play — rewatches are additional watch records, and TV episode plays append to the listItem's `watchedEpisodes`.
+- Records store ids and the display fields (Popfeed's set), never other resolved metadata; titles are resolved via TMDB at read time.
+- One SHELF listItem per show, at the record key `<tmdbId>` (written with `putRecord`; no search); one watch record per play — rewatches are additional watch records, and TV episode plays append to the listItem's `watchedEpisodes`.
 - A watch record names its work by `tmdbId` + `mediaType` (+ `season`/`episode` for TV), never by `subject`. The app still writes `subject` (a strongRef to the listItem at log time), but the lexicon makes it optional and readers never need it: the listItem can be re-written, moved between lists or deleted after the fact, so the ref may be stale or missing.
 - **Private notes** (accounts that chose them in Settings, PDS with spaces): the note is not in the log but in an `at.stim.tv.note` record in the account's diary space, under the log's own rkey; the log in the public repo has no `note`. Where notes live is recorded in the public `at.stim.tv.settings/self` record. See [Lexicons §8](./lexicons.md#8-private-notes-and-the-settings-record-december-2026).
 - `mediaType` is an open set (`knownValues` `movie`, `tv`), and the schema keeps both. The app writes `"tv"` only and reads `"tv"` only: a watch or shared-watchlist record of any other `mediaType` (a movie an earlier import wrote, or a value it doesn't know) is skipped, never shown or counted.
@@ -30,10 +30,10 @@ flowchart TB
 
 ## Lexicon sources
 
-Vendored copies live in `lexicons/`. `social.popfeed.feed.*` shapes were verified against the Popfeed developer's live repo (2026-07-25) after the vendored snapshot proved stale — notable divergences: no status/startedAt/completedAt fields, TV identified by `tmdbId` (not `tmdbTvSeriesId`), media-specific list types. Popfeed also has `social.popfeed.feed.review` (integer rating 1–10) — not yet adopted; ratings are out of scope for now.
+tvlog's own lexicons live in `lexicons/at.stim.tv.*.json` and are published from the `tv.stim.at` authority ([lexicons §4](./lexicons.md#4-how-to-change-a-lexicon)). The vendored `social.popfeed.feed.*` copies there are reference only: tvlog reads Popfeed's records for the one-time copy and writes none. Popfeed's shapes were verified against the Popfeed developer's live repo (2026-07-25), and Popfeed's own published schemas (DNS `_lexicon.feed.popfeed.social`) were read on 2026-12-08: they now include `social.popfeed.feed.log` (dated experiences) and `listItem.status`.
 
-`tv_show_watchlist` is our own coinage, not a value seen in the wild. As of 2026-08-15 the Popfeed developer's repo (did:plc:6hbqm2oftpotwuw7gvvrui3i) exposes a `movie_watchlist` but **no** TV watchlist, and the `listType` field is a free-form string with no enum. Popfeed's watchlist naming is `<creativeWorkType>_watchlist` (the movie `creativeWorkType` is `movie` → `movie_watchlist`), so the TV analogue of `creativeWorkType: tv_show` is `tv_show_watchlist`. Adopt Popfeed's exact value verbatim if one ever appears live.
+`tv_show_watchlist` is our own coinage, not a value seen in the wild (Popfeed has `movie_watchlist`, no TV one); it stays the watchlist shelf's `listType` and record key.
 
 ## Custom lists
 
-A user's own lists ("Comfort rewatch", an imported Trakt list) are the same two Popfeed collections: a `social.popfeed.feed.list` with `listType: "default"` and one `listItem` per show on it, with `listUri` set and **no `listType`**. A show on a shelf can also be on any number of custom lists; the shelf code matches only items whose `listType` is a shelf type, so a list item is never moved or rewritten by logging or the watchlist. Details: [lexicons §10](./lexicons.md#10-custom-lists-december-2026).
+A user's own lists ("Comfort rewatch", an imported Trakt list) are `at.stim.tv.list` records with `listType: "default"`, and one `at.stim.tv.listItem` per show on them at key `<listRkey>-<tmdbId>`, with `listUri` set and **no `listType`**. A show on a shelf can also be on any number of custom lists; the shelf code matches only items whose `listType` is a shelf type, so a list item is never moved or rewritten by logging or the watchlist. Details: [lexicons §10](./lexicons.md#10-custom-lists-december-2026).

@@ -1,31 +1,42 @@
 /**
- * Custom lists: the user's own named lists of shows, beside the three
- * built-in shelves (Currently Watching, Watched Shows, TV Watchlist).
+ * The shelves and the user's own lists: the record model, shared by every
+ * reader and writer, and the pure transforms.
  *
- * No new lexicon. A custom list is another `social.popfeed.feed.list` record
- * and each show on it another `social.popfeed.feed.listItem`, shaped the way
- * Popfeed itself writes a user-made list (seen in live repos, 2026-12):
+ * Records (tvlog's own lexicons, lexicons/at.stim.tv.list.json and
+ * .listItem.json; until December 2026 these were Popfeed's
+ * social.popfeed.feed.list / .listItem, see "The move from Popfeed" below):
  *
- *  - the list: `listType: "default"`, `name`, `description`, `tags: []`,
- *    `ordered: false`, `authorDid`, `createdAt`;
- *  - an item: the usual Popfeed display set (identifiers, creativeWorkType
- *    "tv_show", title, posterUrl, ...) and `listUri` pointing at the list, and
- *    NO `listType` (Popfeed's own custom-list items carry none).
+ *  - at.stim.tv.list: a shelf (listType currently_watching_tv_shows,
+ *    watched_tv_shows or tv_show_watchlist; record key = its listType, so
+ *    there is one of each and it is found without a search) or a list the
+ *    user made (listType "default", key a TID);
+ *  - at.stim.tv.listItem: one show on one list. A shelf item has key
+ *    "<tmdbId>" (one per show across the three shelves; moving it between
+ *    shelves rewrites the same record), carries the shelf's listType and the
+ *    show's watchedEpisodes. A custom-list item has key "<listRkey>-<tmdbId>"
+ *    and no listType.
+ *
+ * Field names and shapes are Popfeed's wherever they mean the same thing
+ * (identifiers.tmdbId, creativeWorkType "tv_show", listUri, listType, the
+ * display fields, watchedEpisodes), so the copy below, the read fallback and
+ * any future mirror are mechanical (docs/lexicons.md has the mapping).
  *
  * How the two kinds are told apart (the rule every reader applies):
  *  - a list is a SHELF when its listType is one of SHELF_LIST_TYPES, CUSTOM
- *    when its listType is "default" or absent; anything else (Popfeed's book,
- *    game, movie shelves, "favorites", ...) is neither and tvlog leaves it
- *    alone;
+ *    when its listType is "default" or absent; anything else is neither and
+ *    tvlog leaves it alone;
  *  - a listItem is a SHELF item only when its listType is a shelf type
- *    (isShelfItem). The shelf machinery (records.ts matchesWork: logging,
- *    watchlist add/remove, the show's watched episodes) never sees a custom
- *    list's item, so adding a show to a list never moves it on the shelves,
- *    and logging an episode never pulls it out of a list. A custom item
- *    belongs to the list its listUri names.
+ *    (isShelfItem). The shelf machinery (records.ts: logging, watchlist
+ *    add/remove, the show's watched episodes) never sees a custom list's
+ *    item, so adding a show to a list never moves it on the shelves, and
+ *    logging an episode never pulls it out of a list. A custom item belongs
+ *    to the list its listUri names.
  *
- * A show can be on several custom lists: one item per (list, show). The
- * shelf rule "one listItem per work" is about shelf items only.
+ * The move from Popfeed (planListCopy): an account's Popfeed TV shelves and
+ * the custom lists tvlog made there are COPIED once into these collections
+ * (src/lib/atproto/listCopy.ts); the Popfeed records are never modified or
+ * deleted. Until the copy has run, readers show what the copy would write
+ * (the same function), so nothing looks empty in between.
  *
  * Pure, no imports beyond ./mediaType.ts and erasable syntax only: the
  * importer's CLI loads it with Node's type stripping, and checks run it
@@ -33,10 +44,15 @@
  */
 import { TV_SHOW_WORK_TYPE, isTvShowItem } from "./mediaType.ts";
 
-export const LIST_COLLECTION = "social.popfeed.feed.list";
-export const LIST_ITEM_COLLECTION = "social.popfeed.feed.listItem";
+export const LIST_COLLECTION = "at.stim.tv.list";
+export const LIST_ITEM_COLLECTION = "at.stim.tv.listItem";
 
-/** Popfeed's listType for a user-made list. */
+// Where the lists lived before December 2026. Read only (the one-time copy
+// and the fallback until it has run); tvlog never writes them.
+export const POPFEED_LIST_COLLECTION = "social.popfeed.feed.list";
+export const POPFEED_LIST_ITEM_COLLECTION = "social.popfeed.feed.listItem";
+
+/** The listType of a user-made list (Popfeed's value, kept). */
 export const CUSTOM_LIST_TYPE = "default";
 
 /** The built-in TV shelves (records.ts ListType). */
@@ -46,9 +62,15 @@ export const SHELF_LIST_TYPES: readonly string[] = [
   "tv_show_watchlist",
 ];
 
-// Limits. The name cap is the lexicon's own (social.popfeed.feed.list
-// name maxLength 100), so whatever another Popfeed client wrote fits too;
-// the UI truncates long names on one line.
+/** Each shelf's name. */
+export const SHELF_NAMES: Record<string, string> = {
+  currently_watching_tv_shows: "Currently Watching",
+  watched_tv_shows: "Watched Shows",
+  tv_show_watchlist: "TV Watchlist",
+};
+
+// Limits. The name cap is the lexicon's own (at.stim.tv.list name
+// maxLength 100, as Popfeed's); the UI truncates long names on one line.
 export const LIST_NAME_MAX = 100;
 // Custom lists per account (the built-in shelves don't count).
 export const MAX_CUSTOM_LISTS = 50;
@@ -107,22 +129,29 @@ export function clampListName(raw: string): string {
   return [...name].slice(0, LIST_NAME_MAX).join("").trim();
 }
 
-/** A new custom list record, shaped like Popfeed's own. */
-export function customListRecord(
-  name: string,
-  authorDid: string,
-  createdAt: string,
-): Record<string, unknown> {
-  return {
-    $type: LIST_COLLECTION,
-    name,
-    listType: CUSTOM_LIST_TYPE,
-    authorDid,
-    description: "",
-    tags: [],
-    ordered: false,
-    createdAt,
-  };
+/** A new custom list record (key: a TID). */
+export function customListRecord(name: string, createdAt: string): Record<string, unknown> {
+  return { $type: LIST_COLLECTION, name, listType: CUSTOM_LIST_TYPE, createdAt };
+}
+
+/** A shelf's list record (key: the listType itself, shelfListRkey). */
+export function shelfListRecord(listType: string, createdAt: string): Record<string, unknown> {
+  return { $type: LIST_COLLECTION, name: SHELF_NAMES[listType] ?? listType, listType, createdAt };
+}
+
+/** A shelf list's record key: its listType. */
+export function shelfListRkey(listType: string): string {
+  return listType;
+}
+
+/** A show's shelf item's record key (one per show, whichever shelf). */
+export function shelfItemRkey(tmdbId: number | string): string {
+  return String(tmdbId);
+}
+
+/** A show's item on a custom list: "<listRkey>-<tmdbId>". */
+export function customItemRkey(listRkey: string, tmdbId: number | string): string {
+  return `${listRkey}-${tmdbId}`;
 }
 
 /** What a custom list item shows of the show (from TMDB). */
@@ -139,9 +168,9 @@ export interface ListItemDisplay {
 }
 
 /**
- * A show's item on a custom list: Popfeed's display set, listUri, no
- * listType, no watchedEpisodes (episodes live on the shelf item). posterUrl
- * is TMDB's image URL (no uploaded blob), as Popfeed's own list items do.
+ * A show's item on a custom list (key customItemRkey): the display set,
+ * listUri, no listType, no watchedEpisodes (episodes live on the shelf
+ * item). posterUrl is TMDB's image URL.
  */
 export function customListItemRecord(
   listUri: string,
@@ -182,6 +211,10 @@ export function rkeyOf(uri: string): string {
 
 export function listUriFor(did: string, rkey: string): string {
   return `at://${did}/${LIST_COLLECTION}/${rkey}`;
+}
+
+export function listItemUriFor(did: string, rkey: string): string {
+  return `at://${did}/${LIST_ITEM_COLLECTION}/${rkey}`;
 }
 
 /** A record as readers meet it (PDS listRecords or the appview's copy). */
@@ -302,4 +335,226 @@ export function toMemberships(
     count: l.count,
     has: items.some((it) => it.value.listUri === l.uri && itemTmdbId(it.value) === tmdbId && !isShelfListType(it.value.listType)),
   }));
+}
+
+// --- the one-time copy from Popfeed (src/lib/atproto/listCopy.ts) ----------
+
+// tvlog started writing custom lists (as Popfeed records) on 2026-12-07. A
+// Popfeed "default" list created before then was made somewhere else
+// (popfeed.social, another client) and is not copied.
+export const CUSTOM_LISTS_SINCE = "2026-12-07T00:00:00.000Z";
+
+/** A record as the copy reads it: its key and value. */
+export interface KeyedRecord {
+  rkey: string;
+  value: Record<string, unknown>;
+}
+
+export interface ListCopyPlan {
+  // What to write, in this order: every item, then every list (the lists
+  // last: an account "has its own lists" once one exists, so a copy cut
+  // short never looks finished).
+  items: KeyedRecord[];
+  lists: KeyedRecord[];
+  skipped: {
+    // Popfeed lists left alone: other media's shelves, "favorites", ...
+    otherLists: number;
+    // "default" lists made before CUSTOM_LISTS_SINCE.
+    olderCustomLists: number;
+    // "default" lists holding something that isn't a TV show tvlog can show.
+    mixedCustomLists: number;
+    // items not copied (movies, books, items of a skipped list, bad ids).
+    items: number;
+  };
+}
+
+function str(v: unknown): string | undefined {
+  return typeof v === "string" && v !== "" ? v : undefined;
+}
+
+function wellFormedEpisodes(v: unknown): { seasonNumber: number; episodeNumber: number; tmdbId?: string }[] {
+  if (!Array.isArray(v)) return [];
+  const out: { seasonNumber: number; episodeNumber: number; tmdbId?: string }[] = [];
+  for (const e of v) {
+    if (!e || typeof e !== "object") continue;
+    const ep = e as Record<string, unknown>;
+    if (!Number.isInteger(ep.seasonNumber) || !Number.isInteger(ep.episodeNumber)) continue;
+    const o: { seasonNumber: number; episodeNumber: number; tmdbId?: string } = {
+      seasonNumber: ep.seasonNumber as number,
+      episodeNumber: ep.episodeNumber as number,
+    };
+    if (ep.tmdbId !== undefined && ep.tmdbId !== null && ep.tmdbId !== "") o.tmdbId = String(ep.tmdbId);
+    out.push(o);
+  }
+  return out;
+}
+
+/**
+ * A Popfeed listItem's value as an at.stim.tv.listItem value: the same
+ * fields (Popfeed's legacy tmdbTvSeriesId read as tmdbId), on `listUri`.
+ * Uploaded poster/backdrop blobs are not carried (their posterUrl is), and
+ * nor is anything else Popfeed-specific.
+ */
+export function ownItemFromPopfeed(
+  value: Record<string, unknown>,
+  tmdbId: number,
+  listUri: string,
+  listType: string | undefined,
+  fallbackAddedAt: string,
+): Record<string, unknown> {
+  const ids = (value.identifiers ?? {}) as Record<string, unknown>;
+  const identifiers: Record<string, string> = { tmdbId: String(tmdbId) };
+  if (str(ids.imdbId)) identifiers.imdbId = ids.imdbId as string;
+  const out: Record<string, unknown> = {
+    $type: LIST_ITEM_COLLECTION,
+    identifiers,
+    creativeWorkType: TV_SHOW_WORK_TYPE,
+    listUri,
+  };
+  if (listType) out.listType = listType;
+  for (const k of ["title", "posterUrl", "backdropUrl", "releaseDate", "mainCredit", "mainCreditRole"]) {
+    if (str(value[k])) out[k] = value[k];
+  }
+  if (Array.isArray(value.genres)) {
+    const genres = value.genres.filter((g): g is string => typeof g === "string");
+    if (genres.length > 0) out.genres = genres;
+  }
+  const eps = wellFormedEpisodes(value.watchedEpisodes);
+  if (eps.length > 0) out.watchedEpisodes = eps;
+  out.addedAt = str(value.addedAt) ?? fallbackAddedAt;
+  return out;
+}
+
+function mergeEpisodes(a: unknown, b: unknown): unknown {
+  const seen = new Set<string>();
+  const out: { seasonNumber: number; episodeNumber: number; tmdbId?: string }[] = [];
+  for (const e of [...wellFormedEpisodes(a), ...wellFormedEpisodes(b)]) {
+    const k = `${e.seasonNumber}-${e.episodeNumber}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(e);
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+/**
+ * Pure: what the one-time copy writes for an account, from its Popfeed list
+ * and listItem records (in listRecords order, newest key first). The rule:
+ *
+ *  - the three TV shelves: always written (empty or not; they are also the
+ *    mark that the copy has finished). Each Popfeed TV shelf item (a
+ *    "tv_show" on one of the three shelf types, with a usable tmdbId)
+ *    becomes the show's shelf item, key "<tmdbId>", on the same shelf. A show
+ *    with several shelf items (another client's duplicate) gets one: the
+ *    first in listRecords order decides the shelf and display fields, as the
+ *    shelf code always picked, and every item's watchedEpisodes are merged
+ *    so no episode is lost.
+ *  - "default" (or listType-less) lists: copied, same record key, when
+ *    created on or after CUSTOM_LISTS_SINCE (tvlog could not have made one
+ *    before) AND every item on them is a TV show tvlog can show (an empty
+ *    list qualifies). One item per (list, show), key "<listRkey>-<tmdbId>",
+ *    the earliest add kept.
+ *  - everything else is skipped: Popfeed's movie, book, game shelves and
+ *    other list types, older or mixed "default" lists, movie items.
+ */
+export function planListCopy(
+  did: string,
+  lists: KeyedRecord[],
+  items: KeyedRecord[],
+  now: string,
+): ListCopyPlan {
+  const skipped = { otherLists: 0, olderCustomLists: 0, mixedCustomLists: 0, items: 0 };
+  const popfeedUri = (rkey: string) => `at://${did}/${POPFEED_LIST_COLLECTION}/${rkey}`;
+
+  // Items by the Popfeed list they name.
+  const byListUri = new Map<string, KeyedRecord[]>();
+  for (const it of items) {
+    const uri = it.value.listUri;
+    if (typeof uri !== "string") continue;
+    let arr = byListUri.get(uri);
+    if (!arr) byListUri.set(uri, (arr = []));
+    arr.push(it);
+  }
+
+  const outLists: KeyedRecord[] = [];
+  const outItems: KeyedRecord[] = [];
+  const copiedItemKeys = new Set<string>();
+
+  // Shelves.
+  const shelfCreated = new Map<string, string>();
+  for (const l of lists) {
+    const t = l.value.listType;
+    if (isShelfListType(t) && !shelfCreated.has(t as string)) {
+      shelfCreated.set(t as string, str(l.value.createdAt) ?? now);
+    }
+  }
+  for (const t of SHELF_LIST_TYPES) {
+    outLists.push({ rkey: shelfListRkey(t), value: shelfListRecord(t, shelfCreated.get(t) ?? now) });
+  }
+  const shelfByShow = new Map<number, KeyedRecord>();
+  for (const it of items) {
+    if (!isShelfItem(it.value)) continue;
+    const id = itemTmdbId(it.value);
+    if (id === null) continue;
+    copiedItemKeys.add(it.rkey);
+    const prev = shelfByShow.get(id);
+    if (prev) {
+      const eps = mergeEpisodes(prev.value.watchedEpisodes, it.value.watchedEpisodes);
+      if (eps) prev.value.watchedEpisodes = eps;
+      continue;
+    }
+    const listType = it.value.listType as string;
+    shelfByShow.set(id, {
+      rkey: shelfItemRkey(id),
+      value: ownItemFromPopfeed(it.value, id, listUriFor(did, shelfListRkey(listType)), listType, now),
+    });
+  }
+  outItems.push(...shelfByShow.values());
+
+  // Custom lists.
+  for (const l of lists) {
+    if (isShelfListType(l.value.listType)) continue;
+    if (!isCustomListRecord(l.value)) {
+      skipped.otherLists++;
+      continue;
+    }
+    const createdAt = str(l.value.createdAt);
+    if (!createdAt || createdAt < CUSTOM_LISTS_SINCE) {
+      skipped.olderCustomLists++;
+      continue;
+    }
+    const members = (byListUri.get(popfeedUri(l.rkey)) ?? []).filter((it) => !isShelfListType(it.value.listType));
+    if (members.some((it) => itemTmdbId(it.value) === null)) {
+      skipped.mixedCustomLists++;
+      continue;
+    }
+    const name = clampListName(typeof l.value.name === "string" ? l.value.name : "") || "Untitled list";
+    const value: Record<string, unknown> = { ...customListRecord(name, createdAt) };
+    if (str(l.value.description)) value.description = [...(l.value.description as string)].slice(0, 500).join("");
+    outLists.push({ rkey: l.rkey, value });
+    const ownUri = listUriFor(did, l.rkey);
+    const byShow = new Map<number, KeyedRecord>();
+    for (const it of members) {
+      copiedItemKeys.add(it.rkey);
+      const id = itemTmdbId(it.value) as number;
+      const v = ownItemFromPopfeed(it.value, id, ownUri, undefined, now);
+      delete v.watchedEpisodes;
+      const prev = byShow.get(id);
+      if (!prev || (v.addedAt as string) < (prev.value.addedAt as string)) {
+        byShow.set(id, { rkey: customItemRkey(l.rkey, id), value: v });
+      }
+    }
+    outItems.push(...byShow.values());
+  }
+  skipped.items = items.filter((it) => !copiedItemKeys.has(it.rkey)).length;
+  return { items: outItems, lists: outLists, skipped };
+}
+
+/** The copy's records as readers meet them (uri + value), newest key first. */
+export function copyPlanRecords(did: string, plan: ListCopyPlan): { lists: ListRecordIn[]; items: ListRecordIn[] } {
+  const desc = (a: KeyedRecord, b: KeyedRecord) => (a.rkey < b.rkey ? 1 : a.rkey > b.rkey ? -1 : 0);
+  return {
+    lists: [...plan.lists].sort(desc).map((r) => ({ uri: listUriFor(did, r.rkey), value: r.value })),
+    items: [...plan.items].sort(desc).map((r) => ({ uri: listItemUriFor(did, r.rkey), value: r.value })),
+  };
 }

@@ -156,7 +156,7 @@ export async function getWatching(
   diaryDest: WriteDestination = PUBLIC_REPO,
 ): Promise<WatchingResult> {
   const [{ items, shelvedIds, hasWatchlist }, values] = await Promise.all([
-    // Currently-watching is the public Popfeed shelf — unchanged. Only the
+    // Currently-watching is the public shelf — unchanged. Only the
     // diary watch records follow the space routing.
     listCurrentlyWatchingAndShelved(agent, did),
     recentDiaryValues(agent, did, diaryDest),

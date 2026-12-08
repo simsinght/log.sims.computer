@@ -85,6 +85,28 @@ either way. With the volume, TMDB responses and optimized images survive a
 redeploy too, so a new container starts warm (`docs/architecture.md` → TMDB
 cache). Losing the volume just means signing in again.
 
+## Release notes that need an order
+
+**Own lists (December 2026, branch `own-lists`).** The shelves and lists move
+from Popfeed's records to `at.stim.tv.list` / `.listItem`
+(`docs/lexicons.md` §11). Order:
+
+1. Publish the lexicons first: `scripts/publish-lexicons.mjs` (new:
+   `at.stim.tv.list`, `.listItem`, and the permission set
+   `at.stim.tv.authApp`; the rest print `unchanged`).
+2. Deploy with `TVLOG_OAUTH_INCLUDE` unset (explicit `repo:at.stim.tv.*`
+   scopes). On start the appview migrates its database to schema v7 (drops the
+   indexed Popfeed rows; accounts re-read on their next request).
+3. Signed-in users with the old scope see "tvlog was updated: sign in again";
+   their pages keep working meanwhile. Each account's lists are copied once
+   (background, or before its first list write). `TVLOG_LIST_COPY=off` holds
+   the background copy if something looks wrong; nothing is ever written to
+   or deleted from the Popfeed collections.
+4. Optional, after a real sign-in test against bsky.social with
+   `include:at.stim.tv.authApp`: set `TVLOG_OAUTH_INCLUDE=on` and recreate the
+   container (one "tvlog" consent entry instead of five rows; refused
+   includes fall back to the explicit scopes).
+
 ## Gotchas learned the hard way
 
 - Plain `ssh nimbus` gets a non-login PATH **without** `/usr/local/bin` —

@@ -13,6 +13,7 @@ import {
 } from "@/lib/atproto/privateNotes";
 import { recordPrivateNoteWrite } from "@/lib/privateNotesIndex";
 import { unwatchEpisode } from "@/lib/atproto/unwatchEpisode";
+import { ensureOwnLists } from "@/lib/atproto/listCopy";
 import { showDiaryWatches } from "@/lib/appview/readers";
 import { setWhen, withPrecision, type WatchPrecision } from "@/lib/watchDate";
 import {
@@ -73,7 +74,7 @@ function intField(raw: unknown, min: number): number | null {
  * ("date unknown": the field is removed from the record, with any
  * watchedAtPrecision). A new watchedAt comes with its watchedAtPrecision
  * ("year" / "month" / "day"), or without one (or null) for an exact time,
- * which removes the field. The shelf (Popfeed listItem) holds no dates, so it is not touched.
+ * which removes the field. The shelf (the show's listItem) holds no dates, so it is not touched.
  */
 export async function PUT(request: NextRequest) {
   const agent = await getAuthedAgent();
@@ -272,6 +273,13 @@ async function deleteWatch(
       return bad("Watch not found", 404);
     }
     value = existing.value;
+    // A TV episode's last log takes the episode off the shelf item: make sure
+    // that can happen (the session may write the lists, the account's lists
+    // have moved to at.stim.tv) before the log goes, so nothing is left
+    // half-done.
+    if (typeof value.season === "number" && typeof value.episode === "number") {
+      await ensureOwnLists(agent, did);
+    }
     await deleteRecord(agent, routing.diary, {
       repo: did,
       collection: WATCH_COLLECTION,

@@ -209,9 +209,23 @@ console.log("readers skip movie shelf items");
   const pick = records.pickShowItem(all, 1396);
   check("show page: the movie item sharing the id is not the show's item", pick?.value.creativeWorkType === "tv_show", pick?.value);
   const state = await records.getShowListItem(fakeAgent as never, DID, 1396);
-  check("getShowListItem: the show's own item and ticks", state?.uri.endsWith("/i5") === true && state.watchedEpisodes.length === 2, state);
+  // This account is still on Popfeed records: the show page reads what the
+  // one-time copy would write (src/lib/atproto/listCopy.ts), read only.
+  check("getShowListItem (before the copy): the show's item, at its new key, with its ticks", state?.uri === `at://${DID}/at.stim.tv.listItem/1396` && state.watchedEpisodes.length === 2, state);
   const none = await records.getShowListItem(fakeAgent as never, DID, 680);
   check("a movie-only id has no show item", none === null, none);
+  check("reading wrote nothing", writes.length === 0, writes);
+}
+
+console.log("the copy to at.stim.tv.list* takes TV only");
+{
+  const L = await import("../src/lib/lists.ts");
+  const keyed = (c: Record<string, Record<string, unknown>>) => Object.entries(c).map(([rkey, value]) => ({ rkey, value }));
+  const plan = L.planListCopy(DID, keyed(lists), keyed(items), "2026-12-08T00:00:00.000Z");
+  check("items: the two shows, at their keys", plan.items.map((r) => r.rkey).sort().join() === "1396,1399", plan.items.map((r) => r.rkey));
+  check("no movie item is copied", plan.items.every((r) => r.value.creativeWorkType === "tv_show"));
+  check("lists: the three TV shelves only (movie shelves skipped)", plan.lists.map((r) => r.rkey).sort().join() === "currently_watching_tv_shows,tv_show_watchlist,watched_tv_shows" && plan.skipped.otherLists === 2, plan.skipped);
+  check("4 movie items skipped", plan.skipped.items === 4, plan.skipped);
 }
 
 console.log(failures ? `\n${failures} FAILED` : "\nall ok");

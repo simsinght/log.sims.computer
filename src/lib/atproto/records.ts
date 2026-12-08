@@ -14,13 +14,20 @@ import {
   listRecords as seamListRecords,
   type WriteDestination,
 } from "@/lib/atproto/write";
-import { noteIndexReadFailure, readyStore } from "@/lib/appview/service";
 import type { WatchlistRoute } from "@/lib/atproto/routing";
 import { SpaceCredentialManager } from "@/lib/atproto/space-credentials";
 import { episodeAlreadyWatched } from "@/lib/nextEpisode";
 import { setWhen, withPrecision, type WatchPrecision } from "@/lib/watchDate";
 import { TV, TV_SHOW_WORK_TYPE, isTvMediaType, isTvShowItem } from "@/lib/mediaType";
-import { isShelfItem } from "@/lib/lists";
+import {
+  LIST_COLLECTION,
+  LIST_ITEM_COLLECTION,
+  isShelfItem,
+  listUriFor,
+  shelfItemRkey,
+  shelfListRkey,
+} from "@/lib/lists";
+import { ensureOwnLists, isKnownCopied, readListRecords } from "@/lib/atproto/listCopy";
 import { spaceMemberDids } from "@/lib/atproto/spaces";
 import {
   invalidateListItems,
@@ -29,38 +36,32 @@ import {
 
 export { invalidateListItems };
 
-// The cached scan (see ./listItemCache) for the read-only list readers below.
+// The cached scan (see ./listItemCache) for the read-only list readers
+// below: the account's own listItems, or, until its copy from Popfeed has
+// run, what the copy would write (./listCopy readListRecords).
 function readListItemsCached(agent: Agent, did: string) {
-  return readListItemsCachedWith(did, () =>
-    listAllRecords(agent, did, LIST_ITEM_COLLECTION),
-  );
+  return readListItemsCachedWith(did, async () => (await readListRecords(agent, did)).items);
 }
 
-export const LIST_COLLECTION = "social.popfeed.feed.list";
-export const LIST_ITEM_COLLECTION = "social.popfeed.feed.listItem";
+// The shelves and lists live in tvlog's own collections (src/lib/lists.ts).
+export { LIST_COLLECTION, LIST_ITEM_COLLECTION };
 export const WATCH_COLLECTION = "at.stim.tv.log";
 // The shared-watchlist space's record type. A lightweight per-show entry —
-// written into each member's own space-repo, no Popfeed list/blob machinery.
+// written into each member's own space-repo, no list/blob machinery.
 // Spaces don't validate lexicons, so this ships without a lexicon file.
 export const WATCHLIST_ITEM_COLLECTION = "at.stim.tv.watchlistItem";
 
 // applyWrites accepts up to 200 operations per request.
 const WRITE_BATCH = 200;
 
-// Popfeed keys "watched" state by which media-type-specific list an item lives
-// in — there is no status field. A show logged per-episode is "currently
+// "Watched" state is which shelf a show's item sits on (as Popfeed models
+// it; there is no status field). A show logged per-episode is "currently
 // watching", a show logged whole is "watched". tvlog is TV only
-// (src/lib/mediaType.ts): it never creates Popfeed's movie lists.
+// (src/lib/mediaType.ts).
 export type ListType =
   | "currently_watching_tv_shows"
   | "watched_tv_shows"
   | "tv_show_watchlist";
-
-const LIST_NAMES: Record<ListType, string> = {
-  currently_watching_tv_shows: "Currently Watching",
-  watched_tv_shows: "Watched Shows",
-  tv_show_watchlist: "TV Watchlist",
-};
 
 function targetListType(isPerEpisode: boolean): ListType {
   return isPerEpisode ? "currently_watching_tv_shows" : "watched_tv_shows";
@@ -87,9 +88,6 @@ interface ListItemValue {
   watchedEpisodes?: WatchedEpisode[];
   [key: string]: unknown;
 }
-
-// key: `${did}:${listType}` -> list uri
-const listUriCache = new Map<string, string>();
 
 export async function listAllRecords(
   agent: Agent,
@@ -119,51 +117,14 @@ export async function listAllRecords(
   return out;
 }
 
-export async function ensureList(
-  agent: Agent,
-  did: string,
-  listType: ListType,
-): Promise<string> {
-  const cacheKey = `${did}:${listType}`;
-  const cached = listUriCache.get(cacheKey);
-  if (cached) return cached;
-
-  // The appview's copy of the list containers when it is ready (same order
-  // a listRecords scan meets them in); the scan otherwise.
-  const store = readyStore(did);
-  let indexed: { uri: string; value: Record<string, unknown> }[] | null = null;
-  if (store) {
-    try {
-      indexed = store.listRecordsRaw(did).map((r) => ({
-        uri: `at://${did}/${LIST_COLLECTION}/${r.rkey}`,
-        value: r.value,
-      }));
-    } catch (err) {
-      noteIndexReadFailure(err);
-    }
-  }
-  const lists = indexed ?? (await listAllRecords(agent, did, LIST_COLLECTION));
-  const existing = lists.find((r) => r.value.listType === listType);
-  if (existing) {
-    listUriCache.set(cacheKey, existing.uri);
-    return existing.uri;
-  }
-
-  const created = await writeCreate(agent, PUBLIC_REPO, {
-    repo: did,
-    collection: LIST_COLLECTION,
-    record: {
-      $type: LIST_COLLECTION,
-      name: LIST_NAMES[listType],
-      listType,
-      authorDid: did,
-      description: "",
-      createdAt: new Date().toISOString(),
-    },
-    validate: false,
-  });
-  listUriCache.set(cacheKey, created.uri);
-  return created.uri;
+/**
+ * The shelf's list URI. Shelves have fixed record keys (their listType), and
+ * every list write first goes through ensureOwnLists (./listCopy), whose
+ * copy always writes the three shelf records, so the record exists; nothing
+ * to look up or create.
+ */
+export function ensureList(did: string, listType: ListType): string {
+  return listUriFor(did, shelfListRkey(listType));
 }
 
 /**
@@ -192,53 +153,28 @@ interface RepoRecord {
   value: Record<string, unknown>;
 }
 
-// The account's listItem for a work — the first match in listRecords order
-// (newest rkey first), optionally only on one list. With the appview ready
-// for the account, the index LOCATES the record (0 scans) and the PDS is
-// still the authority: the record is re-read from the PDS by rkey, so a
-// read-modify-write starts from the PDS copy (poster blob ref included), never
-// the index's. A located record that is gone or no longer matches falls back
-// to the full scan, and so does "no match in the index" — a miss costs a scan
-// (the first log of a new show) but can never create a duplicate item.
+// The account's shelf item for a show: the record at the show's fixed key
+// ("<tmdbId>", src/lib/lists.ts shelfItemRkey), read from the PDS (the
+// authority; a read-modify-write starts from its copy), optionally only when
+// it is on one shelf. One getRecord, no scan: the key can't hold another
+// show's item. For an account whose copy from Popfeed has run (every write
+// path calls ensureOwnLists first).
 async function findWorkItem(
   agent: Agent,
   did: string,
   tmdbId: number,
   listType?: string,
 ): Promise<RepoRecord | null> {
-  const idStr = String(tmdbId);
-  const fits = (value: Record<string, unknown>) =>
-    matchesWork(value, idStr) &&
-    (listType === undefined || value.listType === listType);
-
-  const store = readyStore(did);
-  if (store) {
-    let located: { rkey: string; value: Record<string, unknown> } | undefined;
-    try {
-      located = store
-        .listItemRecords(did, { tmdbId: idStr })
-        .find((r) => fits(r.value));
-    } catch (err) {
-      noteIndexReadFailure(err);
-    }
-    // No match in the index is NOT trusted for a write: fall through to the
-    // scan, so a listItem another client created moments ago (not yet in the
-    // index) is still found and the show never gets a second item.
-    if (located) {
-      const fresh = await seamGetRecord(agent, PUBLIC_REPO, {
-        repo: did,
-        collection: LIST_ITEM_COLLECTION,
-        rkey: located.rkey,
-      });
-      if (fresh && fits(fresh.value)) return fresh;
-      console.warn("[records] indexed listItem moved on the PDS; scanning", {
-        found: Boolean(fresh),
-      });
-    }
-  }
-
-  const items = await listAllRecords(agent, did, LIST_ITEM_COLLECTION);
-  return items.find((r) => fits(r.value)) ?? null;
+  const fresh = await seamGetRecord(agent, PUBLIC_REPO, {
+    repo: did,
+    collection: LIST_ITEM_COLLECTION,
+    rkey: shelfItemRkey(tmdbId),
+  });
+  if (!fresh) return null;
+  return matchesWork(fresh.value, String(tmdbId)) &&
+    (listType === undefined || fresh.value.listType === listType)
+    ? fresh
+    : null;
 }
 
 export interface ShowListItem {
@@ -251,11 +187,20 @@ export interface ShowListItem {
 // The show's listItem as the catch-up planner and show page need it: where it
 // lives, which list it sits on, and which episodes the account has already
 // marked watched. Null when the show has never been added to any list.
+// Before the account's copy from Popfeed has run, read from what the copy
+// would write (a read only; ./listCopy).
 export async function getShowListItem(
   agent: Agent,
   did: string,
   tmdbId: number,
 ): Promise<ShowListItem | null> {
+  if (!isKnownCopied(did)) {
+    const r = await readListRecords(agent, did);
+    if (!r.copied) {
+      const item = pickShowItem(r.items, tmdbId);
+      return item ? toShowListItem(item) : null;
+    }
+  }
   const existing = await findWorkItem(agent, did, tmdbId);
   return existing ? toShowListItem(existing) : null;
 }
@@ -305,12 +250,12 @@ interface Blob {
   size: number;
 }
 
-// The card on popfeed.social is drawn from these denormalized fields, so every
-// listItem write carries the full TMDB-derived display set. The poster is a
-// TMDB URL (posterUrl, w500), as on custom-list items, the importer's shelf
-// items and most of Popfeed's own items; nothing is uploaded, so the OAuth
-// scopes carry no blob grant. An item that already holds an uploaded poster
-// blob (written before December 2026) keeps it and its URL.
+// A shelf card is drawn from these denormalized fields (Popfeed's display
+// set and names), so every listItem write carries the full TMDB-derived
+// display set. The poster is a TMDB URL (posterUrl, w500), as on custom-list
+// items and the importer's shelf items; nothing is uploaded, so the OAuth
+// scopes carry no blob grant. (Items copied from Popfeed carry no blob; a
+// few keep a posterUrl that points at the old Popfeed record's blob.)
 export interface DisplayFields {
   title: string;
   identifiers: Record<string, string>;
@@ -382,16 +327,17 @@ export async function upsertListItemWithHistory(
   did: string,
   input: UpsertWorkInput,
 ): Promise<{ subject: StrongRef; alreadyWatched: boolean }> {
+  await ensureOwnLists(agent, did);
   const isPerEpisode = input.season !== undefined || input.episode !== undefined;
   const listType = targetListType(isPerEpisode);
-  const listUri = await ensureList(agent, did, listType);
+  const listUri = ensureList(did, listType);
 
   const detail = await getWorkDetail(TV, input.tmdbId);
 
-  // Match on tmdbId across ALL lists, not just the target one. A show sitting in
-  // the watchlist is found here and putRecord'd in place with the new listType +
-  // listUri, so its first logged episode migrates it out of the watchlist into
-  // currently-watching rather than creating a duplicate.
+  // The show's one shelf item, whichever shelf. A show sitting in the
+  // watchlist is found here and putRecord'd in place (same key) with the new
+  // listType + listUri, so its first logged episode moves it out of the
+  // watchlist into currently-watching rather than creating a duplicate.
   const existing = await findWorkItem(agent, did, input.tmdbId);
 
   const now = new Date().toISOString();
@@ -437,28 +383,18 @@ export async function upsertListItemWithHistory(
   if (episodes.length > 0) value.watchedEpisodes = dedupeEpisodes(episodes);
 
   try {
-    if (existing) {
-      const rkey = existing.uri.split("/").pop() as string;
-      const put = await writePut(agent, PUBLIC_REPO, {
-        repo: did,
-        collection: LIST_ITEM_COLLECTION,
-        rkey,
-        record: value,
-        validate: false,
-      });
-      return { subject: { uri: put.uri, cid: put.cid }, alreadyWatched };
-    }
-
-    const created = await writeCreate(agent, PUBLIC_REPO, {
+    // At the show's fixed key: a create the first time, an update after.
+    const params = {
       repo: did,
       collection: LIST_ITEM_COLLECTION,
+      rkey: shelfItemRkey(input.tmdbId),
       record: value,
       validate: false,
-    });
-    return {
-      subject: { uri: created.uri, cid: created.cid },
-      alreadyWatched,
     };
+    const put = existing
+      ? await writePut(agent, PUBLIC_REPO, params)
+      : await writeCreate(agent, PUBLIC_REPO, params);
+    return { subject: { uri: put.uri, cid: put.cid }, alreadyWatched };
   } finally {
     // Even a failed write may have landed; the next read rescans either way.
     invalidateListItems(did);
@@ -705,7 +641,7 @@ async function moveListItem(
   listType: ListType,
   addedAt?: string,
 ): Promise<StrongRef> {
-  const listUri = await ensureList(agent, did, listType);
+  const listUri = ensureList(did, listType);
   const record: Record<string, unknown> = { ...existing.value, listUri, listType };
   if (addedAt) record.addedAt = addedAt;
   try {
@@ -763,6 +699,7 @@ export async function addToWatchlist(
     return { ref: { uri: put.uri, cid: put.cid }, state: "watchlist" };
   }
 
+  await ensureOwnLists(agent, did);
   const existing = await findWorkItem(agent, did, input.tmdbId);
   if (existing) {
     if (existing.value.listType === "currently_watching_tv_shows") {
@@ -775,7 +712,7 @@ export async function addToWatchlist(
     };
   }
 
-  const listUri = await ensureList(agent, did, "tv_show_watchlist");
+  const listUri = ensureList(did, "tv_show_watchlist");
   const detail = await getWorkDetail(TV, input.tmdbId);
   const display = buildDisplayFields(detail, input.title);
 
@@ -791,6 +728,7 @@ export async function addToWatchlist(
     const created = await writeCreate(agent, PUBLIC_REPO, {
       repo: did,
       collection: LIST_ITEM_COLLECTION,
+      rkey: shelfItemRkey(input.tmdbId),
       record: value,
       validate: false,
     });
@@ -830,6 +768,7 @@ export async function removeFromWatchlist(
     }
   }
 
+  await ensureOwnLists(agent, did);
   const existing = await findWorkItem(agent, did, tmdbId, "tv_show_watchlist");
   if (!existing) return { removed: false, state: "none" };
   if (toShowListItem(existing).watchedEpisodes.length > 0) {

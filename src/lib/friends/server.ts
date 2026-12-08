@@ -1,7 +1,7 @@
 /**
  * The Friends row, wired: ./core.ts with the appview's store, a second
  * Jetstream socket (collection-only: every account's at.stim.tv.log commits,
- * no DID filter; the popfeed collections keep their DID-filtered socket in
+ * no DID filter; the list collections keep their DID-filtered socket in
  * src/lib/appview/service.ts), the public Bluesky AppView (follows,
  * profiles), the relay (discovery) and strangers' PDSes (catch-ups).
  *

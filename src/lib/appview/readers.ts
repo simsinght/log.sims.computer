@@ -67,7 +67,7 @@ import {
   type WatchingResult,
 } from "@/lib/watching";
 import { watchingCutoffMs } from "@/lib/watchingRank";
-import { getStore, indexReadiness, noteIndexReadFailure, readyStore } from "./service";
+import { getStore, indexReadiness, noteIndexReadFailure, readyListStore, readyStore } from "./service";
 import { overlayNotes } from "@/lib/atproto/privateNotes";
 import { privateNotesFor } from "@/lib/privateNotesIndex";
 import type { RawRecord, Store } from "./store";
@@ -462,13 +462,14 @@ function* episodeWatchesForCards(store: Store, did: string) {
  * The account's listItem for a show (list state + watched episodes), for the
  * show/season/episode pages. Index: the stored copies of that show's
  * listItems, picked and shaped by the same code as the scan
- * (pickShowItem/toShowListItem). PDS: getShowListItem (a full listItem scan,
- * ~7-8 pages). Readiness without a routing check: listItems live in the
+ * (pickShowItem/toShowListItem). PDS: getShowListItem (one getRecord at the
+ * show's key, or a scan before the account's copy from Popfeed has run).
+ * List readiness (readyListStore) without a routing check: listItems live in the
  * public repo under either routing (and spaces accounts aren't served).
  */
 export async function showListItem(agent: Caller, tmdbId: number): Promise<ShowListItem | null> {
   const did = agent.did;
-  const store = readyStore(did);
+  const store = readyListStore(did);
   return indexOrPds(
     "show-state",
     store,
@@ -573,7 +574,7 @@ export function showDiaryWatchesFromIndex(store: Store, did: string, tmdbId: num
  */
 export async function watching(agent: Caller, routing: RecordRouting): Promise<WatchingResult> {
   const did = agent.did;
-  const store = readyStore(did, routing);
+  const store = readyListStore(did, routing);
   return indexOrPds(
     "watching",
     store,
@@ -615,7 +616,7 @@ export function watchingInputsFromIndex(store: Store, did: string, nowMs: number
  */
 export async function watchlist(agent: Caller, routing: RecordRouting): Promise<WatchlistShow[]> {
   const did = agent.did;
-  const store = routing.watchlist.mode === "public" ? readyStore(did, routing) : null;
+  const store = routing.watchlist.mode === "public" ? readyListStore(did, routing) : null;
   return indexOrPds(
     "watchlist",
     store,
@@ -650,7 +651,7 @@ export async function customLists(agent: Caller): Promise<CustomList[]> {
   const did = agent.did;
   return indexOrPds(
     "lists",
-    readyStore(did),
+    readyListStore(did),
     (store) => customListsFromIndex(store, did),
     () => getCustomLists(agent, did),
   );
@@ -668,7 +669,7 @@ export async function customList(agent: Caller, rkey: string): Promise<CustomLis
   const did = agent.did;
   return indexOrPds(
     "list",
-    readyStore(did),
+    readyListStore(did),
     (store) => customListFromIndex(store, did, rkey),
     () => getCustomList(agent, did, rkey),
   );
@@ -689,7 +690,7 @@ export async function listMemberships(agent: Caller, tmdbId: number): Promise<Li
   const did = agent.did;
   return indexOrPds(
     "list-memberships",
-    readyStore(did),
+    readyListStore(did),
     (store) =>
       toMemberships(
         listIn(did, LIST_COLLECTION, store.listRecordsRaw(did)),

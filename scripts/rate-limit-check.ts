@@ -32,7 +32,7 @@ import type { ParsedExport, PlayEvent } from "../src/lib/import/parse.ts";
 import { groupWorks } from "../src/lib/import/parse.ts";
 import { upstreamError } from "../src/lib/apiErrors.ts";
 import { LOG_COLLECTION, NOTE_COLLECTION, createWithPrivateNote, editLog } from "../src/lib/atproto/privateNotes.ts";
-import { OLD_WATCH, NEW_WATCH, migrateAccount } from "../src/lib/atproto/lexiconMigration.ts";
+import { copyListsFromPopfeed } from "../src/lib/atproto/listCopy.ts";
 import { formatSpaceUri } from "../src/lib/atproto/space-uri.ts";
 
 let failures = 0;
@@ -300,8 +300,8 @@ console.log("importer: stops at the reserve, resumes after the hourly reset");
     if (interactive.ok > 0 || interactive.failed.length > 0) return;
     for (let i = 0; i < 5; i++) {
       try {
-        const c = await createRecord(asAgent(pds), PUBLIC_REPO, { repo: DID, collection: "social.popfeed.feed.listItem", record: { n: i } });
-        await putRecord(asAgent(pds), PUBLIC_REPO, { repo: DID, collection: "social.popfeed.feed.listItem", rkey: c.uri.split("/").pop() as string, record: { n: i, more: true } });
+        const c = await createRecord(asAgent(pds), PUBLIC_REPO, { repo: DID, collection: "at.stim.tv.listItem", record: { n: i } });
+        await putRecord(asAgent(pds), PUBLIC_REPO, { repo: DID, collection: "at.stim.tv.listItem", rkey: c.uri.split("/").pop() as string, record: { n: i, more: true } });
         await createRecord(asAgent(pds), PUBLIC_REPO, { repo: DID, collection: LOG_COLLECTION, record: { i } });
         interactive.ok++;
       } catch (err) {
@@ -311,7 +311,8 @@ console.log("importer: stops at the reserve, resumes after the hourly reset");
   };
   const { points, progress, result } = await runImport(pds, 2000);
   pausedSeen = progress.find((p) => p.rateLimitedUntil !== null) ?? null;
-  check("plan cost: 2,000 plays + 1 show + up to 2 show lists = 6,009 points", points === 2000 * 3 + 3 + 2 * 3, points);
+  // The shelf lists come with the account's one-time copy, not the import.
+  check("plan cost: 2,000 plays + 1 show = 6,003 points", points === 2000 * 3 + 3, points);
   check(
     "its estimate on a limited server: one reset (6,009 points > 4,000 a window)",
     importEstimateMessage(points, true) === "About 60 minutes. Your server limits writes.",
@@ -537,31 +538,54 @@ console.log("private notes: a refusal between the space write and the public wri
   check("edit refused: public log unchanged", pds4.coll(undefined, LOG_COLLECTION).get("3lognote00004")?.watchedAt === undefined);
 }
 
-// --- 6. the lexicon migration stops at the reserve ------------------------------
+// --- 6. the list copy from Popfeed stops at the reserve ------------------------
 
-console.log("lexicon migration: stops at the reserve, goes on after the reset");
+console.log("list copy: stops at the reserve, goes on after the reset, lists last");
 {
+  const PF_LIST = "social.popfeed.feed.list";
+  const PF_ITEM = "social.popfeed.feed.listItem";
+  const seed = (pds: FakePds, n: number) => {
+    pds.coll(undefined, PF_LIST).set("3lcw", { listType: "currently_watching_tv_shows", name: "Currently Watching", createdAt: "2026-01-01T00:00:00Z" });
+    for (let i = 1; i <= n; i++) {
+      pds.coll(undefined, PF_ITEM).set(`3k${String(i).padStart(6, "0")}`, {
+        creativeWorkType: "tv_show",
+        identifiers: { tmdbId: String(i) },
+        listType: "currently_watching_tv_shows",
+        listUri: `at://${DID}/${PF_LIST}/3lcw`,
+        addedAt: "2026-01-01T00:00:00Z",
+      });
+    }
+  };
   const pds = fresh();
-  for (let i = 0; i < 1500; i++) pds.coll(undefined, OLD_WATCH).set(`3k${String(i).padStart(6, "0")}`, { $type: OLD_WATCH, tmdbId: String(i) });
-  const r1 = await migrateAccount(asAgent(pds), DID, PUBLIC_REPO);
-  check("first run pauses (1,500 x 4 points > one hour's allowance)", r1.status === "paused", r1);
+  seed(pds, 1500);
+  const popfeedBefore = JSON.stringify([...pds.coll(undefined, PF_ITEM).entries()]);
+  const r1 = await copyListsFromPopfeed(asAgent(pds), DID);
+  check("first run pauses (1,500 creates x 3 points > one hour's allowance)", r1.status === "paused", r1);
   check("never refused by the server", pds.refused === 0, pds.refused);
   check(`left at least the reserve (${BULK_HOURLY_RESERVE})`, pds.minHourRemaining >= BULK_HOURLY_RESERVE, pds.minHourRemaining);
   check("pause names the hourly reset", r1.status === "paused" && r1.until >= T0 + HOUR_MS - 1000 && r1.until <= T0 + HOUR_MS + 1000, r1);
   check("never slept (sign-in is never held)", sleeps.length === 0, sleeps);
-  const movedFirst = pds.coll(undefined, NEW_WATCH).size;
-  check("moved some, every move paired with its delete", movedFirst > 0 && movedFirst + pds.coll(undefined, OLD_WATCH).size === 1500, movedFirst);
+  const copiedFirst = pds.coll(undefined, "at.stim.tv.listItem").size;
+  check("copied some items, and no list record yet (the 'finished' mark comes last)", copiedFirst > 0 && pds.coll(undefined, "at.stim.tv.list").size === 0, copiedFirst);
   clockNow = (r1.status === "paused" ? r1.until : clockNow) + 2000;
-  const r2 = await migrateAccount(asAgent(pds), DID, PUBLIC_REPO);
-  check("second run after the reset finishes", r2.status === "done" && pds.coll(undefined, NEW_WATCH).size === 1500 && pds.coll(undefined, OLD_WATCH).size === 0, r2);
+  const r2 = await copyListsFromPopfeed(asAgent(pds), DID);
+  check(
+    "second run after the reset finishes, carrying on (no duplicates)",
+    r2.status === "done" && !r2.already && r2.itemsAlreadyThere === copiedFirst && pds.coll(undefined, "at.stim.tv.listItem").size === 1500 &&
+      pds.coll(undefined, "at.stim.tv.list").size === 3,
+    r2,
+  );
+  check("Popfeed records untouched", JSON.stringify([...pds.coll(undefined, PF_ITEM).entries()]) === popfeedBefore && pds.coll(undefined, PF_LIST).size === 1);
+  const r3 = await copyListsFromPopfeed(asAgent(pds), DID);
+  check("a third run: already done, nothing read or written", r3.status === "done" && r3.already);
 
-  // A refusal mid-move: paused at the server's reset, not thrown.
+  // A refusal mid-copy: paused at the server's reset, not thrown.
   const pds2 = fresh();
-  for (let i = 0; i < 50; i++) pds2.coll(undefined, OLD_WATCH).set(`3k${i}`, { $type: OLD_WATCH });
+  seed(pds2, 50);
   await createRecord(asAgent(pds2), PUBLIC_REPO, { repo: DID, collection: "x", record: {} }); // learn the budget
   pds2.refuseNext = { n: 1, resetInMs: 7 * 60_000 };
-  const r3 = await migrateAccount(asAgent(pds2), DID, PUBLIC_REPO);
-  check("refused batch: paused until the server's reset", r3.status === "paused" && r3.until === T0 + 7 * 60_000, r3);
+  const r4 = await copyListsFromPopfeed(asAgent(pds2), DID);
+  check("refused batch: paused until the server's reset", r4.status === "paused" && r4.until === T0 + 7 * 60_000, r4);
 }
 
 setClock(null);
