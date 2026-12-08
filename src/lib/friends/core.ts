@@ -1,0 +1,585 @@
+/**
+ * The Friends row's machinery: the network log index (the last month of
+ * public at.stim.tv.log records of accounts some viewer here follows, kept
+ * lean), each viewer's cached Bluesky follows, the cached profiles, and the
+ * one query that turns them into a row. The network calls, the clock and the
+ * store are injected, so scripts/friends-check.ts drives it with fakes; the
+ * app's wiring (the Jetstream socket, real fetchers, the flag) is ./server.ts.
+ *
+ * Light by construction (the server's compute is offered to every user):
+ *  - only accounts in some cached follow list have rows; any other account
+ *    on the feed costs one `network_accounts` row (that it exists) and
+ *    nothing else. When a viewer follows it later, a lazy catch-up covers it;
+ *  - a catch-up is ONE page of an account's newest 20 records (only those
+ *    inside the 30-day window are kept), run one at a time with a pause,
+ *    only for followed accounts;
+ *  - relay discovery (at most daily) only learns which accounts exist;
+ *  - a viewer's follow list is read only when that viewer loads the home and
+ *    the cached one is over 6 h old: one request chain at a time across the
+ *    server, capped in pages; dropped after 30 days without a visit;
+ *  - profiles are fetched only for accounts about to appear in a row, 25 per
+ *    request, one request at a time, kept 24 h;
+ *  - no timer: housekeeping (prune, discovery, retries) runs at most hourly,
+ *    piggybacked on stream events and home renders.
+ * Nothing here runs during a page render except the one local query.
+ *
+ * Privacy: logs, counters and health carry counts and durations only, never
+ * a DID, handle, title or record contents.
+ *
+ * Relative imports only (with .ts), for Node's strip-types.
+ */
+import type { Store } from "../appview/store.ts";
+import type { JetEvent } from "../appview/jetstream.ts";
+import { addMsSince, count } from "../metrics/counters.ts";
+import {
+  FRIENDS_MAX,
+  NETWORK_COLLECTION,
+  PER_ACCOUNT_CAP,
+  RETENTION_MS,
+  collapseFriendsItems,
+  deriveNetworkLog,
+  deriveProfile,
+  friendName,
+  isPlausibleDid,
+  isPlausibleRkey,
+  type FriendProfile,
+  type FriendsItem,
+} from "./feed.ts";
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+
+export const LIMITS = {
+  /** Newest records read (one page, never more) when a followed account is caught up. */
+  catchupRecords: 20,
+  /** Pause after each catch-up (the queue runs one at a time). */
+  catchupPauseMs: 2_000,
+  /** A failed catch-up is retried after this, at most catchupMaxAttempts times. */
+  catchupRetryMs: 30 * MINUTE,
+  catchupMaxAttempts: 5,
+  /** Relay discovery of accounts that already have the collection: at most this often. */
+  discoverEveryMs: 24 * HOUR,
+  /** ...and at most this many accounts from it. */
+  discoverMaxAccounts: 5_000,
+  /** A viewer's follow list is re-read after this (in the background). */
+  followsTtlMs: 6 * HOUR,
+  /** A failed follow-list read is retried after this (the old list stays). */
+  followsRetryMs: 15 * MINUTE,
+  /** getFollows pages (100 each): 50 pages = 5,000 follows. */
+  followsMaxPages: 50,
+  /** Follow lists of viewers not seen for this long are dropped. */
+  followsKeepMs: 30 * 24 * HOUR,
+  /** Profiles are re-read after this. */
+  profileTtlMs: 24 * HOUR,
+  profileBatch: 25,
+  profilePauseMs: 1_000,
+  /** Profile-queue length ceiling (excess is dropped; asked again on a later render). */
+  profileQueueMax: 500,
+  /** Candidate logs read per row (collapsing needs more than ten). */
+  candidates: 300,
+  /** The cursor is persisted at most this often (a restart replays the difference). */
+  cursorSaveEveryMs: 5_000,
+  /** Housekeeping (prune, discovery check, catch-up retries) at most this often. */
+  housekeepEveryMs: HOUR,
+};
+
+export interface FollowsPage {
+  dids: string[];
+  cursor?: string;
+}
+
+export interface FriendsDeps {
+  store: Store;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+  /** The account's newest at.stim.tv.log records from its PDS (newest first). Throws on failure. */
+  listRecentLogs: (did: string, limit: number) => Promise<{ records: { rkey: string; value: unknown }[]; complete: boolean }>;
+  /** One page of the relay's accounts with at.stim.tv.log records. Throws on failure / when unsupported. */
+  listReposByCollection?: (cursor: string | undefined) => Promise<{ dids: string[]; cursor?: string }>;
+  /** One page of `viewer`'s public follows. Throws on failure. */
+  fetchFollowsPage: (viewer: string, cursor: string | undefined) => Promise<FollowsPage>;
+  /** app.bsky.actor.getProfiles for ≤ 25 DIDs: the raw profile objects. Throws on failure. */
+  fetchProfiles: (dids: string[]) => Promise<unknown[]>;
+  log?: (level: "info" | "warn" | "error", msg: string, fields?: Record<string, unknown>) => void;
+  limits?: Partial<typeof LIMITS>;
+}
+
+export interface RowItem extends FriendsItem {
+  name: string;
+  handle: string | null;
+  avatar: string | null;
+}
+
+const CURSOR_KEY = "network.cursor_us";
+const DISCOVERED_KEY = "network.discovered_at";
+
+function errCode(err: unknown): string {
+  const e = err as { name?: string; code?: string; status?: number };
+  return [e?.name, e?.code, e?.status].filter((x) => x !== undefined && x !== "").join(":") || "unknown";
+}
+
+export function createFriends(deps: FriendsDeps) {
+  const L = { ...LIMITS, ...deps.limits };
+  const store = deps.store;
+  const now = deps.now ?? Date.now;
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms).unref?.()));
+  const log =
+    deps.log ??
+    ((level: "info" | "warn" | "error", msg: string, fields?: Record<string, unknown>) =>
+      console[level](`[friends] ${msg}`, fields ?? ""));
+  let stopped = false;
+
+  // --- the network feed ---------------------------------------------------------
+
+  let cursorUs: number | null = null;
+  let cursorSavedAt = 0;
+  let cursorDirty = false;
+  let lastMessageAt: number | null = null;
+
+  function loadCursor(): number | null {
+    if (cursorUs !== null) return cursorUs;
+    const v = store.getState(CURSOR_KEY);
+    const n = v ? Number(v) : NaN;
+    cursorUs = Number.isFinite(n) && n > 0 ? n : null;
+    return cursorUs;
+  }
+
+  function flushCursor(): void {
+    if (!cursorDirty || cursorUs === null) return;
+    try {
+      store.setState(CURSOR_KEY, String(cursorUs));
+      cursorDirty = false;
+      cursorSavedAt = now();
+    } catch (err) {
+      log("warn", "network cursor save failed", { error: errCode(err) });
+    }
+  }
+
+  function saveCursor(t: number, force = false): void {
+    if (cursorUs !== null && t <= cursorUs) return;
+    cursorUs = t;
+    cursorDirty = true;
+    if (force || now() - cursorSavedAt >= L.cursorSaveEveryMs) flushCursor();
+  }
+
+  /** One Jetstream event from the collection-only socket. Never throws. */
+  function onEvent(e: JetEvent): void {
+    lastMessageAt = now();
+    if (e.kind !== "commit" || e.commit.collection !== NETWORK_COLLECTION) {
+      count("network.ignored");
+      return;
+    }
+    const c = e.commit;
+    if (!isPlausibleDid(c.did) || !isPlausibleRkey(c.rkey)) {
+      count("network.invalid");
+      return;
+    }
+    try {
+      if (c.operation === "delete") {
+        count(store.networkDelete(c.did, c.rkey) ? "network.applied" : "network.ignored");
+        return;
+      }
+      const v = deriveNetworkLog(c.rkey, c.record, Math.floor(c.timeUs / 1000));
+      store.networkAccountSeen(c.did, now());
+      // Only accounts someone here follows are stored; the rest are just known.
+      if (!store.isFollowed(c.did)) {
+        count(v.ok || v.reason !== "invalid" ? "network.ignored" : "network.invalid");
+        housekeepSoon();
+        return;
+      }
+      // Followed, but never caught up (followed before it was known): do it now.
+      if (store.queueCatchup(c.did)) kickCatchups();
+      if (!v.ok) {
+        // An update can turn a kept log into one the row wouldn't show.
+        const removed = store.networkDelete(c.did, c.rkey);
+        count(v.reason === "invalid" ? "network.invalid" : removed ? "network.applied" : "network.ignored");
+        return;
+      }
+      const r = store.networkUpsert(c.did, v.row, now(), PER_ACCOUNT_CAP);
+      count(r === "unchanged" ? "network.ignored" : "network.applied");
+    } catch (err) {
+      count("network.handlerErrors");
+      log("warn", "network apply failed", { error: errCode(err) });
+    }
+  }
+
+  /**
+   * The stream couldn't resume (no cursor, or older than Jetstream's replay
+   * window): take it from now, and let the known accounts' catch-ups cover
+   * the gap (queued, rate-limited like any other).
+   */
+  function onGap(openedUs: number): void {
+    count("network.gaps");
+    saveCursor(openedUs, true);
+    try {
+      const n = store.requeueNetworkCatchups() + store.queueAllFollowedCatchups();
+      log("info", "network feed started from now; catching up known accounts", { accounts: n });
+    } catch (err) {
+      log("warn", "requeue after gap failed", { error: errCode(err) });
+    }
+    kickCatchups();
+  }
+
+  // --- accounts and catch-ups -----------------------------------------------------
+
+  let housekeptAt = 0;
+
+  /** Prune, discovery and catch-up retries, at most once per housekeepEveryMs. No timer. */
+  function housekeepSoon(): void {
+    const t = now();
+    if (stopped || t - housekeptAt < L.housekeepEveryMs) return;
+    housekeptAt = t;
+    flushCursor();
+    prune();
+    void discover();
+    void kickCatchups();
+  }
+
+  let catchupLoop: Promise<void> | null = null;
+
+  /** Starts the catch-up queue if it isn't running. */
+  function kickCatchups(): Promise<void> {
+    if (catchupLoop || stopped) return catchupLoop ?? Promise.resolve();
+    catchupLoop = (async () => {
+      // Yield first, so `catchupLoop` is set before the body can finish.
+      await null;
+      try {
+        for (;;) {
+          if (stopped) return;
+          const due = store.networkCatchupsDue(now(), L.catchupRetryMs, L.catchupMaxAttempts, 1);
+          if (due.length === 0) return;
+          await catchUp(due[0]);
+          await sleep(L.catchupPauseMs);
+        }
+      } catch (err) {
+        log("warn", "catch-up queue stopped", { error: errCode(err) });
+      } finally {
+        catchupLoop = null;
+      }
+    })();
+    return catchupLoop;
+  }
+
+  async function catchUp(did: string): Promise<boolean> {
+    count("friends.catchups");
+    const started = performance.now();
+    try {
+      const read = await deps.listRecentLogs(did, L.catchupRecords);
+      const seenAt = now();
+      const rows = [];
+      const seen: string[] = [];
+      for (const r of read.records.slice(0, L.catchupRecords)) {
+        if (!isPlausibleRkey(r.rkey)) continue;
+        seen.push(r.rkey);
+        const v = deriveNetworkLog(r.rkey, r.value, seenAt);
+        if (v.ok) rows.push(v.row);
+      }
+      store.networkCatchUp(did, rows, seen, read.complete, seenAt, PER_ACCOUNT_CAP);
+      store.markNetworkCatchup(did, true, seenAt);
+      count("friends.catchupRecords", seen.length);
+      return true;
+    } catch (err) {
+      count("friends.catchupFailures");
+      log("warn", "catch-up failed", { error: errCode(err) });
+      try {
+        store.markNetworkCatchup(did, false, now());
+      } catch {
+        // the store itself failing: the next tick tries again
+      }
+      return false;
+    } finally {
+      addMsSince("friends.catchupMs", started);
+    }
+  }
+
+  let discovering = false;
+
+  /**
+   * Learns from the relay which accounts already have the collection (they
+   * logged before this server listened), at most once per discoverEveryMs.
+   * Only the ones some viewer here follows are caught up (queued); the rest
+   * stay idle until someone follows them.
+   */
+  async function discover(force = false): Promise<number> {
+    if (!deps.listReposByCollection || discovering || stopped) return 0;
+    const last = Number(store.getState(DISCOVERED_KEY) ?? 0);
+    if (!force && now() - last < L.discoverEveryMs) return 0;
+    discovering = true;
+    let added = 0;
+    try {
+      let cursor: string | undefined;
+      let seen = 0;
+      do {
+        const page = await deps.listReposByCollection(cursor);
+        for (const d of page.dids) {
+          if (seen >= L.discoverMaxAccounts) break;
+          if (!isPlausibleDid(d)) continue;
+          seen++;
+          if (store.networkAccountSeen(d, now())) added++;
+        }
+        cursor = page.cursor || undefined;
+      } while (cursor && seen < L.discoverMaxAccounts && !stopped);
+      store.setState(DISCOVERED_KEY, String(now()));
+      count("friends.discoveries");
+      const queued = store.queueAllFollowedCatchups();
+      log("info", "relay discovery done", { accounts: seen, added, queued });
+      if (queued) void kickCatchups();
+    } catch (err) {
+      count("friends.discoveryFailures");
+      // Retry no sooner than an hour (unsupported relays keep failing).
+      store.setState(DISCOVERED_KEY, String(now() - L.discoverEveryMs + HOUR));
+      log("warn", "relay discovery failed; relying on first-seen catch-ups", { error: errCode(err) });
+    } finally {
+      discovering = false;
+    }
+    return added;
+  }
+
+  /** Retention: old rows, rows past each account's cap, forgotten viewers' follow lists, orphan profiles. */
+  function prune(): void {
+    try {
+      const t = now();
+      const rows = store.pruneNetwork(t - RETENTION_MS, PER_ACCOUNT_CAP);
+      const caches = store.pruneFriendsCaches(t - L.followsKeepMs, t - 7 * L.profileTtlMs);
+      if (rows || caches.followLists || caches.profiles) {
+        log("info", "pruned", { rows, followLists: caches.followLists, profiles: caches.profiles });
+      }
+    } catch (err) {
+      log("warn", "prune failed", { error: errCode(err) });
+    }
+  }
+
+  // --- follows ----------------------------------------------------------------------
+
+  const followsInflight = new Map<string, Promise<boolean>>();
+  const followsFailedAt = new Map<string, number>();
+  // One follow-list read at a time across the server.
+  let followsChain: Promise<unknown> = Promise.resolve();
+
+  /** Re-reads `viewer`'s follows (joins one in flight). Never throws; false keeps the old list. */
+  function refreshFollows(viewer: string): Promise<boolean> {
+    const inflight = followsInflight.get(viewer);
+    if (inflight) return inflight;
+    const run = followsChain.then(async (): Promise<boolean> => {
+      count("friends.followsFetches");
+      try {
+        const dids = new Set<string>();
+        let cursor: string | undefined;
+        let pages = 0;
+        do {
+          const page = await deps.fetchFollowsPage(viewer, cursor);
+          for (const d of page.dids) if (isPlausibleDid(d) && d !== viewer) dids.add(d);
+          cursor = page.cursor || undefined;
+          pages++;
+        } while (cursor && pages < L.followsMaxPages);
+        store.replaceFollows(viewer, [...dids], !!cursor, now());
+        followsFailedAt.delete(viewer);
+        // Known accounts this viewer follows that were never caught up.
+        if (store.queueFollowedCatchups(viewer)) void kickCatchups();
+        return true;
+      } catch (err) {
+        count("friends.followsFailures");
+        followsFailedAt.set(viewer, now());
+        log("warn", "follow list read failed; keeping the cached one", { error: errCode(err) });
+        return false;
+      }
+    });
+    followsChain = run.catch(() => undefined);
+    const tracked = run.finally(() => followsInflight.delete(viewer));
+    followsInflight.set(viewer, tracked);
+    return tracked;
+  }
+
+  /** The viewer's cached list state; kicks a background refresh when due. */
+  function followsState(viewer: string): "fresh" | "stale" | "none" {
+    const meta = store.followList(viewer);
+    const t = now();
+    const failed = followsFailedAt.get(viewer);
+    const mayRetry = failed === undefined || t - failed >= L.followsRetryMs;
+    if (!meta) {
+      if (mayRetry) void refreshFollows(viewer);
+      return "none";
+    }
+    if (t - meta.fetchedAt >= L.followsTtlMs) {
+      if (mayRetry) void refreshFollows(viewer);
+      return "stale";
+    }
+    return "fresh";
+  }
+
+  // --- profiles ---------------------------------------------------------------------
+
+  const profileQueue = new Set<string>();
+  let profileLoop: Promise<void> | null = null;
+
+  function wantProfiles(dids: string[]): void {
+    for (const d of dids) {
+      if (profileQueue.size >= L.profileQueueMax) break;
+      profileQueue.add(d);
+    }
+    if (!profileLoop && profileQueue.size && !stopped) {
+      profileLoop = (async () => {
+        await null;
+        try {
+          while (profileQueue.size && !stopped) {
+            const batch = [...profileQueue].slice(0, L.profileBatch);
+            for (const d of batch) profileQueue.delete(d);
+            // Skip what another pass already refreshed.
+            const have = store.networkProfiles(batch);
+            const due = batch.filter((d) => {
+              const p = have.get(d);
+              return !p || now() - p.fetchedAt >= L.profileTtlMs;
+            });
+            if (due.length === 0) continue;
+            count("friends.profileFetches");
+            try {
+              const raw = await deps.fetchProfiles(due);
+              const got: FriendProfile[] = [];
+              for (const r of raw) {
+                const p = deriveProfile(r);
+                if (p && due.includes(p.did)) got.push(p);
+              }
+              const missing = due.filter((d) => !got.some((p) => p.did === d));
+              store.upsertNetworkProfiles(got, missing, now());
+            } catch (err) {
+              count("friends.profileFailures");
+              log("warn", "profile read failed", { error: errCode(err) });
+            }
+            await sleep(L.profilePauseMs);
+          }
+        } catch (err) {
+          log("warn", "profile queue stopped", { error: errCode(err) });
+        } finally {
+          profileLoop = null;
+        }
+      })();
+    }
+  }
+
+  // --- the row ----------------------------------------------------------------------
+
+  /**
+   * The viewer's row from what is cached, right now: one local query, no
+   * network. Items whose author has no cached profile yet are left out (and
+   * the profile fetched in the background); stale profiles are shown and
+   * refreshed. [] when there is no follow list yet (one is being fetched).
+   */
+  function rowFor(viewer: string): RowItem[] {
+    return rowWithMissing(viewer).items;
+  }
+
+  function rowWithMissing(viewer: string): { items: RowItem[]; missing: number } {
+    const started = performance.now();
+    count("friends.queries");
+    housekeepSoon();
+    try {
+      if (followsState(viewer) === "none") return { items: [], missing: 0 };
+      const t = now();
+      const logs = store.friendsCandidates(viewer, t - RETENTION_MS, L.candidates);
+      if (logs.length === 0) return { items: [], missing: 0 };
+      // Collapse with some headroom: items without a profile are dropped after.
+      const items = collapseFriendsItems(logs, FRIENDS_MAX * 2);
+      const dids = [...new Set(items.map((i) => i.did))];
+      const profiles = store.networkProfiles(dids);
+      const due = dids.filter((d) => {
+        const p = profiles.get(d);
+        return !p || t - p.fetchedAt >= L.profileTtlMs;
+      });
+      if (due.length) wantProfiles(due);
+      const out: RowItem[] = [];
+      let missing = 0;
+      for (const it of items) {
+        const p = profiles.get(it.did);
+        const name = friendName(p);
+        if (!name) {
+          if (!p) missing++;
+          continue;
+        }
+        out.push({ ...it, name, handle: p?.handle ?? null, avatar: p?.avatar ?? null });
+        if (out.length >= FRIENDS_MAX) break;
+      }
+      return { items: out, missing };
+    } catch (err) {
+      log("warn", "friends query failed; no row", { error: errCode(err) });
+      return { items: [], missing: 0 };
+    } finally {
+      addMsSince("friends.queryMs", started);
+    }
+  }
+
+  /**
+   * The row, waiting up to `waitMs` for a first follow-list read when the
+   * viewer has none cached (a short list arrives in time; a long one fills
+   * the cache for the next visit). Never rejects.
+   */
+  async function rowWithin(viewer: string, waitMs: number): Promise<RowItem[]> {
+    const deadline = now() + waitMs;
+    const within = async <T,>(p: Promise<T>, fallback: T): Promise<T> => {
+      const left = deadline - now();
+      if (left <= 0) return fallback;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      return Promise.race([
+        p,
+        new Promise<T>((r) => {
+          timer = setTimeout(() => r(fallback), left);
+        }),
+      ]).finally(() => clearTimeout(timer));
+    };
+    if (!store.followList(viewer)) {
+      followsState(viewer);
+      const inflight = followsInflight.get(viewer);
+      if (!inflight || !(await within(inflight, false))) return [];
+    }
+    const first = rowWithMissing(viewer);
+    // Authors without a cached profile yet: their profiles were just queued;
+    // a short wait usually has them (else they show on the next visit).
+    if (first.missing === 0 || !profileLoop || first.items.length >= FRIENDS_MAX) return first.items;
+    await within(profileLoop, undefined);
+    return rowFor(viewer);
+  }
+
+  function health() {
+    const c = store.networkCounts();
+    return {
+      knownAccounts: c.accounts,
+      rows: c.rows,
+      profiles: c.profiles,
+      followLists: c.followLists,
+      catchupsPending: c.catchupsPending,
+      cursorUs: cursorUs ?? loadCursor() ?? 0,
+      lastMessageAt,
+    };
+  }
+
+  return {
+    onEvent,
+    onGap,
+    loadCursor,
+    saveCursor,
+    flushCursor,
+    kickCatchups,
+    catchUp,
+    discover,
+    prune,
+    refreshFollows,
+    followsState,
+    rowFor,
+    rowWithin,
+    wantProfiles,
+    health,
+    /** Tests: wait for the background queues to drain. */
+    async settle(): Promise<void> {
+      for (let i = 0; i < 50; i++) {
+        const pending = [catchupLoop, profileLoop, ...followsInflight.values()].filter(Boolean);
+        if (pending.length === 0) return;
+        await Promise.all(pending);
+      }
+    },
+    stop(): void {
+      stopped = true;
+      flushCursor();
+    },
+  };
+}
+
+export type Friends = ReturnType<typeof createFriends>;

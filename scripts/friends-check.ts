@@ -1,0 +1,680 @@
+/**
+ * Standalone checks for the home's Friends row (src/lib/friends): record
+ * validation, the network index's create/update/delete handling (only
+ * followed accounts stored), retention, import/backfill exclusion, the
+ * collapse rule and the 10-item cap, follows and profile caches, catch-ups
+ * and discovery, the collection-only Jetstream socket and its gap policy (a
+ * fake WebSocket), the feature flag, privacy of metrics/health, and the
+ * friends query's plan and timing at 5,000 follows x 100k rows. No network,
+ * no accounts. Run with `node scripts/friends-check.ts` (Node >= 22.18).
+ * Exits non-zero on any failed check.
+ */
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {
+  BACKFILL_GAP_MS,
+  FRIENDS_MAX,
+  PER_ACCOUNT_CAP,
+  RETENTION_MS,
+  collapseFriendsItems,
+  deriveNetworkLog,
+  deriveProfile,
+  friendName,
+  friendsEnabled,
+  friendsWhat,
+  type FriendLog,
+} from "../src/lib/friends/feed.ts";
+import { LIMITS, createFriends, type FriendsDeps } from "../src/lib/friends/core.ts";
+import { openStore, type Store } from "../src/lib/appview/store.ts";
+import { createJetstream, type JetEvent } from "../src/lib/appview/jetstream.ts";
+import { counterTotals, resetCounters } from "../src/lib/metrics/counters.ts";
+import { findIdentifiers, makeSample } from "../src/lib/metrics/core.ts";
+
+let failures = 0;
+function check(name: string, cond: boolean, detail?: unknown): void {
+  if (cond) console.log(`  ok   ${name}`);
+  else {
+    failures++;
+    console.log(`  FAIL ${name}${detail === undefined ? "" : ` :: ${JSON.stringify(detail)}`}`);
+  }
+}
+
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+const DAY = 24 * HOUR;
+const T0 = Date.parse("2026-12-07T20:00:00Z");
+
+// did:plc:<24 base32 chars>, distinct per n.
+function did(n: number): string {
+  let s = "";
+  let x = n;
+  do {
+    s = String.fromCharCode(97 + (x % 20)) + s;
+    x = Math.floor(x / 20);
+  } while (x > 0);
+  return `did:plc:${s.padStart(24, "z")}`;
+}
+const iso = (ms: number) => new Date(ms).toISOString();
+// Record keys that sort like TIDs (newer = larger).
+const rk = (n: number) => `3m${String(n).padStart(10, "0")}`;
+function rec(o: { tmdbId?: unknown; season?: unknown; episode?: unknown; watched?: number; created?: number; mediaType?: unknown; precision?: unknown; note?: string } = {}) {
+  const created = o.created ?? T0 - HOUR;
+  return {
+    $type: "at.stim.tv.log",
+    tmdbId: o.tmdbId ?? "1396",
+    mediaType: o.mediaType ?? "tv",
+    season: o.season ?? 1,
+    episode: o.episode ?? 1,
+    watchedAt: iso(o.watched ?? created - 10 * MIN),
+    createdAt: iso(created),
+    ...(o.precision !== undefined ? { watchedAtPrecision: o.precision } : {}),
+    ...(o.note ? { note: o.note, tags: ["secret-tag"] } : {}),
+  };
+}
+function commit(d: string, rkey: string, op: "create" | "update" | "delete", record: unknown, atMs = T0): JetEvent {
+  return {
+    kind: "commit",
+    commit: { did: d, seq: 0, timeUs: atMs * 1000, operation: op, collection: "at.stim.tv.log", rkey, cid: "bafyx", record: (record ?? null) as Record<string, unknown> | null },
+  };
+}
+
+// --- a harness around createFriends --------------------------------------------------
+
+interface Harness {
+  store: Store;
+  f: ReturnType<typeof createFriends>;
+  clock: { t: number };
+  pds: Map<string, { rkey: string; value: unknown }[]>;
+  follows: Map<string, string[]>;
+  calls: { follows: number; profiles: string[][]; catchups: string[]; discovery: number };
+  failFollows: { on: boolean };
+  failProfiles: { on: boolean };
+  logs: unknown[];
+  relay: string[] | null;
+}
+function harness(extra: Partial<FriendsDeps> = {}): Harness {
+  const store = openStore(":memory:");
+  const clock = { t: T0 };
+  const pds = new Map<string, { rkey: string; value: unknown }[]>();
+  const follows = new Map<string, string[]>();
+  const calls = { follows: 0, profiles: [] as string[][], catchups: [] as string[], discovery: 0 };
+  const failFollows = { on: false };
+  const failProfiles = { on: false };
+  const logs: unknown[] = [];
+  const h: Harness = { store, f: null as never, clock, pds, follows, calls, failFollows, failProfiles, logs, relay: null };
+  h.f = createFriends({
+    store,
+    now: () => clock.t,
+    sleep: async () => {},
+    log: (level, msg, fields) => logs.push({ level, msg, fields }),
+    listRecentLogs: async (d, limit) => {
+      calls.catchups.push(d);
+      const all = [...(pds.get(d) ?? [])].sort((a, b) => (a.rkey < b.rkey ? 1 : -1));
+      return { records: all.slice(0, limit), complete: all.length <= limit };
+    },
+    listReposByCollection: async (cursor) => {
+      calls.discovery++;
+      if (!h.relay) throw Object.assign(new Error("x"), { name: "Discovery", status: 404 });
+      const start = cursor ? Number(cursor) : 0;
+      const page = h.relay.slice(start, start + 2);
+      return { dids: page, cursor: start + 2 < h.relay.length ? String(start + 2) : undefined };
+    },
+    fetchFollowsPage: async (viewer, cursor) => {
+      calls.follows++;
+      if (failFollows.on) throw Object.assign(new Error("x"), { name: "Follows", status: 502 });
+      const all = follows.get(viewer) ?? [];
+      const start = cursor ? Number(cursor) : 0;
+      return { dids: all.slice(start, start + 100), cursor: start + 100 < all.length ? String(start + 100) : undefined };
+    },
+    fetchProfiles: async (dids) => {
+      calls.profiles.push(dids);
+      if (failProfiles.on) throw Object.assign(new Error("x"), { name: "Profiles", status: 500 });
+      return dids.map((d) => ({ did: d, handle: `p${d.slice(-4)}.bsky.social`, displayName: `Person ${d.slice(-4)}`, avatar: `https://cdn.bsky.app/img/avatar/plain/${d}/bafkx@jpeg` }));
+    },
+    ...extra,
+  });
+  return h;
+}
+// A live commit: the record is on the account's PDS too (as it would be).
+function emit(h: Harness, e: JetEvent): void {
+  if (e.kind === "commit") {
+    const c = e.commit;
+    const list = (h.pds.get(c.did) ?? []).filter((r) => r.rkey !== c.rkey);
+    if (c.operation !== "delete") list.push({ rkey: c.rkey, value: c.record });
+    h.pds.set(c.did, list);
+  }
+  h.f.onEvent(e);
+}
+
+function rowsOf(s: Store, d: string): number {
+  // Count through the public API: a throwaway viewer following only `d`.
+  const v = "did:plc:countviewerzzzzzzzzzzzz";
+  s.replaceFollows(v, [d], false, T0);
+  const n = s.friendsCandidates(v, 0, 100000).length;
+  s.replaceFollows(v, [], false, T0);
+  return n;
+}
+
+// --- 1. record validation --------------------------------------------------------------
+
+console.log("deriveNetworkLog: TV only, malformed, dates, oversize");
+{
+  const ok = deriveNetworkLog(rk(1), rec(), T0);
+  check("a fresh TV episode log is kept", ok.ok && ok.row.tmdbId === 1396 && ok.row.season === 1 && ok.row.episode === 1);
+  check("numeric tmdbId accepted", deriveNetworkLog(rk(1), rec({ tmdbId: 1396 }), T0).ok);
+  const r = (o: Parameters<typeof rec>[0], key: string = rk(1)) => deriveNetworkLog(key, rec(o), T0);
+  check("movie -> not-tv", !r({ mediaType: "movie" }).ok && (r({ mediaType: "movie" }) as { reason: string }).reason === "not-tv");
+  check("unknown mediaType -> not-tv", (r({ mediaType: "podcast" }) as { reason: string }).reason === "not-tv");
+  check("non-string mediaType -> invalid", (r({ mediaType: 5 }) as { reason: string }).reason === "invalid");
+  check("oversize mediaType -> invalid", (r({ mediaType: "tv".repeat(20) }) as { reason: string }).reason === "invalid");
+  for (const [name, o] of [
+    ["tmdbId missing", { tmdbId: "" }],
+    ["tmdbId not digits", { tmdbId: "13a6" }],
+    ["tmdbId oversize", { tmdbId: "1".repeat(40) }],
+    ["tmdbId zero", { tmdbId: "0" }],
+    ["tmdbId object", { tmdbId: { x: 1 } }],
+    ["season not a number (show-level log)", { season: "1" }],
+    ["season negative", { season: -1 }],
+    ["episode fractional", { episode: 1.5 }],
+    ["episode string", { episode: "3" }],
+    ["episode huge", { episode: 1e9 }],
+  ] as const) {
+    check(`${name} -> invalid`, (r(o as Parameters<typeof rec>[0]) as { reason: string }).reason === "invalid");
+  }
+  const noSeason = rec() as Record<string, unknown>;
+  delete noSeason.season;
+  check("season missing (show-level log) -> invalid", (deriveNetworkLog(rk(1), noSeason, T0) as { reason: string }).reason === "invalid");
+  check("not an object -> invalid", (deriveNetworkLog(rk(1), "x", T0) as { reason: string }).reason === "invalid");
+  check("array record -> invalid", (deriveNetworkLog(rk(1), [], T0) as { reason: string }).reason === "invalid");
+  check("bad rkey -> invalid", (deriveNetworkLog("../etc", rec(), T0) as { reason: string }).reason === "invalid");
+  check("oversize rkey -> invalid", (deriveNetworkLog("a".repeat(65), rec(), T0) as { reason: string }).reason === "invalid");
+  const badDate = { ...rec(), watchedAt: "yesterday" };
+  check("unparseable watchedAt -> invalid", (deriveNetworkLog(rk(1), badDate, T0) as { reason: string }).reason === "invalid");
+  const longDate = { ...rec(), createdAt: `${iso(T0)}${" ".repeat(100)}` };
+  check("oversize createdAt -> invalid", (deriveNetworkLog(rk(1), longDate, T0) as { reason: string }).reason === "invalid");
+  const noCreated = { ...rec() } as Record<string, unknown>;
+  delete noCreated.createdAt;
+  check("missing createdAt -> invalid", (deriveNetworkLog(rk(1), noCreated, T0) as { reason: string }).reason === "invalid");
+  const future = deriveNetworkLog(rk(1), rec({ created: T0 + 30 * DAY, watched: T0 + 30 * DAY }), T0);
+  check("createdAt in the future is clamped to when it was seen", future.ok && future.row.createdMs === T0, future);
+  const skew = deriveNetworkLog(rk(1), rec({ created: T0 + 2 * MIN }), T0);
+  check("a little clock skew is allowed", skew.ok && skew.row.createdMs === T0 + 2 * MIN);
+  check("older than the 30-day window -> too-old", (r({ created: T0 - 31 * DAY }) as { reason: string }).reason === "too-old");
+  check("retention is 30 days, cap 30 per account", RETENTION_MS === 30 * DAY && PER_ACCOUNT_CAP === 30);
+  check("catch-up reads one page of 20", LIMITS.catchupRecords === 20);
+  check("note and tags never reach the row", (() => {
+    const v = deriveNetworkLog(rk(1), rec({ note: "my secret note" }), T0);
+    return v.ok && !JSON.stringify(v.row).includes("secret");
+  })());
+}
+
+console.log("import / backfill exclusion");
+{
+  const r = (o: Parameters<typeof rec>[0]) => deriveNetworkLog(rk(1), rec(o), T0);
+  check("watched 8 days before it was logged -> backfill", (r({ created: T0 - HOUR, watched: T0 - HOUR - 8 * DAY }) as { reason: string }).reason === "backfill");
+  check("watched 6 days before it was logged -> kept", r({ created: T0 - HOUR, watched: T0 - HOUR - 6 * DAY }).ok);
+  check("gap is 7 days", BACKFILL_GAP_MS === 7 * DAY);
+  check("month precision -> backfill", (r({ precision: "month" }) as { reason: string }).reason === "backfill");
+  check("year precision -> backfill", (r({ precision: "year" }) as { reason: string }).reason === "backfill");
+  const day = r({ precision: "day" });
+  check("day precision -> kept", day.ok && day.row.watchedAtPrecision === "day");
+  check("non-string precision -> invalid", (r({ precision: 3 }) as { reason: string }).reason === "invalid");
+}
+
+// --- 2. collapse + cap ------------------------------------------------------------------
+
+console.log("collapse rule");
+{
+  const A = did(1);
+  const B = did(2);
+  const L = (d: string, n: number, tmdb: number, s: number, e: number, ms: number): FriendLog => ({ did: d, rkey: rk(n), tmdbId: tmdb, season: s, episode: e, createdMs: ms });
+  // Newest first. A binges show 1 (3 eps over 2h), B in between, then A another show, then A show 1 again.
+  const logs = [
+    L(A, 10, 1, 1, 3, T0 - 1 * MIN),
+    L(B, 9, 2, 4, 1, T0 - 2 * MIN),
+    L(A, 8, 1, 1, 2, T0 - 1 * HOUR),
+    L(A, 7, 1, 1, 1, T0 - 2 * HOUR),
+    L(A, 6, 3, 2, 5, T0 - 3 * HOUR),
+    L(A, 5, 1, 1, 1, T0 - 4 * HOUR), // same show again after another show: a new item
+    L(B, 4, 2, 3, 9, T0 - 30 * HOUR), // B, same show, but > 1 day after their newest: new item
+    L(B, 3, 2, 3, 9, T0 - 31 * HOUR), // rewatch of the same episode: one distinct episode
+  ];
+  const items = collapseFriendsItems(logs);
+  const shape = items.map((i) => `${i.did === A ? "A" : "B"}:${i.tmdbId}:S${i.season}E${i.episode}x${i.episodes}`);
+  check("another friend's log in between doesn't split a run", shape[0] === "A:1:S1E3x3", shape);
+  check("the newest episode and time lead the item", items[0].createdMs === T0 - MIN);
+  check("own log of another show splits it", shape.join() === "A:1:S1E3x3,B:2:S4E1x1,A:3:S2E5x1,A:1:S1E1x1,B:2:S3E9x1", shape);
+  check("more than a day apart: separate items; repeats count once", items[4].episodes === 1);
+  check("label: single", friendsWhat(items[1]) === "S4E1");
+  check("label: collapsed", friendsWhat(items[0]) === "3 eps");
+  // Span is measured from the item's newest log.
+  const span = collapseFriendsItems([L(A, 3, 1, 1, 3, T0), L(A, 2, 1, 1, 2, T0 - 20 * HOUR), L(A, 1, 1, 1, 1, T0 - 25 * HOUR)]);
+  check("a run longer than a day starts a new item", span.length === 2 && span[0].episodes === 2, span.map((i) => i.episodes));
+}
+
+console.log("10-item cap: 2 friends vs 30 friends");
+{
+  const two: FriendLog[] = [];
+  for (let i = 0; i < 40; i++) two.push({ did: did(i % 2), rkey: rk(100 - i), tmdbId: 100 + i, season: 1, episode: 1, createdMs: T0 - i * HOUR });
+  const a = collapseFriendsItems(two);
+  check("2 friends, 40 different shows -> 10 items between them", a.length === FRIENDS_MAX && new Set(a.map((i) => i.did)).size === 2);
+  const thirty: FriendLog[] = [];
+  for (let i = 0; i < 30; i++) for (let j = 0; j < 3; j++) thirty.push({ did: did(i), rkey: rk(1000 - i * 3 - j), tmdbId: 500 + i * 3 + j, season: 1, episode: 1, createdMs: T0 - (i * 3 + j) * MIN });
+  const b = collapseFriendsItems(thirty);
+  check("30 friends -> the 10 newest only", b.length === 10 && b[0].createdMs === T0 && b[9].createdMs === T0 - 9 * MIN);
+  const binge: FriendLog[] = [];
+  for (let i = 0; i < 25; i++) binge.push({ did: did(1), rkey: rk(50 - i), tmdbId: 7, season: 2, episode: 25 - i, createdMs: T0 - i * 10 * MIN });
+  binge.push({ did: did(2), rkey: rk(1), tmdbId: 8, season: 1, episode: 1, createdMs: T0 - 5 * HOUR });
+  const c = collapseFriendsItems(binge);
+  check("a 25-episode binge is one item; the other friend still shows", c.length === 2 && c[0].episodes === 25 && c[1].tmdbId === 8);
+}
+
+console.log("profile fields");
+{
+  const p = deriveProfile({ did: did(1), handle: "Alice.bsky.social", displayName: "  Al\u0000ice‮  ", avatar: "https://cdn.bsky.app/img/avatar/plain/x/y@jpeg" });
+  check("profile: handle lowercased, name cleaned, cdn avatar kept", p?.handle === "alice.bsky.social" && p?.displayName === "Alice" && !!p?.avatar, p);
+  const q = deriveProfile({ did: did(1), handle: "handle.invalid", displayName: "x".repeat(500), avatar: "https://evil.example/a.png" });
+  check("profile: invalid handle dropped, name capped, foreign avatar dropped", q?.handle === null && q?.displayName?.length === 64 && q?.avatar === null, q);
+  check("profile: bad DID -> null", deriveProfile({ did: "not-a-did" }) === null);
+  check("name: display name, else handle, else none", friendName(p) === "Alice" && friendName({ did: did(1), handle: "h.bsky.social", displayName: null, avatar: null }) === "h.bsky.social" && friendName({ did: did(1), handle: null, displayName: null, avatar: null }) === null);
+}
+
+// --- 3. the index: create / update / delete ----------------------------------------------------
+
+console.log("network feed: create / update / delete (only followed accounts are stored)");
+{
+  const h = harness();
+  const V = did(900);
+  const A = did(1);
+  const X = did(2); // nobody follows X
+  h.follows.set(V, [A]);
+  await h.f.refreshFollows(V);
+  await h.f.settle();
+  emit(h, commit(X, rk(1), "create", rec()));
+  check("an unfollowed account's log is not stored", h.store.networkCounts().rows === 0);
+  check("...but the account is known (idle, no catch-up)", h.store.networkCounts().accounts === 1 && h.calls.catchups.length === 0);
+  emit(h, commit(A, rk(1), "create", rec({ tmdbId: "100" })));
+  await h.f.settle();
+  check("a followed account's log is stored", rowsOf(h.store, A) === 1);
+  check("first sight of a followed account queues one catch-up", h.calls.catchups.filter((d) => d === A).length === 1, h.calls.catchups.length);
+  emit(h, commit(A, rk(1), "create", rec({ tmdbId: "100" })));
+  check("a replayed create is a no-op", rowsOf(h.store, A) === 1);
+  emit(h, commit(A, rk(1), "update", rec({ tmdbId: "100", episode: 2 })));
+  check("an update replaces the row", h.store.friendsCandidates(V, 0, 10)[0]?.episode === 2);
+  emit(h, commit(A, rk(1), "update", rec({ tmdbId: "100", precision: "year" })));
+  check("an update into a backfill removes the row", rowsOf(h.store, A) === 0);
+  emit(h, commit(A, rk(2), "create", rec({ tmdbId: "101" })));
+  emit(h, commit(A, rk(2), "delete", null));
+  check("a delete removes the row", rowsOf(h.store, A) === 0);
+  emit(h, commit(A, rk(3), "create", rec({ mediaType: "movie" })));
+  check("a movie log is never stored", rowsOf(h.store, A) === 0);
+  const before = counterTotals()["network.invalid"];
+  emit(h, commit(A, rk(4), "create", { garbage: true }));
+  emit(h, commit("did:evil:x", rk(5), "create", rec()));
+  check("malformed records / DIDs are counted invalid", counterTotals()["network.invalid"] - before === 2);
+  emit(h, { kind: "commit", commit: { ...(commit(A, rk(6), "create", rec()) as Extract<JetEvent, { kind: "commit" }>).commit, collection: "social.popfeed.feed.listItem" } });
+  check("another collection is ignored", rowsOf(h.store, A) === 0);
+  // A burst past the per-account cap trims back.
+  for (let i = 0; i < 80; i++) emit(h, commit(A, rk(100 + i), "create", rec({ tmdbId: String(1000 + i), created: T0 - (80 - i) * MIN })));
+  const n = rowsOf(h.store, A);
+  check("a burst stays within cap + slack", n <= PER_ACCOUNT_CAP + 20, n);
+  const newest = h.store.friendsCandidates(V, 0, 1)[0];
+  check("...keeping the newest", newest?.tmdbId === 1079, newest);
+}
+
+console.log("retention: 30 days, cap, unfollowed accounts");
+{
+  const h = harness();
+  const V = did(900);
+  const A = did(1);
+  const B = did(2);
+  h.follows.set(V, [A, B]);
+  await h.f.refreshFollows(V);
+  for (let i = 0; i < 40; i++) emit(h, commit(A, rk(i), "create", rec({ tmdbId: String(i + 1), created: T0 - (40 - i) * HOUR })));
+  emit(h, commit(B, rk(1), "create", rec({ created: T0 - 2 * DAY })));
+  await h.f.settle();
+  check("live inserts stay within cap + slack", rowsOf(h.store, A) <= PER_ACCOUNT_CAP + 20, rowsOf(h.store, A));
+  h.clock.t = T0 + HOUR;
+  h.f.prune();
+  check("per-account cap applied by prune", rowsOf(h.store, A) === PER_ACCOUNT_CAP, rowsOf(h.store, A));
+  h.clock.t = T0 + 29 * DAY;
+  h.f.prune();
+  check("B's 2-day-old row (31 days by now) is pruned", rowsOf(h.store, B) === 0);
+  check("A keeps only rows inside the window", rowsOf(h.store, A) === 24, rowsOf(h.store, A));
+  // Unfollowed: A drops out of the only list -> rows go, account back to idle.
+  h.follows.set(V, []);
+  await h.f.refreshFollows(V);
+  h.f.prune();
+  check("rows of accounts nobody follows any more are dropped", h.store.networkCounts().rows === 0);
+  h.follows.set(V, [A]);
+  h.pds.set(A, [{ rkey: rk(500), value: rec({ created: h.clock.t - HOUR }) }]);
+  await h.f.refreshFollows(V);
+  await h.f.settle();
+  check("following again catches the account up lazily", rowsOf(h.store, A) === 1, rowsOf(h.store, A));
+}
+
+console.log("catch-up: one page of 20, window only, deletes reconciled");
+{
+  const h = harness();
+  const V = did(900);
+  const A = did(1);
+  const OLD = did(3);
+  const recs: { rkey: string; value: unknown }[] = [];
+  for (let i = 0; i < 60; i++) recs.push({ rkey: rk(i), value: rec({ tmdbId: String(i + 1), created: T0 - (60 - i) * DAY / 2 }) });
+  h.pds.set(A, recs);
+  h.pds.set(OLD, [{ rkey: rk(1), value: rec({ created: T0 - 40 * DAY }) }]);
+  // Known from discovery, then followed.
+  h.relay = [A, OLD, did(4), did(5), did(6)];
+  await h.f.discover(true);
+  check("discovery learns accounts but catches nobody up", h.store.networkCounts().accounts === 5 && h.calls.catchups.length === 0);
+  h.follows.set(V, [A, OLD]);
+  await h.f.refreshFollows(V);
+  await h.f.settle();
+  check("only followed known accounts are caught up", h.calls.catchups.length === 2 && !h.calls.catchups.includes(did(4)));
+  const n = rowsOf(h.store, A);
+  check("one page of 20 newest, only those inside 30 days kept", n === 20, n);
+  check("an account whose newest log is older than 30 days stores nothing", rowsOf(h.store, OLD) === 0);
+  // A record deleted on the PDS while we weren't listening.
+  h.pds.set(A, recs.filter((r) => r.rkey !== rk(59)));
+  await h.f.catchUp(A);
+  check("a catch-up removes a row deleted on the PDS", !h.store.friendsCandidates(V, 0, 100).some((l) => l.rkey === rk(59)));
+  check("discovery runs at most daily", (await h.f.discover()) === 0 && h.calls.discovery === 3);
+  // A failing relay (endpoint unsupported) is tolerated.
+  const h2 = harness();
+  await h2.f.discover(true);
+  check("an unavailable relay is logged, not thrown", h2.logs.some((l) => (l as { msg: string }).msg.includes("relay discovery failed")));
+}
+
+// --- 4. follows cache ---------------------------------------------------------------------
+
+console.log("follows cache: TTL, failure, cap, one fetch at a time");
+{
+  const h = harness();
+  const V = did(900);
+  const many = Array.from({ length: 6000 }, (_, i) => did(10_000 + i));
+  h.follows.set(V, many);
+  check("no list: state none, fetch started", h.f.followsState(V) === "none");
+  check("a second call joins the one in flight", h.f.followsState(V) === "none");
+  await h.f.settle();
+  const meta = h.store.followList(V);
+  check("capped at 5,000 follows (50 pages), marked truncated", meta?.follows === 5000 && meta.truncated === true && h.calls.follows === 50, meta);
+  h.calls.follows = 0;
+  check("fresh within 6 h: no fetch", h.f.followsState(V) === "fresh" && h.calls.follows === 0);
+  h.clock.t = T0 + 6 * HOUR + 1;
+  h.failFollows.on = true;
+  check("stale after 6 h: background refresh", h.f.followsState(V) === "stale");
+  await h.f.settle();
+  check("a failed refresh keeps the old list", h.store.followList(V)?.follows === 5000 && h.calls.follows === 1);
+  h.f.followsState(V);
+  await h.f.settle();
+  check("...and isn't retried before 15 min", h.calls.follows === 1);
+  h.clock.t += 15 * MIN;
+  h.failFollows.on = false;
+  h.follows.set(V, [did(1), V]);
+  h.f.followsState(V);
+  await h.f.settle();
+  check("retried after 15 min; the viewer's own DID is dropped", h.store.followList(V)?.follows === 1);
+  // One fetch chain at a time across viewers.
+  let inFlight = 0;
+  let peak = 0;
+  const h3 = harness({
+    fetchFollowsPage: async () => {
+      inFlight++;
+      peak = Math.max(peak, inFlight);
+      await new Promise((r) => setTimeout(r, 5));
+      inFlight--;
+      return { dids: [did(1)] };
+    },
+  });
+  for (let i = 0; i < 10; i++) h3.f.followsState(did(800 + i));
+  await h3.f.settle();
+  check("follow lists of 10 viewers are read one at a time", peak === 1 && h3.store.networkCounts().followLists === 10, peak);
+  h3.clock.t = T0 + 31 * DAY;
+  h3.f.prune();
+  check("lists of viewers not seen for 30 days are dropped", h3.store.networkCounts().followLists === 0);
+}
+
+// --- 5. the row: query, viewer excluded, profiles ------------------------------------------------
+
+console.log("the row: query, viewer excluded, profiles only for shown accounts");
+{
+  const h = harness();
+  const V = did(900);
+  const friends = [did(1), did(2)];
+  h.follows.set(V, [...friends, V]);
+  await h.f.refreshFollows(V);
+  // The viewer's own logs (they're followed by someone else too) must not show.
+  h.follows.set(did(901), [V]);
+  await h.f.refreshFollows(did(901));
+  emit(h, commit(V, rk(999), "create", rec({ tmdbId: "999", created: T0 - MIN })));
+  for (let i = 0; i < 30; i++) emit(h, commit(friends[i % 2], rk(i), "create", rec({ tmdbId: String(10 + i), created: T0 - (30 - i) * HOUR })));
+  // A known account nobody follows, with live logs: never fetched.
+  emit(h, commit(did(3), rk(1), "create", rec()));
+  await h.f.settle();
+  h.calls.profiles = [];
+  const first = h.f.rowFor(V);
+  check("first render: authors without a cached profile are left out", first.length === 0);
+  await h.f.settle();
+  check("profiles fetched once, batched, only for the row's authors", h.calls.profiles.length === 1 && h.calls.profiles[0].length === 2 && !h.calls.profiles[0].includes(did(3)), h.calls.profiles);
+  const row = h.f.rowFor(V);
+  check("2 friends -> 10 items", row.length === 10, row.length);
+  check("the viewer's own log is excluded", !row.some((i) => i.tmdbId === 999));
+  check("newest first", row[0].tmdbId === 39 && row.every((x, i) => i === 0 || row[i - 1].createdMs >= x.createdMs));
+  check("names and avatars attached", row.every((i) => i.name.startsWith("Person") && i.avatar?.startsWith("https://cdn.bsky.app/")));
+  h.calls.profiles = [];
+  h.f.rowFor(V);
+  await h.f.settle();
+  check("cached profiles are not re-fetched within 24 h", h.calls.profiles.length === 0);
+  h.clock.t = T0 + 25 * HOUR;
+  h.failProfiles.on = true;
+  const stale = h.f.rowFor(V);
+  await h.f.settle();
+  check("stale profile shown while refreshing; a failed refresh keeps it", stale.length === 10 && h.calls.profiles.length === 1 && h.f.rowFor(V).length === 10);
+  // rowWithin: first visit, follows not cached yet, short list -> arrives in time.
+  const h4 = harness();
+  const W = did(700);
+  h4.follows.set(W, [did(1)]);
+  h4.store.networkAccountSeen(did(1), T0);
+  h4.pds.set(did(1), [{ rkey: rk(1), value: rec({ created: T0 - HOUR }) }]);
+  const quick = await h4.f.rowWithin(W, 1000);
+  check("first visit: bounded, never throws (row only if catch-up + profile land in time)", quick.length <= 1);
+  await h4.f.settle();
+  const next = await h4.f.rowWithin(W, 1000);
+  check("next visit: the row (profile awaited within the budget)", next.length === 1, next.length);
+  const h5 = harness({ fetchFollowsPage: () => new Promise(() => {}) });
+  const t = Date.now();
+  const none = await h5.f.rowWithin(did(701), 50);
+  check("a hanging follows read never holds the page past its budget", none.length === 0 && Date.now() - t < 500);
+}
+
+console.log("gap policy (onGap) and cursor");
+{
+  const h = harness();
+  const V = did(900);
+  h.follows.set(V, [did(1), did(2)]);
+  await h.f.refreshFollows(V);
+  h.store.networkAccountSeen(did(1), T0);
+  h.store.networkAccountSeen(did(3), T0); // not followed
+  h.store.markNetworkCatchup(did(1), true, T0);
+  h.calls.catchups = [];
+  h.f.onGap(T0 * 1000);
+  await h.f.settle();
+  check("a gap resumes from now (cursor saved at once)", h.store.getState("network.cursor_us") === String(T0 * 1000));
+  check("...and re-catches-up followed known accounts only", h.calls.catchups.length === 1 && h.calls.catchups[0] === did(1), h.calls.catchups.length);
+  h.f.saveCursor(T0 * 1000 + 1);
+  check("cursor writes are throttled", h.store.getState("network.cursor_us") === String(T0 * 1000));
+  h.f.flushCursor();
+  check("...and flushed", h.store.getState("network.cursor_us") === String(T0 * 1000 + 1));
+}
+
+console.log("the collection-only socket (fake WebSocket)");
+{
+  const opened: string[] = [];
+  class FakeWS {
+    onopen: (() => void) | null = null;
+    onmessage: ((e: { data: string }) => void) | null = null;
+    onclose: ((e: { code: number }) => void) | null = null;
+    onerror: (() => void) | null = null;
+    url: string;
+    constructor(url: string) {
+      this.url = url;
+      opened.push(url);
+      setTimeout(() => this.onopen?.(), 1);
+    }
+    close() {}
+  }
+  const orig = (globalThis as { WebSocket?: unknown }).WebSocket;
+  (globalThis as { WebSocket?: unknown }).WebSocket = FakeWS;
+  try {
+    let gapAt: number | null = null;
+    const events: JetEvent[] = [];
+    const mk = (cursor: number | null) =>
+      createJetstream({
+        hosts: ["wss://jet.example"],
+        collections: ["at.stim.tv.log"],
+        dids: null,
+        kinds: ["commit"],
+        counters: { messages: "network.messages", bytes: "network.bytes", handleMs: "network.handleMs", unparseable: "network.unparseable", handlerErrors: "network.handlerErrors", connects: "network.connects", reconnects: "network.reconnects" },
+        loadCursor: () => cursor,
+        saveCursor: () => {},
+        onEvent: (e) => events.push(e),
+        onGap: (t) => {
+          gapAt = t;
+        },
+      });
+    resetCounters();
+    const old = mk(Date.now() * 1000 - 30 * 3600 * 1e6);
+    old.start();
+    await new Promise((r) => setTimeout(r, 10));
+    const u = new URL(opened[0]);
+    check("no DID filter, one collection, commits only", u.searchParams.getAll("dids").length === 0 && u.searchParams.getAll("collections").join() === "at.stim.tv.log" && u.searchParams.getAll("kinds").join() === "commit", opened[0]);
+    check("a cursor older than the replay window -> no cursor, onGap", !u.searchParams.has("cursor") && gapAt !== null);
+    check("socket open without any DIDs (never idles)", old.status().state === "open");
+    check("its own counters", counterTotals()["network.connects"] === 1 && counterTotals()["jetstream.connects"] === 0);
+    old.stop();
+    gapAt = null;
+    const recent = Date.now() * 1000 - 60e6;
+    const r = mk(recent);
+    r.start();
+    await new Promise((res) => setTimeout(res, 10));
+    const u2 = new URL(opened[1]);
+    check("a recent cursor resumes 5 s before it, no gap", u2.searchParams.get("cursor") === String(recent - 5e6) && gapAt === null);
+    r.stop();
+  } finally {
+    (globalThis as { WebSocket?: unknown }).WebSocket = orig;
+  }
+}
+
+console.log("feature flag");
+{
+  check("on by default", friendsEnabled({}));
+  check("TVLOG_FRIENDS=off / 0 / false -> off", !friendsEnabled({ TVLOG_FRIENDS: "off" }) && !friendsEnabled({ TVLOG_FRIENDS: " OFF " }) && !friendsEnabled({ TVLOG_FRIENDS: "0" }) && !friendsEnabled({ TVLOG_FRIENDS: "false" }));
+  const src = fs.readFileSync(new URL("../src/lib/friends/server.ts", import.meta.url), "utf8");
+  check("server: off -> no instance (no socket, no fetches, empty row)", /if \(!friendsEnabled\(\)\) return null;/.test(src) && /const f = friends\(\);\s*if \(!f\) return \[\];/.test(src) && /const f = friends\(\);\s*if \(!f \|\| S\.started\) return;/.test(src));
+}
+
+console.log("privacy: metrics and health carry no identifiers");
+{
+  const h = harness();
+  const V = did(900);
+  h.follows.set(V, [did(1)]);
+  await h.f.refreshFollows(V);
+  emit(h, commit(did(1), rk(1), "create", rec({ note: "secret note text" })));
+  await h.f.settle();
+  h.f.rowFor(V);
+  await h.f.settle();
+  const hh = h.f.health();
+  const sample = makeSample({
+    ts: T0,
+    periodMs: 300_000,
+    prevTotals: {},
+    totals: counterTotals(),
+    gauges: { "friends.knownAccounts": hh.knownAccounts, "rows.networkLogs": hh.rows, "friends.followLists": hh.followLists, "friends.profiles": hh.profiles, "network.open": 1 },
+  });
+  check("metrics sample: listed keys, numbers only, no identifiers", findIdentifiers(sample).length === 0, findIdentifiers(sample));
+  const healthText = JSON.stringify(hh);
+  check("health: no DID / handle / at-URI", !/did:|at:\/\/|bsky\.social|secret/.test(healthText) && Object.values(hh).every((v) => v === null || typeof v === "number"), healthText);
+  const logText = JSON.stringify(h.logs);
+  check("logs: no DID / handle / title / note", !/did:|at:\/\/|bsky\.social|secret|1396/.test(logText), logText.slice(0, 200));
+}
+
+console.log("schema: v4 (production today) migrates to v5");
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "friends-mig-"));
+  const file = path.join(dir, "appview.sqlite");
+  const s = openStore(file);
+  s.setPrivateNote(did(1), "3m1", "p", 1);
+  s.close();
+  const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite");
+  const raw = new DatabaseSync(file);
+  raw.exec("DROP TABLE network_logs; DROP TABLE network_accounts; DROP TABLE follow_lists; DROP TABLE follows; DROP TABLE network_profiles; PRAGMA user_version = 4;");
+  raw.close();
+  const m = openStore(file);
+  check("v4 -> v5, existing data kept, new tables usable", m.schemaVersion() === 5 && m.privateNotes(did(1)).get("3m1") === "p" && m.networkCounts().rows === 0);
+  m.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
+console.log("the friends query: plan and timing (5,000 follows x 100k rows)");
+{
+  const s = openStore(":memory:");
+  const N_ACCOUNTS = 10_000;
+  const PER = 10; // 100k rows
+  let t = performance.now();
+  for (let a = 0; a < N_ACCOUNTS; a++) {
+    const d = did(a + 1);
+    const rowsA = [];
+    for (let i = 0; i < PER; i++) {
+      rowsA.push({ rkey: rk(a * PER + i), tmdbId: 1 + ((a * 7 + i) % 3000), season: 1, episode: i + 1, watchedMs: T0 - (a * PER + i) * 1000, watchedAtPrecision: null, createdMs: T0 - (a * PER + i) * 1000 });
+    }
+    s.networkCatchUp(d, rowsA as never, rowsA.map((r) => r.rkey), true, T0, PER_ACCOUNT_CAP);
+  }
+  const loadMs = performance.now() - t;
+  const V = did(99_999);
+  // Follows half of the accounts (every other one), so 50k candidate rows.
+  const follows = Array.from({ length: 5000 }, (_, i) => did(i * 2 + 1));
+  s.replaceFollows(V, follows, false, T0);
+  check("100k rows loaded", s.networkCounts().rows === N_ACCOUNTS * PER, s.networkCounts().rows);
+  const plan = s.explain(
+    `SELECT l.did, l.rkey, l.tmdb_id, l.season, l.episode, l.created_ms
+     FROM follows f CROSS JOIN network_logs l ON l.did = f.did
+     WHERE f.viewer = ? AND f.did != ? AND l.created_ms >= ?
+     ORDER BY l.created_ms DESC, l.rkey DESC LIMIT ?`,
+    V,
+    V,
+    T0 - RETENTION_MS,
+    300,
+  );
+  check("plan: follows by primary key, then network_logs by (did, created_ms)", plan.some((p) => /follows USING PRIMARY KEY|follows USING COVERING INDEX sqlite_autoindex/.test(p) || /SEARCH f USING/.test(p)) && plan.some((p) => /network_logs_by_did_time|SEARCH l USING/.test(p)), plan);
+  const times: number[] = [];
+  let got = 0;
+  for (let i = 0; i < 20; i++) {
+    t = performance.now();
+    got = s.friendsCandidates(V, T0 - RETENTION_MS, 300).length;
+    times.push(performance.now() - t);
+  }
+  times.sort((a, b) => a - b);
+  console.log(`       load ${Math.round(loadMs)} ms; query p50 ${times[10].toFixed(2)} ms, max ${times[19].toFixed(2)} ms (${got} candidates)`);
+  check("candidates returned", got === 300);
+  check("query p50 under 50 ms", times[10] < 50, times[10]);
+  // A realistic one: 5,000 follows, of which 20 have logs.
+  const s2 = openStore(":memory:");
+  for (let a = 0; a < 20; a++) {
+    const rowsA = Array.from({ length: 30 }, (_, i) => ({ rkey: rk(a * 30 + i), tmdbId: 1 + a, season: 1, episode: i + 1, watchedMs: T0 - i * HOUR, watchedAtPrecision: null, createdMs: T0 - i * HOUR - a }));
+    s2.networkCatchUp(did(a * 250 + 1), rowsA as never, rowsA.map((r) => r.rkey), true, T0, PER_ACCOUNT_CAP);
+  }
+  s2.replaceFollows(V, Array.from({ length: 5000 }, (_, i) => did(i + 1)), false, T0);
+  const t2: number[] = [];
+  for (let i = 0; i < 20; i++) {
+    t = performance.now();
+    s2.friendsCandidates(V, T0 - RETENTION_MS, 300);
+    t2.push(performance.now() - t);
+  }
+  t2.sort((a, b) => a - b);
+  console.log(`       realistic (5,000 follows, 20 with logs, 600 rows): p50 ${t2[10].toFixed(2)} ms`);
+  check("realistic query p50 under 20 ms", t2[10] < 20, t2[10]);
+}
+
+console.log(failures ? `\n${failures} FAILED` : "\nall ok");
+process.exit(failures ? 1 : 0);

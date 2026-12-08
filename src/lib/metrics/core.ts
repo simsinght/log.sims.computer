@@ -61,6 +61,12 @@ export const GAUGE_KEYS = [
   // jetstream
   "jetstream.open", // 1 or 0
   "jetstream.dids",
+  // the Friends row (src/lib/friends)
+  "network.open", // 1 or 0
+  "friends.knownAccounts",
+  "friends.followLists",
+  "friends.profiles",
+  "rows.networkLogs",
   // imports
   "imports.running",
   "imports.guestRunning",

@@ -1,0 +1,350 @@
+/**
+ * The Friends row, wired: ./core.ts with the appview's store, a second
+ * Jetstream socket (collection-only: every account's at.stim.tv.log commits,
+ * no DID filter; the popfeed collections keep their DID-filtered socket in
+ * src/lib/appview/service.ts), the public Bluesky AppView (follows,
+ * profiles), the relay (discovery) and strangers' PDSes (catch-ups).
+ *
+ * Off with TVLOG_FRIENDS=off, and whenever the appview is (no store): no
+ * socket, no catch-ups, no row.
+ *
+ * Outbound calls carry only: a viewer's own DID to the public AppView (their
+ * public follow graph), DIDs of accounts about to appear in a row (their
+ * public profiles), and a DID per catch-up to that account's PDS. A
+ * stranger's DID document names its PDS, so that URL is untrusted: https
+ * only, no IP literals or local names, and its address must not resolve to a
+ * private range (the server sits on a home network).
+ */
+import dns from "node:dns/promises";
+import net from "node:net";
+import { getStore } from "@/lib/appview/service";
+import { createJetstream, jetstreamHealth, type Jetstream } from "@/lib/appview/jetstream";
+import { FOLLOWS_API } from "@/lib/tiers/limits";
+import { getSeasonEpisodesShared, getShowDetailShared, type ShowDetail, type TmdbEpisode } from "@/lib/tmdb";
+import { createFriends, type Friends, type RowItem } from "./core";
+import { NETWORK_COLLECTION, friendsEnabled } from "./feed";
+
+const FETCH_TIMEOUT_MS = 8_000;
+const MAX_BODY_BYTES = 1024 * 1024;
+const RELAY = process.env.TVLOG_RELAY_URL?.trim() || "https://bsky.network";
+/** How long the home waits for the row (alongside its other reads), like Discover. */
+export const FRIENDS_WAIT_MS = 1500;
+
+
+function inRoot<R>(fn: () => R): R {
+  const root = (globalThis as { __tvlogRootContext?: <T>(f: () => T) => T }).__tvlogRootContext;
+  return root ? root(fn) : fn();
+}
+
+function fetchError(name: string, status?: number): Error {
+  return Object.assign(new Error("request failed"), { name, status });
+}
+
+/** GET JSON with a timeout and a body-size cap. Error names/status only. */
+async function getJson(url: URL, name: string): Promise<unknown> {
+  const res = await inRoot(() =>
+    fetch(url, {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      cache: "no-store",
+      redirect: "error",
+    }),
+  ).catch(() => {
+    throw fetchError(name);
+  });
+  if (!res.ok) throw fetchError(name, res.status);
+  const len = Number(res.headers.get("content-length") ?? 0);
+  if (len > MAX_BODY_BYTES) throw fetchError(`${name}TooLarge`);
+  const text = await res.text();
+  if (text.length > MAX_BODY_BYTES) throw fetchError(`${name}TooLarge`);
+  return JSON.parse(text);
+}
+
+// --- untrusted hosts ------------------------------------------------------------
+
+function privateAddress(ip: string): boolean {
+  if (net.isIPv4(ip)) {
+    const [a, b] = ip.split(".").map(Number);
+    return (
+      a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || a >= 224
+    );
+  }
+  const v = ip.toLowerCase();
+  if (v.startsWith("::ffff:")) return privateAddress(v.slice(7));
+  return v === "::" || v === "::1" || v.startsWith("fc") || v.startsWith("fd") || v.startsWith("fe80");
+}
+
+/** A stranger-supplied https origin we may call: public name, public addresses. */
+async function safeOrigin(raw: unknown): Promise<URL> {
+  if (typeof raw !== "string" || raw.length > 256) throw fetchError("UnsafeHost");
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    throw fetchError("UnsafeHost");
+  }
+  const host = u.hostname.toLowerCase();
+  if (
+    u.protocol !== "https:" ||
+    u.username ||
+    u.password ||
+    (u.port && u.port !== "443") ||
+    net.isIP(host.replace(/^\[|\]$/g, "")) ||
+    !host.includes(".") ||
+    /\.(local|localhost|internal|lan|home|arpa|test|invalid)$/.test(host) ||
+    host === "localhost"
+  ) {
+    throw fetchError("UnsafeHost");
+  }
+  const addrs = await dns.lookup(host, { all: true }).catch(() => {
+    throw fetchError("UnresolvedHost");
+  });
+  if (addrs.length === 0 || addrs.some((a) => privateAddress(a.address))) throw fetchError("UnsafeHost");
+  return new URL(`https://${host}`);
+}
+
+/** DID → its PDS origin (did:plc via plc.directory; did:web via its own host, checked). */
+async function pdsFor(did: string): Promise<URL> {
+  let doc: { service?: { id?: unknown; serviceEndpoint?: unknown }[] };
+  if (did.startsWith("did:plc:")) {
+    doc = (await getJson(new URL(`https://plc.directory/${did}`), "DidResolve")) as typeof doc;
+  } else if (did.startsWith("did:web:")) {
+    const host = decodeURIComponent(did.slice("did:web:".length));
+    if (host.includes(":") || host.includes("/")) throw fetchError("UnsafeHost");
+    const origin = await safeOrigin(`https://${host}`);
+    doc = (await getJson(new URL("/.well-known/did.json", origin), "DidResolve")) as typeof doc;
+  } else {
+    throw fetchError("UnsupportedDid");
+  }
+  const svc = Array.isArray(doc?.service)
+    ? doc.service.find((s) => typeof s?.id === "string" && s.id.endsWith("#atproto_pds"))
+    : undefined;
+  return safeOrigin(svc?.serviceEndpoint);
+}
+
+// --- fetchers ---------------------------------------------------------------------
+
+async function listRecentLogs(did: string, limit: number) {
+  const pds = await pdsFor(did);
+  const url = new URL("/xrpc/com.atproto.repo.listRecords", pds);
+  url.searchParams.set("repo", did);
+  url.searchParams.set("collection", NETWORK_COLLECTION);
+  url.searchParams.set("limit", String(limit));
+  const body = (await getJson(url, "CatchUp")) as { records?: unknown; cursor?: unknown };
+  const list = Array.isArray(body.records) ? body.records : [];
+  const records: { rkey: string; value: unknown }[] = [];
+  for (const r of list.slice(0, limit) as { uri?: unknown; value?: unknown }[]) {
+    if (typeof r?.uri !== "string") continue;
+    const parts = r.uri.split("/");
+    // at://<did>/<collection>/<rkey>, and only this account's.
+    if (parts.length !== 5 || parts[2] !== did || parts[3] !== NETWORK_COLLECTION) continue;
+    records.push({ rkey: parts[4], value: r.value });
+  }
+  // Fewer than asked for: that was the whole collection.
+  return { records, complete: list.length < limit };
+}
+
+async function listReposByCollection(cursor: string | undefined) {
+  const url = new URL("/xrpc/com.atproto.sync.listReposByCollection", RELAY);
+  url.searchParams.set("collection", NETWORK_COLLECTION);
+  url.searchParams.set("limit", "1000");
+  if (cursor) url.searchParams.set("cursor", cursor);
+  const body = (await getJson(url, "Discovery")) as { repos?: { did?: unknown }[]; cursor?: unknown };
+  return {
+    dids: (Array.isArray(body.repos) ? body.repos : []).map((r) => r?.did).filter((d): d is string => typeof d === "string"),
+    cursor: typeof body.cursor === "string" ? body.cursor : undefined,
+  };
+}
+
+async function fetchFollowsPage(viewer: string, cursor: string | undefined) {
+  const url = new URL("/xrpc/app.bsky.graph.getFollows", FOLLOWS_API);
+  url.searchParams.set("actor", viewer);
+  url.searchParams.set("limit", "100");
+  if (cursor) url.searchParams.set("cursor", cursor);
+  const body = (await getJson(url, "Follows")) as { follows?: { did?: unknown }[]; cursor?: unknown };
+  return {
+    dids: (Array.isArray(body.follows) ? body.follows : []).map((f) => f?.did).filter((d): d is string => typeof d === "string"),
+    cursor: typeof body.cursor === "string" ? body.cursor : undefined,
+  };
+}
+
+async function fetchProfiles(dids: string[]): Promise<unknown[]> {
+  const url = new URL("/xrpc/app.bsky.actor.getProfiles", FOLLOWS_API);
+  for (const d of dids.slice(0, 25)) url.searchParams.append("actors", d);
+  const body = (await getJson(url, "Profiles")) as { profiles?: unknown };
+  return Array.isArray(body.profiles) ? body.profiles : [];
+}
+
+// --- the process's instance -----------------------------------------------------------
+
+interface FriendsGlobal {
+  friends: Friends | null;
+  jet: Jetstream | null;
+  started: boolean;
+}
+const g = globalThis as unknown as { __tvlogFriends?: FriendsGlobal };
+const S: FriendsGlobal = (g.__tvlogFriends ??= { friends: null, jet: null, started: false });
+
+function friends(): Friends | null {
+  if (S.friends) return S.friends;
+  if (!friendsEnabled()) return null;
+  const store = getStore();
+  if (!store) return null;
+  S.friends = createFriends({
+    store,
+    listRecentLogs: (did, limit) => inRoot(() => listRecentLogs(did, limit)),
+    listReposByCollection: (c) => inRoot(() => listReposByCollection(c)),
+    fetchFollowsPage: (v, c) => inRoot(() => fetchFollowsPage(v, c)),
+    fetchProfiles: (d) => inRoot(() => fetchProfiles(d)),
+  });
+  return S.friends;
+}
+
+/** Server start (instrumentation.ts): the network socket, and the daily discovery check. */
+export function startFriends(): void {
+  try {
+    const f = friends();
+    if (!f || S.started) return;
+    S.started = true;
+    const hosts = process.env.TVLOG_JETSTREAM_HOSTS?.split(",").map((h) => h.trim()).filter(Boolean);
+    S.jet = createJetstream({
+      hosts,
+      collections: [NETWORK_COLLECTION],
+      dids: null,
+      kinds: ["commit"],
+      counters: {
+        messages: "network.messages",
+        bytes: "network.bytes",
+        handleMs: "network.handleMs",
+        unparseable: "network.unparseable",
+        handlerErrors: "network.handlerErrors",
+        connects: "network.connects",
+        reconnects: "network.reconnects",
+      },
+      loadCursor: () => f.loadCursor(),
+      saveCursor: (t) => f.saveCursor(t),
+      onEvent: (e) => f.onEvent(e),
+      onGap: (openedUs) => f.onGap(openedUs),
+      log: (m, fields) => console.info(`[friends] network ${m}`, fields ?? ""),
+    });
+    S.jet.start();
+    void f.discover();
+    void f.kickCatchups();
+  } catch (err) {
+    console.error("[friends] start failed", { error: (err as { name?: string })?.name ?? "unknown" });
+  }
+}
+
+export interface FriendsRowItem extends RowItem {
+  title: string;
+  /** The (newest) episode's still, else the show's backdrop / poster (EpisodeArt's fallbacks). */
+  stillUrl: string | null;
+  backdropUrl: string | null;
+  posterUrl: string | null;
+}
+
+// Stills ~145pt wide at 3x: the Next up cards' size.
+const STILL_SIZE = "w780";
+const BACKDROP_SIZE = "w780";
+const POSTER_SIZE = "w342";
+
+function imageUrl(path: string | null | undefined, size: string): string | null {
+  return path ? `https://image.tmdb.org/t/p/${size}${path}` : null;
+}
+
+/** `p`, or `fallback` once `deadline` (epoch ms) has passed. Never rejects. */
+function by<T>(p: Promise<T>, deadline: number, fallback: T): Promise<T> {
+  const left = deadline - Date.now();
+  if (left <= 0) return Promise.resolve(fallback);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    p.catch(() => fallback),
+    new Promise<T>((r) => {
+      timer = setTimeout(() => r(fallback), left);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * The home's Friends row for `viewer`: one local query, then cached TMDB
+ * data for at most ten items, all fetched `shared` (never a guest's lookup
+ * allowance): the show (its name; required) and the season (the episode's
+ * still; optional — the show's backdrop or poster stands in when it isn't
+ * there in time). [] when off. Never rejects; done within `waitMs`.
+ */
+export async function friendsRowFor(viewer: string, waitMs: number = FRIENDS_WAIT_MS): Promise<FriendsRowItem[]> {
+  const f = friends();
+  if (!f) return [];
+  const deadline = Date.now() + waitMs;
+  try {
+    const items = await by(f.rowWithin(viewer, Math.max(0, waitMs - 500)), deadline - 400, []);
+    if (items.length === 0) return [];
+    const ids = [...new Set(items.map((i) => i.tmdbId))];
+    const seasons = [...new Set(items.map((i) => `${i.tmdbId}:${i.season}`))];
+    // Both started at once; shows are needed, stills are a bonus.
+    const showP = ids.map((id) => by(getShowDetailShared(id).then((d) => d as ShowDetail | null), deadline, null));
+    const seasonP = seasons.map((k) => {
+      const [id, sn] = k.split(":").map(Number);
+      return by(getSeasonEpisodesShared(id, sn).then((e) => e as TmdbEpisode[] | null), deadline, null);
+    });
+    const shows = new Map(ids.map((id, i) => [id, showP[i]] as const));
+    const eps = new Map(seasons.map((k, i) => [k, seasonP[i]] as const));
+    const out: FriendsRowItem[] = [];
+    for (const it of items) {
+      const d = await shows.get(it.tmdbId);
+      if (!d?.title) continue;
+      const season = await eps.get(`${it.tmdbId}:${it.season}`);
+      const ep = season?.find((e) => e.episodeNumber === it.episode);
+      out.push({
+        ...it,
+        title: d.title,
+        stillUrl: imageUrl(ep?.stillPath, STILL_SIZE),
+        backdropUrl: imageUrl(d.backdropPath, BACKDROP_SIZE),
+        posterUrl: imageUrl(d.posterPath, POSTER_SIZE),
+      });
+    }
+    return out;
+  } catch (err) {
+    console.warn("[friends] row failed; leaving it out", { error: (err as { name?: string })?.name ?? "unknown" });
+    return [];
+  }
+}
+
+/** /api/healthz: counts and ages only. */
+export function friendsHealth():
+  | { enabled: false }
+  | ({ enabled: true; network: ReturnType<typeof jetstreamHealth> } & Record<
+      "knownAccounts" | "rows" | "profiles" | "followLists" | "catchupsPending",
+      number
+    >) {
+  try {
+    const f = friends();
+    if (!f) return { enabled: false };
+    const h = f.health();
+    return {
+      enabled: true,
+      network: jetstreamHealth(S.jet?.status(), h.cursorUs),
+      knownAccounts: h.knownAccounts,
+      rows: h.rows,
+      profiles: h.profiles,
+      followLists: h.followLists,
+      catchupsPending: h.catchupsPending,
+    };
+  } catch {
+    return { enabled: false };
+  }
+}
+
+/** Metrics gauges (counts only). */
+export function friendsGauges(): Record<string, number> {
+  const h = friendsHealth();
+  if (!h.enabled) return {};
+  return {
+    "network.open": h.network.connected ? 1 : 0,
+    "friends.knownAccounts": h.knownAccounts,
+    "friends.followLists": h.followLists,
+    "friends.profiles": h.profiles,
+    "rows.networkLogs": h.rows,
+  };
+}

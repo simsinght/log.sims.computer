@@ -19,6 +19,7 @@ import diagnostics from "node:diagnostics_channel";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { dataDir, openKeyValueMap } from "@/lib/durableStore";
 import { appviewRuntime, getStore } from "@/lib/appview/service";
+import { friendsGauges } from "@/lib/friends/server";
 import { tmdbCacheHealth } from "@/lib/tmdb";
 import { tiersHealth } from "@/lib/tiers/server";
 import { importQueueHealth, importsRunning } from "@/lib/import/job";
@@ -111,6 +112,9 @@ function appGauges(): Record<string, number | null | undefined> {
     const js = appviewRuntime().jetstream;
     out["jetstream.open"] = js?.state === "open" ? 1 : 0;
     out["jetstream.dids"] = js?.dids ?? 0;
+  });
+  part(() => {
+    Object.assign(out, friendsGauges());
   });
   part(() => {
     const t = tiersHealth();

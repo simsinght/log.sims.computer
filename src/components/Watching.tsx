@@ -130,6 +130,7 @@ export default function Watching({
   hasLogs,
   hasWatchlist,
   discover,
+  friends,
 }: {
   shows: WatchingShow[];
   inProgressCount: number;
@@ -139,9 +140,12 @@ export default function Watching({
   hasWatchlist: boolean;
   // The Discover row (server-rendered; null when there is nothing to show).
   discover?: ReactNode;
+  // The Friends row, under Discover (server-rendered; null when empty).
+  friends?: ReactNode;
 }) {
   const router = useRouter();
   const [logTarget, setLogTarget] = useState<LogTarget | null>(null);
+  const headed = !!discover || !!friends;
 
   return (
     <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
@@ -149,14 +153,14 @@ export default function Watching({
           floating profile + search buttons (AppChrome). */}
       <div className="container mx-auto max-w-3xl px-4 pb-36 pt-6 sm:pb-12">
         {discover}
-        {/* FRIENDS ROW GOES HERE: directly under Discover, above Next up. */}
+        {friends}
         <section
-          aria-labelledby={discover ? "next-up-heading" : undefined}
-          className={discover ? "mt-8" : undefined}
+          aria-labelledby={headed ? "next-up-heading" : undefined}
+          className={headed ? "mt-8" : undefined}
         >
-          {/* Headed only under Discover, so the grid doesn't read as more of
+          {/* Headed only under a row, so the grid doesn't read as more of
               that row; on its own it is the page, as before. */}
-          {discover && (
+          {headed && (
             <h2 id="next-up-heading" className={`mb-3 ${sectionHeading}`}>
               Next up
             </h2>

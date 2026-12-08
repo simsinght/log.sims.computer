@@ -39,6 +39,32 @@ export const COUNTERS = [
   "jetstream.connects",
   "jetstream.reconnects",
   "jetstream.gapRepairs",
+  // The Friends row's network feed: a second, collection-only Jetstream
+  // socket (src/lib/friends/server.ts, core.ts)
+  "network.messages",
+  "network.bytes",
+  "network.handleMs",
+  "network.unparseable",
+  "network.handlerErrors",
+  "network.applied", // a followed account's log stored, changed or removed
+  "network.ignored", // not followed, unchanged, or not something the row shows
+  "network.invalid", // malformed record / DID / rkey
+  "network.connects",
+  "network.reconnects",
+  "network.gaps", // started from now (no cursor, or older than the replay window)
+  // The Friends row (src/lib/friends/core.ts)
+  "friends.catchups",
+  "friends.catchupFailures",
+  "friends.catchupRecords",
+  "friends.catchupMs",
+  "friends.discoveries",
+  "friends.discoveryFailures",
+  "friends.followsFetches",
+  "friends.followsFailures",
+  "friends.profileFetches",
+  "friends.profileFailures",
+  "friends.queries",
+  "friends.queryMs",
   // Appview store (src/lib/appview/store.ts, service.ts)
   "appview.writeTx",
   "appview.writeTxMs",

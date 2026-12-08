@@ -20,7 +20,7 @@
  * The only things sent are the protocol's filter (DIDs + collections) and a
  * cursor. Uses Node's global WebSocket (undici); no dependency.
  */
-import { addMsSince, count } from "../metrics/counters.ts";
+import { addMsSince, count, type CounterName } from "../metrics/counters.ts";
 
 export interface JetCommit {
   did: string;
@@ -100,22 +100,56 @@ export function parseMessage(text: string): JetEvent {
 
 export function buildUrl(
   host: string,
-  opts: { dids: string[]; collections: readonly string[]; cursorUs: number | null },
+  opts: {
+    dids: string[];
+    collections: readonly string[];
+    cursorUs: number | null;
+    kinds?: readonly string[];
+  },
 ): string {
   const u = new URL(PATH, host);
   for (const c of opts.collections) u.searchParams.append("collections", c);
   for (const d of opts.dids) u.searchParams.append("dids", d);
-  u.searchParams.append("kinds", "commit");
-  u.searchParams.append("kinds", "sync");
+  for (const k of opts.kinds ?? DEFAULT_KINDS) u.searchParams.append("kinds", k);
   if (opts.cursorUs !== null) u.searchParams.set("cursor", String(opts.cursorUs));
   return u.toString();
 }
 
+const DEFAULT_KINDS = ["commit", "sync"] as const;
+
+/** The counters one socket bumps (each socket has its own set). */
+export interface JetstreamCounters {
+  messages: CounterName;
+  bytes: CounterName;
+  handleMs: CounterName;
+  unparseable: CounterName;
+  handlerErrors: CounterName;
+  connects: CounterName;
+  reconnects: CounterName;
+}
+
+const TRACKED_COUNTERS: JetstreamCounters = {
+  messages: "jetstream.messages",
+  bytes: "jetstream.bytes",
+  handleMs: "jetstream.handleMs",
+  unparseable: "jetstream.unparseable",
+  handlerErrors: "jetstream.handlerErrors",
+  connects: "jetstream.connects",
+  reconnects: "jetstream.reconnects",
+};
+
 export interface JetstreamOptions {
   hosts?: string[];
   collections: readonly string[];
-  // Current DID filter; re-read on every (re)connect.
-  dids: () => string[];
+  // Current DID filter; re-read on every (re)connect. null: no DID filter at
+  // all (every account's commits in `collections`: the Friends row's network
+  // feed, src/lib/friends). With a DID filter and no DIDs the socket idles.
+  dids: (() => string[]) | null;
+  // Event kinds to ask for (default commit + sync). A socket without a DID
+  // filter must ask for commits only: `collections` constrains commit events,
+  // so #sync would be every account on the network.
+  kinds?: readonly string[];
+  counters?: JetstreamCounters;
   // Resume point (unix µs of the last applied event), or null.
   loadCursor: () => number | null;
   // Called once a message has been fully handled; persist it.
@@ -187,6 +221,8 @@ export function jetstreamHealth(
 export function createJetstream(opts: JetstreamOptions) {
   const hosts = opts.hosts?.length ? opts.hosts : JETSTREAM_HOSTS;
   const log = opts.log ?? (() => {});
+  const C = opts.counters ?? TRACKED_COUNTERS;
+  const didFilter = opts.dids;
   let ws: WebSocket | null = null;
   let hostIdx = 0;
   let backoff = BACKOFF_MIN_MS;
@@ -223,10 +259,10 @@ export function createJetstream(opts: JetstreamOptions) {
   function connect(): void {
     clearTimers();
     if (stopped) return;
-    const dids = [...new Set(opts.dids())].sort();
+    const dids = didFilter ? [...new Set(didFilter())].sort() : [];
     subscribedDids = dids.join(",");
     status.dids = dids.length;
-    if (dids.length === 0) {
+    if (didFilter && dids.length === 0) {
       // Nothing to follow; a refresh() starts us when an account appears.
       status.state = "idle";
       status.host = null;
@@ -245,7 +281,7 @@ export function createJetstream(opts: JetstreamOptions) {
     status.host = host;
     let sock: WebSocket;
     try {
-      sock = new WebSocket(buildUrl(host, { dids, collections: opts.collections, cursorUs }));
+      sock = new WebSocket(buildUrl(host, { dids, collections: opts.collections, cursorUs, kinds: opts.kinds }));
     } catch (err) {
       log("connect threw", { name: err instanceof Error ? err.name : "unknown" });
       scheduleRetry();
@@ -270,7 +306,7 @@ export function createJetstream(opts: JetstreamOptions) {
       status.connectedSince = Date.now();
       status.downSince = null;
       backoff = BACKOFF_MIN_MS;
-      count("jetstream.connects");
+      count(C.connects);
       log("connected", { host, dids: dids.length, resumed: !gap });
       armIdle();
       if (gap) opts.onGap(Date.now() * 1000 - REWIND_US);
@@ -280,14 +316,14 @@ export function createJetstream(opts: JetstreamOptions) {
       armIdle();
       if (typeof ev.data !== "string") return;
       const started = performance.now();
-      count("jetstream.messages");
-      count("jetstream.bytes", Buffer.byteLength(ev.data));
+      count(C.messages);
+      count(C.bytes, Buffer.byteLength(ev.data));
       let e: JetEvent;
       try {
         e = parseMessage(ev.data);
       } catch {
-        count("jetstream.unparseable");
-        addMsSince("jetstream.handleMs", started);
+        count(C.unparseable);
+        addMsSince(C.handleMs, started);
         log("unparseable message dropped");
         return;
       }
@@ -295,7 +331,7 @@ export function createJetstream(opts: JetstreamOptions) {
         opts.onEvent(e);
       } catch (err) {
         // Never let one bad event stop the stream; reconcile repairs it.
-        count("jetstream.handlerErrors");
+        count(C.handlerErrors);
         log("event handler failed", { name: err instanceof Error ? err.name : "unknown" });
       }
       status.events++;
@@ -308,7 +344,7 @@ export function createJetstream(opts: JetstreamOptions) {
           log("cursor save failed", { name: err instanceof Error ? err.name : "unknown" });
         }
       }
-      addMsSince("jetstream.handleMs", started);
+      addMsSince(C.handleMs, started);
     };
     sock.onerror = () => {
       // onclose follows; handled there.
@@ -329,7 +365,7 @@ export function createJetstream(opts: JetstreamOptions) {
     if (stopped) return;
     status.state = "backoff";
     status.reconnects++;
-    count("jetstream.reconnects");
+    count(C.reconnects);
     hostIdx++; // alternate hosts
     const wait = Math.min(backoff, BACKOFF_MAX_MS);
     backoff = Math.min(backoff * 2, BACKOFF_MAX_MS);
@@ -362,8 +398,8 @@ export function createJetstream(opts: JetstreamOptions) {
     },
     /** Re-subscribe if the DID set changed (v2 has no in-band filter update). */
     refresh(): void {
-      if (stopped) return;
-      const next = [...new Set(opts.dids())].sort().join(",");
+      if (stopped || !didFilter) return;
+      const next = [...new Set(didFilter())].sort().join(",");
       if (next === subscribedDids && status.state !== "idle") return;
       reconnect(0);
     },

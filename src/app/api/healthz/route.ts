@@ -5,6 +5,7 @@ import { tmdbCacheHealth } from '@/lib/tmdb';
 import { tiersHealth } from '@/lib/tiers/server';
 import { importQueueHealth } from '@/lib/import/job';
 import { resourcesHealth } from '@/lib/metrics/server';
+import { friendsHealth } from '@/lib/friends/server';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -28,6 +29,9 @@ export interface HealthCheckResponse {
   // Jetstream rate from the last 5-minute sample). The rest is owner-only at
   // /api/metrics.
   resources: ReturnType<typeof resourcesHealth>;
+  // The home's Friends row (src/lib/friends): whether it runs, its network
+  // socket's state and ages, and row/account counts. Never a DID or handle.
+  friends: ReturnType<typeof friendsHealth>;
 }
 
 export async function GET(): Promise<NextResponse<HealthCheckResponse>> {
@@ -39,6 +43,7 @@ export async function GET(): Promise<NextResponse<HealthCheckResponse>> {
       tmdbCache: tmdbCacheHealth(),
       tiers: { ...tiersHealth(), ...importQueueHealth() },
       resources: resourcesHealth(),
+      friends: friendsHealth(),
     },
     { status: 200 },
   );

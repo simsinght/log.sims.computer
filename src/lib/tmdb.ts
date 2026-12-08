@@ -456,6 +456,19 @@ export async function getShowDetail(id: number): Promise<ShowDetail> {
   );
 }
 
+/**
+ * getShowDetail for a show the viewer didn't ask about (the home's Friends
+ * row: shows other people logged): the same cache entry, but fetched
+ * `shared`, so it never spends or is refused by a guest's lookup allowance
+ * and the row can't cost a guest their own browsing. At most ten per home
+ * render, and almost always cached.
+ */
+export async function getShowDetailShared(id: number): Promise<ShowDetail> {
+  return tmdbCache().memo(showDetailCache, id, `/tv/${id}`, (r) => deriveShowDetail(r as TmdbShowRaw), {
+    shared: true,
+  });
+}
+
 function deriveShowDetail(raw: TmdbShowRaw): ShowDetail {
   const posterPath = raw.poster_path ?? null;
   const backdropPath = raw.backdrop_path ?? null;
@@ -580,6 +593,17 @@ export async function getSeasonEpisodes(
     `${showId}:${seasonNumber}`,
     `/tv/${showId}/season/${seasonNumber}`,
     (r) => deriveSeasonEpisodes(showId, seasonNumber, r as { episodes?: TmdbEpisodeRaw[] }),
+  );
+}
+
+/** getSeasonEpisodes for the Friends row: same cache entry, fetched `shared` (see getShowDetailShared). */
+export async function getSeasonEpisodesShared(showId: number, seasonNumber: number): Promise<TmdbEpisode[]> {
+  return tmdbCache().memo(
+    seasonEpisodesCache,
+    `${showId}:${seasonNumber}`,
+    `/tv/${showId}/season/${seasonNumber}`,
+    (r) => deriveSeasonEpisodes(showId, seasonNumber, r as { episodes?: TmdbEpisodeRaw[] }),
+    { shared: true },
   );
 }
 

@@ -30,6 +30,7 @@ import {
   type WatchRow,
 } from "./derive.ts";
 import { addMsSince, count } from "../metrics/counters.ts";
+import type { FriendLog, FriendProfile, NetworkLog } from "../friends/feed.ts";
 
 export const DRIVER = "node:sqlite";
 
@@ -232,6 +233,62 @@ const MIGRATIONS: string[] = [
     did TEXT PRIMARY KEY,
     space TEXT NOT NULL,
     synced_at INTEGER NOT NULL
+  ) WITHOUT ROWID;
+  `,
+  // 5: the Friends row (src/lib/friends). Public at.stim.tv.log records of
+  // ANY account, from a collection-only Jetstream feed plus small PDS
+  // catch-ups — lean rows only (no note, no tags, no raw JSON), and only the
+  // logs the row can show (TV, not an import/backfill, under 180 days; see
+  // src/lib/friends/feed.ts). Kept apart from records/watches, which hold
+  // signed-in accounts' full diaries; nothing here is read by those readers.
+  `
+  CREATE TABLE network_logs (
+    did TEXT NOT NULL,
+    rkey TEXT NOT NULL,
+    tmdb_id INTEGER NOT NULL,
+    season INTEGER NOT NULL,
+    episode INTEGER NOT NULL,
+    watched_ms INTEGER NOT NULL,
+    watched_precision TEXT,
+    created_ms INTEGER NOT NULL,
+    indexed_at INTEGER NOT NULL,
+    PRIMARY KEY (did, rkey)
+  ) WITHOUT ROWID;
+  CREATE INDEX network_logs_by_did_time ON network_logs (did, created_ms DESC);
+  CREATE INDEX network_logs_by_time ON network_logs (created_ms);
+
+  -- Accounts seen with at.stim.tv.log records, and their one-time catch-up.
+  CREATE TABLE network_accounts (
+    did TEXT PRIMARY KEY,
+    first_seen_at INTEGER NOT NULL,
+    -- idle: known, nobody here follows it (nothing stored); pending/done/
+    -- failed: its catch-up, once some viewer follows it.
+    catchup_state TEXT NOT NULL DEFAULT 'idle',
+    catchup_at INTEGER,
+    catchup_attempts INTEGER NOT NULL DEFAULT 0
+  ) WITHOUT ROWID;
+
+  -- Each viewer's public Bluesky follows (DIDs only), refreshed in the background.
+  CREATE TABLE follow_lists (
+    viewer TEXT PRIMARY KEY,
+    fetched_at INTEGER NOT NULL,
+    follows INTEGER NOT NULL,
+    truncated INTEGER NOT NULL
+  ) WITHOUT ROWID;
+  CREATE TABLE follows (
+    viewer TEXT NOT NULL,
+    did TEXT NOT NULL,
+    PRIMARY KEY (viewer, did)
+  ) WITHOUT ROWID;
+  CREATE INDEX follows_by_did ON follows (did);
+
+  -- Public Bluesky profiles of accounts shown in some viewer's row (name + avatar only).
+  CREATE TABLE network_profiles (
+    did TEXT PRIMARY KEY,
+    handle TEXT,
+    display_name TEXT,
+    avatar TEXT,
+    fetched_at INTEGER NOT NULL
   ) WITHOUT ROWID;
   `,
 ];
@@ -1370,7 +1427,335 @@ function makeStore(db: DatabaseSync, file: string) {
         ) as { rkey: string; list_type: string; name: string; created_at: string | null }[]
       ).map((r) => ({ rkey: r.rkey, listType: r.list_type, name: r.name, createdAt: r.created_at }));
     },
+
+    // --- the Friends row's network index (schema v5; src/lib/friends) -------
+
+    /** Registers an account seen with tvlog logs. True when it is new. */
+    networkAccountSeen(did: string, now: number): boolean {
+      const r = q(
+        "INSERT OR IGNORE INTO network_accounts (did, first_seen_at) VALUES (?, ?)",
+      ).run(did, now);
+      return Number(r.changes) > 0;
+    },
+
+    /** Accounts whose catch-up is due: pending, or failed and past the retry delay. */
+    networkCatchupsDue(now: number, retryMs: number, maxAttempts: number, limit: number): string[] {
+      return (
+        q(
+          `SELECT did FROM network_accounts
+           WHERE catchup_state = 'pending'
+              OR (catchup_state = 'failed' AND catchup_attempts < ? AND COALESCE(catchup_at, 0) <= ?)
+           ORDER BY first_seen_at LIMIT ?`,
+        ).all(maxAttempts, now - retryMs, limit) as { did: string }[]
+      ).map((r) => r.did);
+    },
+
+    markNetworkCatchup(did: string, ok: boolean, now: number): void {
+      q(
+        `UPDATE network_accounts SET catchup_state = ?, catchup_at = ?,
+           catchup_attempts = CASE WHEN ? THEN 0 ELSE catchup_attempts + 1 END
+         WHERE did = ?`,
+      ).run(ok ? "done" : "failed", now, ok ? 1 : 0, did);
+    },
+
+    /** After a stream gap: the followed accounts' recent logs are re-read (rate-limited by the caller). */
+    requeueNetworkCatchups(): number {
+      return Number(
+        q(
+          `UPDATE network_accounts SET catchup_state = 'pending', catchup_attempts = 0
+           WHERE catchup_state != 'idle'
+             AND EXISTS (SELECT 1 FROM follows f WHERE f.did = network_accounts.did)`,
+        ).run().changes,
+      );
+    },
+
+    /** Is `did` in any cached follow list? (Only followed accounts' logs are stored.) */
+    isFollowed(did: string): boolean {
+      return q("SELECT 1 FROM follows WHERE did = ? LIMIT 1").get(did) !== undefined;
+    },
+
+    /** Known accounts this viewer follows that were never caught up: queue them. */
+    queueFollowedCatchups(viewer: string): number {
+      return Number(
+        q(
+          `UPDATE network_accounts SET catchup_state = 'pending', catchup_attempts = 0
+           WHERE catchup_state = 'idle'
+             AND did IN (SELECT did FROM follows WHERE viewer = ?)`,
+        ).run(viewer).changes,
+      );
+    },
+
+    /** Every known, never-caught-up account that some cached follow list holds: queue it. */
+    queueAllFollowedCatchups(): number {
+      return Number(
+        q(
+          `UPDATE network_accounts SET catchup_state = 'pending', catchup_attempts = 0
+           WHERE catchup_state = 'idle'
+             AND EXISTS (SELECT 1 FROM follows f WHERE f.did = network_accounts.did)`,
+        ).run().changes,
+      );
+    },
+
+    /** Marks a followed account seen live but never caught up as due for its catch-up. */
+    queueCatchup(did: string): boolean {
+      return (
+        Number(
+          q(
+            "UPDATE network_accounts SET catchup_state = 'pending', catchup_attempts = 0 WHERE did = ? AND catchup_state = 'idle'",
+          ).run(did).changes,
+        ) > 0
+      );
+    },
+
+    /**
+     * Inserts or replaces one log (a create or update on the stream). Trims the
+     * account back to `cap` rows once it is `slack` over, so a burst costs one
+     * prune per `slack` inserts.
+     */
+    networkUpsert(did: string, row: NetworkLog, now: number, cap: number, slack = 20): "inserted" | "updated" | "unchanged" {
+      return tx(() => {
+        const prev = q(
+          `SELECT tmdb_id, season, episode, watched_ms, watched_precision, created_ms
+           FROM network_logs WHERE did = ? AND rkey = ?`,
+        ).get(did, row.rkey) as Record<string, unknown> | undefined;
+        if (
+          prev &&
+          prev.tmdb_id === row.tmdbId &&
+          prev.season === row.season &&
+          prev.episode === row.episode &&
+          prev.watched_ms === row.watchedMs &&
+          (prev.watched_precision ?? null) === row.watchedAtPrecision &&
+          prev.created_ms === row.createdMs
+        ) {
+          return "unchanged";
+        }
+        upsertNetworkRow(did, row, now);
+        if (!prev) trimNetworkAccount(did, cap, slack);
+        return prev ? "updated" : "inserted";
+      });
+    },
+
+    networkDelete(did: string, rkey: string): boolean {
+      return Number(q("DELETE FROM network_logs WHERE did = ? AND rkey = ?").run(did, rkey).changes) > 0;
+    },
+
+    /**
+     * A catch-up read of the account's newest records (`seen`: every rkey the
+     * read returned, kept or not; `rows`: the ones to keep). Rows the read
+     * should have returned but didn't were deleted on the PDS: everything when
+     * the read reached the end of the collection (`complete`), else everything
+     * from its oldest rkey up. rkeys compare as strings, like the PDS's order.
+     */
+    networkCatchUp(
+      did: string,
+      rows: NetworkLog[],
+      seen: string[],
+      complete: boolean,
+      now: number,
+      cap: number,
+    ): { kept: number; removed: number } {
+      return tx(() => {
+        const seenSet = new Set(seen);
+        const oldest = seen.reduce<string | null>((m, k) => (m === null || k < m ? k : m), null);
+        let removed = 0;
+        const existing = q("SELECT rkey FROM network_logs WHERE did = ?").all(did) as { rkey: string }[];
+        const del = q("DELETE FROM network_logs WHERE did = ? AND rkey = ?");
+        for (const { rkey } of existing) {
+          if (seenSet.has(rkey)) continue;
+          if (complete || (oldest !== null && rkey >= oldest)) {
+            removed += Number(del.run(did, rkey).changes);
+          }
+        }
+        for (const r of rows) upsertNetworkRow(did, r, now);
+        trimNetworkAccount(did, cap, 0);
+        return { kept: rows.length, removed };
+      });
+    },
+
+    /**
+     * Retention: rows older than `minCreatedMs`, each account past its newest
+     * `cap`, and every row of an account no cached follow list holds any more
+     * (it goes back to idle, so a later follow catches it up again).
+     */
+    pruneNetwork(minCreatedMs: number, cap: number): number {
+      return tx(() => {
+        let n = Number(q("DELETE FROM network_logs WHERE created_ms < ?").run(minCreatedMs).changes);
+        n += Number(
+          q(
+            `DELETE FROM network_logs
+             WHERE NOT EXISTS (SELECT 1 FROM follows f WHERE f.did = network_logs.did)`,
+          ).run().changes,
+        );
+        q(
+          `UPDATE network_accounts SET catchup_state = 'idle', catchup_attempts = 0
+           WHERE catchup_state != 'idle'
+             AND NOT EXISTS (SELECT 1 FROM follows f WHERE f.did = network_accounts.did)`,
+        ).run();
+        n += Number(
+          q(
+            `DELETE FROM network_logs WHERE (did, rkey) IN (
+               SELECT did, rkey FROM (
+                 SELECT did, rkey, ROW_NUMBER() OVER (PARTITION BY did ORDER BY created_ms DESC, rkey DESC) AS rn
+                 FROM network_logs)
+               WHERE rn > ?)`,
+          ).run(cap).changes,
+        );
+        return n;
+      });
+    },
+
+    /** Drops follow lists not refreshed since `before`, and profiles of accounts with no rows left. */
+    pruneFriendsCaches(followsBefore: number, profilesBefore: number): { followLists: number; profiles: number } {
+      return tx(() => {
+        const stale = (q("SELECT viewer FROM follow_lists WHERE fetched_at < ?").all(followsBefore) as { viewer: string }[]).map(
+          (r) => r.viewer,
+        );
+        for (const v of stale) {
+          q("DELETE FROM follows WHERE viewer = ?").run(v);
+          q("DELETE FROM follow_lists WHERE viewer = ?").run(v);
+        }
+        const profiles = Number(
+          q(
+            `DELETE FROM network_profiles WHERE fetched_at < ?
+               OR NOT EXISTS (SELECT 1 FROM network_logs l WHERE l.did = network_profiles.did)`,
+          ).run(profilesBefore).changes,
+        );
+        return { followLists: stale.length, profiles };
+      });
+    },
+
+    networkCounts(): { accounts: number; rows: number; profiles: number; followLists: number; catchupsPending: number } {
+      const n = (sql: string) => (q(sql).get() as { n: number }).n;
+      return {
+        accounts: n("SELECT COUNT(*) AS n FROM network_accounts"),
+        rows: n("SELECT COUNT(*) AS n FROM network_logs"),
+        profiles: n("SELECT COUNT(*) AS n FROM network_profiles"),
+        followLists: n("SELECT COUNT(*) AS n FROM follow_lists"),
+        catchupsPending: n("SELECT COUNT(*) AS n FROM network_accounts WHERE catchup_state = 'pending'"),
+      };
+    },
+
+    /** Accounts in network_logs (to know whose profile is worth fetching). */
+    networkHasRows(did: string): boolean {
+      return q("SELECT 1 FROM network_logs WHERE did = ? LIMIT 1").get(did) !== undefined;
+    },
+
+    // --- follows ---------------------------------------------------------------
+
+    followList(viewer: string): { fetchedAt: number; follows: number; truncated: boolean } | null {
+      const r = q("SELECT fetched_at, follows, truncated FROM follow_lists WHERE viewer = ?").get(viewer) as
+        | { fetched_at: number; follows: number; truncated: number }
+        | undefined;
+      return r ? { fetchedAt: r.fetched_at, follows: r.follows, truncated: r.truncated === 1 } : null;
+    },
+
+    /** Replaces the viewer's cached follow list in one transaction. */
+    replaceFollows(viewer: string, dids: string[], truncated: boolean, now: number): void {
+      tx(() => {
+        q("DELETE FROM follows WHERE viewer = ?").run(viewer);
+        const ins = q("INSERT OR IGNORE INTO follows (viewer, did) VALUES (?, ?)");
+        for (const d of dids) ins.run(viewer, d);
+        q(
+          `INSERT INTO follow_lists (viewer, fetched_at, follows, truncated) VALUES (?, ?, ?, ?)
+           ON CONFLICT (viewer) DO UPDATE SET fetched_at = excluded.fetched_at,
+             follows = excluded.follows, truncated = excluded.truncated`,
+        ).run(viewer, now, dids.length, truncated ? 1 : 0);
+      });
+    },
+
+    /**
+     * THE friends query: the newest logs (by createdAt) of accounts `viewer`
+     * follows, the viewer excluded, newest first. One indexed query: the
+     * viewer's follows (primary key range) drive per-account index ranges on
+     * network_logs (did, created_ms DESC).
+     */
+    friendsCandidates(viewer: string, minCreatedMs: number, limit: number): FriendLog[] {
+      return (
+        q(
+          `SELECT l.did, l.rkey, l.tmdb_id, l.season, l.episode, l.created_ms
+           FROM follows f CROSS JOIN network_logs l ON l.did = f.did
+           WHERE f.viewer = ? AND f.did != ? AND l.created_ms >= ?
+           ORDER BY l.created_ms DESC, l.rkey DESC
+           LIMIT ?`,
+        ).all(viewer, viewer, minCreatedMs, limit) as {
+          did: string;
+          rkey: string;
+          tmdb_id: number;
+          season: number;
+          episode: number;
+          created_ms: number;
+        }[]
+      ).map((r) => ({
+        did: r.did,
+        rkey: r.rkey,
+        tmdbId: r.tmdb_id,
+        season: r.season,
+        episode: r.episode,
+        createdMs: r.created_ms,
+      }));
+    },
+
+    // --- profiles --------------------------------------------------------------
+
+    networkProfiles(dids: string[]): Map<string, FriendProfile & { fetchedAt: number }> {
+      const out = new Map<string, FriendProfile & { fetchedAt: number }>();
+      if (dids.length === 0) return out;
+      const rows = q(
+        `SELECT did, handle, display_name, avatar, fetched_at FROM network_profiles
+         WHERE did IN (SELECT value FROM json_each(?))`,
+      ).all(JSON.stringify(dids)) as {
+        did: string;
+        handle: string | null;
+        display_name: string | null;
+        avatar: string | null;
+        fetched_at: number;
+      }[];
+      for (const r of rows) {
+        out.set(r.did, {
+          did: r.did,
+          handle: r.handle,
+          displayName: r.display_name,
+          avatar: r.avatar,
+          fetchedAt: r.fetched_at,
+        });
+      }
+      return out;
+    },
+
+    /** Stores fetched profiles; `missing` (asked for, not returned) are stored empty so they aren't re-asked until the TTL. */
+    upsertNetworkProfiles(profiles: FriendProfile[], missing: string[], now: number): void {
+      tx(() => {
+        const st = q(
+          `INSERT INTO network_profiles (did, handle, display_name, avatar, fetched_at) VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT (did) DO UPDATE SET handle = excluded.handle, display_name = excluded.display_name,
+             avatar = excluded.avatar, fetched_at = excluded.fetched_at`,
+        );
+        for (const p of profiles) st.run(p.did, p.handle, p.displayName, p.avatar, now);
+        for (const d of missing) st.run(d, null, null, null, now);
+      });
+    },
   };
+
+  function upsertNetworkRow(did: string, row: NetworkLog, now: number): void {
+    q(
+      `INSERT INTO network_logs (did, rkey, tmdb_id, season, episode, watched_ms, watched_precision, created_ms, indexed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (did, rkey) DO UPDATE SET tmdb_id = excluded.tmdb_id, season = excluded.season,
+         episode = excluded.episode, watched_ms = excluded.watched_ms,
+         watched_precision = excluded.watched_precision, created_ms = excluded.created_ms,
+         indexed_at = excluded.indexed_at`,
+    ).run(did, row.rkey, row.tmdbId, row.season, row.episode, row.watchedMs, row.watchedAtPrecision, row.createdMs, now);
+  }
+
+  // Keeps the account's newest `cap` rows once it is more than `slack` over.
+  function trimNetworkAccount(did: string, cap: number, slack: number): void {
+    const n = (q("SELECT COUNT(*) AS n FROM network_logs WHERE did = ?").get(did) as { n: number }).n;
+    if (n <= cap + slack) return;
+    q(
+      `DELETE FROM network_logs WHERE did = ? AND rkey IN (
+         SELECT rkey FROM network_logs WHERE did = ? ORDER BY created_ms DESC, rkey DESC LIMIT -1 OFFSET ?)`,
+    ).run(did, did, cap);
+  }
 
   function withEpisodes(r: Record<string, unknown>): ListItemWithEpisodes {
     const item = toListItem(r);

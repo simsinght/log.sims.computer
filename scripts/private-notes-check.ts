@@ -730,7 +730,7 @@ console.log("overlay by rkey");
 console.log("appview store: private_notes apart from watches.note");
 {
   const s = openStore(":memory:");
-  check("schema v4 (v3 is watched_precision)", SCHEMA_VERSION === 4 && s.schemaVersion() === 4);
+  check("schema at least v4 (v4 added private_notes; v5 the network index)", SCHEMA_VERSION >= 4 && s.schemaVersion() === SCHEMA_VERSION);
   s.upsertAccount({ did: DID, handle: null, pds: null, routing: "public", diarySpace: null, watchlistSpace: null });
   s.applyUpsert(DID, LOG_COLLECTION, "3s1", "c1", "repo", logValue());
   check("not synced yet", s.privateNoteSyncedAt(DID, SPACE) === null);

@@ -28,6 +28,16 @@ export async function register(): Promise<void> {
       });
     }
     try {
+      // The home's Friends row: a collection-only Jetstream socket for
+      // at.stim.tv.log (off with TVLOG_FRIENDS=off or without the appview).
+      const { startFriends } = await import("@/lib/friends/server");
+      startFriends();
+    } catch (err) {
+      console.error("[friends] failed to start", {
+        name: err instanceof Error ? err.name : typeof err,
+      });
+    }
+    try {
       // The TMDB response cache's disk tier (fail-soft: memory-only if not).
       const { startTmdbCache } = await import("@/lib/tmdb");
       startTmdbCache();

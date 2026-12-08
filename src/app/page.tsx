@@ -8,6 +8,8 @@ import type { WatchingResult } from "@/lib/watching";
 import { watching as readWatching } from "@/lib/appview/readers";
 import Watching from "@/components/Watching";
 import DiscoverRow from "@/components/DiscoverRow";
+import FriendsRow from "@/components/FriendsRow";
+import { friendsRowFor, type FriendsRowItem } from "@/lib/friends/server";
 import { getTrendingTv } from "@/lib/tmdb";
 import {
   DISCOVER_WAIT_MS,
@@ -43,6 +45,10 @@ export default async function Home() {
     console.warn("[home] trending unavailable; no Discover row", errFields(err)),
   );
 
+  // The Friends row: one local query (plus cached show details), bounded
+  // the same way; never a per-friend network call.
+  const friends = friendsRowFor(session.did);
+
   // A cookie the server can no longer back (OAuth store wiped by a restart):
   // clear it and go to sign-in, rather than a landing page under a stale header.
   const agent = await getAuthedAgent().catch(() => null);
@@ -60,15 +66,17 @@ export default async function Home() {
     watching = { shows: [], inProgressCount: 0, recentCount: 0 };
   }
 
-  return <HomeView watching={watching} trending={await trending} />;
+  return <HomeView watching={watching} trending={await trending} friends={await friends} />;
 }
 
 function HomeView({
   watching,
   trending,
+  friends,
 }: {
   watching: WatchingResult;
   trending: TrendingShow[];
+  friends: FriendsRowItem[];
 }) {
   const known = watching.knownTmdbIds ?? [];
   const discover = pickDiscover(trending, known);
@@ -81,6 +89,7 @@ function HomeView({
       hasLogs={watching.hasLogs ?? true}
       hasWatchlist={watching.hasWatchlist ?? false}
       discover={discover.length > 0 ? <DiscoverRow shows={discover} /> : null}
+      friends={friends.length > 0 ? <FriendsRow items={friends} first={discover.length === 0} /> : null}
     />
   );
 }
