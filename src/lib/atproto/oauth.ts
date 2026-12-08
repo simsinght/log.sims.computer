@@ -15,33 +15,20 @@ import {
   taggedStateStore,
   type OAuthClientTag,
 } from "@/lib/atproto/oauth-store";
+import {
+  OAUTH_SCOPE,
+  PREVIOUS_OAUTH_SCOPE,
+  PREVIOUS_SPACES_OAUTH_SCOPE,
+  SPACES_OAUTH_SCOPE,
+} from "@/lib/atproto/scopes";
 
 export type { OAuthClientTag };
 export { resolveClientTagFromState };
 
-export const OAUTH_SCOPE = "atproto transition:generic";
-
-// The spaces client's scope. It drops transition:generic (which grants no space
-// access at all — see docs/plans/spaces-oauth-scopes.md) in favour of granular
-// grants. Since private notes, a PUBLIC-diary account also holds a token from
-// this client (turning private notes on re-authorizes through it, and the new
-// token replaces the old one: both clients share one session per DID), so
-// the scope must carry every write the app makes for either kind of account:
-//   - include:at.stim.tv.permissions — the diary space (at.stim.tv.log,
-//     at.stim.tv.note) + shared-watchlist space grants, resolved from the
-//     published permission set.
-//   - repo:at.stim.tv.log — the diary of a public-repo account (logs stay
-//     public when only the notes are private), incl. catch-up and imports.
-//   - repo:at.stim.tv.settings — the settings record (Settings' Notes row).
-//   - repo:social.popfeed.feed.list / .listItem — the public "shelf" cards
-//     every account writes to its public repo.
-//   - blob accept=image/... — the poster blobs uploaded alongside those cards.
-// Reads of public repo data aren't scope-gated, so no repo read grant is needed.
-// Not granted: the pre-rename collections (computer.sims.log.watch,
-// at.stim.tv.watch); the lexicon migration skips its deletes under this
-// client (lexiconMigration.ts canWriteOld).
-export const SPACES_OAUTH_SCOPE =
-  "atproto include:at.stim.tv.permissions repo:at.stim.tv.log repo:at.stim.tv.settings repo:social.popfeed.feed.list repo:social.popfeed.feed.listItem blob?accept=image/jpeg&accept=image/png&accept=image/webp";
+// Both clients' scopes are granular (repo + blob, plus the permission set's
+// space grants for the spaces client); see ./scopes for what each grant is
+// for and why existing sessions are unaffected by a change.
+export { OAUTH_SCOPE, SPACES_OAUTH_SCOPE };
 
 const HANDLE_RESOLVER = "https://bsky.social";
 
@@ -82,8 +69,9 @@ export function clientMetadata(baseUrl: string = BASE_URL) {
 }
 
 // Second client, for accounts that keep their diary or their notes in a space.
-// Shares the jwks/callback with the legacy client but declares the granular
-// spaces scope; other logins never see this metadata (see the login route).
+// Shares the jwks/callback with the default client; its scope adds the
+// permission set's space grants. Other logins never see this metadata (see
+// the login route).
 export function spacesClientMetadata(baseUrl: string = BASE_URL) {
   return buildMetadata("spaces", baseUrl);
 }
@@ -169,4 +157,36 @@ export function getOAuthClient(
 
 export function getSpacesOAuthClient(): Promise<NodeOAuthClient> {
   return getOAuthClient("spaces");
+}
+
+function isInvalidScope(err: unknown): boolean {
+  return (err as { error?: unknown } | null)?.error === "invalid_scope";
+}
+
+/**
+ * client.authorize(input) for the given client, retried once with the scope
+ * that client asked for before the narrow scopes when the authorization
+ * server refuses the request with invalid_scope. An authorization server
+ * caches client metadata (the reference provider for 10 minutes, per
+ * process), so for a while after a deploy it can still hold the previous
+ * metadata and reject the new tokens as undeclared; the previous scope is
+ * exactly what that metadata declared. Only invalid_scope is retried, and
+ * the retry's own failure is what the caller sees.
+ */
+export async function authorizeWithFallback(
+  tag: OAuthClientTag,
+  input: string,
+): Promise<URL> {
+  const client = await getOAuthClient(tag);
+  try {
+    return await client.authorize(input);
+  } catch (err) {
+    if (!isInvalidScope(err)) throw err;
+    console.warn("[oauth] scope refused; retrying with the previous scope", {
+      tag,
+      description: (err as { errorDescription?: unknown }).errorDescription,
+    });
+    const scope = tag === "spaces" ? PREVIOUS_SPACES_OAUTH_SCOPE : PREVIOUS_OAUTH_SCOPE;
+    return client.authorize(input, { scope });
+  }
 }

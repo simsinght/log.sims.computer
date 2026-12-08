@@ -10,6 +10,7 @@
  */
 import fs from "node:fs";
 import { ensureValidTid } from "@atproto/syntax";
+import { SPACES_OAUTH_SCOPE } from "../src/lib/atproto/scopes.ts";
 import {
   MODE_TTL_MS,
   classifySettingsResponse,
@@ -790,8 +791,8 @@ console.log("lexicons, scope, names");
   const diaryPerm = perms.defs.main.permissions.find((p: { spaceType: string }) => p.spaceType === "at.stim.tv.diary");
   check("permission set: diary grant names at.stim.tv.note", diaryPerm.collection.includes(NOTE_COLLECTION) && diaryPerm.collection.includes(LOG_COLLECTION));
   check("diary space type: collections log + note, no mood", diary.defs.main.collections.includes(NOTE_COLLECTION) && !/mood/i.test(diary.defs.main.description));
-  const oauth = src("../src/lib/atproto/oauth.ts");
-  const scope = /SPACES_OAUTH_SCOPE =\s*"([^"]+)"/.exec(oauth)?.[1] ?? "";
+  // The full scope checks are in scripts/oauth-scope-check.ts.
+  const scope = SPACES_OAUTH_SCOPE;
   for (const g of ["include:at.stim.tv.permissions", "repo:at.stim.tv.log", "repo:at.stim.tv.settings", "repo:social.popfeed.feed.list", "repo:social.popfeed.feed.listItem", "blob?accept=image/jpeg&accept=image/png&accept=image/webp"]) {
     check(`spaces scope carries ${g}`, scope.split(" ").includes(g), scope);
   }

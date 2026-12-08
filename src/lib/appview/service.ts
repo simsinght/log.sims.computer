@@ -21,6 +21,7 @@ import { dataDir } from "@/lib/durableStore";
 import { resolveIdentity } from "@/lib/atproto/identity";
 import { setWriteListener, type WriteEvent } from "@/lib/atproto/writeObserver";
 import type { RecordRouting } from "@/lib/atproto/routing";
+import { scopeCanDeleteLegacy } from "@/lib/atproto/scopes";
 import { DRIVER, openStore, type AccountRow, type Store } from "./store";
 import { PUBLIC_COLLECTIONS, WATCH, isIndexedCollection } from "./derive";
 import { runBackfill } from "./backfill";
@@ -421,6 +422,27 @@ async function reconcileDue(): Promise<void> {
 // --- lexicon-rename migration ---------------------------------------------
 
 /**
+ * Whether this agent's token may delete the pre-rename diary records, from
+ * the scope the token was granted (not the client it came from): a
+ * transition:generic token and any token since the narrow scopes can; a
+ * spaces-client token from before them can't. An app-password agent has no
+ * OAuth scope and full repo access. Reads the stored token without
+ * refreshing; a token that can't be read answers no (the move is skipped
+ * and retried).
+ */
+async function canDeleteLegacy(agent: Agent): Promise<boolean> {
+  const manager = (agent as unknown as { sessionManager?: unknown }).sessionManager as
+    | { getTokenInfo?: (refresh?: boolean) => Promise<{ scope?: string }> }
+    | undefined;
+  if (typeof manager?.getTokenInfo !== "function") return true;
+  try {
+    return scopeCanDeleteLegacy((await manager.getTokenInfo(false)).scope);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Moves the account's diary records from computer.sims.log.watch and the
  * short-lived at.stim.tv.watch to at.stim.tv.log
  * (src/lib/atproto/lexiconMigration) once, in the background, then drops the
@@ -434,7 +456,6 @@ function migrateLexicon(
   agent: Agent,
   routing: RecordRouting,
   store: Store | null,
-  canWriteOld: boolean,
 ): void {
   const did = routing.ownerDid;
   try {
@@ -453,6 +474,7 @@ function migrateLexicon(
   }
   void detached(async () => {
     try {
+      const canWriteOld = await canDeleteLegacy(agent);
       const r = await migrateAccount(agent, did, routing.diary, { canWriteOld });
       if (r.status === "paused") {
         // The account's write budget is down to the reserve kept for
@@ -467,8 +489,9 @@ function migrateLexicon(
         return;
       }
       if (r.status === "skipped") {
-        // Not done: retried (RETRY_MIGRATION_MS) and run by a later sign-in
-        // with the default client. Pages read the PDS meanwhile.
+        // Not done: retried (RETRY_MIGRATION_MS) and run after a later
+        // sign-in, whose token (either client) carries the delete grants.
+        // Pages read the PDS meanwhile.
         log("lexicon migration skipped; this token can't write the old collections", {
           pending: r.pending,
         });
@@ -524,7 +547,7 @@ export function noteRouting(
   try {
     const store = getStore();
     // Once per account, before (and independent of) indexing it.
-    migrateLexicon(agent, routing, store, session.oauthClient !== "spaces");
+    migrateLexicon(agent, routing, store);
     if (!store) return;
     // Write-through and the stream need a running appview; dev without
     // instrumentation, or a module reload, starts it here.

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getSpacesOAuthClient } from "@/lib/atproto/oauth";
+import { authorizeWithFallback } from "@/lib/atproto/oauth";
 import { getSession } from "@/lib/session";
 import { BASE_URL } from "@/config/baseUrl";
 import { NEXT_COOKIE, UPGRADE_COOKIE } from "@/lib/authGate";
@@ -33,8 +33,7 @@ export async function POST() {
   }
   if (session.method !== "oauth") return toSettings("app-password");
   try {
-    const client = await getSpacesOAuthClient();
-    const url = await client.authorize(session.did);
+    const url = await authorizeWithFallback("spaces", session.did);
     const res = NextResponse.redirect(url, { status: 303 });
     const cookie = {
       httpOnly: true,
