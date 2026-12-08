@@ -7,7 +7,6 @@ import type { ReactNode } from "react";
 const BG = "#0a0a0a";
 const PANEL = "#141414";
 const BORDER = "#1f2937";
-const MUTED = "#6b7280";
 const TEXT = "#ededed";
 const LIME = "#a3e635";
 const FONT = "Arial, Helvetica, sans-serif";
@@ -83,6 +82,11 @@ function HomeScreenStep() {
       aria-label="A home screen with the tvlog icon highlighted"
       className={FRAME}
     >
+      <defs>
+        <clipPath id="install-app-icon">
+          <rect x={34 + 68} y={34 + 92} width="52" height="52" rx="12" />
+        </clipPath>
+      </defs>
       <rect width="320" height="240" rx="24" fill={PANEL} />
       <rect
         x="0.5"
@@ -109,19 +113,17 @@ function HomeScreenStep() {
             />
             {isApp && (
               <>
-                <rect
-                  x={x + 10}
-                  y={y + 12}
-                  width="32"
-                  height="22"
-                  rx="4"
-                  fill="none"
-                  stroke={TEXT}
-                  strokeWidth="2"
+                {/* The real app icon (public/icons/icon-192.png, from
+                    assets/icon/tvlog-icon.svg), not a drawing of it. */}
+                <image
+                  href="/icons/icon-192.png"
+                  x={x}
+                  y={y}
+                  width="52"
+                  height="52"
+                  clipPath="url(#install-app-icon)"
+                  preserveAspectRatio="xMidYMid slice"
                 />
-                <circle cx={x + 18} cy={y + 41} r="2.5" fill={MUTED} />
-                <circle cx={x + 26} cy={y + 41} r="2.5" fill={MUTED} />
-                <circle cx={x + 34} cy={y + 41} r="2.5" fill={LIME} />
                 <rect
                   x={x - 4}
                   y={y - 4}

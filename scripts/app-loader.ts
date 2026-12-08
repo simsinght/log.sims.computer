@@ -5,7 +5,8 @@
  * appview service, guest tiers) for inert stubs. A check's fake agent goes in
  * globalThis.__tvlogFakeAgent (what getAuthedAgent / requireAgent answer).
  * TMDB stays off the disk (TVLOG_TMDB_CACHE=off) with a dummy key; a check
- * stubs fetch itself. Import it first: `import "./app-loader.ts";`.
+ * stubs fetch itself. A guest's TMDB allowance (takeGuestLookup) always
+ * admits unless a check sets globalThis.__tvlogGuestLookup. Import it first: `import "./app-loader.ts";`.
  */
 import { register } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -28,7 +29,7 @@ const STUBS: Record<string, string> = {
   ),
   "@/lib/tiers/server": stub(
     `export const SLOW_DOWN_MESSAGE = "slow down";
-     export async function takeGuestLookup() { return true; }`,
+     export async function takeGuestLookup() { return globalThis.__tvlogGuestLookup ? globalThis.__tvlogGuestLookup() : true; }`,
   ),
   "@/lib/appview/service": stub(
     `export function readyStore() { return null; }

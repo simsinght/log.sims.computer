@@ -59,12 +59,18 @@ function Check() {
   );
 }
 
-/** What the active-filter line says: the tags, then the binge stage. */
+/** The active-filter line as text (its title, and for screen readers): the tags, then the binge stage. */
 function activeLabel(f: HistoryFilter): string {
   return [...f.tags, ...(f.binge ? [bingeFilterLabel(f.binge)] : [])].join(
     " · "
   );
 }
+
+const STAGE_LEVEL: Record<Exclude<BingeFilter, "any">, BingeLevel> = {
+  smoldering: 1,
+  kindling: 2,
+  fire: 3,
+};
 
 /** Holds the controls' place while /history loads (loading.tsx), so nothing moves when it lands. */
 export function HistoryControlsPlaceholder() {
@@ -181,11 +187,23 @@ export default function HistoryControls() {
       </div>
       {sheetActive && (
         <div className="-mt-1 flex items-baseline justify-between gap-4 text-[13px]">
+          {/* Tags as text; a binge stage as its own artwork ("Binged" for
+              any), which draws above the line into the row's air. */}
           <p
-            className="min-w-0 truncate text-gray-400"
+            className="flex min-w-0 items-baseline gap-1.5 text-gray-400"
             title={activeLabel(filter)}
+            aria-label={activeLabel(filter)}
           >
-            {activeLabel(filter)}
+            {filter.tags.length > 0 && (
+              <span className="min-w-0 truncate">{filter.tags.join(" · ")}</span>
+            )}
+            {filter.binge && filter.tags.length > 0 && <span aria-hidden>·</span>}
+            {filter.binge === "any" && <span>Binged</span>}
+            {filter.binge && filter.binge !== "any" && (
+              <span aria-hidden className="shrink-0 whitespace-nowrap text-xs">
+                <BingeBadge level={STAGE_LEVEL[filter.binge]} />
+              </span>
+            )}
           </p>
           <button
             type="button"
@@ -330,34 +348,37 @@ function FilterSheet({ onClose }: { onClose: () => void }) {
 
         <div className="hf-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-2">
           <h3 className={`${heading} mt-3`}>Binge</h3>
-          <ul className="mt-1 divide-y divide-white/[0.06]">
+          {/* One segmented control (the episode page's Guest stars / Cast /
+              Crew track): "Any", then the three stages as their own artwork,
+              level 1-2-3. Tapping the selected one clears it. The selected
+              segment is a lighter fill, not the white one there: the badges
+              are drawn for a dark ground. Segments are tall enough for the
+              smoke and flames, which draw above the word. */}
+          <div
+            role="radiogroup"
+            aria-label="Binge"
+            className="mt-2 flex gap-1 rounded-xl bg-white/[0.06] p-1"
+          >
             {STAGES.map(({ b, label, level }) => {
               const on = filter.binge === b;
               return (
-                <li key={b}>
-                  <button
-                    type="button"
-                    role="checkbox"
-                    aria-checked={on}
-                    onClick={() =>
-                      setFilter({ ...filter, binge: on ? null : b })
-                    }
-                    className={`${row} ${level === 3 ? "min-h-14" : ""}`}
-                  >
-                    <span
-                      className={`w-24 shrink-0 ${on ? "text-[#ededed]" : "text-gray-300"}`}
-                    >
-                      {label}
-                    </span>
-                    <span className="flex-1 pt-1 text-xs text-gray-500">
-                      {level !== null && <BingeBadge level={level} />}
-                    </span>
-                    <span className="w-[18px] shrink-0">{on && <Check />}</span>
-                  </button>
-                </li>
+                <button
+                  key={b}
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  aria-label={label}
+                  title={label}
+                  onClick={() => setFilter({ ...filter, binge: on ? null : b })}
+                  className={`flex h-14 min-w-0 flex-1 basis-0 items-center justify-center rounded-[9px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${
+                    level === null ? "text-sm font-medium" : "pt-3 text-xs"
+                  } ${on ? "bg-white/[0.16] text-[#ededed]" : "text-gray-400 hover:bg-white/[0.05] hover:text-gray-200"}`}
+                >
+                  {level === null ? "Any" : <BingeBadge level={level} />}
+                </button>
               );
             })}
-          </ul>
+          </div>
 
           <h3 className={`${heading} mt-6`}>Tags</h3>
           {tags === null ? (
