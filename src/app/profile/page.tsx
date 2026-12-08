@@ -11,8 +11,8 @@ import { customLists, favorites, recentSeasons, watchlist } from "@/lib/appview/
 import type { CustomList } from "@/lib/lists";
 import ListTile from "@/components/ListTile";
 import { PosterRowSection, type PosterRowItem } from "@/components/PosterRow";
-import { episodeHref, listsHref, seasonHref, showHref } from "@/lib/routes";
-import type { Favorite } from "@/lib/favorites";
+import { favoriteItem } from "@/components/favoriteItem";
+import { listsHref } from "@/lib/routes";
 import {
   RecentRow,
   RowEnd,
@@ -63,34 +63,6 @@ async function Watchlist({ agent, session }: { agent: Agent & { did: string }; s
 
 // Favorites past this many aren't shown (the row scrolls; nobody keeps more).
 const FAVORITES_LIMIT = 60;
-
-// Shows as bare posters; a season or an episode gets one short caption line
-// ("S2", "Specials", "S1E4") so it reads apart from the show itself.
-function favoriteItem(f: Favorite): PosterRowItem {
-  const title = f.title ?? "Untitled";
-  const caption =
-    f.season === null
-      ? null
-      : f.episode === null
-        ? f.season === 0
-          ? "Specials"
-          : `S${f.season}`
-        : `S${f.season}E${f.episode}`;
-  return {
-    key: f.rkey,
-    href:
-      f.season === null
-        ? showHref(f.tmdbId)
-        : f.episode === null
-          ? seasonHref(f.tmdbId, f.season)
-          : episodeHref(f.tmdbId, f.season, f.episode),
-    posterUrl: f.posterUrl,
-    label: caption ? `${title} ${caption}` : title,
-    ...(caption
-      ? { caption: <p className="truncate text-xs leading-4 text-gray-400">{caption}</p> }
-      : {}),
-  };
-}
 
 // Nothing at all when there are none, and nothing while it loads: most
 // accounts have none, and a placeholder would only flash.

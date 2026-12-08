@@ -62,18 +62,27 @@ export default function ListTile({
   list,
   sizes,
   priority,
+  linked = true,
 }: {
   list: CustomList;
   sizes?: string;
   priority?: boolean;
+  // Someone else's list (their profile): shown, not opened (/lists is yours).
+  linked?: boolean;
 }) {
-  return (
-    <Link href={listHref(list.rkey)} prefetch={false} className="block">
+  const body = (
+    <>
       <ListStack posters={list.posters} sizes={sizes} priority={priority} />
       <p className="mt-2 truncate text-sm leading-5" title={list.name}>
         {list.name}
       </p>
       <p className="truncate text-xs leading-4 text-gray-500">{countLabel(list.count)}</p>
+    </>
+  );
+  if (!linked) return <div>{body}</div>;
+  return (
+    <Link href={listHref(list.rkey)} prefetch={false} className="block">
+      {body}
     </Link>
   );
 }

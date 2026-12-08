@@ -57,3 +57,10 @@ export function listsHref(): string {
 export function listHref(rkey: string): string {
   return `/lists/${rkey}`;
 }
+
+// Someone's tvlog profile (/profile/<handle>, or a DID when there is no
+// verified handle); your own is /profile.
+export function profileHref(actor: string): string {
+  // Handles and DIDs are URL-safe as they are, but for a did:web's "%".
+  return `/profile/${/^[A-Za-z0-9._:-]+$/.test(actor) ? actor : encodeURIComponent(actor)}`;
+}

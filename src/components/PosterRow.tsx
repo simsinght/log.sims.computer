@@ -41,6 +41,11 @@ export interface PosterRowItem {
   // Optional lines under the poster (Discover has none). Kept short: the
   // Friends row's budget is two text-xs lines (32px).
   caption?: ReactNode;
+  // A line between the art and the caption that is its own link (the
+  // Friends row's author, to their profile). With one, the art and the
+  // caption are two links to `href` (the caption's hidden from assistive
+  // tech and the tab order: the art's link already names the item).
+  byline?: ReactNode;
   // shape="still" only: the episode still, then the show's backdrop, then
   // posterUrl shown whole (EpisodeArt's fallbacks).
   stillUrl?: string | null;
@@ -120,8 +125,14 @@ export default function PosterRow({
             ) : (
               <Poster url={item.posterUrl} sizes={POSTER_ROW_IMAGE_SIZES} priority={i < eager} />
             )}
-            {item.caption && <div className="mt-1">{item.caption}</div>}
+            {!item.byline && item.caption && <div className="mt-1">{item.caption}</div>}
           </Link>
+          {item.byline && <div className="mt-1">{item.byline}</div>}
+          {item.byline && item.caption && (
+            <Link href={item.href} prefetch={false} tabIndex={-1} aria-hidden className="block">
+              {item.caption}
+            </Link>
+          )}
         </li>
       ))}
       {/* With the 8px gap, restores the 16px right inset at the end of the

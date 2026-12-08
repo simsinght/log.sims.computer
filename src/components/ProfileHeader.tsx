@@ -30,10 +30,16 @@ export default function ProfileHeader({
   handle,
   displayName,
   avatar,
+  sharePath = "/profile",
+  readOnly = false,
 }: {
   handle: string;
   displayName?: string;
   avatar?: string;
+  // Someone else's profile (/profile/<handle>): what Share links to.
+  sharePath?: string;
+  // Someone else's profile: no Settings beside Share.
+  readOnly?: boolean;
 }) {
   const name = displayName?.trim() || handle;
   return (
@@ -56,10 +62,11 @@ export default function ProfileHeader({
           widths, where there is no floating corner, it sits beside Share. */}
       <ShareButton
         title={`${name} on tvlog`}
-        path="/profile"
+        path={sharePath}
         label="Share profile"
         className="pointer-events-auto absolute -left-[11px] top-11 z-50 flex h-11 w-11 items-center justify-center sm:top-1/2 sm:-translate-y-1/2"
       />
+      {!readOnly && (
       <Link
         href="/settings"
         prefetch={false}
@@ -68,6 +75,7 @@ export default function ProfileHeader({
       >
         <SettingsIcon className="h-[22px] w-[22px]" />
       </Link>
+      )}
       <h1
         className="max-w-full truncate pt-6 text-2xl font-bold leading-8 tracking-tight sm:pt-0"
         title={name}

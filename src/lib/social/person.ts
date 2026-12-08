@@ -1,0 +1,187 @@
+/**
+ * What someone else has made public on tvlog, for /profile/<handle>: their
+ * recently watched seasons (public at.stim.tv.log records), their custom
+ * lists, and their favorites. Never a private note, never anything from a
+ * space: an account whose diary lives in a private space shows no history
+ * (and the page says nothing about why).
+ *
+ * Where it comes from:
+ *  - the appview index, when it holds the account (it has signed in here),
+ *    the account's diary is in its public repo and the index is ready for it
+ *    (indexReadiness: backfilled, not stale, the stream up). Only rows that
+ *    came from the public repo are read (a public-routed account's diary is
+ *    its repo; private notes live in another table nothing here touches);
+ *  - otherwise their PDS, through ./remote.ts (safeFetch), bounded: the
+ *    newest 100 logs (one page), 50 list records, 300 list items, 100
+ *    favorites, the settings record. A guest pays one profile read
+ *    (tiers: GUEST_PROFILE_READS_PER_MIN) for a view that needs these.
+ *
+ * Views are cached per subject for a minute (bounded), so reloads and the
+ * back button cost nothing. TMDB lookups for the recent cards are ordinary
+ * (not `shared`) lookups, so a guest viewer spends their own TMDB allowance
+ * on someone else's shows, never the shared one.
+ */
+import { getStore, indexReadiness } from "@/lib/appview/service";
+import { customListsFromIndex, recentSeasonKeysFromIndex } from "@/lib/appview/readers";
+import { toWatchRecord, WATCH_COLLECTION } from "@/lib/atproto/records";
+import { SETTINGS_COLLECTION, SETTINGS_RKEY, defaultMode, modeFromRecord } from "@/lib/atproto/diaryMode";
+import { isSpacesPdsUrl } from "@/lib/atproto/spaces-hosts";
+import { FAVORITE_COLLECTION, byNewest, toFavorite, type Favorite } from "@/lib/favorites";
+import { LIST_COLLECTION, LIST_ITEM_COLLECTION, toCustomLists, type CustomList } from "@/lib/lists";
+import {
+  enrichRecentSeasons,
+  isEpisodeWatch,
+  pickRecentSeasons,
+  RECENT_ROW_LIMIT,
+  type RecentSeason,
+  type RecentSeasonKey,
+} from "@/lib/recentWatches";
+import { takeGuestProfileRead } from "@/lib/tiers/server";
+import { didDocInfo, getPublicRecord, listPublicRecords, type RemoteRecord } from "./remote";
+
+/** Read caps per view (PDS path). */
+export const PERSON_LIMITS = {
+  logs: 100,
+  lists: 50,
+  listItems: 300,
+  favorites: 100,
+};
+
+const CACHE_TTL_MS = 60_000;
+const CACHE_MAX = 200;
+
+export interface PersonData {
+  recent: RecentSeasonKey[];
+  lists: CustomList[];
+  favorites: Favorite[];
+}
+
+export interface PersonView {
+  recent: RecentSeason[];
+  lists: CustomList[];
+  favorites: Favorite[];
+}
+
+export type PersonResult =
+  | { ok: true; view: PersonView }
+  | { ok: false; reason: "slow-down" | "unavailable" };
+
+function errName(err: unknown): string {
+  const e = err as { name?: string; status?: number };
+  return [e?.name, e?.status].filter((x) => x !== undefined).join(":") || "unknown";
+}
+
+// --- the index ----------------------------------------------------------------------
+
+/** The index's answer for `did`, or null when it can't give one (not held, not ready, a space diary). */
+function fromIndex(did: string): PersonData | null {
+  const store = getStore();
+  if (!store) return null;
+  try {
+    const acct = store.getAccount(did);
+    if (!acct || acct.routing !== "public" || !indexReadiness(did).ready) return null;
+    // Lists and favorites only once the index has read them for this account.
+    if (!store.hasOwnLists(did) || acct.favoritesIndexedAt == null) return null;
+    return {
+      recent: recentSeasonKeysFromIndex(store, did, RECENT_ROW_LIMIT),
+      lists: customListsFromIndex(store, did).slice(0, PERSON_LIMITS.lists),
+      favorites: store.favorites(did).slice(0, PERSON_LIMITS.favorites),
+    };
+  } catch (err) {
+    console.warn("[person] index read failed; reading the PDS", { error: errName(err) });
+    return null;
+  }
+}
+
+// --- their PDS --------------------------------------------------------------------------
+
+/** Whether the account keeps its diary in its public repo (its settings record, else the host list). */
+async function diaryIsPublic(did: string): Promise<boolean> {
+  const { pds } = await didDocInfo(did);
+  const hostListed = isSpacesPdsUrl(pds.toString());
+  const rec = await getPublicRecord(did, SETTINGS_COLLECTION, SETTINGS_RKEY);
+  const mode = rec ? modeFromRecord(rec.value, hostListed) : defaultMode(hostListed);
+  return mode.diaryLocation === "repo";
+}
+
+function recentFromRecords(did: string, records: RemoteRecord[]): RecentSeasonKey[] {
+  const watches = records
+    .map((r) => toWatchRecord({ uri: `at://${did}/${WATCH_COLLECTION}/${r.rkey}`, value: r.value }))
+    .filter((w): w is NonNullable<typeof w> => w !== null && isEpisodeWatch(w))
+    // Newest watch first (ISO strings of one format compare as times).
+    .sort((a, b) => (a.watchedAt < b.watchedAt ? 1 : a.watchedAt > b.watchedAt ? -1 : 0));
+  return pickRecentSeasons(watches, RECENT_ROW_LIMIT);
+}
+
+async function fromPds(did: string): Promise<PersonData> {
+  const [publicDiary, lists, items, favs] = await Promise.all([
+    diaryIsPublic(did),
+    listPublicRecords(did, LIST_COLLECTION, { limit: PERSON_LIMITS.lists, maxPages: 1 }),
+    listPublicRecords(did, LIST_ITEM_COLLECTION, { limit: 100, maxPages: PERSON_LIMITS.listItems / 100 }),
+    listPublicRecords(did, FAVORITE_COLLECTION, { limit: 100, maxPages: PERSON_LIMITS.favorites / 100 }),
+  ]);
+  // A diary in a private space: its public repo's logs (if any) aren't the diary.
+  const logs = publicDiary
+    ? await listPublicRecords(did, WATCH_COLLECTION, { limit: PERSON_LIMITS.logs, maxPages: 1 })
+    : { records: [] };
+  const uri = (c: string, r: RemoteRecord) => ({ uri: `at://${did}/${c}/${r.rkey}`, value: r.value });
+  return {
+    recent: recentFromRecords(did, logs.records),
+    lists: toCustomLists(
+      lists.records.map((r) => uri(LIST_COLLECTION, r)),
+      items.records.map((r) => uri(LIST_ITEM_COLLECTION, r)),
+    ).slice(0, PERSON_LIMITS.lists),
+    favorites: favs.records
+      .map((r) => toFavorite(r.rkey, r.value))
+      .filter((f): f is Favorite => f !== null)
+      .sort(byNewest),
+  };
+}
+
+// --- the view -------------------------------------------------------------------------
+
+const g = globalThis as unknown as {
+  __tvlogPeople?: { cache: Map<string, { at: number; data: PersonData }>; inflight: Map<string, Promise<PersonData>> };
+};
+const S = (g.__tvlogPeople ??= { cache: new Map(), inflight: new Map() });
+
+/**
+ * The public tvlog data of `did` (never the viewer's own: the page redirects
+ * that to /profile). `slow-down` when a guest is out of profile reads,
+ * `unavailable` when their PDS couldn't be read.
+ */
+export async function personData(did: string): Promise<{ ok: true; data: PersonData } | { ok: false; reason: "slow-down" | "unavailable" }> {
+  const hit = S.cache.get(did);
+  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return { ok: true, data: hit.data };
+  const indexed = fromIndex(did);
+  if (indexed) return { ok: true, data: indexed };
+  let p = S.inflight.get(did);
+  if (!p) {
+    if (!(await takeGuestProfileRead())) return { ok: false, reason: "slow-down" };
+    p = fromPds(did).finally(() => S.inflight.delete(did));
+    S.inflight.set(did, p);
+  }
+  try {
+    const data = await p;
+    if (S.cache.size >= CACHE_MAX) S.cache.delete(S.cache.keys().next().value as string);
+    S.cache.set(did, { at: Date.now(), data });
+    return { ok: true, data };
+  } catch (err) {
+    console.warn("[person] PDS read failed", { error: errName(err) });
+    return { ok: false, reason: "unavailable" };
+  }
+}
+
+/** personData, with the recent cards' titles and posters (TMDB, under the viewer's own allowance). */
+export async function personView(did: string): Promise<PersonResult> {
+  const r = await personData(did);
+  if (!r.ok) return r;
+  return {
+    ok: true,
+    view: {
+      recent: await enrichRecentSeasons(r.data.recent),
+      lists: r.data.lists,
+      favorites: r.data.favorites,
+    },
+  };
+}

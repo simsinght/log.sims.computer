@@ -31,6 +31,7 @@ import {
   FOLLOWS_SIGNIN_REFRESH_MIN_GAP_MS,
   FOLLOWS_SIGNIN_WAIT_MS,
   GUEST_CEILING,
+  GUEST_PROFILE_READS_PER_MIN,
   GUEST_TMDB_BURST,
   GUEST_TMDB_PER_MINUTE,
   OVERRIDES_CHECK_MS,
@@ -109,6 +110,7 @@ function dataDirFiles(): TierFiles | null {
 const g = globalThis as unknown as {
   __tvlogTiers?: Tiers;
   __tvlogGuestLookups?: ReturnType<typeof createTokenBuckets>;
+  __tvlogGuestProfileReads?: ReturnType<typeof createTokenBuckets>;
 };
 
 export function tiers(): Tiers {
@@ -180,6 +182,21 @@ export async function takeGuestLookup(): Promise<boolean> {
   const who = await currentTier();
   if (!who || who.tier !== "guest") return true;
   return guestLookups().take(who.did);
+}
+
+/**
+ * One remote profile read (someone else's PDS, src/lib/social/person.ts) for
+ * the current request: false when a guest has used up their allowance for
+ * the minute. Friends and background work always pass.
+ */
+export async function takeGuestProfileRead(): Promise<boolean> {
+  const who = await currentTier();
+  if (!who || who.tier !== "guest") return true;
+  g.__tvlogGuestProfileReads ??= createTokenBuckets({
+    capacity: GUEST_PROFILE_READS_PER_MIN,
+    perMinute: GUEST_PROFILE_READS_PER_MIN,
+  });
+  return g.__tvlogGuestProfileReads.take(who.did);
 }
 
 /** Non-identifying counts for /api/healthz. */

@@ -90,6 +90,14 @@ export const TEST_GUEST_DIDS: readonly string[] = envStr(
 export const GUEST_TMDB_BURST = envInt("TVLOG_GUEST_TMDB_PER_MIN", 30, 1);
 export const GUEST_TMDB_PER_MINUTE = GUEST_TMDB_BURST;
 
+/**
+ * Other people's profiles (/profile/<handle>) a guest may open per minute
+ * that need reads of that person's PDS (a cache miss on an account the
+ * index doesn't hold): a token bucket like the TMDB one. Index answers and
+ * cached views are free.
+ */
+export const GUEST_PROFILE_READS_PER_MIN = envInt("TVLOG_GUEST_PROFILE_READS_PER_MIN", 10, 1);
+
 /** Guest imports: one at a time across the server, the rest queue. */
 export const GUEST_IMPORT_SLOTS = 1;
 

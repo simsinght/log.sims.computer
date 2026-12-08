@@ -1,7 +1,8 @@
 import Image from "next/image";
 import { PosterRowSection, POSTER_ROW_SECTION_GAP } from "@/components/PosterRow";
 import { friendsWhat } from "@/lib/friends/feed";
-import { episodeHref, showHref } from "@/lib/routes";
+import Link from "next/link";
+import { episodeHref, profileHref, showHref } from "@/lib/routes";
 import { initials } from "@/lib/format";
 
 /** What the row needs per item (src/lib/friends/server.ts FriendsRowItem). */
@@ -12,6 +13,9 @@ export interface FriendsRowEntry {
   episodes: number;
   createdMs: number;
   name: string;
+  /** The author's DID and handle: their name links to their profile. */
+  did: string;
+  handle: string | null;
   avatar: string | null;
   title: string;
   stillUrl: string | null;
@@ -38,8 +42,8 @@ function Avatar({ url, name }: { url: string | null; name: string }) {
  * show's backdrop or poster when there is none; a run shows its newest
  * episode's), then two single lines — who (avatar + name) and what ("S1E4
  * Severance", "3 eps Severance"). No time: it would crowd the name. One
- * episode opens that episode; a run opens the show. Nothing to show: no
- * section at all.
+ * episode opens that episode; a run opens the show; the name opens the
+ * author's profile (/profile/<handle>). Nothing to show: no section at all.
  */
 export default function FriendsRow({
   items,
@@ -66,16 +70,20 @@ export default function FriendsRow({
           stillUrl: it.stillUrl,
           backdropUrl: it.backdropUrl,
           label: `${it.name}: ${it.title}, ${what}`,
+          byline: (
+            <Link
+              href={profileHref(it.handle ?? it.did)}
+              prefetch={false}
+              className="flex h-4 items-center gap-1 text-xs leading-4 text-gray-400 hover:text-gray-200"
+            >
+              <Avatar url={it.avatar} name={it.name} />
+              <span className="min-w-0 truncate">{it.name}</span>
+            </Link>
+          ),
           caption: (
-            <>
-              <p className="flex h-4 items-center gap-1 text-xs leading-4 text-gray-400">
-                <Avatar url={it.avatar} name={it.name} />
-                <span className="min-w-0 truncate">{it.name}</span>
-              </p>
-              <p className="h-4 truncate text-xs leading-4 text-gray-200">
-                <span className="text-gray-500">{what}</span> {it.title}
-              </p>
-            </>
+            <p className="h-4 truncate text-xs leading-4 text-gray-200">
+              <span className="text-gray-500">{what}</span> {it.title}
+            </p>
           ),
         };
       })}
