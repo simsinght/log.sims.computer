@@ -14,6 +14,8 @@ import { SLOW_DOWN_MESSAGE } from "@/lib/tiers/messages";
 import ClampedText from "@/components/ClampedText";
 import { errFields } from "@/lib/atproto/spaces";
 import EpisodeList from "@/components/EpisodeList";
+import FavoriteButton from "@/components/FavoriteButton";
+import { favoriteEpisodes, favoriteKey } from "@/lib/favorites";
 import { SeasonProgress } from "@/components/WatchedMarkers";
 import { ShowNotes } from "@/components/ShowNotes";
 import { getShowWatchState } from "@/lib/showState";
@@ -157,6 +159,18 @@ export default async function SeasonPage({
                   episodeCount={season.episodeCount}
                 />
               </div>
+              {state.signedIn && (
+                <div className="mt-3 flex">
+                  <FavoriteButton
+                    subject={{ tmdbId: show.tmdbId, season: seasonNumber, episode: null }}
+                    title={show.title}
+                    name={`${show.title} ${season.name}`}
+                    initial={state.favorites.includes(
+                      favoriteKey({ tmdbId: show.tmdbId, season: seasonNumber, episode: null }),
+                    )}
+                  />
+                </div>
+              )}
             </div>
           </div>
 
@@ -177,6 +191,7 @@ export default async function SeasonPage({
               year={show.year}
               seasonNumber={seasonNumber}
               episodes={episodeRows(episodes)}
+              favoriteEpisodes={favoriteEpisodes(state.favorites, seasonNumber)}
               {...rowFallbackArt(show)}
               watched={state.watched}
               seasonEpisodeCounts={seasonEpisodeCounts(show.seasons)}

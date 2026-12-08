@@ -17,6 +17,7 @@ import EpisodeArt from "@/components/EpisodeArt";
 import EpisodeTitleRow, {
   type SharePlacement,
 } from "@/components/EpisodeTitleRow";
+import { favoriteKey } from "@/lib/favorites";
 import PeopleRow from "@/components/PeopleRow";
 import ClampedText from "@/components/ClampedText";
 import { EpisodeNote } from "@/components/ShowNotes";
@@ -32,7 +33,7 @@ import { seasonEpisodeCounts, todayIso } from "@/lib/showPages";
 import { airDateLabel, formatRuntime } from "@/lib/format";
 import type { EpisodeRef } from "@/lib/nextEpisode";
 import { requireAgent } from "@/lib/requireAuth";
-import { LOG_PILL_WIDTH } from "@/components/WatchedMarkers";
+import { LOG_PILL_WIDTH, iconsFootprint } from "@/components/WatchedMarkers";
 
 export const dynamic = "force-dynamic";
 
@@ -44,8 +45,9 @@ const HEADER_IMAGE_SIZE = "w1280";
 // a full page load usually paints the right one before EpisodeTitleRow
 // measures it. Tuned for a 402px phone (the owner's iPhone): the bold 20px
 // title runs ~9.6px a character in a 370px column; the log control is the
-// pill (LOG_PILL_WIDTH; "✓ Watched" sits above it, so no wider), the icon
-// 22px plus a 12px gap. Inline when the title fits on one line beside the
+// pill (LOG_PILL_WIDTH; "✓ Watched" sits above it, so no wider), the icons
+// (the heart and Share, 22px each 16px apart; Share alone signed out) plus
+// a 12px gap. Inline when the title fits on one line beside the
 // icon, or wraps to the same number of lines either way. Signed out there is
 // no pill.
 function guessSharePlacement(title: string, signedIn: boolean): SharePlacement {
@@ -53,8 +55,9 @@ function guessSharePlacement(title: string, signedIn: boolean): SharePlacement {
   const control = signedIn ? LOG_PILL_WIDTH : 0;
   // "✓ Watched" (~73px) can be the column's widest line when stacked.
   const label = signedIn ? 73 : 0;
-  const inlineWidth = column - Math.max(label, control + 12 + 22) - 8;
-  const stackedWidth = column - Math.max(label, control, 22) - 8;
+  const icons = iconsFootprint(signedIn);
+  const inlineWidth = column - Math.max(label, control + 12 + icons) - 8;
+  const stackedWidth = column - Math.max(label, control, icons) - 8;
   const width = title.length * 9.6;
   if (width <= inlineWidth) return "inline";
   return Math.ceil(width / inlineWidth) <= Math.ceil(width / stackedWidth)
@@ -225,6 +228,18 @@ export default async function EpisodePage({
               `${label} · ${name}`,
               state.signedIn,
             )}
+            favorite={
+              state.signedIn
+                ? {
+                    subject: { tmdbId: show.tmdbId, season: seasonNumber, episode: episodeNumber },
+                    title: show.title,
+                    name: `${show.title} ${label}`,
+                    initial: state.favorites.includes(
+                      favoriteKey({ tmdbId: show.tmdbId, season: seasonNumber, episode: episodeNumber }),
+                    ),
+                  }
+                : null
+            }
             log={
               state.signedIn
                 ? {

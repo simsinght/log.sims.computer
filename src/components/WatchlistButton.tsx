@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import type { ShowListState } from "@/lib/atproto/records";
 
@@ -8,10 +8,13 @@ export default function WatchlistButton({
   tmdbId,
   title,
   initialState,
+  extra = null,
 }: {
   tmdbId: number;
   title: string;
   initialState: ShowListState;
+  // Drawn on the control's line, right after it (the show's heart).
+  extra?: ReactNode;
 }) {
   const router = useRouter();
   const [state, setState] = useState<ShowListState>(initialState);
@@ -20,7 +23,12 @@ export default function WatchlistButton({
 
   // A fully watched show isn't a watchlist candidate: say so, plainly.
   if (state === "watched") {
-    return <p className="text-sm text-gray-400">Watched</p>;
+    return (
+      <div className="flex items-center gap-5">
+        <p className="text-sm text-gray-400">Watched</p>
+        {extra}
+      </div>
+    );
   }
 
   async function add() {
@@ -73,7 +81,7 @@ export default function WatchlistButton({
   const onWatchlist = state === "watchlist";
 
   return (
-    <div className="flex flex-wrap items-center gap-3">
+    <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
       <button
         onClick={onWatchlist ? remove : add}
         disabled={busy}
@@ -98,6 +106,7 @@ export default function WatchlistButton({
         </svg>
         {onWatchlist ? "On Watchlist" : "Add to Watchlist"}
       </button>
+      {extra}
       {state === "watching" && <span className="text-sm text-gray-400">Watching</span>}
       {error && <span className="text-xs text-red-300">{error}</span>}
     </div>

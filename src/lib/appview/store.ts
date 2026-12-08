@@ -18,10 +18,12 @@
 import fs from "node:fs";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import {
+  FAVORITE,
   LIST,
   LIST_ITEM,
   WATCH,
   WATCHLIST_ITEM,
+  deriveFavorite,
   deriveList,
   deriveListItem,
   deriveWatch,
@@ -30,6 +32,7 @@ import {
   type WatchRow,
 } from "./derive.ts";
 import { addMsSince, count } from "../metrics/counters.ts";
+import type { Favorite } from "../favorites.ts";
 import type { FriendLog, FriendProfile, NetworkLog } from "../friends/feed.ts";
 
 export const DRIVER = "node:sqlite";
@@ -53,6 +56,9 @@ export interface AccountRow {
   backfillPages: number | null;
   backfillMs: number | null;
   lastReconcileAt: number | null;
+  // When a backfill that read at.stim.tv.favorite last completed (schema v6);
+  // null: this account's favorites have never been read into the index.
+  favoritesIndexedAt: number | null;
 }
 
 export interface StagedRecord {
@@ -291,6 +297,29 @@ const MIGRATIONS: string[] = [
     fetched_at INTEGER NOT NULL
   ) WITHOUT ROWID;
   `,
+  // 6: favorites (at.stim.tv.favorite, public repo only; src/lib/favorites.ts).
+  // One row per usable record, keyed like the record (the key IS the subject).
+  // Accounts indexed before this read no favorites: clearing
+  // last_reconcile_at makes each one re-read on its next request (or the
+  // next reconcile tick), and the favorites reader answers from the PDS for
+  // an account until that re-read has completed (favorites_indexed_at).
+  `
+  CREATE TABLE favorites (
+    did TEXT NOT NULL,
+    rkey TEXT NOT NULL,
+    tmdb_id INTEGER NOT NULL,
+    season INTEGER,
+    episode INTEGER,
+    title TEXT,
+    poster_url TEXT,
+    created_at TEXT NOT NULL,
+    created_ms INTEGER NOT NULL,
+    PRIMARY KEY (did, rkey)
+  ) WITHOUT ROWID;
+  CREATE INDEX favorites_by_time ON favorites (did, created_ms DESC);
+  ALTER TABLE accounts ADD COLUMN favorites_indexed_at INTEGER;
+  UPDATE accounts SET last_reconcile_at = NULL;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
@@ -421,6 +450,8 @@ function makeStore(db: DatabaseSync, file: string) {
       }
     } else if (collection === LIST) {
       q("DELETE FROM lists WHERE did = ? AND rkey = ?").run(did, rkey);
+    } else if (collection === FAVORITE) {
+      q("DELETE FROM favorites WHERE did = ? AND rkey = ?").run(did, rkey);
     }
   }
 
@@ -491,6 +522,15 @@ function makeStore(db: DatabaseSync, file: string) {
     } else if (collection === WATCHLIST_ITEM) {
       const r = deriveWatchlistItem(rkey, value);
       if (r) insertListItem(did, collection, r);
+    } else if (collection === FAVORITE) {
+      const f = deriveFavorite(rkey, value);
+      if (f) {
+        q(
+          `INSERT INTO favorites (did, rkey, tmdb_id, season, episode, title, poster_url,
+             created_at, created_ms)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).run(did, f.rkey, f.tmdbId, f.season, f.episode, f.title, f.posterUrl, f.createdAt, f.createdMs);
+      }
     } else if (collection === LIST) {
       const l = deriveList(rkey, value);
       if (l) {
@@ -593,7 +633,7 @@ function makeStore(db: DatabaseSync, file: string) {
     },
 
     /** Row counts of the main tables, for the resource metrics (src/lib/metrics). */
-    tableCounts(): Record<"accounts" | "records" | "watches" | "listItems" | "lists" | "privateNotes", number> {
+    tableCounts(): Record<"accounts" | "records" | "watches" | "listItems" | "lists" | "privateNotes" | "favorites", number> {
       const n = (sql: string) => (q(sql).get() as { n: number }).n;
       return {
         accounts: n("SELECT COUNT(*) AS n FROM accounts"),
@@ -602,6 +642,7 @@ function makeStore(db: DatabaseSync, file: string) {
         listItems: n("SELECT COUNT(*) AS n FROM list_items"),
         lists: n("SELECT COUNT(*) AS n FROM lists"),
         privateNotes: n("SELECT COUNT(*) AS n FROM private_notes"),
+        favorites: n("SELECT COUNT(*) AS n FROM favorites"),
       };
     },
 
@@ -693,6 +734,9 @@ function makeStore(db: DatabaseSync, file: string) {
           }
         }
         q("DELETE FROM backfill_stage WHERE did = ?").run(did);
+        if (collections.includes(FAVORITE)) {
+          q("UPDATE accounts SET favorites_indexed_at = ? WHERE did = ?").run(stats.at, did);
+        }
         q(
           `UPDATE accounts SET backfill_state = 'complete', backfill_completed_at = ?,
              last_reconcile_at = ?, backfill_error = NULL, backfill_pages = ?, backfill_ms = ?
@@ -885,6 +929,26 @@ function makeStore(db: DatabaseSync, file: string) {
         }
       }
       return n;
+    },
+
+    // --- favorites -----------------------------------------------------------
+
+    /** The account's favorites, newest first (src/lib/favorites.ts shape). */
+    favorites(did: string): Favorite[] {
+      const rows = q(
+        `SELECT rkey, tmdb_id, season, episode, title, poster_url, created_at, created_ms
+         FROM favorites WHERE did = ? ORDER BY created_ms DESC, rkey`,
+      ).all(did) as Record<string, unknown>[];
+      return rows.map((r) => ({
+        rkey: r.rkey as string,
+        tmdbId: Number(r.tmdb_id),
+        season: (r.season as number | null) ?? null,
+        episode: (r.episode as number | null) ?? null,
+        title: (r.title as string | null) ?? null,
+        posterUrl: (r.poster_url as string | null) ?? null,
+        createdAt: r.created_at as string,
+        createdMs: Number(r.created_ms),
+      }));
     },
 
     // --- read API (not yet used by pages) ----------------------------------
@@ -1895,5 +1959,6 @@ function toAccount(r: Record<string, unknown>): AccountRow {
     backfillPages: (r.backfill_pages as number | null) ?? null,
     backfillMs: (r.backfill_ms as number | null) ?? null,
     lastReconcileAt: (r.last_reconcile_at as number | null) ?? null,
+    favoritesIndexedAt: (r.favorites_indexed_at as number | null) ?? null,
   };
 }

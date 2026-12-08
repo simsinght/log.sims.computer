@@ -1,0 +1,47 @@
+{
+  "lexicon": 1,
+  "id": "at.stim.tv.favorite",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "any",
+      "description": "A favorite TV show, season or episode. No season: the show; season only: that season; season and episode: that episode (an episode without a season is invalid). One record per favorite, kept apart from the diary so a reader can list someone's favorites without reading their logs. The record key is derived from the subject so a favorite is idempotent and can be checked or removed without a search: '<tmdbId>' for a show, '<tmdbId>-s<season>' for a season, '<tmdbId>-s<season>e<episode>' for an episode (season 0 is specials). Readers should ignore a record whose key doesn't match its fields.",
+      "record": {
+        "type": "object",
+        "required": ["tmdbId", "createdAt"],
+        "properties": {
+          "tmdbId": {
+            "type": "string",
+            "description": "TMDB id of the TV show (the same identifier at.stim.tv.log uses)."
+          },
+          "season": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Season number, for a season or episode favorite. 0 is specials."
+          },
+          "episode": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Episode number within the season, for an episode favorite. Requires season."
+          },
+          "title": {
+            "type": "string",
+            "description": "Display title of the show, denormalized so a favorite can be shown without a TMDB lookup.",
+            "maxLength": 3000,
+            "maxGraphemes": 300
+          },
+          "posterUrl": {
+            "type": "string",
+            "format": "uri",
+            "description": "TMDB poster URL for display: the season's own poster for a season favorite when it has one, else the show's."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "datetime",
+            "description": "When the favorite was made."
+          }
+        }
+      }
+    }
+  }
+}

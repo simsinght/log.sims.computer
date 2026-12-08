@@ -7,7 +7,10 @@ import { resolveRouting } from "@/lib/atproto/routing";
 import { errFields } from "@/lib/atproto/spaces";
 import type { WatchlistShow } from "@/lib/atproto/records";
 import { RECENT_ROW_LIMIT, type RecentSeason } from "@/lib/recentWatches";
-import { recentSeasons, watchlist } from "@/lib/appview/readers";
+import { favorites, recentSeasons, watchlist } from "@/lib/appview/readers";
+import { PosterRowSection, type PosterRowItem } from "@/components/PosterRow";
+import { episodeHref, seasonHref, showHref } from "@/lib/routes";
+import type { Favorite } from "@/lib/favorites";
 import {
   RecentRow,
   RowSkeleton,
@@ -51,6 +54,60 @@ async function Watchlist({ agent, session }: { agent: Agent & { did: string }; s
     });
   }
   return <WatchlistRow shows={shows.slice(0, ROW_LIMIT)} />;
+}
+
+// Favorites past this many aren't shown (the row scrolls; nobody keeps more).
+const FAVORITES_LIMIT = 60;
+
+// Shows as bare posters; a season or an episode gets one short caption line
+// ("S2", "Specials", "S1E4") so it reads apart from the show itself.
+function favoriteItem(f: Favorite): PosterRowItem {
+  const title = f.title ?? "Untitled";
+  const caption =
+    f.season === null
+      ? null
+      : f.episode === null
+        ? f.season === 0
+          ? "Specials"
+          : `S${f.season}`
+        : `S${f.season}E${f.episode}`;
+  return {
+    key: f.rkey,
+    href:
+      f.season === null
+        ? showHref(f.tmdbId)
+        : f.episode === null
+          ? seasonHref(f.tmdbId, f.season)
+          : episodeHref(f.tmdbId, f.season, f.episode),
+    posterUrl: f.posterUrl,
+    label: caption ? `${title} ${caption}` : title,
+    ...(caption
+      ? { caption: <p className="truncate text-xs leading-4 text-gray-400">{caption}</p> }
+      : {}),
+  };
+}
+
+// Nothing at all when there are none, and nothing while it loads: most
+// accounts have none, and a placeholder would only flash.
+async function Favorites({ agent }: { agent: Agent & { did: string } }) {
+  let items: PosterRowItem[] = [];
+  try {
+    items = (await favorites(agent)).slice(0, FAVORITES_LIMIT).map(favoriteItem);
+  } catch (err) {
+    console.error("[profile] favorites failed; rendering none", {
+      did: agent.did,
+      ...errFields(err),
+    });
+  }
+  return (
+    <PosterRowSection
+      id="favorites"
+      heading="Favorites"
+      items={items}
+      eager={0}
+      className="mt-8"
+    />
+  );
 }
 
 function SeeAll({ href }: { href: string }) {
@@ -101,6 +158,10 @@ export default async function ProfilePage() {
             <Watchlist agent={agent} session={session} />
           </Suspense>
         </section>
+
+        <Suspense fallback={null}>
+          <Favorites agent={agent} />
+        </Suspense>
       </div>
     </div>
   );

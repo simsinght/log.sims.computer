@@ -52,6 +52,7 @@ export const GAUGE_KEYS = [
   "rows.listItems",
   "rows.lists",
   "rows.privateNotes",
+  "rows.favorites",
   // accounts (counts only)
   "accounts.sessions",
   "accounts.friendsCached",

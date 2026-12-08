@@ -71,6 +71,8 @@ import { getStore, indexReadiness, noteIndexReadFailure, readyStore } from "./se
 import { overlayNotes } from "@/lib/atproto/privateNotes";
 import { privateNotesFor } from "@/lib/privateNotesIndex";
 import type { RawRecord, Store } from "./store";
+import { listFavorites } from "@/lib/atproto/favorites";
+import type { Favorite } from "@/lib/favorites";
 
 type Caller = Agent & { did: string };
 
@@ -366,6 +368,31 @@ export async function showListItem(agent: Caller, tmdbId: number): Promise<ShowL
     store,
     (store) => showListItemFromIndex(store, did, tmdbId),
     () => getShowListItem(agent, did, tmdbId),
+  );
+}
+
+/**
+ * The account's favorites (at.stim.tv.favorite), newest first. Index: the
+ * favorites table, once a re-read that included the collection has completed
+ * for this account (favoritesIndexedAt; accounts indexed before schema v6
+ * have none until then). PDS: a listRecords walk of the collection (a page or
+ * two; favorites are few). Readiness without a routing check: favorites live
+ * in the public repo under either routing (and spaces accounts aren't served).
+ */
+export async function favorites(agent: Caller): Promise<Favorite[]> {
+  const did = agent.did;
+  let store = readyStore(did);
+  try {
+    if (store && store.getAccount(did)?.favoritesIndexedAt == null) store = null;
+  } catch (err) {
+    noteIndexReadFailure(err);
+    store = null;
+  }
+  return indexOrPds(
+    "favorites",
+    store,
+    (store) => store.favorites(did),
+    () => listFavorites(agent, did),
   );
 }
 

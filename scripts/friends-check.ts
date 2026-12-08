@@ -695,7 +695,7 @@ console.log("privacy: metrics and health carry no identifiers");
   check("logs: no DID / handle / title / note", !/did:|at:\/\/|bsky\.social|secret|1396/.test(logText), logText.slice(0, 200));
 }
 
-console.log("schema: v4 (production today) migrates to v5");
+console.log("schema: v4 migrates to the latest (v6)");
 {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "friends-mig-"));
   const file = path.join(dir, "appview.sqlite");
@@ -704,10 +704,10 @@ console.log("schema: v4 (production today) migrates to v5");
   s.close();
   const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite");
   const raw = new DatabaseSync(file);
-  raw.exec("DROP TABLE network_logs; DROP TABLE network_accounts; DROP TABLE follow_lists; DROP TABLE follows; DROP TABLE network_profiles; PRAGMA user_version = 4;");
+  raw.exec("DROP TABLE network_logs; DROP TABLE network_accounts; DROP TABLE follow_lists; DROP TABLE follows; DROP TABLE network_profiles; DROP TABLE favorites; ALTER TABLE accounts DROP COLUMN favorites_indexed_at; PRAGMA user_version = 4;");
   raw.close();
   const m = openStore(file);
-  check("v4 -> v5, existing data kept, new tables usable", m.schemaVersion() === 5 && m.privateNotes(did(1)).get("3m1") === "p" && m.networkCounts().rows === 0);
+  check("v4 -> v6, existing data kept, new tables usable", m.schemaVersion() === 6 && m.privateNotes(did(1)).get("3m1") === "p" && m.networkCounts().rows === 0);
   m.close();
   fs.rmSync(dir, { recursive: true, force: true });
 }

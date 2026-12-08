@@ -1,7 +1,7 @@
 /**
  * Pure record JSON → derived row functions, one per indexed collection. No
- * imports and no I/O, so `node scripts/appview-check.ts` can exercise them
- * standalone. A function returns null for a value that isn't usable as that
+ * I/O and only pure, import-free relative modules (../favorites.ts), so
+ * `node scripts/appview-check.ts` can exercise them standalone. A function returns null for a value that isn't usable as that
  * collection at all; a usable-but-sparse record still yields a row (the raw
  * JSON stays in `records` either way).
  *
@@ -11,6 +11,8 @@
  * behaviour change.
  */
 
+import { FAVORITE_COLLECTION, toFavorite, type Favorite } from "../favorites.ts";
+
 // The collections the appview indexes. Strings duplicated from
 // src/lib/atproto/records.ts on purpose (that module pulls in TMDB and the
 // SDK); scripts/appview-check.ts asserts they stay equal.
@@ -18,13 +20,15 @@ export const WATCH = "at.stim.tv.log";
 export const LIST_ITEM = "social.popfeed.feed.listItem";
 export const LIST = "social.popfeed.feed.list";
 export const WATCHLIST_ITEM = "at.stim.tv.watchlistItem";
+// Favorites: always public-repo records, even for a space-diary account.
+export const FAVORITE = FAVORITE_COLLECTION;
 
-export const INDEXED_COLLECTIONS = [WATCH, LIST_ITEM, LIST, WATCHLIST_ITEM] as const;
+export const INDEXED_COLLECTIONS = [WATCH, LIST_ITEM, LIST, WATCHLIST_ITEM, FAVORITE] as const;
 export type IndexedCollection = (typeof INDEXED_COLLECTIONS)[number];
 
 // Collections that can appear on the public firehose (Jetstream). The shared
 // watchlist only ever lives in a space.
-export const PUBLIC_COLLECTIONS = [WATCH, LIST_ITEM, LIST] as const;
+export const PUBLIC_COLLECTIONS = [WATCH, LIST_ITEM, LIST, FAVORITE] as const;
 
 export function isIndexedCollection(c: string): c is IndexedCollection {
   return (INDEXED_COLLECTIONS as readonly string[]).includes(c);
@@ -217,4 +221,13 @@ export function deriveList(rkey: string, value: unknown): ListRow | null {
     name: str(value.name) ?? "",
     createdAt: str(value.createdAt),
   };
+}
+
+/**
+ * A at.stim.tv.favorite record (src/lib/favorites.ts toFavorite): null for
+ * one the app can't use (bad subject, non-TV, a key that doesn't match it).
+ */
+export function deriveFavorite(rkey: string, value: unknown): Favorite | null {
+  if (!rkey) return null;
+  return toFavorite(rkey, value);
 }

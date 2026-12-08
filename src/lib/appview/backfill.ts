@@ -4,7 +4,8 @@
  *
  * Where each collection is read from follows the account's routing, exactly as
  * the app reads it: the diary (at.stim.tv.log) from the public repo or
- * the user's diary space; Popfeed lists/listItems always from the public repo;
+ * the user's diary space; Popfeed lists/listItems and favorites always from
+ * the public repo;
  * the user's OWN shared-watchlist entries from the watchlist space when it
  * exists. Public-repo reads are unauthenticated (listRecords is public), so a
  * reconcile can run with no session; space reads need the user's agent and are
@@ -20,7 +21,7 @@ import {
   type WriteDestination,
 } from "@/lib/atproto/write";
 import { rkeyFromUri } from "@/lib/atproto/writeObserver";
-import { LIST, LIST_ITEM, WATCH, WATCHLIST_ITEM } from "./derive";
+import { FAVORITE, LIST, LIST_ITEM, WATCH, WATCHLIST_ITEM } from "./derive";
 import type { AccountRow, Source, StagedRecord, Store } from "./store";
 
 // Matches the importer's / watch index's ceiling: 50,000 records.
@@ -36,6 +37,8 @@ export function planFor(account: AccountRow): PlanItem[] {
   const plan: PlanItem[] = [
     { collection: LIST_ITEM, dest: PUBLIC_REPO, source: "repo" },
     { collection: LIST, dest: PUBLIC_REPO, source: "repo" },
+    // Favorites are public-repo records for every account, space diary or not.
+    { collection: FAVORITE, dest: PUBLIC_REPO, source: "repo" },
   ];
   if (account.routing === "space" && account.diarySpace) {
     plan.unshift({

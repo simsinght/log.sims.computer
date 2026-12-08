@@ -97,6 +97,7 @@ function appGauges(): Record<string, number | null | undefined> {
     out["rows.listItems"] = rows.listItems;
     out["rows.lists"] = rows.lists;
     out["rows.privateNotes"] = rows.privateNotes;
+    out["rows.favorites"] = rows.favorites;
     out["accounts.indexed"] = rows.accounts;
   });
   part(() => {

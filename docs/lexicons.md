@@ -16,6 +16,7 @@ This is the single reference for every record and space type tvlog touches: the 
 | `at.stim.tv.note` | ours | record | `text*` (≤ 3000 graphemes / 30000 bytes), `createdAt*` / `log` (at-uri of the public log), `tmdbId`, `mediaType` (open: `movie`, `tv`), `season`, `episode`, `updatedAt` | `any` (code uses the log's rkey) | **diary space only** — the private note on a public-repo log (see §8) |
 | `at.stim.tv.settings` | ours | record | *(all optional)* `diaryLocation` (open: `repo`, `space`), `noteVisibility` (open: `public`, `private`) | `literal:self` | **public repo, always** — says where the diary and notes live, never their content (see §8) |
 | `at.stim.tv.watchlistItem` | ours | record | `tmdbId*`, `mediaType*` (open: `movie`, `tv`), `title*`, `addedAt*` / `posterUrl`, `year` | `any` (code uses `tmdb-<id>`) | **shared watchlist space only** — never written to the public repo (see §2) |
+| `at.stim.tv.favorite` | ours | record | `tmdbId*`, `createdAt*` / `season` (≥0), `episode` (≥0, needs `season`), `title`, `posterUrl` | `any` (code uses `<tmdbId>`, `<tmdbId>-s<season>`, `<tmdbId>-s<season>e<episode>`) | **public repo, always** — also for a space-diary account (see §9) |
 | `at.stim.tv.diary` | ours | space type | `collections: [at.stim.tv.log, at.stim.tv.note]`, `key: literal:diary` | skey `diary` (one per owner) | space definition; published as a schema record on the authority repo |
 | `at.stim.tv.watchlist` | ours | space type | `collections: [at.stim.tv.watchlistItem]`, `key: literal:watchlist` | skey `watchlist` (one per owner) | space definition; published as a schema record on the authority repo |
 | `at.stim.tv.permissions` | ours | permission-set | 2 `space` permissions (diary + watchlist) | rkey = the NSID when published | authority repo, collection `com.atproto.lexicon.schema` (see §3) |
@@ -28,6 +29,7 @@ The public-repo vs space decision is made in exactly one place — `src/lib/atpr
 - **Shelf** (`social.popfeed.feed.list` + `listItem`) → **always the public repo.** The write helpers hardcode `PUBLIC_REPO` for these collections; there is no space route for the shelf.
 - **Diary** (`at.stim.tv.log`) → the **diary space** iff the mode's `diaryLocation` is `space` (today: accounts on `pds.sims.computer`, by the host-list fallback), failing closed (`SpacesUnavailableError`) when spaces can't be confirmed; otherwise the public repo. A space-diary account's diary space is auto-ensured at sign-in (`initSpacesForSession` → `ensureDiarySpace`).
 - **Notes** (`routing.notes`) → inside the log (`inline`), or, with `noteVisibility: private` on a public-repo diary, an `at.stim.tv.note` in the diary space (`private`); `unavailable` (note writes refused) when the mode couldn't be read and nothing was known before. See §8.
+- **Favorites** (`at.stim.tv.favorite`) → **always the public repo**, whatever the diary mode (`src/lib/atproto/favorites.ts` hardcodes `PUBLIC_REPO`, like the shelf).
 - **Watchlist** → the **shared watchlist space** iff `spacesCapable === true` **and** the watchlist space exists (`watchlistSpaceExists` probe). The watchlist space is opt-in — the owner creates it — so its existence gates routing. A probe failure falls back to public rather than breaking the request.
 
 ## 2. The public/private taxonomy
@@ -120,7 +122,7 @@ tvlog moved from the 13 Nov alpha SDK builds to the spaces **public beta** (anno
    - **Re-consent required** for changes to the **permission set that affect granted scope** — new/changed space permissions, collections, actions, or `manage` ops. A token carries the permissions *resolved at issuance*, so existing sessions keep the old grants until the user re-authorizes through the spaces client. Republish the set (and any new space-type lexicon) **before** the next spaces login: an unresolvable permission set hard-fails the authorization request.
    - **No re-consent** for changes that are documentation only — edits to the **record-shape lexicons** (`at.stim.tv.log`, `.watchlistItem`). Spaces don't validate lexicons, so these files never gate a runtime write; they exist for humans and codegen. Editing them changes nothing users have consented to.
 
-> Note: the script publishes **all** `at.stim.tv.*` files it finds — currently seven (five before `note` and `settings` were added), including the two record-shape lexicons — but OAuth resolution only *consumes* three (`permissions`, and the `diary`/`watchlist` space types). Publishing the record-shape schemas is harmless (extra, unreferenced schema records), just broader than the resolver needs.
+> Note: the script publishes **all** `at.stim.tv.*` files it finds — currently eight (five before `note` and `settings` were added, seven before `favorite`), including the two record-shape lexicons — but OAuth resolution only *consumes* three (`permissions`, and the `diary`/`watchlist` space types). Publishing the record-shape schemas is harmless (extra, unreferenced schema records), just broader than the resolver needs.
 
 ## 5. Accuracy notes (code vs docs)
 
@@ -182,3 +184,36 @@ Logs are public by default on every PDS. An account whose PDS supports spaces ca
 
 **Deploy order.** (1) Publish the lexicons (`scripts/publish-lexicons.mjs`: the permission set and the diary space type change; `note` and `settings` are new). (2) Deploy. Whole-diary accounts' existing spaces sessions don't need to re-consent (they write no `at.stim.tv.note` and no public `at.stim.tv.log`/`settings`); a new consent (any sign-in through the spaces client) picks up the new grants. If the app is deployed before the permission set is republished, turning private notes on ends with "didn't give tvlog access to a private space" (the grant check finds no `at.stim.tv.note` in the token) and the setting stays public; nothing is written publicly.
 
+
+## 9. Favorites (December 2026)
+
+`at.stim.tv.favorite` marks a show, a season or an episode with the heart. It is a **separate record type, not a field on the log**, so a reader can list someone's favorites by reading only those few records, never their (thousands of) logs.
+
+```json
+{
+  "lexicon": 1,
+  "id": "at.stim.tv.favorite",
+  "defs": { "main": { "type": "record", "key": "any", "record": {
+    "type": "object",
+    "required": ["tmdbId", "createdAt"],
+    "properties": {
+      "tmdbId":    { "type": "string" },
+      "season":    { "type": "integer", "minimum": 0 },
+      "episode":   { "type": "integer", "minimum": 0 },
+      "title":     { "type": "string", "maxLength": 3000, "maxGraphemes": 300 },
+      "posterUrl": { "type": "string", "format": "uri" },
+      "createdAt": { "type": "string", "format": "datetime" }
+    } } } }
+}
+```
+
+(Descriptions trimmed; the file is `lexicons/at.stim.tv.favorite.json`.)
+
+- **Subject.** The same identifiers `at.stim.tv.log` uses: `tmdbId` (string) + optional `season` / `episode`. No season: the show. Season only: that season (0 = specials). Season and episode: that episode. An episode without a season is invalid; readers skip it.
+- **Record key = the subject**: `1396` (show), `1396-s2` (season), `1396-s1e4` (episode); all characters are in the record-key grammar. Favoriting is a `putRecord` at that key (idempotent), checking one is a `getRecord`, un-favoriting a `deleteRecord`; no search. Readers ignore a record whose key doesn't match its fields (it could never be found or removed by key).
+- **Display copies.** `title` (the show's) and `posterUrl` (the season's own poster for a season favorite, else the show's) are denormalized, like `watchlistItem`'s, so a favorite can be shown without TMDB. The log record carries no title, so there was no log field to mirror; the names follow `watchlistItem`. The server fills them from TMDB (cached), not from the client.
+- **No `mediaType`.** The collection is `at.stim.tv.*` and TV by name, and the season/episode fields only mean anything for TV. Leaving the field out means nothing can write a "movie favorite" through the schema. If a non-TV favorite is ever wanted, an optional open field (absent = TV) can be added later without breaking old readers. The API refuses a request that says `mediaType` other than `tv`, and readers skip a record that carries one.
+- **No rating or note** in v1; the schema is open (all extra fields optional), so they can be added.
+- **Always public.** Favorites go to the user's public repo even when the diary lives in a private space. Anyone can list them (`com.atproto.repo.listRecords` on the collection), and they reveal what the user favorited and when, nothing about their logs or notes.
+- **Permission set.** Unchanged: `at.stim.tv.permissions` only lists *space* collections, and favorites never live in a space. Writing them needs `repo:at.stim.tv.favorite` in an OAuth scope. The default client's `transition:generic` covers it; the spaces client's granular scope does **not** yet (it lists `repo:at.stim.tv.log`, `.settings` and the Popfeed collections), so until that scope gains `repo:at.stim.tv.favorite` a favorite write from a spaces-client session fails with the PDS's scope error, shown as a toast with the heart rolled back. That scope change is separate from this lexicon.
+- **Deploy.** Publish the new lexicon with `scripts/publish-lexicons.mjs` (documentation only, in §4's sense: nothing validates against it and no re-consent follows from the file itself).

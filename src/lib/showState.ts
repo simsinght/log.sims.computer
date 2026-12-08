@@ -1,6 +1,7 @@
 import { getAuthedAgent } from "@/lib/atproto/agent";
 import type { ShowListState } from "@/lib/atproto/records";
-import { showListItem } from "@/lib/appview/readers";
+import { favorites, showListItem } from "@/lib/appview/readers";
+import { showFavoriteKeys } from "@/lib/favorites";
 import { errFields } from "@/lib/atproto/spaces";
 import type { EpisodeRef } from "@/lib/nextEpisode";
 
@@ -12,6 +13,10 @@ export interface ShowWatchState {
   // or the listItem read failed).
   listState: ShowListState | null;
   watched: EpisodeRef[];
+  // This show's favorites (the show, its seasons, its episodes) as record
+  // keys (src/lib/favorites.ts favoriteKey). Empty signed out or when the
+  // read failed (the hearts then start empty; a tap still works).
+  favorites: string[];
 }
 
 /**
@@ -30,10 +35,23 @@ export async function getShowWatchState(
   try {
     const agent = await getAuthedAgent();
     did = agent?.did;
-    if (!agent || !did) return { signedIn: false, listState: null, watched: [] };
+    if (!agent || !did) return { signedIn: false, listState: null, watched: [], favorites: [] };
+    const caller = agent as typeof agent & { did: string };
+    // Read beside the listItem; a failure here costs only the hearts.
+    const favs = favorites(caller).then(
+      (all) => showFavoriteKeys(all, tmdbId),
+      (err) => {
+        console.error(`[${area}] favorites read failed; rendering none`, {
+          did,
+          tmdbId,
+          ...errFields(err),
+        });
+        return [] as string[];
+      },
+    );
     // A signed-in account with no item for this show (null) is simply "none"
     // watched.
-    const item = await showListItem(agent as typeof agent & { did: string }, tmdbId);
+    const [item, favoriteKeys] = await Promise.all([showListItem(caller, tmdbId), favs]);
     return {
       signedIn: true,
       listState: item?.state ?? "none",
@@ -42,6 +60,7 @@ export async function getShowWatchState(
           seasonNumber: e.seasonNumber,
           episodeNumber: e.episodeNumber,
         })) ?? [],
+      favorites: favoriteKeys,
     };
   } catch (err) {
     console.error(`[${area}] show state read failed; rendering unwatched`, {
@@ -49,6 +68,6 @@ export async function getShowWatchState(
       tmdbId,
       ...errFields(err),
     });
-    return { signedIn: Boolean(did), listState: null, watched: [] };
+    return { signedIn: Boolean(did), listState: null, watched: [], favorites: [] };
   }
 }

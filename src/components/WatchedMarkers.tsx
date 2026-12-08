@@ -129,6 +129,13 @@ export function LogControl({
 // green "✓ Watched" above it, on the breadcrumb's line). Decorative: the enclosing button carries the accessible name and
 // the pressed state (`group`). Keep LOG_PILL_WIDTH in step with the class.
 export const LOG_PILL_WIDTH = 56;
+
+// The episode page's header icons beside the pill (EpisodeTitleRow): Share
+// alone, or the heart and Share side by side (22px each, gap-4). Here, not
+// in the client component, so the server page's placement guess can use it.
+export function iconsFootprint(withHeart: boolean): number {
+  return withHeart ? 22 * 2 + 16 : 22;
+}
 export function LogPill() {
   return (
     <span

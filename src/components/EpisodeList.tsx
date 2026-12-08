@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import LogDialog, { LogTarget } from "@/components/LogDialog";
 import EpisodeArt from "@/components/EpisodeArt";
+import { HEART_ON, HeartIcon } from "@/components/FavoriteButton";
 import {
   CheckIcon,
   LogControl,
@@ -88,6 +89,7 @@ export default function EpisodeList({
   signedIn,
   today,
   firstWatched,
+  favoriteEpisodes = [],
 }: {
   tmdbId: number;
   title: string;
@@ -105,8 +107,12 @@ export default function EpisodeList({
   // (watchedAt "" when first watched on an unknown date); until it lands (or
   // without it, or undated) the date line stays blank.
   firstWatched?: Promise<Record<string, WatchWhen>>;
+  // Episode numbers in this season that are favorites: a small filled heart
+  // on the row (the toggle itself is on the episode page).
+  favoriteEpisodes?: number[];
 }) {
   const router = useRouter();
+  const favorites = useMemo(() => new Set(favoriteEpisodes), [favoriteEpisodes]);
   const [logTarget, setLogTarget] = useState<LogTarget | null>(null);
   // Episode key -> when the watch logged here was watched.
   const [justLogged, setJustLogged] = useState<Record<string, WatchWhen>>({});
@@ -188,6 +194,15 @@ export default function EpisodeList({
                     {ep.name}
                   </span>
                   <span className="mt-0.5 block truncate text-xs text-gray-500">
+                    {favorites.has(ep.episodeNumber) && (
+                      <>
+                        <HeartIcon
+                          filled
+                          className={`mr-1 inline-block h-3 w-3 align-[-1.5px] ${HEART_ON}`}
+                        />
+                        <span className="sr-only">Favorite. </span>
+                      </>
+                    )}
                     {episodeMetaLabel(ep.airDate, ep.runtime, today)}
                   </span>
                 </Link>

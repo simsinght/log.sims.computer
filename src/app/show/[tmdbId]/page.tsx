@@ -15,6 +15,8 @@ import {
 import SlowDown from "@/components/SlowDown";
 import { errFields } from "@/lib/atproto/spaces";
 import WatchlistButton from "@/components/WatchlistButton";
+import FavoriteButton from "@/components/FavoriteButton";
+import { favoriteEpisodes, favoriteKey } from "@/lib/favorites";
 import SeasonList from "@/components/SeasonList";
 import EpisodeList from "@/components/EpisodeList";
 import PeopleRow from "@/components/PeopleRow";
@@ -120,6 +122,16 @@ export default async function ShowPage({
           },
         ),
   ]);
+  const favorites = new Set(state.favorites);
+  const showSubject = { tmdbId: show.tmdbId, season: null, episode: null };
+  const heart = (
+    <FavoriteButton
+      subject={showSubject}
+      title={show.title}
+      name={show.title}
+      initial={favorites.has(favoriteKey(showSubject))}
+    />
+  );
   // null (a regular, too many episodes, unknown person): the plain page.
   const personGroups = personFilter
     ? personEpisodeGroups(show, personFilter.episodes)
@@ -169,14 +181,20 @@ export default async function ShowPage({
               {show.year && (
                 <p className="mt-1 text-gray-400">{show.year}</p>
               )}
-              {/* Beside the poster, under the year. */}
-              {state.listState && (
+              {/* Beside the poster, under the year: the watchlist control
+                  and the heart on one line. */}
+              {state.signedIn && (
                 <div className="mt-3">
-                  <WatchlistButton
-                    tmdbId={show.tmdbId}
-                    title={show.title}
-                    initialState={state.listState}
-                  />
+                  {state.listState ? (
+                    <WatchlistButton
+                      tmdbId={show.tmdbId}
+                      title={show.title}
+                      initialState={state.listState}
+                      extra={heart}
+                    />
+                  ) : (
+                    <div className="flex">{heart}</div>
+                  )}
                 </div>
               )}
             </div>
@@ -212,6 +230,7 @@ export default async function ShowPage({
               year={show.year}
               seasonNumber={onlySeason.seasonNumber}
               episodes={episodeRows(inlineEpisodes)}
+              favoriteEpisodes={favoriteEpisodes(state.favorites, onlySeason.seasonNumber)}
               {...rowFallbackArt(show)}
               watched={state.watched}
               seasonEpisodeCounts={seasonEpisodeCounts(show.seasons)}

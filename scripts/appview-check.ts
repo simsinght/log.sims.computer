@@ -552,31 +552,33 @@ check("reopen keeps data + version", reopened.countAccounts() === 1 && reopened.
 reopened.close();
 fs.rmSync(dir, { recursive: true, force: true });
 
-console.log("store: schema ladder (v3 watched_precision, v4 private_notes, v5 network index)");
+console.log("store: schema ladder (v3 watched_precision, v4 private_notes, v5 network index, v6 favorites)");
 {
   const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite");
   const tables = (file: string) => {
     const raw = new DatabaseSync(file);
     const names = (raw.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((r) => r.name);
     const cols = (raw.prepare("PRAGMA table_info(watches)").all() as { name: string }[]).map((r) => r.name);
+    const accountCols = (raw.prepare("PRAGMA table_info(accounts)").all() as { name: string }[]).map((r) => r.name);
     raw.close();
     return {
       privateNotes: names.includes("private_notes") && names.includes("private_note_sync"),
       precision: cols.includes("watched_precision"),
       network: ["network_logs", "network_accounts", "follow_lists", "follows", "network_profiles"].every((t) => names.includes(t)),
+      favorites: names.includes("favorites") && accountCols.includes("favorites_indexed_at"),
     };
   };
-  check("ladder ends at v5", SCHEMA_VERSION === 5, SCHEMA_VERSION);
+  check("ladder ends at v6", SCHEMA_VERSION === 6, SCHEMA_VERSION);
 
   // A fresh database runs every step.
   {
     const fdir = fs.mkdtempSync(path.join(os.tmpdir(), "appview-fresh-"));
     const ffile = path.join(fdir, "appview.sqlite");
     const fresh = openStore(ffile);
-    check("fresh database ends at v5", fresh.schemaVersion() === 5, fresh.schemaVersion());
+    check("fresh database ends at v6", fresh.schemaVersion() === 6, fresh.schemaVersion());
     fresh.close();
     const t = tables(ffile);
-    check("fresh: watched_precision + private_notes + network tables", t.precision && t.privateNotes && t.network, t);
+    check("fresh: watched_precision + private_notes + network + favorites tables", t.precision && t.privateNotes && t.network && t.favorites, t);
     fs.rmSync(fdir, { recursive: true, force: true });
   }
 
@@ -595,11 +597,12 @@ console.log("store: schema ladder (v3 watched_precision, v4 private_notes, v5 ne
     const raw = new DatabaseSync(mfile);
     raw.exec("DROP TABLE private_notes; DROP TABLE private_note_sync;");
     raw.exec("DROP TABLE network_logs; DROP TABLE network_accounts; DROP TABLE follow_lists; DROP TABLE follows; DROP TABLE network_profiles;");
+    raw.exec("DROP TABLE favorites; ALTER TABLE accounts DROP COLUMN favorites_indexed_at;");
     if (to === 2) raw.exec("ALTER TABLE watches DROP COLUMN watched_precision;");
     raw.exec(`PRAGMA user_version = ${to};`);
     raw.close();
     const t = tables(mfile);
-    check(`v${to} fixture has the v${to} shape`, !t.privateNotes && !t.network && t.precision === (to === 3), t);
+    check(`v${to} fixture has the v${to} shape`, !t.privateNotes && !t.network && !t.favorites && t.precision === (to === 3), t);
     return { mdir, mfile, M };
   };
 
@@ -607,15 +610,15 @@ console.log("store: schema ladder (v3 watched_precision, v4 private_notes, v5 ne
     const { mdir, mfile, M } = older(from);
     const mig = openStore(mfile);
     const got = mig.watchesPage(M, { limit: 10 }).watches.map((x) => `${x.rkey}:${x.watchedAtPrecision ?? "-"}`).sort();
-    check(`v${from} migrates to v5`, mig.schemaVersion() === 5, mig.schemaVersion());
+    check(`v${from} migrates to v6`, mig.schemaVersion() === 6, mig.schemaVersion());
     check(`v${from}: watched_precision filled (unknown value / no watchedAt -> NULL)`, got.join() === "3m1:-,3m2:year,3m3:-,3m4:-", got);
     mig.setPrivateNote(M, "3m1", "p", 1);
     check(`v${from}: private_notes usable, apart from watches.note`, mig.privateNotes(M).get("3m1") === "p" && mig.derivedCounts(M).notes === 0);
     mig.close();
     const t = tables(mfile);
-    check(`v${from}: every step applied`, t.precision && t.privateNotes && t.network, t);
+    check(`v${from}: every step applied`, t.precision && t.privateNotes && t.network && t.favorites, t);
     const again = openStore(mfile);
-    check(`v${from}: reopen at v5 keeps the private note`, again.schemaVersion() === 5 && again.privateNotes(M).get("3m1") === "p");
+    check(`v${from}: reopen at v6 keeps the private note`, again.schemaVersion() === 6 && again.privateNotes(M).get("3m1") === "p");
     again.close();
     fs.rmSync(mdir, { recursive: true, force: true });
   }

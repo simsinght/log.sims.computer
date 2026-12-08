@@ -2,8 +2,10 @@
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { showToast } from "@/components/Toaster";
-import { CheckIcon, LogPill } from "@/components/WatchedMarkers";
+import { CheckIcon, LogPill, iconsFootprint } from "@/components/WatchedMarkers";
 import { useEpisodeLog, type EpisodeLogProps } from "@/components/EpisodeActions";
+import FavoriteButton from "@/components/FavoriteButton";
+import type { FavoriteSubject } from "@/lib/favorites";
 
 // The episode page's title block (breadcrumb, title, date) with the log
 // control and a Share button on its right. The log control is a small white
@@ -27,14 +29,22 @@ import { useEpisodeLog, type EpisodeLogProps } from "@/components/EpisodeActions
 // title's length) shows until hydration and is only corrected when it was
 // wrong, which can re-wrap the title once at hydration.
 
-// The share icon's layout footprint (its 44px tap target is pulled in with
-// negative margins) and the gaps around the log control; these must match
-// the classes below.
-const ICON_FOOTPRINT = 22;
+// The icons' layout footprint (Share, and the heart beside it when signed
+// in; each 44px tap target is pulled in with negative margins) and the gaps
+// around the log control; these must match the classes below.
 const ROW_GAP = 12; // gap-3 between the title block and the right column
-const INLINE_GAP = 12; // gap-3 between the share icon and the log control
+const INLINE_GAP = 12; // gap-3 between the icons and the log control
+
+export interface EpisodeFavoriteProps {
+  subject: FavoriteSubject;
+  title: string;
+  name: string;
+  initial: boolean;
+}
 
 export type SharePlacement = "inline" | "stacked";
+
+const ICON_STACKED = "-mx-[11px] -mb-[12px] px-[11px] pb-[12px] pt-[10px]";
 
 // The height the probe's text takes wrapped at `width`, in the title's font.
 function wrappedHeight(probe: HTMLElement, width: number): number {
@@ -55,8 +65,11 @@ export default function EpisodeTitleRow({
   shareTitle,
   sharePath,
   initialPlacement,
+  favorite = null,
 }: {
   children: ReactNode;
+  // The episode's heart, left of Share; null (signed out) leaves it out.
+  favorite?: EpisodeFavoriteProps | null;
   // null when signed out: no log control, just the Share icon.
   log: EpisodeLogProps | null;
   shareTitle: string;
@@ -69,6 +82,7 @@ export default function EpisodeTitleRow({
   const [placement, setPlacement] = useState<SharePlacement>(initialPlacement);
   const { isWatched, open, dialog } = useEpisodeLog(log);
   const label = log ? `S${log.season}E${log.episode}` : "";
+  const iconFootprint = iconsFootprint(favorite !== null);
 
   useLayoutEffect(() => {
     const row = rowRef.current;
@@ -84,9 +98,9 @@ export default function EpisodeTitleRow({
         ? (labelRef.current?.getBoundingClientRect().width ?? 0)
         : 0;
       const inlineWidth =
-        available - Math.max(labelWidth, actionsWidth + INLINE_GAP + ICON_FOOTPRINT);
+        available - Math.max(labelWidth, actionsWidth + INLINE_GAP + iconFootprint);
       const stackedWidth =
-        available - Math.max(labelWidth, actionsWidth, ICON_FOOTPRINT);
+        available - Math.max(labelWidth, actionsWidth, iconFootprint);
       const needed = probe.getBoundingClientRect().width;
       // A pixel of slack: sub-pixel text widths must not tip a title that
       // only just fits into wrapping beside the icon.
@@ -101,7 +115,7 @@ export default function EpisodeTitleRow({
     ro.observe(probe); // web font swaps change the text's width
     if (actionsRef.current) ro.observe(actionsRef.current);
     return () => ro.disconnect();
-  }, [isWatched]);
+  }, [isWatched, iconFootprint]);
 
   const inline = placement === "inline";
 
@@ -146,17 +160,24 @@ export default function EpisodeTitleRow({
                 </button>
               )}
             </div>
-            {/* 44px tap target pulled in. Stacked: under the pill, its tap
-                target starting where the pill's ends. */}
-            <ShareButton
-              title={shareTitle}
-              path={sharePath}
-              className={
-                inline
-                  ? "-m-[11px] p-[11px]"
-                  : "-mx-[11px] -mb-[12px] px-[11px] pb-[12px] pt-[10px]"
-              }
-            />
+            {/* 44px tap targets pulled in. Stacked: under the pill, their
+                tap targets starting where the pill's ends. */}
+            <div className="flex items-center gap-4">
+              {favorite && (
+                <FavoriteButton
+                  subject={favorite.subject}
+                  title={favorite.title}
+                  name={favorite.name}
+                  initial={favorite.initial}
+                  className={inline ? "-m-[11px] p-[11px]" : ICON_STACKED}
+                />
+              )}
+              <ShareButton
+                title={shareTitle}
+                path={sharePath}
+                className={inline ? "-m-[11px] p-[11px]" : ICON_STACKED}
+              />
+            </div>
           </div>
         </div>
       </div>

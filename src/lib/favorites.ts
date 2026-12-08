@@ -1,0 +1,186 @@
+/**
+ * Favorites (at.stim.tv.favorite): a show, a season or an episode the user
+ * marked with the heart. One public record per favorite, in the user's own
+ * repo, keyed by its subject so a favorite is idempotent (putRecord) and
+ * checking or removing one is a single getRecord / deleteRecord:
+ *
+ *   show     <tmdbId>                  e.g. 1396
+ *   season   <tmdbId>-s<season>        e.g. 1396-s2    (s0 = specials)
+ *   episode  <tmdbId>-s<season>e<ep>   e.g. 1396-s1e4
+ *
+ * Every character is in the record-key grammar ([A-Za-z0-9._~:-], 1-512).
+ * An episode without a season is not a subject. The collection is TV only
+ * by name, so the record has no mediaType; a value other than "tv" written by
+ * someone else makes the record unreadable here (tvlog is TV only).
+ *
+ * No imports: the appview's derive step, the API route and
+ * scripts/favorites-check.ts all load this, the last under Node's
+ * strip-types.
+ */
+
+export const FAVORITE_COLLECTION = "at.stim.tv.favorite";
+
+export interface FavoriteSubject {
+  tmdbId: number;
+  // null: a show favorite.
+  season: number | null;
+  // null: a show or season favorite. Never set without season.
+  episode: number | null;
+}
+
+export interface Favorite extends FavoriteSubject {
+  rkey: string;
+  title: string | null;
+  posterUrl: string | null;
+  createdAt: string;
+  // Date.parse(createdAt), 0 when unparseable.
+  createdMs: number;
+}
+
+export type FavoriteKind = "show" | "season" | "episode";
+
+// TMDB ids and season/episode numbers are small positive integers; the same
+// bound as the routes' parseRouteInt (nine digits).
+const MAX_NUMBER = 999_999_999;
+
+function isCount(v: unknown, min: number): v is number {
+  return typeof v === "number" && Number.isInteger(v) && v >= min && v <= MAX_NUMBER;
+}
+
+export function favoriteKind(s: FavoriteSubject): FavoriteKind {
+  return s.season === null ? "show" : s.episode === null ? "season" : "episode";
+}
+
+/** The record key for a subject (see the header). */
+export function favoriteRkey(s: FavoriteSubject): string {
+  if (s.season === null) return String(s.tmdbId);
+  if (s.episode === null) return `${s.tmdbId}-s${s.season}`;
+  return `${s.tmdbId}-s${s.season}e${s.episode}`;
+}
+
+const RKEY = /^([1-9]\d{0,8})(?:-s(0|[1-9]\d{0,8})(?:e(0|[1-9]\d{0,8}))?)?$/;
+
+/** The subject a record key names, or null when it isn't one of ours. */
+export function parseFavoriteRkey(rkey: string): FavoriteSubject | null {
+  const m = RKEY.exec(rkey);
+  if (!m) return null;
+  return {
+    tmdbId: Number(m[1]),
+    season: m[2] === undefined ? null : Number(m[2]),
+    episode: m[3] === undefined ? null : Number(m[3]),
+  };
+}
+
+/** A stable string for sets and maps: the record key. */
+export const favoriteKey = favoriteRkey;
+
+export type SubjectResult =
+  | { ok: true; subject: FavoriteSubject }
+  | { ok: false; error: string };
+
+function toNumber(raw: unknown): number | null | "invalid" {
+  if (raw === undefined || raw === null || raw === "") return null;
+  if (typeof raw === "number") return raw;
+  if (typeof raw === "string" && /^(0|[1-9]\d{0,8})$/.test(raw)) return Number(raw);
+  return "invalid";
+}
+
+/**
+ * Validates a subject from an API request (JSON numbers or query-string
+ * digits). `mediaType`, when sent, must be "tv": a movie can't be a favorite.
+ */
+export function parseSubject(input: {
+  tmdbId?: unknown;
+  season?: unknown;
+  episode?: unknown;
+  mediaType?: unknown;
+}): SubjectResult {
+  if (input.mediaType !== undefined && input.mediaType !== null && input.mediaType !== "tv") {
+    return { ok: false, error: "Only TV shows can be favorites" };
+  }
+  const tmdbId = toNumber(input.tmdbId);
+  if (tmdbId === null || tmdbId === "invalid" || !isCount(tmdbId, 1)) {
+    return { ok: false, error: "Invalid tmdbId" };
+  }
+  const season = toNumber(input.season);
+  if (season === "invalid" || (season !== null && !isCount(season, 0))) {
+    return { ok: false, error: "Invalid season" };
+  }
+  const episode = toNumber(input.episode);
+  if (episode === "invalid" || (episode !== null && !isCount(episode, 0))) {
+    return { ok: false, error: "Invalid episode" };
+  }
+  if (episode !== null && season === null) {
+    return { ok: false, error: "An episode needs a season" };
+  }
+  return { ok: true, subject: { tmdbId, season, episode } };
+}
+
+/** The record the app writes (title and poster are display copies). */
+export function buildFavoriteRecord(
+  s: FavoriteSubject,
+  meta: { title?: string | null; posterUrl?: string | null },
+  now: Date = new Date(),
+): Record<string, unknown> {
+  const title = meta.title?.trim().slice(0, 300);
+  const posterUrl = meta.posterUrl && /^https:\/\//.test(meta.posterUrl) ? meta.posterUrl : null;
+  return {
+    $type: FAVORITE_COLLECTION,
+    tmdbId: String(s.tmdbId),
+    ...(s.season !== null ? { season: s.season } : {}),
+    ...(s.episode !== null ? { episode: s.episode } : {}),
+    ...(title ? { title } : {}),
+    ...(posterUrl ? { posterUrl } : {}),
+    createdAt: now.toISOString(),
+  };
+}
+
+/**
+ * A stored record as a Favorite, or null when it isn't a usable one: not an
+ * object, no valid tmdbId, an episode without a season, a mediaType other
+ * than "tv", or a record key that doesn't match its fields (the app finds a
+ * favorite by key, so a mismatched one could never be removed here).
+ */
+export function toFavorite(rkey: string, value: unknown): Favorite | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const v = value as Record<string, unknown>;
+  if (v.mediaType !== undefined && v.mediaType !== "tv") return null;
+  const parsed = parseSubject({
+    tmdbId: typeof v.tmdbId === "string" || typeof v.tmdbId === "number" ? v.tmdbId : undefined,
+    season: v.season,
+    episode: v.episode,
+  });
+  if (!parsed.ok) return null;
+  // Strings in the record's integer fields aren't integers.
+  if (v.season !== undefined && typeof v.season !== "number") return null;
+  if (v.episode !== undefined && typeof v.episode !== "number") return null;
+  if (favoriteRkey(parsed.subject) !== rkey) return null;
+  const createdAt = typeof v.createdAt === "string" ? v.createdAt : "";
+  const t = Date.parse(createdAt);
+  return {
+    ...parsed.subject,
+    rkey,
+    title: typeof v.title === "string" && v.title.trim() ? v.title : null,
+    posterUrl: typeof v.posterUrl === "string" && /^https:\/\//.test(v.posterUrl) ? v.posterUrl : null,
+    createdAt,
+    createdMs: Number.isNaN(t) ? 0 : t,
+  };
+}
+
+/** Newest first; ties by key so the order is stable. */
+export function byNewest(a: Favorite, b: Favorite): number {
+  return b.createdMs - a.createdMs || (a.rkey < b.rkey ? -1 : a.rkey > b.rkey ? 1 : 0);
+}
+
+/** The favorites of one show, as keys (show, its seasons, its episodes). */
+export function showFavoriteKeys(all: readonly Favorite[], tmdbId: number): string[] {
+  return all.filter((f) => f.tmdbId === tmdbId).map((f) => f.rkey);
+}
+
+/** The episode numbers in `season` among one show's favorite keys. */
+export function favoriteEpisodes(keys: readonly string[], season: number): number[] {
+  return keys.flatMap((k) => {
+    const s = parseFavoriteRkey(k);
+    return s && s.season === season && s.episode !== null ? [s.episode] : [];
+  });
+}
