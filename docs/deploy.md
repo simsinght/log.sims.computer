@@ -1,8 +1,9 @@
 # Deploy: tvlog on nimbus
 
 How the production instance runs. Network path: **Cloudflare (proxied DNS for
-`tvlog.sims.computer`) → apartment public IP → router → nimbus → DSM routing →
-container on port 3000**.
+`tvlog.sims.computer`, `tv.stim.at`, `tvlog.stim.at`) → apartment public IP →
+router → nimbus → DSM routing → container on port 3000**. One container
+serves all three domains (`docs/architecture.md` → Hosts).
 
 ## The pieces
 
@@ -15,7 +16,13 @@ container on port 3000**.
   `docker save … | gzip` → scp → `sudo docker load`.
 - **Runtime**: `infra/compose.yaml` as a **Container Manager Project** on
   nimbus, rooted at `~/tvlog/` next to a `.env` (chmod 600) holding exactly:
+  `TVLOG_HOSTS=https://tvlog.sims.computer,https://tv.stim.at,https://tvlog.stim.at`,
   `BASE_URL=https://tvlog.sims.computer`, `SESSION_SECRET`, `TMDB_API_KEY`.
+  `TVLOG_HOSTS` lists every public origin, **primary first**: stored
+  sign-ins from before multi-host belong to the primary, and an unknown host
+  is answered as it, so `tvlog.sims.computer` must stay first. Unset, it
+  falls back to `BASE_URL` (single host, the old behaviour); `BASE_URL` is
+  otherwise unused and can stay for rollback.
   `SESSION_SECRET` (32+ chars) must be set: without it the cookie is sealed
   with a dev constant that is in the public source.
 - **Durable sign-ins**: compose sets `TVLOG_DATA_DIR=/data` and mounts the
@@ -42,6 +49,27 @@ container on port 3000**.
   Container Manager project (hostname `tvlog.sims.computer` → container 3000),
   or a DSM reverse-proxy rule (`tvlog.sims.computer` → `http://localhost:3000`)
   — same pattern as `registry.sims.computer`. Two-minute GUI swap between them.
+
+## Adding a domain
+
+1. **DNS**: a proxied Cloudflare record for the name (same target as
+   `tvlog.sims.computer`).
+2. **Proxy + certificate**: a DSM reverse-proxy rule / web portal for the
+   name → `http://localhost:3000`, with a certificate covering it (or
+   Cloudflare's edge cert in front). The proxy must pass the original host
+   (`Host` or `X-Forwarded-Host`); a request whose host isn't listed is
+   answered as the primary, so a misconfigured proxy shows up as sign-in
+   bouncing to `tvlog.sims.computer`.
+3. **Env**: append the origin to `TVLOG_HOSTS` and recreate the container.
+   Check: `curl https://<name>/api/auth/client-metadata.json` shows a
+   `client_id` and `redirect_uris` on `<name>`, and `/api/healthz` reports
+   the new `hosts` count.
+4. **Each domain is a separate OAuth client**: users approve tvlog once per
+   domain they sign in on, and a sign-in on one domain doesn't sign them in
+   on another (cookies are per host). Their data is the same everywhere.
+   Installed PWAs are per domain too.
+5. **Removing a domain** later signs out (at their next token refresh) the
+   people whose newest sign-in was made through it.
 
 ## Updating the app
 

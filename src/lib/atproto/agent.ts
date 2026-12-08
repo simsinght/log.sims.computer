@@ -1,7 +1,7 @@
 import { cache } from "react";
 import { Agent, AtpAgent } from "@atproto/api";
 import { getSession } from "@/lib/session";
-import { getOAuthClient } from "@/lib/atproto/oauth";
+import { getSessionOAuthClient } from "@/lib/atproto/oauth";
 import { errFields } from "@/lib/atproto/spaces";
 import {
   forgetPasswordSession,
@@ -18,7 +18,10 @@ export const getAuthedAgent = cache(async function getAuthedAgent(): Promise<Age
 
   if (session.method === "oauth") {
     try {
-      const client = await getOAuthClient(session.oauthClient ?? "default");
+      // The client that issued the stored session (recorded with it), not the
+      // host this request came in on: the cookie may be on host A while the
+      // account's newest grant was made through host B (or B's spaces client).
+      const { client } = await getSessionOAuthClient(session.did, session.oauthClient);
       const oauthSession = await client.restore(session.did);
       return new Agent(oauthSession);
     } catch (err) {

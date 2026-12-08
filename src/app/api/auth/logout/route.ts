@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/session";
-import { getOAuthClient } from "@/lib/atproto/oauth";
+import { getSessionOAuthClient } from "@/lib/atproto/oauth";
 import { forgetPasswordSession } from "@/lib/atproto/passwordTokens";
 
 export const runtime = "nodejs";
@@ -10,7 +10,7 @@ export async function POST() {
 
   if (session.method === "oauth" && session.did) {
     try {
-      const client = await getOAuthClient(session.oauthClient ?? "default");
+      const { client } = await getSessionOAuthClient(session.did, session.oauthClient);
       await client.revoke(session.did);
     } catch {
       // best-effort revocation; clear local session regardless

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAuthedAgent } from "@/lib/atproto/agent";
 import { getSession } from "@/lib/session";
 import { loginPath, safeNextPath } from "@/lib/authGate";
-import { BASE_URL } from "@/config/baseUrl";
+import { requestOrigin } from "@/lib/requestOrigin";
 
 export const runtime = "nodejs";
 
@@ -13,13 +13,14 @@ export const runtime = "nodejs";
 // sign anyone out.
 export async function GET(request: NextRequest) {
   const next = safeNextPath(request.nextUrl.searchParams.get("next")) ?? "/";
+  const origin = await requestOrigin();
   const agent = await getAuthedAgent().catch(() => null);
   if (agent?.did) {
-    return NextResponse.redirect(new URL(next, BASE_URL), { status: 302 });
+    return NextResponse.redirect(new URL(next, origin), { status: 302 });
   }
   const session = await getSession();
   session.destroy();
-  return NextResponse.redirect(new URL(loginPath(next), BASE_URL), {
+  return NextResponse.redirect(new URL(loginPath(next), origin), {
     status: 302,
   });
 }

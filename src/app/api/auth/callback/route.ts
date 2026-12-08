@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Agent } from "@atproto/api";
-import { getOAuthClient, resolveClientTagFromState } from "@/lib/atproto/oauth";
+import { getOAuthClient, resolveCallbackClient } from "@/lib/atproto/oauth";
 import { resolveIdentity } from "@/lib/atproto/identity";
 import { initSpacesForSession } from "@/lib/atproto/spaces";
 import { refreshSessionMode } from "@/lib/atproto/diaryMode";
 import { fetchPublicProfile } from "@/lib/atproto/publicProfile";
 import { getSession } from "@/lib/session";
-import { BASE_URL } from "@/config/baseUrl";
+import { requestOrigin } from "@/lib/requestOrigin";
 import { NEXT_COOKIE, UPGRADE_COOKIE, safeNextPath } from "@/lib/authGate";
 import { tiers } from "@/lib/tiers/server";
 import { enablePrivateNotes } from "@/lib/privateNotesSettings";
@@ -21,16 +21,20 @@ export const runtime = "nodejs";
 
 export async function GET(request: NextRequest) {
   const params = new URL(request.url).searchParams;
-  // The wire `state` is the SDK's nonce; recover (single-use) which client
-  // started this flow so the code is exchanged — and the session later restored
-  // — with that same client_id.
-  const tag = resolveClientTagFromState(params.get("state"));
+  // The wire `state` is the SDK's nonce; recover (single-use) which client —
+  // host and tag — started this flow so the code is exchanged with that same
+  // client_id. The session store then records that client with the tokens.
+  const origin = await requestOrigin();
+  const { origin: clientOrigin, tag } = resolveCallbackClient(
+    params.get("state"),
+    origin,
+  );
   // Set by /api/auth/upgrade (to the DID being upgraded): this callback ends
   // a "turn private notes on" re-authorization, not a sign-in.
   const upgradeDid = request.cookies.get(UPGRADE_COOKIE)?.value || null;
 
   try {
-    const client = await getOAuthClient(tag);
+    const client = await getOAuthClient(tag, clientOrigin);
     const { session: oauthSession } = await client.callback(params);
     const did = oauthSession.did;
 
@@ -53,7 +57,7 @@ export async function GET(request: NextRequest) {
     if (t.admitSignIn(did, handle) === "refused") {
       console.info("[callback] new guest refused: guest ceiling reached");
       await oauthSession.signOut().catch(() => {});
-      return NextResponse.redirect(new URL("/login?error=closed", BASE_URL), {
+      return NextResponse.redirect(new URL("/login?error=closed", origin), {
         status: 302,
       });
     }
@@ -96,7 +100,7 @@ export async function GET(request: NextRequest) {
       await session.save();
       console.info("[callback] private notes upgrade", { result });
       return clearFlowCookies(
-        NextResponse.redirect(new URL(`/settings?notes=${result}`, BASE_URL), {
+        NextResponse.redirect(new URL(`/settings?notes=${result}`, origin), {
           status: 302,
         }),
       );
@@ -106,7 +110,7 @@ export async function GET(request: NextRequest) {
     // Back to where the auth gate sent us from (same-origin path only).
     const next = safeNextPath(request.cookies.get(NEXT_COOKIE)?.value) ?? "/";
     return clearFlowCookies(
-      NextResponse.redirect(new URL(next, BASE_URL), { status: 302 }),
+      NextResponse.redirect(new URL(next, origin), { status: 302 }),
     );
   } catch (err) {
     const e = err as { status?: number; error?: string; message?: string };
@@ -122,12 +126,12 @@ export async function GET(request: NextRequest) {
       const declined = params.has("error");
       return clearFlowCookies(
         NextResponse.redirect(
-          new URL(`/settings?notes=${declined ? "declined" : "error"}`, BASE_URL),
+          new URL(`/settings?notes=${declined ? "declined" : "error"}`, origin),
           { status: 302 },
         ),
       );
     }
-    return NextResponse.redirect(new URL("/login?error=oauth", BASE_URL), {
+    return NextResponse.redirect(new URL("/login?error=oauth", origin), {
       status: 302,
     });
   }

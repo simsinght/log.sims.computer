@@ -37,7 +37,7 @@ function Shot({
   );
 }
 
-function ConfirmStep() {
+function ConfirmStep({ origin }: { origin: string }) {
   return (
     <div
       role="img"
@@ -62,7 +62,7 @@ function ConfirmStep() {
         <div className="min-w-0">
           <p className="text-sm font-semibold text-[#ededed]">tvlog</p>
           <p className="truncate text-xs text-gray-500">
-            https://tvlog.sims.computer
+            {origin}
           </p>
         </div>
       </div>
@@ -158,9 +158,11 @@ export interface InstallStep {
   illustration: ReactNode;
 }
 
-export const installSteps: InstallStep[] = [
+// Per host: the app answers on several origins (TVLOG_HOSTS) and each installs
+// as its own home-screen app, so the steps name the one being viewed.
+export const installSteps = (origin: string): InstallStep[] => [
   {
-    title: "Open tvlog.sims.computer in Safari and tap ···",
+    title: `Open ${new URL(origin).host} in Safari and tap ···`,
     caption:
       "It has to be Safari — Chrome and other iOS browsers can't add sites to the home screen. The ··· button is on the right of the bottom bar. On older iOS there's no ··· menu: tap the Share button (the square-with-arrow icon) in the bottom bar instead and skip to step 3.",
     illustration: (
@@ -201,7 +203,7 @@ export const installSteps: InstallStep[] = [
     title: "Tap Add",
     caption:
       "A sheet shows the tvlog icon and name; tap Add in the top-right. You can rename it first if you like.",
-    illustration: <ConfirmStep />,
+    illustration: <ConfirmStep origin={origin} />,
   },
   {
     title: "Open it from your home screen and sign in",

@@ -1,11 +1,13 @@
 import type { Metadata } from "next";
 import { installSteps } from "@/components/InstallSteps";
+import { requestOrigin } from "@/lib/requestOrigin";
 
 export const metadata: Metadata = {
   title: "Install tvlog",
 };
 
-export default function InstallPage() {
+export default async function InstallPage() {
+  const origin = await requestOrigin();
   return (
     <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
       <main className="mx-auto w-full max-w-md px-4 pb-24 pt-6 lg:max-w-lg">
@@ -16,7 +18,7 @@ export default function InstallPage() {
         </p>
 
         <ol className="mt-8 space-y-10">
-          {installSteps.map((step, i) => (
+          {installSteps(origin).map((step, i) => (
             <li key={step.title} className="flex gap-3">
               <span
                 aria-hidden="true"

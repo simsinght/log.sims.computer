@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { unsealData } from "iron-session";
 import { SESSION_COOKIE, sessionOptions } from "@/lib/sessionOptions";
 import { PATH_HEADER, isPublicPath, loginPath } from "@/lib/authGate";
+import { originForHeaders } from "@/config/hosts";
 import { ACCOUNT_HEADER, BUILD_HEADER, BUILD_ID, accountKey } from "@/lib/offlineHeaders";
 
 // Default-deny gate: everything except the public allowlist in
@@ -61,8 +62,9 @@ export async function middleware(request: NextRequest) {
     return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
   }
 
+  // On the configured origin this request came in on (never a raw Host).
   return NextResponse.redirect(
-    new URL(loginPath(`${pathname}${search}`), request.url),
+    new URL(loginPath(`${pathname}${search}`), originForHeaders(request.headers)),
     { status: 307 },
   );
 }

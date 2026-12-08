@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { safeNextPath } from "@/lib/authGate";
 import { establishPasswordSession } from "@/lib/atproto/passwordSession";
-import { BASE_URL } from "@/config/baseUrl";
+import { requestOrigin } from "@/lib/requestOrigin";
 
 export const runtime = "nodejs";
 
@@ -15,7 +15,7 @@ export async function GET(request: NextRequest) {
   try {
     await establishPasswordSession(handle, password);
     const next = safeNextPath(request.nextUrl.searchParams.get("next")) ?? "/";
-    return NextResponse.redirect(new URL(next, BASE_URL), { status: 302 });
+    return NextResponse.redirect(new URL(next, await requestOrigin()), { status: 302 });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Login failed";
     return NextResponse.json({ error: message }, { status: 500 });

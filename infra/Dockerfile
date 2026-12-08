@@ -2,7 +2,7 @@
 
 # Production image for the tvlog Next.js app. Multi-stage: install deps, build
 # with Next's standalone output, then a minimal runner. Domain-generic — the
-# public URL is supplied at runtime via BASE_URL (see infra/compose.yaml).
+# public URLs are supplied at runtime via TVLOG_HOSTS (or BASE_URL) (see infra/compose.yaml).
 
 FROM node:22-slim AS deps
 WORKDIR /app

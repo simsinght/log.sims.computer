@@ -7,7 +7,7 @@ import {
   needsSpacesClient,
   readSettingsRecord,
 } from "@/lib/atproto/diaryMode";
-import { BASE_URL } from "@/config/baseUrl";
+import { requestOrigin } from "@/lib/requestOrigin";
 import { NEXT_COOKIE, UPGRADE_COOKIE, safeNextPath } from "@/lib/authGate";
 import { tiers } from "@/lib/tiers/server";
 
@@ -94,8 +94,8 @@ async function refusedAsNewGuest(
   }
 }
 
-function loginError(code: string): NextResponse {
-  return NextResponse.redirect(new URL(`/login?error=${code}`, BASE_URL), {
+function loginError(code: string, origin: string): NextResponse {
+  return NextResponse.redirect(new URL(`/login?error=${code}`, origin), {
     status: 302,
   });
 }
@@ -118,8 +118,11 @@ function identifierShape(identifier: string): { shape: string; host?: string } {
 // (did:plc:… / did:web:…), or a PDS/entryway URL (https://pds.sims.computer).
 // The oauth client's authorize() resolves all three shapes itself.
 async function startLogin(identifier: string | null, next: string | null) {
+  // The host this sign-in started on: its own OAuth client (client_id and
+  // redirect URI on this origin), so the callback lands back here.
+  const origin = await requestOrigin();
   if (!identifier || !identifier.trim()) {
-    return loginError("missing");
+    return loginError("missing", origin);
   }
 
   const value = identifier.trim();
@@ -127,12 +130,12 @@ async function startLogin(identifier: string | null, next: string | null) {
     const { tag, did, handle } = await chooseClientTag(value);
     if (did && (await refusedAsNewGuest(did, handle))) {
       console.info("[login] new guest refused: guest ceiling reached");
-      return loginError("closed");
+      return loginError("closed", origin);
     }
     // No wire-state tagging: the SDK sends its own nonce as `state`, so the
-    // client tag is recorded by this client's wrapped state store (nonce -> tag)
-    // and recovered in the callback. See ./oauth-store.
-    const url = await authorizeWithFallback(tag, value);
+    // client (origin + tag) is recorded by this client's wrapped state store
+    // (nonce -> client) and recovered in the callback. See ./oauth-store.
+    const url = await authorizeWithFallback(tag, value, origin);
     const res = NextResponse.redirect(url, { status: 302 });
     // Return path for the callback, parked in a short-lived cookie rather than
     // the OAuth state. Validated here and again in the callback; cleared when
@@ -160,7 +163,7 @@ async function startLogin(identifier: string | null, next: string | null) {
       error: e?.error,
       message: e?.message,
     });
-    return loginError("resolve");
+    return loginError("resolve", origin);
   }
 }
 

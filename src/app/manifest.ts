@@ -5,7 +5,11 @@ export default function manifest(): MetadataRoute.Manifest {
     name: "tvlog",
     short_name: "tvlog",
     description: "a personal TV log",
+    // All relative: the app answers on several origins (TVLOG_HOSTS) and each
+    // installs as its own app, with its own id/scope on that origin.
+    id: "/",
     start_url: "/",
+    scope: "/",
     display: "standalone",
     background_color: "#0a0a0a",
     theme_color: "#0a0a0a",

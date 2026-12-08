@@ -1,14 +1,14 @@
 import { NextResponse } from "next/server";
 import { authorizeWithFallback } from "@/lib/atproto/oauth";
 import { getSession } from "@/lib/session";
-import { BASE_URL } from "@/config/baseUrl";
+import { requestOrigin } from "@/lib/requestOrigin";
 import { NEXT_COOKIE, UPGRADE_COOKIE } from "@/lib/authGate";
 import { errFields } from "@/lib/atproto/spaces";
 
 export const runtime = "nodejs";
 
-function toSettings(notes: string): NextResponse {
-  return NextResponse.redirect(new URL(`/settings?notes=${notes}`, BASE_URL), {
+function toSettings(notes: string, origin: string): NextResponse {
+  return NextResponse.redirect(new URL(`/settings?notes=${notes}`, origin), {
     status: 303,
   });
 }
@@ -28,12 +28,15 @@ function toSettings(notes: string): NextResponse {
  */
 export async function POST() {
   const session = await getSession();
+  // This host's spaces client: the callback comes back here, and the session
+  // it stores is then recorded as issued by (this host, spaces).
+  const origin = await requestOrigin();
   if (!session.did) {
-    return NextResponse.redirect(new URL("/login", BASE_URL), { status: 303 });
+    return NextResponse.redirect(new URL("/login", origin), { status: 303 });
   }
-  if (session.method !== "oauth") return toSettings("app-password");
+  if (session.method !== "oauth") return toSettings("app-password", origin);
   try {
-    const url = await authorizeWithFallback("spaces", session.did);
+    const url = await authorizeWithFallback("spaces", session.did, origin);
     const res = NextResponse.redirect(url, { status: 303 });
     const cookie = {
       httpOnly: true,
@@ -49,6 +52,6 @@ export async function POST() {
     return res;
   } catch (err) {
     console.error("[upgrade] authorize failed", errFields(err));
-    return toSettings("error");
+    return toSettings("error", origin);
   }
 }

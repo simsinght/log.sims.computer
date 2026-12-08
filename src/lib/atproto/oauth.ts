@@ -1,6 +1,6 @@
 import { NodeOAuthClient } from "@atproto/oauth-client-node";
 import { JoseKey } from "@atproto/jwk-jose";
-import { BASE_URL } from "@/config/baseUrl";
+import { APP_ORIGINS, PRIMARY_ORIGIN } from "@/config/hosts";
 import path from "node:path";
 import {
   dataDir,
@@ -9,10 +9,13 @@ import {
   writeFileAtomic,
 } from "@/lib/durableStore";
 import {
+  resolveClientFromState,
   resolveClientTagFromState,
   setSessionBackend,
   sharedSessionStore,
+  storedSessionClient,
   taggedStateStore,
+  type OAuthClientRef,
   type OAuthClientTag,
 } from "@/lib/atproto/oauth-store";
 import {
@@ -22,7 +25,7 @@ import {
   SPACES_OAUTH_SCOPE,
 } from "@/lib/atproto/scopes";
 
-export type { OAuthClientTag };
+export type { OAuthClientTag, OAuthClientRef };
 export { resolveClientTagFromState };
 
 // Both clients' scopes are granular (repo + blob, plus the permission set's
@@ -64,7 +67,13 @@ function buildMetadata(tag: OAuthClientTag, baseUrl: string) {
   };
 }
 
-export function clientMetadata(baseUrl: string = BASE_URL) {
+// One OAuth client per (origin, tag): a web client's client_id is the URL of
+// its metadata document and its redirect URI must be on that same origin, so
+// every host in TVLOG_HOSTS publishes its own pair of documents (same scopes,
+// same jwks/signing key, its own client_id/redirect_uri/client_uri). The
+// authorization server treats each as a separate app: a user consents once
+// per host.
+export function clientMetadata(baseUrl: string = PRIMARY_ORIGIN) {
   return buildMetadata("default", baseUrl);
 }
 
@@ -72,13 +81,14 @@ export function clientMetadata(baseUrl: string = BASE_URL) {
 // Shares the jwks/callback with the default client; its scope adds the
 // permission set's space grants. Other logins never see this metadata (see
 // the login route).
-export function spacesClientMetadata(baseUrl: string = BASE_URL) {
+export function spacesClientMetadata(baseUrl: string = PRIMARY_ORIGIN) {
   return buildMetadata("spaces", baseUrl);
 }
 
 interface OAuthGlobals {
   keyPromise?: Promise<JoseKey>;
-  clientPromises?: Partial<Record<OAuthClientTag, Promise<NodeOAuthClient>>>;
+  // Keyed by `${origin} ${tag}`.
+  clientPromises?: Record<string, Promise<NodeOAuthClient>>;
 }
 
 const globals = globalThis as typeof globalThis & {
@@ -129,34 +139,78 @@ export async function getPublicJwks() {
   return { keys: [key.publicJwk] };
 }
 
-async function buildClient(tag: OAuthClientTag): Promise<NodeOAuthClient> {
-  const key = await getSigningKey();
+function installSessionBackend(): void {
   // Durable (file-backed) when TVLOG_DATA_DIR is set, else in memory. Installed
-  // once; both clients then share it.
+  // once; every client then shares it.
   setSessionBackend(() => openKeyValueMap("oauth-sessions"));
+}
+
+async function buildClient(
+  tag: OAuthClientTag,
+  origin: string,
+): Promise<NodeOAuthClient> {
+  const key = await getSigningKey();
+  installSessionBackend();
   return new NodeOAuthClient({
-    clientMetadata: tag === "spaces" ? spacesClientMetadata() : clientMetadata(),
+    clientMetadata:
+      tag === "spaces" ? spacesClientMetadata(origin) : clientMetadata(origin),
     keyset: [key],
     handleResolver: HANDLE_RESOLVER,
-    // Both clients share ONE underlying state map and ONE session map (via the
-    // globalThis singletons in ./oauth-store). The state store is wrapped per
-    // client so it records this flow's nonce -> tag, letting the callback restore
-    // with the same client_id the token was issued to.
-    stateStore: taggedStateStore(tag),
-    sessionStore: sharedSessionStore(),
+    // Every client shares ONE underlying state map and ONE session map (via
+    // the globalThis singletons in ./oauth-store). Both are wrapped per client:
+    // the state store records this flow's nonce -> (origin, tag) so the
+    // callback exchanges the code with the client that started it, and the
+    // session store stamps the record with (origin, tag) so a later restore —
+    // from any host — uses the client_id the tokens were issued to.
+    stateStore: taggedStateStore(tag, origin),
+    sessionStore: sharedSessionStore({ origin, tag }),
   });
 }
 
+/**
+ * The OAuth client for `tag` published on `origin` (default: the primary
+ * host). `origin` must be a configured origin, or one recorded with a stored
+ * session or state — never a raw request header (see @/config/hosts).
+ */
 export function getOAuthClient(
   tag: OAuthClientTag = "default",
+  origin: string = PRIMARY_ORIGIN,
 ): Promise<NodeOAuthClient> {
+  if (!APP_ORIGINS.includes(origin)) {
+    // A session issued on a host since dropped from TVLOG_HOSTS: still try
+    // its own client (the only one its tokens can refresh with).
+    console.warn("[oauth] client for an origin not in TVLOG_HOSTS", { tag });
+  }
   store.clientPromises ??= {};
-  store.clientPromises[tag] ??= buildClient(tag);
-  return store.clientPromises[tag];
+  const id = `${origin} ${tag}`;
+  store.clientPromises[id] ??= buildClient(tag, origin);
+  return store.clientPromises[id];
 }
 
-export function getSpacesOAuthClient(): Promise<NodeOAuthClient> {
-  return getOAuthClient("spaces");
+/**
+ * The client that issued the stored OAuth session for `did` (recorded with
+ * the session; a record from before multi-host is the primary host with the
+ * cookie's tag). Independent of the host the current request arrived on:
+ * server-side refresh must use the client the tokens were issued to.
+ */
+export async function getSessionOAuthClient(
+  did: string,
+  cookieTag: OAuthClientTag | undefined,
+): Promise<{ client: NodeOAuthClient; ref: Required<OAuthClientRef> }> {
+  installSessionBackend();
+  const ref = storedSessionClient(did, PRIMARY_ORIGIN, cookieTag ?? "default");
+  return { client: await getOAuthClient(ref.tag, ref.origin), ref };
+}
+
+/**
+ * The client that started the flow a callback's `state` belongs to
+ * (single-use). Unknown state: the host the callback arrived on, default tag.
+ */
+export function resolveCallbackClient(
+  state: string | null | undefined,
+  requestOrigin: string,
+): Required<OAuthClientRef> {
+  return resolveClientFromState(state, PRIMARY_ORIGIN, requestOrigin);
 }
 
 function isInvalidScope(err: unknown): boolean {
@@ -171,13 +225,15 @@ function isInvalidScope(err: unknown): boolean {
  * process), so for a while after a deploy it can still hold the previous
  * metadata and reject the new tokens as undeclared; the previous scope is
  * exactly what that metadata declared. Only invalid_scope is retried, and
- * the retry's own failure is what the caller sees.
+ * the retry's own failure is what the caller sees. `origin` is the host the
+ * sign-in started on (each host is its own client).
  */
 export async function authorizeWithFallback(
   tag: OAuthClientTag,
   input: string,
+  origin: string = PRIMARY_ORIGIN,
 ): Promise<URL> {
-  const client = await getOAuthClient(tag);
+  const client = await getOAuthClient(tag, origin);
   try {
     return await client.authorize(input);
   } catch (err) {
