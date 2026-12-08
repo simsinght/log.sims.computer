@@ -9,8 +9,10 @@
  * socket, no catch-ups, no row.
  *
  * Outbound calls carry only: a viewer's own DID to the public AppView (their
- * public follow graph), DIDs of accounts about to appear in a row (their
- * public profiles), and a DID per catch-up to that account's PDS. A
+ * public follow graph), DIDs of accounts about to appear in a row or a
+ * people list and of every known tvlog account (the members directory:
+ * their public profiles), a DID per catch-up to that account's PDS, and a
+ * DID per settings read (a member's tvlog name) to that account's PDS. A
  * stranger's DID document names its PDS, so that URL is untrusted: every
  * stranger-chosen fetch goes through ./safeFetch (https only, one lookup,
  * public addresses only, connection pinned to the vetted address, no
@@ -23,6 +25,8 @@ import { getSeasonEpisodesShared, getShowDetailShared, type ShowDetail, type Tmd
 import { createFriends, type Friends, type RowItem } from "./core";
 import { NETWORK_COLLECTION, friendsEnabled, isPlausibleDid, type FriendProfile } from "./feed";
 import { guardedGetJson, vetUrl } from "./safeFetch";
+import { getPublicRecord } from "@/lib/social/remote";
+import { SETTINGS_COLLECTION, SETTINGS_RKEY } from "@/lib/atproto/diaryMode";
 
 const FETCH_TIMEOUT_MS = 8_000;
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -165,6 +169,8 @@ function friends(): Friends | null {
     listReposByCollection: (c) => inRoot(() => listReposByCollection(c)),
     fetchFollowsPage: (v, c) => inRoot(() => fetchFollowsPage(v, c)),
     fetchProfiles: (d) => inRoot(() => fetchProfiles(d)),
+    // A member's own settings record (their tvlog name), through safeFetch.
+    fetchSettings: async (did) => (await inRoot(() => getPublicRecord(did, SETTINGS_COLLECTION, SETTINGS_RKEY)))?.value ?? null,
   });
   return S.friends;
 }
@@ -304,6 +310,26 @@ export async function blueskyFollowsOnTvlog(viewer: string, waitMs = 2_500, limi
   const f = friends();
   if (!f) return [];
   return f.blueskyFollowsOnTvlog(viewer, waitMs, limit);
+}
+
+/**
+ * Before a Members search: the directory's refresh (at most every few
+ * minutes), waiting up to `waitMs` only while some member has no profile at
+ * all yet. Never rejects; nothing when the Friends machinery is off.
+ */
+export async function membersDirectoryWithin(waitMs = 1_200): Promise<void> {
+  const f = friends();
+  if (!f) return;
+  await f.directoryWithin(waitMs);
+}
+
+/** A member's tvlog name is unknown (their profile page): read it in the background. */
+export function wantTvName(did: string): void {
+  try {
+    friends()?.wantTvNames([did]);
+  } catch {
+    // shown on a later visit
+  }
 }
 
 /** /api/healthz: counts and ages only. */

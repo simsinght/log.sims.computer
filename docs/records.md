@@ -38,6 +38,10 @@ tvlog's own lexicons live in `lexicons/at.stim.tv.*.json` and are published from
 
 Following someone on tvlog is an `at.stim.tv.follow` record in the follower's public repo: `subject` (their DID) and `createdAt`, at the record key = the subject's DID with `%` written as `~` (reversible: a DID never contains `~`). One record per followed account; following again rewrites the same key, unfollowing deletes it, "do I follow X" is one `getRecord`. "Friends" are two follows, one each way; there is no mutual record. Never `app.bsky.graph.follow`: following a diary isn't following someone's posts. Details: [lexicons §12](./lexicons.md#12-follows-december-2026).
 
+## Display name
+
+`displayName` in the public `at.stim.tv.settings/self` record is the name tvlog shows for the account (≤64 graphemes), in place of the Bluesky display name; absent, the Bluesky name (else the handle) is shown. It is the only person-describing field tvlog writes; avatars stay Bluesky's. See [Lexicons §14](./lexicons.md#14-tvlog-display-name-december-2026).
+
 ## Friends-only notes
 
 A note can be kept for the author's tvlog friends: an `at.stim.tv.note` (same shape as a private note) in the author's `at.stim.tv.friends` space (skey `friends`), under the log's own rkey; the public log has no `note`. The space's members are the author's mutual follows (read-only), kept in step by tvlog. `noteVisibility: "friends"` in `at.stim.tv.settings/self` makes it the default for new notes. A note lives in exactly one home (log, diary space, friends space). See [Lexicons §13](./lexicons.md#13-friends-only-notes-december-2026).

@@ -1,13 +1,15 @@
 /**
  * People lists (Find friends, Following): DIDs → what a row shows (name,
  * handle, avatar) and how the viewer stands with each. Names and avatars
- * are the cached public Bluesky profiles the Friends row keeps
- * (friends/server.ts profilesFor: fetched for these accounts only, 25 per
- * request, one request at a time), else the handle the appview has for an
- * account that signed in here, else the DID.
+ * are the cached public profiles the Friends row and the members directory
+ * keep (friends/server.ts profilesFor: fetched for these accounts only, 25
+ * per request, one request at a time). The name is the tvlog display name,
+ * else the Bluesky one, else the handle (the appview's for an account that
+ * signed in here), else the DID.
  */
 import { getStore } from "@/lib/appview/service";
 import { profilesFor } from "@/lib/friends/server";
+import { friendName } from "@/lib/friends/feed";
 
 export interface Person {
   did: string;
@@ -40,7 +42,7 @@ export async function peopleFor(
     return {
       did,
       handle,
-      name: p?.displayName || handle || did,
+      name: friendName(p) || handle || did,
       avatar: p?.avatar ?? null,
       iFollow: rel.following.has(did),
       followsYou: rel.followers.has(did),

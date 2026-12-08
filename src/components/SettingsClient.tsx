@@ -349,14 +349,111 @@ function NotesSection({
   );
 }
 
+/**
+ * The tvlog display name (at.stim.tv.settings#displayName): shown wherever
+ * tvlog names this account, in place of the Bluesky name (the placeholder).
+ * Saved on blur or Enter; empty clears it. A quiet "Saved" beside the label.
+ */
+function DisplayNameField({
+  initial,
+  placeholder,
+}: {
+  initial: string | null;
+  placeholder: string;
+}) {
+  const router = useRouter();
+  const [value, setValue] = useState(initial ?? "");
+  const saved = useRef(initial ?? "");
+  const [state, setState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [error, setError] = useState<string | null>(null);
+  const busy = useRef(false);
+
+  async function save() {
+    const next = value.trim();
+    if (busy.current) return;
+    if (next === saved.current) {
+      setValue(next);
+      return;
+    }
+    busy.current = true;
+    setState("saving");
+    setError(null);
+    try {
+      const res = await fetch("/api/settings/display-name", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ displayName: next || null }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { displayName?: string | null; error?: string };
+      if (!res.ok) {
+        setState("error");
+        setError(data.error ?? "Couldn't save. Try again in a moment.");
+        return;
+      }
+      saved.current = data.displayName ?? "";
+      setValue(saved.current);
+      setState("saved");
+      router.refresh();
+    } catch {
+      setState("error");
+      setError("Couldn't save. Check your connection and try again.");
+    } finally {
+      busy.current = false;
+    }
+  }
+
+  return (
+    <form
+      className="mt-4"
+      onSubmit={(e) => {
+        e.preventDefault();
+        (e.currentTarget.elements.namedItem("displayName") as HTMLInputElement | null)?.blur();
+      }}
+    >
+      <div className="flex items-baseline justify-between gap-4">
+        <label htmlFor="display-name" className="text-sm text-gray-400">
+          Display name
+        </label>
+        <span role="status" className="text-sm text-gray-500">
+          {state === "saving" ? "Saving…" : state === "saved" ? "Saved" : ""}
+        </span>
+      </div>
+      <input
+        id="display-name"
+        name="displayName"
+        type="text"
+        enterKeyHint="done"
+        autoComplete="nickname"
+        autoCorrect="off"
+        spellCheck={false}
+        maxLength={200}
+        value={value}
+        placeholder={placeholder}
+        onChange={(e) => {
+          setValue(e.target.value);
+          if (state !== "saving") setState("idle");
+        }}
+        onBlur={() => void save()}
+        readOnly={state === "saving"}
+        className="mt-1 w-full rounded-xl border border-gray-800 bg-[#141414] px-4 py-3 text-base text-[#ededed] placeholder-gray-600 outline-none transition-colors read-only:opacity-60 focus:border-gray-600"
+      />
+      {error && <p className={`mt-2 ${errorClass}`}>{error}</p>}
+    </form>
+  );
+}
+
 function AccountSection({
   handle,
   did,
   publicDiary,
+  displayName,
+  blueskyName,
 }: {
   handle: string;
   did: string;
   publicDiary: boolean;
+  displayName: string | null;
+  blueskyName: string | null;
 }) {
   const [signingOut, setSigningOut] = useState(false);
   async function onSignOut() {
@@ -378,6 +475,7 @@ function AccountSection({
         </button>
       </div>
       <p className="truncate font-mono text-xs text-gray-600">{did}</p>
+      <DisplayNameField initial={displayName} placeholder={blueskyName || handle} />
       {/* A public diary says nothing here: the Notes section below covers
           what is public. A whole diary in a space has no Notes section. */}
       {!publicDiary && <p className="mt-3 text-sm text-gray-500">Your diary is private.</p>}
@@ -794,9 +892,15 @@ export default function SettingsClient({
   publicDiary,
   notes,
   notesMessage,
+  displayName,
+  blueskyName,
 }: {
   handle: string;
   did: string;
+  // The tvlog display name (null: none set) and the Bluesky one (the
+  // field's placeholder; the handle when there is none).
+  displayName: string | null;
+  blueskyName: string | null;
   sampleImportEnabled: boolean;
   // Tri-state from the session: false = known non-capable (bsky.social), render
   // nothing and make no space calls; true/null = capable or not-yet-probed, let
@@ -815,6 +919,8 @@ export default function SettingsClient({
         handle={handle}
         did={did}
         publicDiary={publicDiary}
+        displayName={displayName}
+        blueskyName={blueskyName}
       />
       <FriendsSection />
       {publicDiary && notes && (

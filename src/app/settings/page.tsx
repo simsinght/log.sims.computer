@@ -5,6 +5,7 @@ import { resolveIdentity } from "@/lib/atproto/identity";
 import { spacesSupportFor } from "@/lib/atproto/spaces";
 import { NOTES_MESSAGES } from "@/lib/privateNotesSettings";
 import { requireAgent } from "@/lib/requireAuth";
+import { ownDisplayName } from "@/lib/displayNameServer";
 import SettingsClient, { type NotesSetting } from "@/components/SettingsClient";
 
 export const dynamic = "force-dynamic";
@@ -37,13 +38,13 @@ export default async function SettingsPage({
   // Signed-in only. requireAgent() never throws (a failed restore is treated
   // as signed out → /login), so the old cold-hit crash can't come back; the
   // handle and DID shown below still come straight from the cookie.
-  await requireAgent();
+  const agent = await requireAgent();
   const session = await getSession();
   if (!session.did) return null;
 
   const did = session.did;
   const handle = session.handle ?? did;
-  const notes = await notesSetting(session);
+  const [notes, displayName] = await Promise.all([notesSetting(session), ownDisplayName(agent)]);
   // True when the whole diary lives in a space; false means the diary is
   // written to the public repo, readable by anyone.
   const spacesExpected = spacesExpectedFor(session);
@@ -77,6 +78,8 @@ export default async function SettingsPage({
           publicDiary={!spacesExpected}
           notes={notes}
           notesMessage={notesMessage}
+          displayName={displayName}
+          blueskyName={session.displayName?.trim() || null}
         />
       </div>
     </div>

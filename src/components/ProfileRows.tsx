@@ -3,7 +3,9 @@ import Link from "next/link";
 import WatchedAgo from "@/components/WatchedAgo";
 import type { RecentSeason } from "@/lib/recentWatches";
 import type { WatchlistShow } from "@/lib/atproto/records";
+import { byNewest, type Favorite } from "@/lib/favorites";
 import { seasonHref, showHref } from "@/lib/routes";
+import { favoriteLink } from "@/components/favoriteItem";
 
 export const sectionHeading =
   "text-sm font-semibold uppercase tracking-wide text-gray-500";
@@ -122,6 +124,81 @@ export function WatchlistRow({ shows }: { shows: WatchlistShow[] }) {
         </li>
       ))}
       <RowEnd />
+    </ul>
+  );
+}
+
+/** A section heading's "See all" link (44px tall target, no layout height). */
+export function SeeAll({ href }: { href: string }) {
+  return (
+    <Link
+      href={href}
+      prefetch={false}
+      className="-my-3 flex min-h-11 items-center px-1 text-sm font-medium text-gray-300 transition-colors hover:text-white"
+    >
+      See all
+    </Link>
+  );
+}
+
+/** Favorites shown in a profile's row; past this, "See all" opens the grid. */
+export const FAVORITES_ROW_LIMIT = 12;
+
+/**
+ * One favorite as a poster card (the Recently watched card's look): the
+ * poster, the title, and for a season or episode a short caption ("S2",
+ * "S2E5"). Shows keep the caption line empty so every card is one height.
+ */
+export function FavoriteCard({ favorite, sizes = "96px" }: { favorite: Favorite; sizes?: string }) {
+  const { href, title, caption, label } = favoriteLink(favorite);
+  return (
+    <Link href={href} prefetch={false} aria-label={label} className="block">
+      <Poster url={favorite.posterUrl} sizes={sizes} />
+      <p className="mt-2 truncate text-sm leading-5" title={title}>
+        {title}
+      </p>
+      <p className="h-4 truncate text-xs leading-4 text-gray-400">{caption}</p>
+    </Link>
+  );
+}
+
+/**
+ * A profile's Favorites (own and other people's alike), directly under
+ * Recently watched: newest first, at most FAVORITES_ROW_LIMIT, then "See
+ * all" (`seeAllHref`). Nothing at all when there are none.
+ */
+export function FavoritesSection({ favorites, seeAllHref }: { favorites: Favorite[]; seeAllHref: string }) {
+  if (favorites.length === 0) return null;
+  const shown = [...favorites].sort(byNewest).slice(0, FAVORITES_ROW_LIMIT);
+  return (
+    <section aria-labelledby="favorites-heading" className="mt-8">
+      <div className="mb-3 flex items-center justify-between">
+        <h2 id="favorites-heading" className={sectionHeading}>
+          Favorites
+        </h2>
+        {favorites.length > shown.length && <SeeAll href={seeAllHref} />}
+      </div>
+      <ul className={rowClass}>
+        {shown.map((f) => (
+          <li key={f.rkey} className={`${WATCHLIST_CARD_WIDTH} shrink-0 snap-start`}>
+            <FavoriteCard favorite={f} />
+          </li>
+        ))}
+        <RowEnd />
+      </ul>
+    </section>
+  );
+}
+
+/** Every favorite as a grid (the "See all" page). */
+export function FavoritesGrid({ favorites }: { favorites: Favorite[] }) {
+  return (
+    <ul className="grid grid-cols-3 gap-x-3 gap-y-5 sm:grid-cols-4 md:grid-cols-5">
+      {[...favorites].sort(byNewest).map((f) => (
+        <li key={f.rkey}>
+          <FavoriteCard favorite={f} sizes="(max-width: 640px) 33vw, 160px" />
+        </li>
+      ))}
     </ul>
   );
 }

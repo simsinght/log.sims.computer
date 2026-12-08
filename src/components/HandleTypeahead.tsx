@@ -5,8 +5,8 @@ import { useActorTypeahead, type Suggestion } from "@/lib/useActorTypeahead";
 
 // The sign-in field with account suggestions. As a handle is typed, Bluesky's
 // public, unauthenticated actor typeahead (CORS-open, so the browser calls it
-// directly and no tvlog server is involved; src/lib/useActorTypeahead.ts,
-// shared with the main search's Members scope) suggests matching accounts; picking
+// directly and no tvlog server is involved; src/lib/useActorTypeahead.ts)
+// suggests matching accounts, on tvlog or not; picking
 // one hands its handle to onPick, which signs in with it. DIDs, URLs and
 // anything under 2 characters get no suggestions, and every failure is silent:
 // the field works exactly like a plain input without them.
@@ -151,7 +151,7 @@ export default function HandleTypeahead({
         spellCheck={false}
         required
         role="combobox"
-        aria-label={search ? "Find someone by handle" : "Your handle"}
+        aria-label={search ? "Open a profile by handle" : "Your handle"}
         aria-autocomplete="list"
         aria-expanded={open}
         aria-controls={listId}
@@ -165,7 +165,7 @@ export default function HandleTypeahead({
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
         readOnly={pending}
-        placeholder={search ? "Search by handle" : "you.bsky.social"}
+        placeholder={search ? "Open a profile by handle" : "you.bsky.social"}
         className="w-full rounded-xl read-only:opacity-60 border border-gray-800 bg-[#141414] px-4 py-3.5 text-base text-[#ededed] placeholder-gray-600 outline-none transition-colors focus:border-gray-600"
       />
       <ul

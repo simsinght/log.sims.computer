@@ -10,18 +10,20 @@ import { RECENT_ROW_LIMIT, type RecentSeason } from "@/lib/recentWatches";
 import { customLists, favorites, recentSeasons, watchlist } from "@/lib/appview/readers";
 import type { CustomList } from "@/lib/lists";
 import ListTile from "@/components/ListTile";
-import { PosterRowSection, type PosterRowItem } from "@/components/PosterRow";
-import { favoriteItem } from "@/components/favoriteItem";
+import type { Favorite } from "@/lib/favorites";
 import { listsHref } from "@/lib/routes";
 import {
+  FavoritesSection,
   RecentRow,
   RowEnd,
   RowSkeleton,
+  SeeAll,
   WATCHLIST_CARD_WIDTH,
   WatchlistRow,
   rowClass,
   sectionHeading,
 } from "@/components/ProfileRows";
+import { ownDisplayName } from "@/lib/displayNameServer";
 import ProfileHeader, { profilePageClass } from "@/components/ProfileHeader";
 import { followersOf, ownFollowing } from "@/lib/social/follow";
 import { mutuals } from "@/lib/follows";
@@ -63,30 +65,21 @@ async function Watchlist({ agent, session }: { agent: Agent & { did: string }; s
   return <WatchlistRow shows={shows.slice(0, ROW_LIMIT)} />;
 }
 
-// Favorites past this many aren't shown (the row scrolls; nobody keeps more).
-const FAVORITES_LIMIT = 60;
-
-// Nothing at all when there are none, and nothing while it loads: most
-// accounts have none, and a placeholder would only flash.
+// Favorites, right under Recently watched (FavoritesSection: the same cards,
+// newest first, "See all" past a row). Nothing at all when there are none,
+// and nothing while it loads: most accounts have none, and a placeholder
+// would only flash.
 async function Favorites({ agent }: { agent: Agent & { did: string } }) {
-  let items: PosterRowItem[] = [];
+  let items: Favorite[] = [];
   try {
-    items = (await favorites(agent)).slice(0, FAVORITES_LIMIT).map(favoriteItem);
+    items = await favorites(agent);
   } catch (err) {
     console.error("[profile] favorites failed; rendering none", {
       did: agent.did,
       ...errFields(err),
     });
   }
-  return (
-    <PosterRowSection
-      id="favorites"
-      heading="Favorites"
-      items={items}
-      eager={0}
-      className="mt-8"
-    />
-  );
+  return <FavoritesSection favorites={items} seeAllHref="/profile/favorites" />;
 }
 
 // The Lists row: each custom list as a small poster stack with its name and
@@ -156,28 +149,19 @@ async function FollowCounts({ agent }: { agent: Agent & { did: string } }) {
   );
 }
 
-function SeeAll({ href }: { href: string }) {
-  return (
-    <Link
-      href={href}
-      className="-my-3 flex min-h-11 items-center px-1 text-sm font-medium text-gray-300 transition-colors hover:text-white"
-    >
-      See all
-    </Link>
-  );
-}
-
 export default async function ProfilePage() {
   const agent = await requireAgent();
   const session = await getSession();
   const handle = session.handle ?? agent.did;
+  // The tvlog display name (Settings), else the Bluesky one.
+  const tvName = await ownDisplayName(agent);
 
   return (
     <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
       <div className={profilePageClass}>
         <ProfileHeader
           handle={handle}
-          displayName={session.displayName}
+          displayName={tvName ?? session.displayName}
           avatar={session.avatar}
         />
         <Suspense fallback={null}>
@@ -196,6 +180,14 @@ export default async function ProfilePage() {
           </Suspense>
         </section>
 
+        <Suspense fallback={null}>
+          <Favorites agent={agent} />
+        </Suspense>
+
+        <Suspense fallback={null}>
+          <Lists agent={agent} />
+        </Suspense>
+
         <section aria-labelledby="watchlist-heading" className="mt-8">
           <div className="mb-3 flex items-center justify-between">
             <h2 id="watchlist-heading" className={sectionHeading}>
@@ -207,14 +199,6 @@ export default async function ProfilePage() {
             <Watchlist agent={agent} session={session} />
           </Suspense>
         </section>
-
-        <Suspense fallback={null}>
-          <Lists agent={agent} />
-        </Suspense>
-
-        <Suspense fallback={null}>
-          <Favorites agent={agent} />
-        </Suspense>
       </div>
     </div>
   );

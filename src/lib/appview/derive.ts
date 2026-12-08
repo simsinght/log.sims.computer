@@ -13,6 +13,7 @@
 
 import { FAVORITE_COLLECTION, toFavorite, type Favorite } from "../favorites.ts";
 import { FOLLOW_COLLECTION, toFollow, type Follow } from "../follows.ts";
+import { cleanDisplayName } from "../displayName.ts";
 
 // The collections the appview indexes. Strings duplicated from
 // src/lib/atproto/records.ts on purpose (that module pulls in TMDB and the
@@ -25,13 +26,18 @@ export const WATCHLIST_ITEM = "at.stim.tv.watchlistItem";
 export const FAVORITE = FAVORITE_COLLECTION;
 // Follows on tvlog: always public-repo records too (src/lib/follows.ts).
 export const FOLLOW = FOLLOW_COLLECTION;
+// The account's settings record (at.stim.tv.settings/self, public repo):
+// indexed for its displayName only (the members directory's tvlog name).
+// Same string as src/lib/atproto/diaryMode.ts SETTINGS_COLLECTION.
+export const SETTINGS = "at.stim.tv.settings";
+export const SETTINGS_KEY = "self";
 
-export const INDEXED_COLLECTIONS = [WATCH, LIST_ITEM, LIST, WATCHLIST_ITEM, FAVORITE, FOLLOW] as const;
+export const INDEXED_COLLECTIONS = [WATCH, LIST_ITEM, LIST, WATCHLIST_ITEM, FAVORITE, FOLLOW, SETTINGS] as const;
 export type IndexedCollection = (typeof INDEXED_COLLECTIONS)[number];
 
 // Collections that can appear on the public firehose (Jetstream). The shared
 // watchlist only ever lives in a space.
-export const PUBLIC_COLLECTIONS = [WATCH, LIST_ITEM, LIST, FAVORITE, FOLLOW] as const;
+export const PUBLIC_COLLECTIONS = [WATCH, LIST_ITEM, LIST, FAVORITE, FOLLOW, SETTINGS] as const;
 
 export function isIndexedCollection(c: string): c is IndexedCollection {
   return (INDEXED_COLLECTIONS as readonly string[]).includes(c);
@@ -242,4 +248,15 @@ export function deriveFavorite(rkey: string, value: unknown): Favorite | null {
 export function deriveFollow(rkey: string, value: unknown): Follow | null {
   if (!rkey) return null;
   return toFollow(rkey, value);
+}
+
+/**
+ * at.stim.tv.settings/self → the tvlog display name it sets (cleaned like
+ * anyone else's: src/lib/displayName.ts), or null for none. Any other key
+ * is not the account's settings: undefined (nothing derived).
+ */
+export function deriveSettingsName(rkey: string, value: unknown): string | null | undefined {
+  if (rkey !== SETTINGS_KEY) return undefined;
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  return cleanDisplayName((value as Record<string, unknown>).displayName);
 }

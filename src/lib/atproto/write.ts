@@ -46,6 +46,9 @@ export interface WriteParams {
   record: Record<string, unknown>;
   rkey?: string;
   validate?: boolean;
+  // putRecord, public repo only: compare-and-swap on the record's current
+  // CID (null: it must not exist yet). A mismatch fails with InvalidSwap.
+  swapRecord?: string | null;
 }
 
 export interface BatchCreate {
@@ -103,6 +106,7 @@ export async function putRecord(
           rkey: params.rkey,
           record: params.record,
           validate: params.validate,
+          ...(params.swapRecord !== undefined ? { swapRecord: params.swapRecord } : {}),
         }),
   );
   return observed(dest, params, reshape(res.data));

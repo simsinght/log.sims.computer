@@ -5,12 +5,12 @@ import { parseActor, resolveActor, type Actor } from "@/lib/social/actor";
 import { personView } from "@/lib/social/person";
 import { followState } from "@/lib/social/follow";
 import FollowButton from "@/components/FollowButton";
-import { favoriteItem } from "@/components/favoriteItem";
 import { profileHref } from "@/lib/routes";
 import { SLOW_DOWN_MESSAGE } from "@/lib/tiers/messages";
 import ListTile from "@/components/ListTile";
-import { PosterRowSection } from "@/components/PosterRow";
+import { memberDisplayName } from "@/lib/displayNameServer";
 import {
+  FavoritesSection,
   RecentRow,
   RowEnd,
   RowSkeleton,
@@ -23,11 +23,11 @@ import ProfileHeader, { profilePageClass } from "@/components/ProfileHeader";
 export const dynamic = "force-dynamic";
 
 // Someone else's profile: what they have made public on tvlog (their recent
-// watches, lists and favorites; src/lib/social/person.ts), read-only.
+// watches, favorites and lists, in that order; src/lib/social/person.ts),
+// read-only.
 // Signed-in viewers only (the middleware's gate). /profile/<your handle> is
 // /profile; a DID or a differently-cased handle redirects to the handle.
 
-const FAVORITES_LIMIT = 60;
 const LISTS_LIMIT = 12;
 
 function Shell({ children }: { children: React.ReactNode }) {
@@ -44,7 +44,7 @@ function Quiet({ children }: { children: React.ReactNode }) {
 
 // The Follow button under the header, once the follow state is known (the
 // index, or one bounded read of their follows); a same-height gap until then.
-async function Follow({ agent, actor }: { agent: Awaited<ReturnType<typeof requireAgent>>; actor: Actor }) {
+async function Follow({ agent, actor, name }: { agent: Awaited<ReturnType<typeof requireAgent>>; actor: Actor; name: string }) {
   const state = await followState(agent, actor.did);
   return (
     <div className="mt-4 sm:mt-5">
@@ -53,13 +53,13 @@ async function Follow({ agent, actor }: { agent: Awaited<ReturnType<typeof requi
         viewer={agent.did}
         initialFollowing={state.iFollow}
         followsYou={state.followsMe}
-        name={actor.displayName ?? actor.handle ?? "this account"}
+        name={name}
       />
     </div>
   );
 }
 
-async function Sections({ actor }: { actor: Actor }) {
+async function Sections({ actor, canonical }: { actor: Actor; canonical: string }) {
   const r = await personView(actor.did);
   if (!r.ok) {
     return <Quiet>{r.reason === "slow-down" ? SLOW_DOWN_MESSAGE : "Couldn't load this profile. Try again in a moment."}</Quiet>;
@@ -78,6 +78,7 @@ async function Sections({ actor }: { actor: Actor }) {
           <RecentRow seasons={recent} />
         </section>
       )}
+      <FavoritesSection favorites={favorites} seeAllHref={`${profileHref(canonical)}/favorites`} />
       {lists.length > 0 && (
         <section aria-labelledby="lists-heading" className="mt-8">
           <h2 id="lists-heading" className={`mb-3 ${sectionHeading}`}>
@@ -93,13 +94,6 @@ async function Sections({ actor }: { actor: Actor }) {
           </ul>
         </section>
       )}
-      <PosterRowSection
-        id="favorites"
-        heading="Favorites"
-        items={favorites.slice(0, FAVORITES_LIMIT).map(favoriteItem)}
-        eager={0}
-        className="mt-8"
-      />
     </>
   );
 }
@@ -134,21 +128,24 @@ export default async function PersonPage({ params }: { params: Promise<{ actor: 
     // parseActor accepted it, so this can't happen
   }
   if (decoded !== canonical) redirect(profileHref(canonical));
+  // Their tvlog display name (the directory), else Bluesky's, else the handle.
+  const tvName = memberDisplayName(actor.did);
+  const name = tvName ?? actor.displayName ?? actor.handle ?? "this account";
 
   return (
     <Shell>
       <ProfileHeader
         handle={actor.handle ?? actor.did}
-        displayName={actor.displayName ?? undefined}
+        displayName={tvName ?? actor.displayName ?? undefined}
         avatar={actor.avatar ?? undefined}
         sharePath={profileHref(canonical)}
         readOnly
       />
       <Suspense fallback={<div className="mt-4 h-8 sm:mt-5" />}>
-        <Follow agent={agent} actor={actor} />
+        <Follow agent={agent} actor={actor} name={name} />
       </Suspense>
       <Suspense fallback={<SectionsSkeleton />}>
-        <Sections actor={actor} />
+        <Sections actor={actor} canonical={canonical} />
       </Suspense>
     </Shell>
   );

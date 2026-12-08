@@ -17,7 +17,7 @@ This is the single reference for every record and space type tvlog touches: the 
 | `social.popfeed.feed.list` / `.listItem` | read only | record | Popfeed's ([§11](#11-own-lists-december-2026)) | `tid` | never written since December 2026; read for the one-time copy |
 | `at.stim.tv.log` | ours | record | `tmdbId*`, `mediaType*` (open: `movie`, `tv`), `createdAt*` / `watchedAt` (absent = date unknown), `watchedAtPrecision` (open: `year`, `month`, `day`; absent = exact), `subject` (strongRef), `rewatch`, `season`, `episode`, `tags`, `note` (≤3000 graphemes) | `tid` | **public repo** by default; **diary space** for an account whose diary mode is `space` (§8) |
 | `at.stim.tv.note` | ours | record | `text*` (≤ 3000 graphemes / 30000 bytes), `createdAt*` / `log` (at-uri of the public log), `tmdbId`, `mediaType` (open: `movie`, `tv`), `season`, `episode`, `updatedAt` | `any` (code uses the log's rkey) | **diary space only** — the private note on a public-repo log (see §8) |
-| `at.stim.tv.settings` | ours | record | *(all optional)* `diaryLocation` (open: `repo`, `space`), `noteVisibility` (open: `public`, `private`) | `literal:self` | **public repo, always** — says where the diary and notes live, never their content (see §8) |
+| `at.stim.tv.settings` | ours | record | *(all optional)* `diaryLocation` (open: `repo`, `space`), `noteVisibility` (open: `public`, `friends`, `private`), `displayName` (≤64 graphemes / 640 bytes) | `literal:self` | **public repo, always** — says where the diary and notes live, never their content (see §8), and the name tvlog shows for the account (§14) |
 | `at.stim.tv.watchlistItem` | ours | record | `tmdbId*`, `mediaType*` (open: `movie`, `tv`), `title*`, `addedAt*` / `posterUrl`, `year` | `any` (code uses `tmdb-<id>`) | **shared watchlist space only** — never written to the public repo (see §2) |
 | `at.stim.tv.favorite` | ours | record | `tmdbId*`, `createdAt*` / `season` (≥0), `episode` (≥0, needs `season`), `title`, `posterUrl` | `any` (code uses `<tmdbId>`, `<tmdbId>-s<season>`, `<tmdbId>-s<season>e<episode>`) | **public repo, always** — also for a space-diary account (see §9) |
 | `at.stim.tv.follow` | ours | record | `subject*` (did), `createdAt*` | `any` (code uses the subject's DID with `%` → `~`) | **public repo, always** (see §12) |
@@ -416,3 +416,16 @@ A third home for a note, between public and private: **readable by the author's 
 2. **Deploy.** The appview migrates to schema v9 on start (`friend_notes`, `friend_spaces`; metadata only). Nothing changes for anyone until they choose Friends.
 3. Existing spaces sessions (private notes) keep working and see Friends offered with the sign-in line until they consent again.
 
+## 14. tvlog display name (December 2026)
+
+An account can have a name on tvlog that differs from its Bluesky display name: Settings → Account → **Display name**.
+
+- **Field, not collection**: an optional `displayName` string in the existing public `at.stim.tv.settings/self` record (`maxGraphemes: 64`, `maxLength: 640` bytes). No new collection, so **no new OAuth scope and no new consent**: every client already holds `repo:at.stim.tv.settings`. Absent (or removed): tvlog shows the Bluesky display name, else the handle.
+- **Writing it** (`PUT /api/settings/display-name`, `src/lib/displayNameServer.ts`): the owner's input is trimmed; empty clears it; line breaks, other control characters, zero-width spaces and bidi marks/overrides are refused (ZWJ/ZWNJ are allowed: emoji sequences and many scripts need them); over 64 graphemes or 640 bytes is refused (`parseOwnDisplayName`, `src/lib/displayName.ts`). The write reads the current record, sets or deletes `displayName` and keeps every other field (`diaryLocation`, `noteVisibility`, anything newer), then `putRecord` with `swapRecord` = the CID it read (null when there was no record), retried once on `InvalidSwap`. The app's other settings write (`writeNoteVisibility`) already spreads the existing record, so neither clobbers the other.
+- **Reading other people's**: treated as hostile. `cleanDisplayName` strips control, zero-width and bidi characters, folds whitespace, caps at 64 graphemes / 640 bytes; it is rendered as text only. Older builds ignore the field.
+- **Where it shows**: everywhere tvlog names a person — own and other profile headers, the Friends row, friends' notes, Find friends, Following, Members search — in the order **tvlog name → Bluesky name → handle** (`personName` / `friendName`). The handle is still shown where it was. Indexing and the directory: [Architecture → Search scopes](./architecture.md#search-scopes).
+
+### Deploy order
+
+1. **Deploy.** The appview migrates to schema v10 (the members directory) and re-reads every signed-in account, now including its settings record. The field works before the lexicon is published: writes use `validate: false` like the other settings writes, and readers don't consult the published schema.
+2. **Publish the lexicon** (`scripts/publish-lexicons.mjs`: `at.stim.tv.settings`) for documentation and third-party validators. Before or after the deploy is harmless; nothing resolves it at sign-in.

@@ -14,16 +14,14 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { SLOW_DOWN_MESSAGE } from "@/lib/tiers/messages";
 import { personHref, profileHref } from "@/lib/routes";
 import type { TmdbPersonSearchResult } from "@/lib/personSearch";
-import { thumbnail, useActorTypeahead } from "@/lib/useActorTypeahead";
+import { RELATION_LABEL, type MemberResult } from "@/lib/members";
 import {
   SCOPE_LABEL,
   SCOPE_PLACEHOLDER,
   SEARCH_SCOPES,
   memberQuery,
   parseSearchScope,
-  rankMembers,
   searchHref,
-  type MemberResult,
   type SearchScope,
 } from "@/lib/searchScope";
 
@@ -312,9 +310,9 @@ function PersonRow({ person }: { person: TmdbPersonSearchResult }) {
   );
 }
 
-/** A Members row: avatar, name, @handle, and a quiet "on tvlog". */
+/** A Members row: avatar, name, @handle, and a quiet "Friends" / "Following" / "Follows you". */
 function MemberRow({ member }: { member: MemberResult }) {
-  const name = member.displayName || member.handle;
+  const name = member.name || member.handle;
   return (
     <li>
       <Link href={profileHref(member.handle)} prefetch={false} className={rowLink}>
@@ -337,7 +335,7 @@ function MemberRow({ member }: { member: MemberResult }) {
           <span className="block truncate text-[15px] text-gray-100">{name}</span>
           <span className="block truncate text-sm text-gray-500">
             @{member.handle}
-            {member.onTvlog && " · on tvlog"}
+            {member.relation && ` · ${RELATION_LABEL[member.relation]}`}
           </span>
         </span>
       </Link>
@@ -368,8 +366,8 @@ const keepFocus = {
  * the opener's history entry). The pending query is committed on arrival.
  *
  * Scopes (src/lib/searchScope.ts): Shows (the default), Cast & crew (TMDB
- * people) and Members (Bluesky's typeahead from the browser, ranked by who
- * the server knows is on tvlog: /api/members/known). The round button beside
+ * people) and Members (tvlog's own users only, searched on the server:
+ * /api/members/search; with no query, the viewer's tvlog people). The round button beside
  * the field opens a small menu above the bar; picking a scope keeps the
  * field focused and the text, and re-runs the same query. `?scope=` rides in
  * the URL beside `?q=` (Shows is never written), so a fresh open is Shows.
@@ -487,65 +485,54 @@ export default function SearchView({
     return () => controller.abort();
   }, [query, scope, signedIn]);
 
-  // Members: Bluesky's typeahead from the browser (no viewer identity),
-  // then one local call for who is on tvlog and the viewer's own tvlog
-  // people who match. That call failing (or refused) still shows the
-  // typeahead's accounts, unmarked.
+  // Members: one local search on the server (tvlog members only). A failed
+  // or refused call is an empty answer, like no match.
   const memberQ =
     signedIn && scope === "members" && query ? memberQuery(query) : null;
-  const typeahead = useActorTypeahead(memberQ, { limit: 10, debounceMs: 0 });
   useEffect(() => {
     if (scope !== "members" || !query) return;
     if (!memberQ) {
       setResults({ scope: "members", query, items: [] });
       return;
     }
-    if (!typeahead.settled) return;
     const controller = new AbortController();
-    const list = typeahead.list;
-    fetch("/api/members/known", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ dids: list.map((s) => s.did), q: memberQ }),
-      signal: controller.signal,
-    })
-      .then((res) => (res.ok ? res.json() : { known: [], local: [] }))
+    const timer = setTimeout(() => {
+      fetch(`/api/members/search?q=${encodeURIComponent(memberQ)}`, { signal: controller.signal })
+        .then((res) => {
+          if (res.status === 429) setSlowDown(true);
+          return res.ok ? res.json() : { results: [] };
+        })
+        .then((data: { results?: MemberResult[] }) =>
+          setResults({ scope: "members", query, items: data.results ?? [] }),
+        )
+        .catch((err: unknown) => {
+          if (err instanceof DOMException && err.name === "AbortError") return;
+          setResults({ scope: "members", query, items: [] });
+        });
+    }, 0);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [scope, query, memberQ]);
+
+  // Members with nothing typed: the viewer's tvlog people (friends, then
+  // following, then followers), once per open of the scope. None: the
+  // plain empty state.
+  const [suggestions, setSuggestions] = useState<MemberResult[] | null>(null);
+  const wantSuggestions = Boolean(signedIn) && scope === "members" && !query;
+  useEffect(() => {
+    if (!wantSuggestions || suggestions !== null) return;
+    const controller = new AbortController();
+    fetch("/api/members/search", { signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : { results: [] }))
+      .then((data: { results?: MemberResult[] }) => setSuggestions(data.results ?? []))
       .catch((err: unknown) => {
-        if (err instanceof DOMException && err.name === "AbortError") throw err;
-        return { known: [], local: [] };
-      })
-      .then(
-        (data: {
-          known?: string[];
-          local?: {
-            did: string;
-            handle: string | null;
-            displayName: string | null;
-            avatar: string | null;
-          }[];
-        }) => {
-          const local = (data.local ?? []).flatMap((p) =>
-            p.handle
-              ? [
-                  {
-                    did: p.did,
-                    handle: p.handle,
-                    displayName: p.displayName ?? undefined,
-                    avatar: thumbnail(p.avatar ?? undefined),
-                  },
-                ]
-              : []
-          );
-          setResults({
-            scope: "members",
-            query,
-            items: rankMembers(local, list, new Set(data.known ?? [])),
-          });
-        }
-      )
-      .catch(() => {});
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        setSuggestions([]);
+      });
     return () => controller.abort();
-  }, [scope, query, memberQ, typeahead.settled, typeahead.list]);
+  }, [wantSuggestions, suggestions]);
 
   const close = useCallback(() => {
     inputRef.current?.blur();
@@ -665,6 +652,7 @@ export default function SearchView({
         ? `${count} result${count === 1 ? "" : "s"}`
         : "";
   const idleLabel = scope === "shows" ? "Search TV shows" : SCOPE_PLACEHOLDER[scope];
+  const showSuggestions = wantSuggestions && suggestions !== null && suggestions.length > 0;
   // The no-results line's other scopes, people first: a name typed into
   // Shows is the usual dead end.
   const otherScopes = (["members", "cast", "shows"] as const).filter(
@@ -700,7 +688,15 @@ export default function SearchView({
             <p className="text-sm text-gray-500">Searching…</p>
           )}
 
-          {!query && !error && (
+          {!query && !error && showSuggestions && (
+            <ul className="flex flex-col" aria-label="Your tvlog people">
+              {suggestions.map((m) => (
+                <MemberRow key={m.did} member={m} />
+              ))}
+            </ul>
+          )}
+
+          {!query && !error && !showSuggestions && (
             <div className="flex flex-1 flex-col items-center justify-center pb-16 text-center">
               <SearchIcon className="h-9 w-9 text-gray-700" />
               <p className="mt-3 text-sm text-gray-500">{idleLabel}</p>
@@ -711,7 +707,11 @@ export default function SearchView({
             <div className="flex flex-1 flex-col items-center justify-center pb-16 text-center">
               <p className="text-base font-medium text-gray-300">No results</p>
               <p className="mt-1 max-w-full break-words text-sm text-gray-500">
-                Nothing matches &ldquo;{query}&rdquo;.
+                {scope === "members" ? (
+                  <>No members match &ldquo;{query}&rdquo;.</>
+                ) : (
+                  <>Nothing matches &ldquo;{query}&rdquo;.</>
+                )}
               </p>
               {/* The dead end a name typed into Shows hits: the other scopes,
                   one tap away, with the same text. */}

@@ -17,10 +17,18 @@
  *  - a viewer's follow list is read only when that viewer loads the home and
  *    the cached one is over 6 h old: one request chain at a time across the
  *    server, capped in pages; dropped after 30 days without a visit;
- *  - profiles are fetched only for accounts about to appear in a row, 25 per
- *    request, one request at a time, kept 24 h;
- *  - no timer: housekeeping (prune, discovery, retries) runs at most hourly,
- *    piggybacked on stream events and home renders.
+ *  - profiles are fetched only for accounts about to appear in a row or in
+ *    a people list, and for the members directory (every known tvlog
+ *    account: signed in here, or seen with tvlog records), 25 per request,
+ *    one request at a time, kept 24 h;
+ *  - a member's tvlog display name comes from the index when it reads their
+ *    settings record (signed in here), else from ONE getRecord of
+ *    at.stim.tv.settings/self on their PDS (through safeFetch, via the
+ *    injected fetchSettings), one at a time, at most tvNameBatch per
+ *    housekeeping round, kept 24 h;
+ *  - no timer: housekeeping (prune, discovery, retries, the directory's
+ *    refresh) runs at most hourly, piggybacked on stream events and home
+ *    renders (and a Members search may start the directory's refresh).
  * Nothing here runs during a page render except the one local query.
  *
  * Who counts as followed (THE decision, here and nowhere else): the UNION of
@@ -41,6 +49,7 @@
 import type { Store } from "../appview/store.ts";
 import type { JetEvent } from "../appview/jetstream.ts";
 import { addMsSince, count } from "../metrics/counters.ts";
+import { cleanDisplayName } from "../displayName.ts";
 import {
   COLLAPSE_SPAN_MS,
   FRIENDS_MAX,
@@ -96,6 +105,13 @@ export const LIMITS = {
   housekeepEveryMs: HOUR,
   /** A viewer's tvlog follows taken into the row's follow set, at most. */
   tvFollowsMax: 5_000,
+  /** Members' settings records read per directory refresh (one at a time). */
+  tvNameBatch: 100,
+  tvNamePauseMs: 1_000,
+  /** A member's tvlog name (read from their record) is re-read after this. */
+  tvNameTtlMs: 24 * HOUR,
+  /** A Members search refreshes the directory at most this often. */
+  directoryKickEveryMs: 5 * MINUTE,
 };
 
 export interface FollowsPage {
@@ -115,6 +131,8 @@ export interface FriendsDeps {
   fetchFollowsPage: (viewer: string, cursor: string | undefined) => Promise<FollowsPage>;
   /** app.bsky.actor.getProfiles for ≤ 25 DIDs: the raw profile objects. Throws on failure. */
   fetchProfiles: (dids: string[]) => Promise<unknown[]>;
+  /** The account's at.stim.tv.settings/self value from its PDS, null when it has none. Throws on failure. */
+  fetchSettings?: (did: string) => Promise<Record<string, unknown> | null>;
   log?: (level: "info" | "warn" | "error", msg: string, fields?: Record<string, unknown>) => void;
   limits?: Partial<typeof LIMITS>;
 }
@@ -248,6 +266,7 @@ export function createFriends(deps: FriendsDeps) {
     prune();
     void discover();
     void kickCatchups();
+    refreshDirectory();
   }
 
   let catchupLoop: Promise<void> | null = null;
@@ -291,6 +310,8 @@ export function createFriends(deps: FriendsDeps) {
       }
       store.networkCatchUp(did, rows, seen, read.complete, seenAt, PER_ACCOUNT_CAP);
       store.markNetworkCatchup(did, true, seenAt);
+      // It has tvlog records (old ones count): a member of the directory.
+      if (seen.length > 0) store.networkAccountSeen(did, seenAt, true);
       count("friends.catchupRecords", seen.length);
       return true;
     } catch (err) {
@@ -431,7 +452,8 @@ export function createFriends(deps: FriendsDeps) {
       tvSynced.set(viewer, gen);
       if (changed) {
         const t = now();
-        for (const d of dids) store.networkAccountSeen(d, t);
+        // Tracked (caught up), but a member only once seen with records.
+        for (const d of dids) store.networkAccountSeen(d, t, false);
         if (store.queueFollowedCatchups(viewer)) void kickCatchups();
       }
       return changed;
@@ -504,6 +526,85 @@ export function createFriends(deps: FriendsDeps) {
           profileLoop = null;
         }
       })();
+    }
+  }
+
+  // --- the members directory --------------------------------------------------------
+
+  const tvNameQueue = new Set<string>();
+  let tvNameLoop: Promise<void> | null = null;
+
+  /** Reads members' tvlog names from their settings records, one at a time. */
+  function wantTvNames(dids: string[]): void {
+    if (!deps.fetchSettings) return;
+    for (const d of dids) {
+      if (tvNameQueue.size >= L.profileQueueMax) break;
+      if (isPlausibleDid(d)) tvNameQueue.add(d);
+    }
+    if (tvNameLoop || !tvNameQueue.size || stopped) return;
+    const fetchSettings = deps.fetchSettings;
+    tvNameLoop = (async () => {
+      await null;
+      try {
+        while (tvNameQueue.size && !stopped) {
+          const did = tvNameQueue.values().next().value as string;
+          tvNameQueue.delete(did);
+          count("members.nameReads");
+          try {
+            const value = await fetchSettings(did);
+            store.setFetchedTvName(did, value ? cleanDisplayName(value.displayName) : null, now());
+          } catch (err) {
+            count("members.nameReadFailures");
+            log("warn", "settings read failed", { error: errCode(err) });
+            try {
+              store.markTvNameChecked(did, now());
+            } catch {
+              // the store failing: tried again next round
+            }
+          }
+          await sleep(L.tvNamePauseMs);
+        }
+      } catch (err) {
+        log("warn", "settings queue stopped", { error: errCode(err) });
+      } finally {
+        tvNameLoop = null;
+      }
+    })();
+  }
+
+  let directoryKickedAt = -Infinity;
+
+  /**
+   * Queues what the directory lacks: members' Bluesky profiles that are
+   * missing or over a day old (the profile queue: 25 per request, one at a
+   * time) and tvlog names to read from records (at most tvNameBatch).
+   * Never throws.
+   */
+  function refreshDirectory(): void {
+    try {
+      directoryKickedAt = now();
+      const t = now();
+      const due = store.directoryProfilesDue(t - L.profileTtlMs, L.profileQueueMax);
+      if (due.length) wantProfiles(due);
+      const names = store.directoryTvNamesDue(t - L.tvNameTtlMs, L.tvNameBatch);
+      if (names.length) wantTvNames(names);
+    } catch (err) {
+      log("warn", "directory refresh failed", { error: errCode(err) });
+    }
+  }
+
+  /**
+   * Before a Members search: refresh the directory (at most every
+   * directoryKickEveryMs), and when some member has no profile at all yet,
+   * wait up to `waitMs` for the profile queue. Never rejects.
+   */
+  async function directoryWithin(waitMs: number): Promise<void> {
+    try {
+      if (now() - directoryKickedAt < L.directoryKickEveryMs) return;
+      refreshDirectory();
+      if (profileLoop && store.directoryMissingCount() > 0) await racing(profileLoop, waitMs, undefined);
+    } catch (err) {
+      log("warn", "directory wait failed", { error: errCode(err) });
     }
   }
 
@@ -684,6 +785,9 @@ export function createFriends(deps: FriendsDeps) {
     syncTvlogFollows,
     profilesWithin,
     blueskyFollowsOnTvlog,
+    refreshDirectory,
+    directoryWithin,
+    wantTvNames,
     rowFor,
     rowWithin,
     wantProfiles,
@@ -691,7 +795,7 @@ export function createFriends(deps: FriendsDeps) {
     /** Tests: wait for the background queues to drain. */
     async settle(): Promise<void> {
       for (let i = 0; i < 50; i++) {
-        const pending = [catchupLoop, profileLoop, ...followsInflight.values()].filter(Boolean);
+        const pending = [catchupLoop, profileLoop, tvNameLoop, ...followsInflight.values()].filter(Boolean);
         if (pending.length === 0) return;
         await Promise.all(pending);
       }

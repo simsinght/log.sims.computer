@@ -38,6 +38,7 @@ import {
 } from "@/lib/recentWatches";
 import { takeGuestProfileRead } from "@/lib/tiers/server";
 import { didDocInfo, getPublicRecord, listPublicRecords, type RemoteRecord } from "./remote";
+import { cleanDisplayName } from "@/lib/displayName";
 
 /** Read caps per view (PDS path). */
 export const PERSON_LIMITS = {
@@ -100,6 +101,14 @@ async function diaryIsPublic(did: string): Promise<boolean> {
   const { pds } = await didDocInfo(did);
   const hostListed = isSpacesPdsUrl(pds.toString());
   const rec = await getPublicRecord(did, SETTINGS_COLLECTION, SETTINGS_RKEY);
+  // The record carries their tvlog display name too: a member's goes into
+  // the directory (the next render of their page, the search, rows).
+  try {
+    const store = getStore();
+    if (store?.isMember(did)) store.setFetchedTvName(did, cleanDisplayName(rec?.value.displayName), Date.now());
+  } catch {
+    // the directory's own refresh reads it later
+  }
   const mode = rec ? modeFromRecord(rec.value, hostListed) : defaultMode(hostListed);
   return mode.diaryLocation === "repo";
 }

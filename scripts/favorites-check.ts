@@ -249,6 +249,7 @@ console.log("appview: collection, backfill plan, indexed marker");
     did: "did:plc:x", handle: null, pds: "https://pds.example", diarySpace: null, watchlistSpace: null, addedAt: 0,
     backfillState: "complete" as const, backfillStartedAt: null, backfillCompletedAt: null, backfillError: null,
     backfillPages: null, backfillMs: null, lastReconcileAt: null, favoritesIndexedAt: null, followsIndexedAt: null,
+    settingsIndexedAt: null,
   };
   for (const routing of ["public", "space"] as const) {
     const plan = planFor({ ...base, routing, diarySpace: routing === "space" ? "at:space/did:plc:x/at.stim.tv.diary/diary" : null });

@@ -126,6 +126,7 @@ console.log("the index: derive, backfill plan, stream, write-through, queries");
       did: A, handle: null, pds: "https://pds.example", diarySpace: null, watchlistSpace: null, addedAt: 0,
       backfillState: "complete" as const, backfillStartedAt: null, backfillCompletedAt: null, backfillError: null,
       backfillPages: null, backfillMs: null, lastReconcileAt: null, favoritesIndexedAt: null, followsIndexedAt: null,
+    settingsIndexedAt: null,
     };
     for (const routing of ["public", "space"] as const) {
       const item = planFor({ ...base, routing, diarySpace: routing === "space" ? `at:space/${A}/at.stim.tv.diary/diary` : null }).find((p: { collection: string }) => p.collection === FOLLOW_COLLECTION);
@@ -187,11 +188,12 @@ console.log("migration v7 -> v8");
   s.close();
   const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite");
   const raw = new DatabaseSync(file);
+  raw.exec("ALTER TABLE network_profiles DROP COLUMN tv_display_name; ALTER TABLE network_profiles DROP COLUMN tv_checked_at; ALTER TABLE network_profiles DROP COLUMN name_lc; ALTER TABLE network_profiles DROP COLUMN tv_name_lc; ALTER TABLE network_accounts DROP COLUMN logs_seen; ALTER TABLE accounts DROP COLUMN settings_indexed_at;");
   raw.exec("DROP TABLE tv_follows; ALTER TABLE accounts DROP COLUMN follows_indexed_at; ALTER TABLE follows DROP COLUMN via; DROP TABLE friend_notes; DROP TABLE friend_spaces; PRAGMA user_version = 7;");
   check("set up: a v7 file with a reconciled account and a Bluesky follow", (raw.prepare("SELECT last_reconcile_at AS t FROM accounts").get() as { t: number }).t === 99);
   raw.close();
   const m = openStore(file);
-  check("opens at v9 (the ladder end)", m.schemaVersion() === 9);
+  check("opens at v10 (the ladder end)", m.schemaVersion() === 10);
   check("existing follow rows are Bluesky follows (via 1) and still count", m.isFollowed(B));
   m.setTvlogRowFollows(A, []);
   check("...and a tvlog sync doesn't remove them", m.isFollowed(B));

@@ -5,8 +5,9 @@ import { useEffect, useState } from "react";
 /**
  * Bluesky's public, unauthenticated actor typeahead, called straight from
  * the browser (CORS-open; no tvlog server involved, no cookies, no referrer,
- * so no viewer identity is sent). Shared by the sign-in / Find friends field
- * (HandleTypeahead) and the main search's Members scope (SearchView).
+ * so no viewer identity is sent). Used by the sign-in / Find friends field
+ * (HandleTypeahead) only: the main search's Members scope lists tvlog
+ * members alone and asks the server (/api/members/search).
  * Every failure is silent: an empty, settled list.
  */
 

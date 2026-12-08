@@ -455,11 +455,16 @@ console.log("the row: query, viewer excluded, profiles only for shown accounts")
   // A known account nobody follows, with live logs: never fetched.
   emit(h, commit(did(3), rk(1), "create", rec()));
   await h.f.settle();
+  // Every account seen with tvlog records is a member of the directory
+  // (the search's Members scope): housekeeping (the first stream event ran
+  // it) fetched their public profiles, batched, followed or not.
+  const viaDirectory = h.calls.profiles.flat();
+  check("members' profiles come with the directory's refresh, batched", friends.every((d) => viaDirectory.includes(d)) && viaDirectory.includes(did(3)) && h.calls.profiles.every((b) => b.length <= 25), h.calls.profiles);
   h.calls.profiles = [];
   const first = h.f.rowFor(V);
-  check("first render: authors without a cached profile are left out", first.length === 0);
+  check("first render: the authors' profiles are already cached", first.length > 0);
   await h.f.settle();
-  check("profiles fetched once, batched, only for the row's authors", h.calls.profiles.length === 1 && h.calls.profiles[0].length === 2 && !h.calls.profiles[0].includes(did(3)), h.calls.profiles);
+  check("no fetch of its own for the row", h.calls.profiles.length === 0, h.calls.profiles);
   const row = h.f.rowFor(V);
   check("2 friends -> 10 items", row.length === 10, row.length);
   check("the viewer's own log is excluded", !row.some((i) => i.tmdbId === 999));
@@ -769,7 +774,7 @@ console.log("who the row follows: Bluesky follows UNION tvlog follows (core.ts, 
   check("health counts tvlog follows (a number)", typeof h.f.health().tvlogFollows === "number");
 }
 
-console.log("schema: v4 migrates to the latest (v8)");
+console.log("schema: v4 migrates to the latest (v10)");
 {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "friends-mig-"));
   const file = path.join(dir, "appview.sqlite");
@@ -778,10 +783,10 @@ console.log("schema: v4 migrates to the latest (v8)");
   s.close();
   const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite");
   const raw = new DatabaseSync(file);
-  raw.exec("DROP TABLE network_logs; DROP TABLE network_accounts; DROP TABLE follow_lists; DROP TABLE follows; DROP TABLE network_profiles; DROP TABLE favorites; DROP TABLE tv_follows; ALTER TABLE accounts DROP COLUMN favorites_indexed_at; ALTER TABLE accounts DROP COLUMN follows_indexed_at; DROP TABLE friend_notes; DROP TABLE friend_spaces; PRAGMA user_version = 4;");
+  raw.exec("DROP TABLE network_logs; DROP TABLE network_accounts; DROP TABLE follow_lists; DROP TABLE follows; DROP TABLE network_profiles; DROP TABLE favorites; DROP TABLE tv_follows; ALTER TABLE accounts DROP COLUMN favorites_indexed_at; ALTER TABLE accounts DROP COLUMN follows_indexed_at; ALTER TABLE accounts DROP COLUMN settings_indexed_at; DROP TABLE friend_notes; DROP TABLE friend_spaces; PRAGMA user_version = 4;");
   raw.close();
   const m = openStore(file);
-  check("v4 -> v9, existing data kept, new tables usable", m.schemaVersion() === 9 && m.privateNotes(did(1)).get("3m1") === "p" && m.networkCounts().rows === 0 && m.tvFollowTotal() === 0);
+  check("v4 -> v10, existing data kept, new tables usable", m.schemaVersion() === 10 && m.privateNotes(did(1)).get("3m1") === "p" && m.networkCounts().rows === 0 && m.tvFollowTotal() === 0);
   m.close();
   fs.rmSync(dir, { recursive: true, force: true });
 }

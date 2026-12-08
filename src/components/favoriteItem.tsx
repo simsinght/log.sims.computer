@@ -1,10 +1,12 @@
-import type { PosterRowItem } from "@/components/PosterRow";
 import type { Favorite } from "@/lib/favorites";
 import { episodeHref, seasonHref, showHref } from "@/lib/routes";
 
-// Shows as bare posters; a season or an episode gets one short caption line
-// ("S2", "Specials", "S1E4") so it reads apart from the show itself.
-export function favoriteItem(f: Favorite): PosterRowItem {
+/**
+ * Where a favorite links and its short caption: a show is the bare poster
+ * (no caption), a season "S2" (or "Specials"), an episode "S2E5", so it
+ * reads apart from the show itself.
+ */
+export function favoriteLink(f: Favorite): { href: string; title: string; caption: string | null; label: string } {
   const title = f.title ?? "Untitled";
   const caption =
     f.season === null
@@ -15,18 +17,14 @@ export function favoriteItem(f: Favorite): PosterRowItem {
           : `S${f.season}`
         : `S${f.season}E${f.episode}`;
   return {
-    key: f.rkey,
     href:
       f.season === null
         ? showHref(f.tmdbId)
         : f.episode === null
           ? seasonHref(f.tmdbId, f.season)
           : episodeHref(f.tmdbId, f.season, f.episode),
-    posterUrl: f.posterUrl,
+    title,
+    caption,
     label: caption ? `${title} ${caption}` : title,
-    ...(caption
-      ? { caption: <p className="truncate text-xs leading-4 text-gray-400">{caption}</p> }
-      : {}),
   };
 }
-

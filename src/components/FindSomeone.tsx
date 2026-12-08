@@ -6,7 +6,9 @@ import HandleTypeahead from "@/components/HandleTypeahead";
 import { profileHref } from "@/lib/routes";
 
 /**
- * Open anyone's profile by handle. The suggestions are Bluesky's public
+ * Open anyone's profile by handle (on tvlog or not: it is a way to a
+ * profile, unlike the search's Members scope, which lists tvlog members
+ * only; hence "Open a profile", not "Search"). The suggestions are Bluesky's public
  * typeahead, called from the browser as on the sign-in page (no tvlog
  * server involved); picking one, or submitting a typed handle or DID,
  * opens /profile/<it>, which says when there is no such account.

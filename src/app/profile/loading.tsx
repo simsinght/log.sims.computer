@@ -14,11 +14,11 @@ export default function Loading() {
           <RowSkeleton kind="recent" />
         </section>
         <section className="mt-8">
-          <h2 className={`mb-3 ${sectionHeading}`}>Watchlist</h2>
+          <h2 className={`mb-3 ${sectionHeading}`}>Lists</h2>
           <RowSkeleton kind="watchlist" />
         </section>
         <section className="mt-8">
-          <h2 className={`mb-3 ${sectionHeading}`}>Lists</h2>
+          <h2 className={`mb-3 ${sectionHeading}`}>Watchlist</h2>
           <RowSkeleton kind="watchlist" />
         </section>
       </div>

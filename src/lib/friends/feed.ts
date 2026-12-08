@@ -229,6 +229,8 @@ export interface FriendProfile {
   handle: string | null;
   displayName: string | null;
   avatar: string | null;
+  /** The account's tvlog display name (at.stim.tv.settings), already cleaned; absent/null: none. */
+  tvDisplayName?: string | null;
 }
 
 const HANDLE_RE = /^(?=.{3,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
@@ -263,7 +265,11 @@ export function deriveProfile(raw: unknown): FriendProfile | null {
   return { did: raw.did, handle, displayName, avatar };
 }
 
-/** The name the row shows: display name, else the handle, else nothing (item skipped). */
+/**
+ * The name tvlog shows for a person: their tvlog display name, else their
+ * Bluesky display name, else the handle, else nothing (a row item is
+ * skipped). The same order as src/lib/displayName.ts personName.
+ */
 export function friendName(p: FriendProfile | null | undefined): string | null {
-  return p?.displayName || p?.handle || null;
+  return p?.tvDisplayName || p?.displayName || p?.handle || null;
 }
