@@ -11,18 +11,18 @@
  * Outbound calls carry only: a viewer's own DID to the public AppView (their
  * public follow graph), DIDs of accounts about to appear in a row (their
  * public profiles), and a DID per catch-up to that account's PDS. A
- * stranger's DID document names its PDS, so that URL is untrusted: https
- * only, no IP literals or local names, and its address must not resolve to a
- * private range (the server sits on a home network).
+ * stranger's DID document names its PDS, so that URL is untrusted: every
+ * stranger-chosen fetch goes through ./safeFetch (https only, one lookup,
+ * public addresses only, connection pinned to the vetted address, no
+ * redirects, timeout and size cap; the server sits on a home network).
  */
-import dns from "node:dns/promises";
-import net from "node:net";
 import { getStore } from "@/lib/appview/service";
 import { createJetstream, jetstreamHealth, type Jetstream } from "@/lib/appview/jetstream";
 import { FOLLOWS_API } from "@/lib/tiers/limits";
 import { getSeasonEpisodesShared, getShowDetailShared, type ShowDetail, type TmdbEpisode } from "@/lib/tmdb";
 import { createFriends, type Friends, type RowItem } from "./core";
-import { NETWORK_COLLECTION, friendsEnabled } from "./feed";
+import { NETWORK_COLLECTION, friendsEnabled, isPlausibleDid } from "./feed";
+import { guardedGetJson, vetUrl } from "./safeFetch";
 
 const FETCH_TIMEOUT_MS = 8_000;
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -62,65 +62,33 @@ async function getJson(url: URL, name: string): Promise<unknown> {
 
 // --- untrusted hosts ------------------------------------------------------------
 
-function privateAddress(ip: string): boolean {
-  if (net.isIPv4(ip)) {
-    const [a, b] = ip.split(".").map(Number);
-    return (
-      a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || a >= 224
-    );
-  }
-  const v = ip.toLowerCase();
-  if (v.startsWith("::ffff:")) return privateAddress(v.slice(7));
-  return v === "::" || v === "::1" || v.startsWith("fc") || v.startsWith("fd") || v.startsWith("fe80");
-}
+const PLC_DIRECTORY = "https://plc.directory";
 
-/** A stranger-supplied https origin we may call: public name, public addresses. */
-async function safeOrigin(raw: unknown): Promise<URL> {
-  if (typeof raw !== "string" || raw.length > 256) throw fetchError("UnsafeHost");
-  let u: URL;
-  try {
-    u = new URL(raw);
-  } catch {
-    throw fetchError("UnsafeHost");
-  }
-  const host = u.hostname.toLowerCase();
-  if (
-    u.protocol !== "https:" ||
-    u.username ||
-    u.password ||
-    (u.port && u.port !== "443") ||
-    net.isIP(host.replace(/^\[|\]$/g, "")) ||
-    !host.includes(".") ||
-    /\.(local|localhost|internal|lan|home|arpa|test|invalid)$/.test(host) ||
-    host === "localhost"
-  ) {
-    throw fetchError("UnsafeHost");
-  }
-  const addrs = await dns.lookup(host, { all: true }).catch(() => {
-    throw fetchError("UnresolvedHost");
-  });
-  if (addrs.length === 0 || addrs.some((a) => privateAddress(a.address))) throw fetchError("UnsafeHost");
-  return new URL(`https://${host}`);
-}
-
-/** DID → its PDS origin (did:plc via plc.directory; did:web via its own host, checked). */
+/**
+ * DID → its PDS origin. did:plc: only ever the fixed PLC directory host (the
+ * DID is validated base32, so it can't change the path). did:web: that
+ * host's /.well-known/did.json. Both, and the PDS the document names, go
+ * through guardedGetJson (pinned to a vetted public address).
+ */
 async function pdsFor(did: string): Promise<URL> {
+  if (!isPlausibleDid(did)) throw fetchError("UnsupportedDid");
   let doc: { service?: { id?: unknown; serviceEndpoint?: unknown }[] };
   if (did.startsWith("did:plc:")) {
-    doc = (await getJson(new URL(`https://plc.directory/${did}`), "DidResolve")) as typeof doc;
+    doc = (await inRoot(() => guardedGetJson(`${PLC_DIRECTORY}/${did}`, { name: "DidResolve" }))) as typeof doc;
   } else if (did.startsWith("did:web:")) {
     const host = decodeURIComponent(did.slice("did:web:".length));
     if (host.includes(":") || host.includes("/")) throw fetchError("UnsafeHost");
-    const origin = await safeOrigin(`https://${host}`);
-    doc = (await getJson(new URL("/.well-known/did.json", origin), "DidResolve")) as typeof doc;
+    doc = (await inRoot(() => guardedGetJson(`https://${host}/.well-known/did.json`, { name: "DidResolve" }))) as typeof doc;
   } else {
     throw fetchError("UnsupportedDid");
   }
   const svc = Array.isArray(doc?.service)
     ? doc.service.find((s) => typeof s?.id === "string" && s.id.endsWith("#atproto_pds"))
     : undefined;
-  return safeOrigin(svc?.serviceEndpoint);
+  const endpoint = typeof svc?.serviceEndpoint === "string" ? svc.serviceEndpoint : "";
+  // Checked again (with the lookup) when it is fetched; here only its shape.
+  const u = vetUrl(endpoint);
+  return new URL(`https://${u.hostname.toLowerCase()}`);
 }
 
 // --- fetchers ---------------------------------------------------------------------
@@ -131,7 +99,7 @@ async function listRecentLogs(did: string, limit: number) {
   url.searchParams.set("repo", did);
   url.searchParams.set("collection", NETWORK_COLLECTION);
   url.searchParams.set("limit", String(limit));
-  const body = (await getJson(url, "CatchUp")) as { records?: unknown; cursor?: unknown };
+  const body = (await inRoot(() => guardedGetJson(url, { name: "CatchUp" }))) as { records?: unknown; cursor?: unknown };
   const list = Array.isArray(body.records) ? body.records : [];
   const records: { rkey: string; value: unknown }[] = [];
   for (const r of list.slice(0, limit) as { uri?: unknown; value?: unknown }[]) {

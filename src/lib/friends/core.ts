@@ -32,6 +32,7 @@ import type { Store } from "../appview/store.ts";
 import type { JetEvent } from "../appview/jetstream.ts";
 import { addMsSince, count } from "../metrics/counters.ts";
 import {
+  COLLAPSE_SPAN_MS,
   FRIENDS_MAX,
   NETWORK_COLLECTION,
   PER_ACCOUNT_CAP,
@@ -77,6 +78,8 @@ export const LIMITS = {
   profileQueueMax: 500,
   /** Candidate logs read per row (collapsing needs more than ten). */
   candidates: 300,
+  /** ...read further (×4) only while a run may continue past them, up to this. */
+  candidatesMax: 4_800,
   /** The cursor is persisted at most this often (a restart replays the difference). */
   cursorSaveEveryMs: 5_000,
   /** Housekeeping (prune, discovery check, catch-up retries) at most this often. */
@@ -475,10 +478,25 @@ export function createFriends(deps: FriendsDeps) {
     try {
       if (followsState(viewer) === "none") return { items: [], missing: 0 };
       const t = now();
-      const logs = store.friendsCandidates(viewer, t - RETENTION_MS, L.candidates);
-      if (logs.length === 0) return { items: [], missing: 0 };
       // Collapse with some headroom: items without a profile are dropped after.
-      const items = collapseFriendsItems(logs, FRIENDS_MAX * 2);
+      const want = FRIENDS_MAX * 2;
+      let limit = L.candidates;
+      let logs = store.friendsCandidates(viewer, t - RETENTION_MS, limit);
+      let items = collapseFriendsItems(logs, want);
+      // A run can continue past the last candidate read (it would undercount
+      // its episodes): read further while the candidates ran out at the
+      // limit and the oldest item, or a missing one, is within a collapse
+      // span of where they stopped. Bounded by candidatesMax.
+      while (
+        logs.length === limit &&
+        limit < L.candidatesMax &&
+        (items.length < want || items[items.length - 1].createdMs - logs[logs.length - 1].createdMs <= COLLAPSE_SPAN_MS)
+      ) {
+        limit = Math.min(limit * 4, L.candidatesMax);
+        logs = store.friendsCandidates(viewer, t - RETENTION_MS, limit);
+        items = collapseFriendsItems(logs, want);
+      }
+      if (logs.length === 0) return { items: [], missing: 0 };
       const dids = [...new Set(items.map((i) => i.did))];
       const profiles = store.networkProfiles(dids);
       const due = dids.filter((d) => {

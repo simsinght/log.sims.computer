@@ -1,0 +1,215 @@
+/**
+ * A GET for URLs a stranger chose (the PDS a DID document names, a did:web
+ * host). The server sits on a home network (and a tailnet), so a hostile
+ * account must not be able to point it at anything inside:
+ *
+ *  - https only, default port, no credentials, no IP literals, no local
+ *    names (.local, .internal, .lan, .home.arpa, …);
+ *  - the name is resolved ONCE, and every address it returns must be public
+ *    (isPrivateAddress); the connection then goes to the first of those exact
+ *    addresses, with the original name for SNI, certificate checking and the
+ *    Host header, so no second resolution (DNS rebinding) can happen;
+ *  - redirects are not followed (any 3xx is an error), a timeout covers the
+ *    whole request, and the body is capped.
+ *
+ * Errors carry a name and a status only (no URL). Relative imports only (with
+ * .ts), so scripts/friends-check.ts loads it under Node's strip-types; the
+ * lookup, the address rule and the CA are injectable for that check.
+ */
+import dns from "node:dns/promises";
+import https from "node:https";
+import net from "node:net";
+
+export interface GuardedOptions {
+  /** One DNS resolution of `host` (all addresses). Default: dns.lookup(all). */
+  lookup?: (host: string) => Promise<{ address: string; family: number }[]>;
+  /** Address rule (tests only; default: !isPrivateAddress). */
+  allowAddress?: (ip: string) => boolean;
+  /** Extra trusted CA (tests only). */
+  ca?: string;
+  /** Ports allowed besides the default 443 (tests only). */
+  ports?: number[];
+  timeoutMs?: number;
+  maxBytes?: number;
+  /** Error name prefix for logs ("CatchUp", "DidResolve"). */
+  name?: string;
+}
+
+const LOCAL_SUFFIX = /(^|\.)(local|localhost|internal|intranet|lan|home|corp|private|arpa|test|invalid|example|onion|ts\.net)$/;
+
+function err(name: string, status?: number): Error {
+  return Object.assign(new Error("request failed"), { name, status });
+}
+
+function v4Private(ip: string): boolean {
+  const p = ip.split(".").map(Number);
+  if (p.length !== 4 || p.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+  const [a, b, c] = p;
+  return (
+    a === 0 || // 0.0.0.0/8
+    a === 10 ||
+    a === 127 ||
+    (a === 100 && b >= 64 && b <= 127) || // CGNAT 100.64/10 (tailnets)
+    (a === 169 && b === 254) || // link-local
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 192 && b === 0 && (c === 0 || c === 2)) || // IETF, TEST-NET-1
+    (a === 198 && (b === 18 || b === 19)) || // benchmarking
+    (a === 198 && b === 51 && c === 100) ||
+    (a === 203 && b === 0 && c === 113) ||
+    a >= 224 // multicast, reserved, broadcast
+  );
+}
+
+/** "::ffff:7f00:1" → 8 numeric hextets (null if not IPv6). An embedded dotted v4 tail is converted. */
+function v6Hextets(ip: string): number[] | null {
+  let s = ip.toLowerCase().replace(/%.*$/, "");
+  const dotted = /(\d+\.\d+\.\d+\.\d+)$/.exec(s);
+  if (dotted) {
+    const p = dotted[1].split(".").map(Number);
+    if (p.some((n) => n > 255)) return null;
+    s = s.slice(0, -dotted[1].length) + `${((p[0] << 8) | p[1]).toString(16)}:${((p[2] << 8) | p[3]).toString(16)}`;
+  }
+  const halves = s.split("::");
+  if (halves.length > 2) return null;
+  const head = halves[0] ? halves[0].split(":") : [];
+  const tail = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
+  const fill = halves.length === 2 ? 8 - head.length - tail.length : 0;
+  if (fill < 0) return null;
+  const all = [...head, ...Array(fill).fill("0"), ...tail];
+  if (all.length !== 8) return null;
+  const out = all.map((h) => (/^[0-9a-f]{1,4}$/.test(h) ? parseInt(h, 16) : NaN));
+  return out.some(Number.isNaN) ? null : out;
+}
+
+/**
+ * True for any address that isn't plainly public: loopback, private,
+ * CGNAT/tailnet, link-local, unique-local, multicast, unspecified,
+ * documentation and benchmarking ranges, and v4 ranges reached through
+ * v4-mapped / v4-compatible / NAT64 v6 forms. Unparseable counts as private.
+ */
+export function isPrivateAddress(ip: string): boolean {
+  if (net.isIPv4(ip)) return v4Private(ip);
+  if (!net.isIPv6(ip)) return true;
+  const h = v6Hextets(ip);
+  if (!h) return true;
+  const v4 = (hi: number, lo: number) => `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
+  const zeros = (n: number) => h.slice(0, n).every((x) => x === 0);
+  if (zeros(8)) return true; // ::
+  if (zeros(7) && h[7] === 1) return true; // ::1
+  if (zeros(5) && h[5] === 0xffff) return v4Private(v4(h[6], h[7])); // ::ffff:a.b.c.d
+  if (zeros(6)) return true; // ::a.b.c.d (deprecated compat) — never public
+  if (h[0] === 0x64 && h[1] === 0xff9b) return v4Private(v4(h[6], h[7])); // NAT64
+  if ((h[0] & 0xfe00) === 0xfc00) return true; // fc00::/7 unique-local
+  if ((h[0] & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+  if ((h[0] & 0xffc0) === 0xfec0) return true; // fec0::/10 site-local
+  if ((h[0] & 0xff00) === 0xff00) return true; // multicast
+  if (h[0] === 0x2001 && h[1] === 0x0db8) return true; // documentation
+  if (h[0] === 0x2002) return v4Private(v4(h[1], h[2])); // 6to4
+  if (h[0] === 0x2001 && h[1] === 0) return true; // Teredo
+  return false;
+}
+
+/** The URL's checks before any lookup. Throws UnsafeHost. */
+export function vetUrl(raw: string | URL, ports: number[] = []): URL {
+  let u: URL;
+  try {
+    u = new URL(String(raw));
+  } catch {
+    throw err("UnsafeHost");
+  }
+  const host = u.hostname.toLowerCase();
+  if (
+    String(raw).length > 2048 ||
+    u.protocol !== "https:" ||
+    u.username ||
+    u.password ||
+    (u.port !== "" && !ports.includes(Number(u.port))) ||
+    net.isIP(host.replace(/^\[|\]$/g, "")) !== 0 ||
+    !host.includes(".") ||
+    host.length > 253 ||
+    LOCAL_SUFFIX.test(host)
+  ) {
+    throw err("UnsafeHost");
+  }
+  return u;
+}
+
+/**
+ * GET JSON from a stranger-chosen https URL, pinned to the one vetted
+ * address. Throws (name + status only) on anything unsafe or unexpected.
+ */
+export async function guardedGetJson(raw: string | URL, opts: GuardedOptions = {}): Promise<unknown> {
+  const name = opts.name ?? "Guarded";
+  const u = vetUrl(raw, opts.ports);
+  const host = u.hostname.toLowerCase();
+  const allow = opts.allowAddress ?? ((ip: string) => !isPrivateAddress(ip));
+  const lookup = opts.lookup ?? ((h: string) => dns.lookup(h, { all: true, verbatim: true }));
+  let addrs: { address: string; family: number }[];
+  try {
+    addrs = await lookup(host);
+  } catch {
+    throw err("UnresolvedHost");
+  }
+  if (!addrs.length || addrs.some((a) => !allow(a.address))) throw err("UnsafeHost");
+  const pinned = addrs[0];
+  const timeoutMs = opts.timeoutMs ?? 8_000;
+  const maxBytes = opts.maxBytes ?? 1024 * 1024;
+
+  return new Promise<unknown>((resolve, reject) => {
+    let settled = false;
+    const fail = (e: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      req.destroy();
+      reject(e);
+    };
+    const req = https.request({
+      method: "GET",
+      // The vetted address itself: no name for Node to resolve again.
+      host: pinned.address,
+      family: pinned.family,
+      port: u.port ? Number(u.port) : 443,
+      path: `${u.pathname}${u.search}`,
+      // TLS SNI and certificate identity are checked against the name.
+      servername: host,
+      headers: { Host: u.port ? `${host}:${u.port}` : host, Accept: "application/json", "User-Agent": "tvlog" },
+      ca: opts.ca,
+      agent: false,
+      // Belt and braces: should anything ask to resolve, it gets the pinned address.
+      lookup: ((_h: string, o: unknown, cb: (e: null, a: string | { address: string; family: number }[], f?: number) => void) => {
+        const all = (o as { all?: boolean } | undefined)?.all;
+        if (all) cb(null, [{ address: pinned.address, family: pinned.family }]);
+        else cb(null, pinned.address, pinned.family);
+      }) as never,
+    });
+    const timer = setTimeout(() => fail(err(`${name}Timeout`)), timeoutMs);
+    req.on("error", () => fail(err(name)));
+    req.on("response", (res) => {
+      const status = res.statusCode ?? 0;
+      if (status >= 300 && status < 400) return fail(err(`${name}Redirect`, status));
+      if (status !== 200) return fail(err(name, status));
+      if (Number(res.headers["content-length"] ?? 0) > maxBytes) return fail(err(`${name}TooLarge`));
+      const chunks: Buffer[] = [];
+      let size = 0;
+      res.on("data", (c: Buffer) => {
+        size += c.length;
+        if (size > maxBytes) return fail(err(`${name}TooLarge`));
+        chunks.push(c);
+      });
+      res.on("error", () => fail(err(name)));
+      res.on("end", () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try {
+          resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+        } catch {
+          reject(err(`${name}BadJson`));
+        }
+      });
+    });
+    req.end();
+  });
+}

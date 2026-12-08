@@ -30,6 +30,9 @@ import { openStore, type Store } from "../src/lib/appview/store.ts";
 import { createJetstream, type JetEvent } from "../src/lib/appview/jetstream.ts";
 import { counterTotals, resetCounters } from "../src/lib/metrics/counters.ts";
 import { findIdentifiers, makeSample } from "../src/lib/metrics/core.ts";
+import { guardedGetJson, isPrivateAddress, vetUrl } from "../src/lib/friends/safeFetch.ts";
+import https from "node:https";
+import { execFileSync } from "node:child_process";
 
 let failures = 0;
 function check(name: string, cond: boolean, detail?: unknown): void {
@@ -564,6 +567,99 @@ console.log("the collection-only socket (fake WebSocket)");
   } finally {
     (globalThis as { WebSocket?: unknown }).WebSocket = orig;
   }
+}
+
+console.log("collapse at the candidate boundary");
+{
+  const h = harness({ limits: { candidates: 10 } });
+  const V = did(900);
+  const A = did(1);
+  h.follows.set(V, [A]);
+  await h.f.refreshFollows(V);
+  const run = Array.from({ length: 25 }, (_, i) => ({ rkey: rk(i), tmdbId: 5, season: 1, episode: i + 1, watchedMs: T0 - (25 - i) * 5 * MIN, watchedAtPrecision: null, createdMs: T0 - (25 - i) * 5 * MIN }));
+  h.store.networkCatchUp(A, run as never, run.map((r) => r.rkey), true, T0, 1000);
+  h.store.upsertNetworkProfiles([{ did: A, handle: "a.bsky.social", displayName: "A", avatar: null }], [], T0);
+  const row = h.f.rowFor(V);
+  check("a run longer than the first candidate read is counted whole", row.length === 1 && row[0].episodes === 25, row.map((r) => r.episodes));
+}
+
+console.log("guarded fetch: stranger-chosen URLs (SSRF, DNS pinning, redirects)");
+{
+  for (const ip of ["127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "100.64.0.1", "100.127.255.254", "169.254.169.254", "0.0.0.0", "0.1.2.3", "224.0.0.1", "255.255.255.255",
+    "::", "::1", "fc00::1", "fd12:3456::1", "fe80::1", "ff02::1", "::ffff:127.0.0.1", "::ffff:7f00:1", "::ffff:10.0.0.1", "::ffff:100.64.1.1", "::ffff:c0a8:101", "64:ff9b::a00:1", "2002:c0a8:101::1", "::127.0.0.1", "not-an-ip"]) {
+    check(`private: ${ip}`, isPrivateAddress(ip));
+  }
+  for (const ip of ["8.8.8.8", "1.1.1.1", "100.63.255.255", "100.128.0.1", "2606:4700:4700::1111", "::ffff:8.8.8.8", "64:ff9b::808:808"]) {
+    check(`public: ${ip}`, !isPrivateAddress(ip));
+  }
+  const refused = (u: string) => {
+    try {
+      vetUrl(u);
+      return false;
+    } catch {
+      return true;
+    }
+  };
+  check("URL rules: http, IP literals, local names, ports, credentials refused", ["http://pds.example.com", "https://127.0.0.1/", "https://[::1]/", "https://localhost/", "https://nas.local/", "https://box.home.arpa/", "https://x.tailnet.ts.net/", "https://pds.example.com:8443/", "https://u:p@pds.example.com/", "https://intranet/"].every(refused));
+  check("URL rules: a normal https host passes", !refused("https://pds.example.com/xrpc/x"));
+  const nameOf = async (p: Promise<unknown>) => p.then(() => "ok", (e: { name?: string }) => e?.name ?? "?");
+  let lookups = 0;
+  check("a hostname resolving to a private address is refused", (await nameOf(guardedGetJson("https://pds.attacker.net/x", { lookup: async () => { lookups++; return [{ address: "192.168.1.10", family: 4 }]; } }))) === "UnsafeHost" && lookups === 1);
+  check("...a mixed public + private answer too", (await nameOf(guardedGetJson("https://pds.attacker.net/x", { lookup: async () => [{ address: "8.8.8.8", family: 4 }, { address: "10.0.0.1", family: 4 }] }))) === "UnsafeHost");
+  check("...and a v4-mapped v6 private address", (await nameOf(guardedGetJson("https://pds.attacker.net/x", { lookup: async () => [{ address: "::ffff:192.168.1.1", family: 6 }] }))) === "UnsafeHost");
+  check("...and no address at all", (await nameOf(guardedGetJson("https://pds.attacker.net/x", { lookup: async () => [] }))) === "UnsafeHost");
+
+  // A real TLS server on loopback with a certificate for a made-up public name.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "friends-tls-"));
+  const HOST = "pds.tvlog-check.net";
+  let tlsOk = false;
+  try {
+    execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", path.join(dir, "k.pem"), "-out", path.join(dir, "c.pem"), "-days", "1", "-subj", `/CN=${HOST}`, "-addext", `subjectAltName=DNS:${HOST}`], { stdio: "ignore" });
+    tlsOk = true;
+  } catch {
+    console.log("       (openssl unavailable: pinned-connection checks skipped)");
+  }
+  if (tlsOk) {
+    const cert = fs.readFileSync(path.join(dir, "c.pem"), "utf8");
+    const seen: { host?: string; sni?: string; path?: string }[] = [];
+    const srv = https.createServer({ key: fs.readFileSync(path.join(dir, "k.pem")), cert }, (req, res) => {
+      seen.push({ host: req.headers.host, sni: (req.socket as unknown as { servername?: string }).servername, path: req.url });
+      if (req.url === "/redirect") {
+        res.writeHead(302, { Location: "https://169.254.169.254/latest/meta-data" });
+        return res.end();
+      }
+      if (req.url === "/big") {
+        res.writeHead(200, { "content-type": "application/json" });
+        return res.end(JSON.stringify({ x: "y".repeat(5000) }));
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true }));
+    });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", () => r()));
+    const port = (srv.address() as { port: number }).port;
+    // Loopback stands in for "the vetted public address" here; the second
+    // answer (never asked for) is a private one a rebinding name would give.
+    let calls = 0;
+    const lookup = async () => (++calls === 1 ? [{ address: "127.0.0.1", family: 4 }] : [{ address: "10.0.0.66", family: 4 }]);
+    const base = { lookup, allowAddress: (ip: string) => ip === "127.0.0.1", ca: cert, ports: [port] };
+    const got = await guardedGetJson(`https://${HOST}:${port}/ok`, base).catch((e) => e);
+    check("connects to the one vetted address, with one lookup", (got as { ok?: boolean })?.ok === true && calls === 1, { got: String((got as Error)?.name ?? "ok"), calls });
+    check("...using the original name for SNI and Host", seen[0]?.sni === HOST && seen[0]?.host === `${HOST}:${port}`, seen[0]);
+    calls = 0;
+    const redirect = await nameOf(guardedGetJson(`https://${HOST}:${port}/redirect`, base));
+    check("a redirect is not followed", redirect === "GuardedRedirect" && seen.length === 2 && calls === 1, { redirect, requests: seen.length });
+    calls = 0;
+    const big = await nameOf(guardedGetJson(`https://${HOST}:${port}/big`, { ...base, maxBytes: 1000 }));
+    check("the body cap holds", big === "GuardedTooLarge", big);
+    calls = 0;
+    const other = await nameOf(guardedGetJson(`https://other.tvlog-check.net:${port}/ok`, base));
+    check("a certificate for another name is refused", other === "Guarded", other);
+    srv.close();
+  }
+  fs.rmSync(dir, { recursive: true, force: true });
+  const src = fs.readFileSync(new URL("../src/lib/friends/server.ts", import.meta.url), "utf8");
+  check("did:plc resolution only ever calls the fixed PLC directory", /const PLC_DIRECTORY = "https:\/\/plc\.directory";/.test(src) && /guardedGetJson\(`\$\{PLC_DIRECTORY\}\/\$\{did\}`/.test(src) && /if \(!isPlausibleDid\(did\)\) throw/.test(src));
+  check("every stranger-chosen fetch is guarded (no plain fetch of a DID document or PDS)", !/fetch\(new URL\(`https:\/\/plc/.test(src) && (src.match(/guardedGetJson\(/g) ?? []).length === 3);
 }
 
 console.log("feature flag");
