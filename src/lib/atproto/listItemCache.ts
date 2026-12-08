@@ -1,7 +1,7 @@
-// Short-lived cache of the Popfeed listItem scan, for READ-ONLY surfaces.
+// Short-lived cache of the listItem scan, for READ-ONLY surfaces.
 //
 // listRecords can't filter, so "which shows are on the watchlist" / "which are
-// currently watching" is a scan of the whole Popfeed listItem collection (~7
+// currently watching" is a scan of the whole listItem collection (~7
 // sequential pages at ~650 items). The home (currently watching), /profile's
 // Watchlist row and /watchlist (watchlist) each paid it, so tapping home ->
 // profile -> See all cost three full scans in a row. This keeps the last scan
@@ -15,7 +15,7 @@
 //    upsertListItemWithHistory, addToWatchlist, removeFromWatchlist and the
 //    import job), and a generation counter keeps a scan that was already in
 //    flight when the write landed from re-filling it with pre-write data.
-//  - Staleness: a change made by ANOTHER client (popfeed.social, another
+//  - Staleness: a change made by ANOTHER client (another
 //    tvlog process) shows up within LIST_ITEMS_TTL_MS.
 //  - Slim: only the fields those two readers use are kept (no poster blob refs,
 //    genres or credits), and only for the lists they read — plus, for Watched

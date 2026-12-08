@@ -147,7 +147,7 @@ export interface ImportPlan {
   listPlans: ListPlan[];
   counts: ImportCounts;
   // Where the diary (at.stim.tv.log) records live: read for
-  // idempotency here and written to by executeImport. The Popfeed shelf
+  // idempotency here and written to by executeImport. The shelf
   // (lists/listItems) always stays on the public repo.
   diary: WriteDestination;
 }

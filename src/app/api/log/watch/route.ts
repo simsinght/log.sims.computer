@@ -74,7 +74,7 @@ function intField(raw: unknown, min: number): number | null {
  * ("date unknown": the field is removed from the record, with any
  * watchedAtPrecision). A new watchedAt comes with its watchedAtPrecision
  * ("year" / "month" / "day"), or without one (or null) for an exact time,
- * which removes the field. The shelf (Popfeed listItem) holds no dates, so it is not touched.
+ * which removes the field. The shelf (the show's listItem) holds no dates, so it is not touched.
  */
 export async function PUT(request: NextRequest) {
   const agent = await getAuthedAgent();

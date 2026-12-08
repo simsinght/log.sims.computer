@@ -47,7 +47,7 @@ function readListItemsCached(agent: Agent, did: string) {
 export { LIST_COLLECTION, LIST_ITEM_COLLECTION };
 export const WATCH_COLLECTION = "at.stim.tv.log";
 // The shared-watchlist space's record type. A lightweight per-show entry —
-// written into each member's own space-repo, no Popfeed list/blob machinery.
+// written into each member's own space-repo, no list/blob machinery.
 // Spaces don't validate lexicons, so this ships without a lexicon file.
 export const WATCHLIST_ITEM_COLLECTION = "at.stim.tv.watchlistItem";
 
@@ -250,12 +250,12 @@ interface Blob {
   size: number;
 }
 
-// The card on popfeed.social is drawn from these denormalized fields, so every
-// listItem write carries the full TMDB-derived display set. The poster is a
-// TMDB URL (posterUrl, w500), as on custom-list items, the importer's shelf
-// items and most of Popfeed's own items; nothing is uploaded, so the OAuth
-// scopes carry no blob grant. An item that already holds an uploaded poster
-// blob (written before December 2026) keeps it and its URL.
+// A shelf card is drawn from these denormalized fields (Popfeed's display
+// set and names), so every listItem write carries the full TMDB-derived
+// display set. The poster is a TMDB URL (posterUrl, w500), as on custom-list
+// items and the importer's shelf items; nothing is uploaded, so the OAuth
+// scopes carry no blob grant. (Items copied from Popfeed carry no blob; a
+// few keep a posterUrl that points at the old Popfeed record's blob.)
 export interface DisplayFields {
   title: string;
   identifiers: Record<string, string>;

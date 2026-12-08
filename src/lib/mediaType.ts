@@ -7,7 +7,8 @@
  * mediaType is "tv". Anything else (a movie, an unknown value) is skipped
  * silently: never shown, never counted, never rewritten, never deleted.
  *
- * Popfeed listItems carry the same rule as creativeWorkType "tv_show"
+ * List items (at.stim.tv.listItem, Popfeed's field names) carry the same
+ * rule as creativeWorkType "tv_show"
  * (records.ts matchesWork); the appview's SQL spells it media_type = 'tv'.
  *
  * No imports, so standalone checks and pure modules can use it.
@@ -19,7 +20,7 @@ export function isTvMediaType(v: unknown): v is TvMediaType {
   return v === TV;
 }
 
-/** The listItem side of the rule: a Popfeed listItem for a TV show. */
+/** The listItem side of the rule: a listItem for a TV show. */
 export const TV_SHOW_WORK_TYPE = "tv_show";
 
 export function isTvShowItem(value: Record<string, unknown>): boolean {

@@ -142,7 +142,7 @@ export async function POST(request: NextRequest) {
     const parsed = parseExport(source, entries);
 
     // Diary records follow the account's routing (its diary space on a spaces
-    // PDS, failing closed there); the Popfeed shelf stays public.
+    // PDS, failing closed there); the shelf stays public.
     const routing = await resolveRouting(agent, await getSession());
     const plan = await computePlan(agent, did, parsed, {
       diary: routing.diary,

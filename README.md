@@ -1,6 +1,6 @@
 # log.sims.computer
 
-A personal TV log on [AT Protocol](https://atproto.com) — logging-first, tag-heavy, and interoperable with [Popfeed](https://popfeed.social) via shared lexicons.
+A personal TV log on [AT Protocol](https://atproto.com) — logging-first, tag-heavy, with its records in your own repo under tvlog's lexicons (`at.stim.tv.*`; the shelves keep [Popfeed](https://popfeed.social)'s field names so a mapping stays mechanical).
 
 Lives at [log.sims.computer](https://log.sims.computer).
 
