@@ -62,10 +62,11 @@ export const GAUGE_KEYS = [
   // jetstream
   "jetstream.open", // 1 or 0
   "jetstream.dids",
-  // the Friends row (src/lib/friends)
+  // the Following row and suggestions (src/lib/friends)
   "network.open", // 1 or 0
   "friends.knownAccounts",
   "friends.followLists",
+  "friends.bskySuggestOn", // viewers with Bluesky suggestions on
   "friends.profiles",
   "rows.networkLogs",
   // imports

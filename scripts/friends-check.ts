@@ -153,10 +153,26 @@ function emit(h: Harness, e: JetEvent): void {
 function rowsOf(s: Store, d: string): number {
   // Count through the public API: a throwaway viewer following only `d`.
   const v = "did:plc:countviewerzzzzzzzzzzzz";
-  s.replaceFollows(v, [d], false, T0);
+  s.setTvlogRowFollows(v, [d]);
   const n = s.friendsCandidates(v, 0, 100000).length;
-  s.replaceFollows(v, [], false, T0);
+  s.setTvlogRowFollows(v, []);
   return n;
+}
+
+// `viewer` follows exactly `dids` on tvlog (at.stim.tv.follow records in the
+// index), and the row's set takes it in (as the follow route does).
+function tvFollow(h: Harness, viewer: string, dids: string[]): void {
+  const have = h.store.tvFollowing(viewer, 100_000).map((f) => f.did);
+  for (const d of have) if (!dids.includes(d)) h.store.applyDelete(viewer, "at.stim.tv.follow", d);
+  for (const d of dids) {
+    if (have.includes(d) || d === viewer) continue;
+    h.store.applyUpsert(viewer, "at.stim.tv.follow", d, `bafy${d.slice(-6)}`, "repo", {
+      $type: "at.stim.tv.follow",
+      subject: d,
+      createdAt: iso(T0),
+    });
+  }
+  h.f.syncTvlogFollows(viewer, true);
 }
 
 // --- 1. record validation --------------------------------------------------------------
@@ -291,12 +307,11 @@ console.log("network feed: create / update / delete (only followed accounts are 
   const V = did(900);
   const A = did(1);
   const X = did(2); // nobody follows X
-  h.follows.set(V, [A]);
-  await h.f.refreshFollows(V);
+  tvFollow(h, V, [A]);
   await h.f.settle();
   emit(h, commit(X, rk(1), "create", rec()));
   check("an unfollowed account's log is not stored", h.store.networkCounts().rows === 0);
-  check("...but the account is known (idle, no catch-up)", h.store.networkCounts().accounts === 1 && h.calls.catchups.length === 0);
+  check("...but the account is known (idle, no catch-up)", h.store.networkCounts().accounts === 2 && !h.calls.catchups.includes(X));
   emit(h, commit(A, rk(1), "create", rec({ tmdbId: "100" })));
   await h.f.settle();
   check("a followed account's log is stored", rowsOf(h.store, A) === 1);
@@ -332,8 +347,7 @@ console.log("retention: 30 days, cap, unfollowed accounts");
   const V = did(900);
   const A = did(1);
   const B = did(2);
-  h.follows.set(V, [A, B]);
-  await h.f.refreshFollows(V);
+  tvFollow(h, V, [A, B]);
   for (let i = 0; i < 40; i++) emit(h, commit(A, rk(i), "create", rec({ tmdbId: String(i + 1), created: T0 - (40 - i) * HOUR })));
   emit(h, commit(B, rk(1), "create", rec({ created: T0 - 2 * DAY })));
   await h.f.settle();
@@ -346,13 +360,11 @@ console.log("retention: 30 days, cap, unfollowed accounts");
   check("B's 2-day-old row (31 days by now) is pruned", rowsOf(h.store, B) === 0);
   check("A keeps only rows inside the window", rowsOf(h.store, A) === 24, rowsOf(h.store, A));
   // Unfollowed: A drops out of the only list -> rows go, account back to idle.
-  h.follows.set(V, []);
-  await h.f.refreshFollows(V);
+  tvFollow(h, V, []);
   h.f.prune();
   check("rows of accounts nobody follows any more are dropped", h.store.networkCounts().rows === 0);
-  h.follows.set(V, [A]);
   h.pds.set(A, [{ rkey: rk(500), value: rec({ created: h.clock.t - HOUR }) }]);
-  await h.f.refreshFollows(V);
+  tvFollow(h, V, [A]);
   await h.f.settle();
   check("following again catches the account up lazily", rowsOf(h.store, A) === 1, rowsOf(h.store, A));
 }
@@ -371,8 +383,7 @@ console.log("catch-up: one page of 20, window only, deletes reconciled");
   h.relay = [A, OLD, did(4), did(5), did(6)];
   await h.f.discover(true);
   check("discovery learns accounts but catches nobody up", h.store.networkCounts().accounts === 5 && h.calls.catchups.length === 0);
-  h.follows.set(V, [A, OLD]);
-  await h.f.refreshFollows(V);
+  tvFollow(h, V, [A, OLD]);
   await h.f.settle();
   check("only followed known accounts are caught up", h.calls.catchups.length === 2 && !h.calls.catchups.includes(did(4)));
   const n = rowsOf(h.store, A);
@@ -391,12 +402,15 @@ console.log("catch-up: one page of 20, window only, deletes reconciled");
 
 // --- 4. follows cache ---------------------------------------------------------------------
 
-console.log("follows cache: TTL, failure, cap, one fetch at a time");
+console.log("Bluesky follows cache (opted-in viewers only): TTL, failure, cap, one fetch at a time");
 {
   const h = harness();
   const V = did(900);
   const many = Array.from({ length: 6000 }, (_, i) => did(10_000 + i));
   h.follows.set(V, many);
+  check("not opted in: state off, nothing fetched", h.f.followsState(V) === "off" && h.calls.follows === 0);
+  check("...refreshFollows fetches nothing either", (await h.f.refreshFollows(V)) === false && h.calls.follows === 0);
+  h.store.setBskySuggest(V, true, T0);
   check("no list: state none, fetch started", h.f.followsState(V) === "none");
   check("a second call joins the one in flight", h.f.followsState(V) === "none");
   await h.f.settle();
@@ -430,12 +444,16 @@ console.log("follows cache: TTL, failure, cap, one fetch at a time");
       return { dids: [did(1)] };
     },
   });
-  for (let i = 0; i < 10; i++) h3.f.followsState(did(800 + i));
+  for (let i = 0; i < 10; i++) {
+    h3.store.setBskySuggest(did(800 + i), true, T0);
+    h3.f.followsState(did(800 + i));
+  }
   await h3.f.settle();
   check("follow lists of 10 viewers are read one at a time", peak === 1 && h3.store.networkCounts().followLists === 10, peak);
   h3.clock.t = T0 + 31 * DAY;
   h3.f.prune();
   check("lists of viewers not seen for 30 days are dropped", h3.store.networkCounts().followLists === 0);
+  check("...their opt-in stays (read again on their next visit)", h3.store.bskySuggest(did(800)) === "on");
 }
 
 // --- 5. the row: query, viewer excluded, profiles ------------------------------------------------
@@ -445,11 +463,9 @@ console.log("the row: query, viewer excluded, profiles only for shown accounts")
   const h = harness();
   const V = did(900);
   const friends = [did(1), did(2)];
-  h.follows.set(V, [...friends, V]);
-  await h.f.refreshFollows(V);
+  tvFollow(h, V, [...friends, V]);
   // The viewer's own logs (they're followed by someone else too) must not show.
-  h.follows.set(did(901), [V]);
-  await h.f.refreshFollows(did(901));
+  tvFollow(h, did(901), [V]);
   emit(h, commit(V, rk(999), "create", rec({ tmdbId: "999", created: T0 - MIN })));
   for (let i = 0; i < 30; i++) emit(h, commit(friends[i % 2], rk(i), "create", rec({ tmdbId: String(10 + i), created: T0 - (30 - i) * HOUR })));
   // A known account nobody follows, with live logs: never fetched.
@@ -479,29 +495,29 @@ console.log("the row: query, viewer excluded, profiles only for shown accounts")
   const stale = h.f.rowFor(V);
   await h.f.settle();
   check("stale profile shown while refreshing; a failed refresh keeps it", stale.length === 10 && h.calls.profiles.length === 1 && h.f.rowFor(V).length === 10);
-  // rowWithin: first visit, follows not cached yet, short list -> arrives in time.
+  // rowWithin: just followed on tvlog, catch-up in flight.
   const h4 = harness();
   const W = did(700);
-  h4.follows.set(W, [did(1)]);
   h4.store.networkAccountSeen(did(1), T0);
   h4.pds.set(did(1), [{ rkey: rk(1), value: rec({ created: T0 - HOUR }) }]);
+  tvFollow(h4, W, [did(1)]);
   const quick = await h4.f.rowWithin(W, 1000);
   check("first visit: bounded, never throws (row only if catch-up + profile land in time)", quick.length <= 1);
   await h4.f.settle();
   const next = await h4.f.rowWithin(W, 1000);
   check("next visit: the row (profile awaited within the budget)", next.length === 1, next.length);
   const h5 = harness({ fetchFollowsPage: () => new Promise(() => {}) });
+  h5.follows.set(did(701), [did(1)]);
   const t = Date.now();
   const none = await h5.f.rowWithin(did(701), 50);
-  check("a hanging follows read never holds the page past its budget", none.length === 0 && Date.now() - t < 500);
+  check("following nobody on tvlog: no row, no wait, no Bluesky read", none.length === 0 && Date.now() - t < 500 && h5.calls.follows === 0);
 }
 
 console.log("gap policy (onGap) and cursor");
 {
   const h = harness();
   const V = did(900);
-  h.follows.set(V, [did(1), did(2)]);
-  await h.f.refreshFollows(V);
+  tvFollow(h, V, [did(1), did(2)]);
   h.store.networkAccountSeen(did(1), T0);
   h.store.networkAccountSeen(did(3), T0); // not followed
   h.store.markNetworkCatchup(did(1), true, T0);
@@ -509,7 +525,7 @@ console.log("gap policy (onGap) and cursor");
   h.f.onGap(T0 * 1000);
   await h.f.settle();
   check("a gap resumes from now (cursor saved at once)", h.store.getState("network.cursor_us") === String(T0 * 1000));
-  check("...and re-catches-up followed known accounts only", h.calls.catchups.length === 1 && h.calls.catchups[0] === did(1), h.calls.catchups.length);
+  check("...and re-catches-up followed known accounts only", h.calls.catchups.length === 2 && !h.calls.catchups.includes(did(3)), h.calls.catchups.length);
   h.f.saveCursor(T0 * 1000 + 1);
   check("cursor writes are throttled", h.store.getState("network.cursor_us") === String(T0 * 1000));
   h.f.flushCursor();
@@ -579,8 +595,7 @@ console.log("collapse at the candidate boundary");
   const h = harness({ limits: { candidates: 10 } });
   const V = did(900);
   const A = did(1);
-  h.follows.set(V, [A]);
-  await h.f.refreshFollows(V);
+  tvFollow(h, V, [A]);
   const run = Array.from({ length: 25 }, (_, i) => ({ rkey: rk(i), tmdbId: 5, season: 1, episode: i + 1, watchedMs: T0 - (25 - i) * 5 * MIN, watchedAtPrecision: null, createdMs: T0 - (25 - i) * 5 * MIN }));
   h.store.networkCatchUp(A, run as never, run.map((r) => r.rkey), true, T0, 1000);
   h.store.upsertNetworkProfiles([{ did: A, handle: "a.bsky.social", displayName: "A", avatar: null }], [], T0);
@@ -681,8 +696,7 @@ console.log("privacy: metrics and health carry no identifiers");
 {
   const h = harness();
   const V = did(900);
-  h.follows.set(V, [did(1)]);
-  await h.f.refreshFollows(V);
+  tvFollow(h, V, [did(1)]);
   emit(h, commit(did(1), rk(1), "create", rec({ note: "secret note text" })));
   await h.f.settle();
   h.f.rowFor(V);
@@ -702,81 +716,161 @@ console.log("privacy: metrics and health carry no identifiers");
   check("logs: no DID / handle / title / note", !/did:|at:\/\/|bsky\.social|secret|1396/.test(logText), logText.slice(0, 200));
 }
 
-console.log("who the row follows: Bluesky follows UNION tvlog follows (core.ts, the one place)");
+console.log("who the row follows: tvlog follows only (core.ts, the one place)");
 {
   const h = harness();
   const V = did(7000);
-  const A = did(7001); // Bluesky follow, not on tvlog follows
-  const B = did(7002); // tvlog follow only
-  const C = did(7003); // both
-  const follow = (who: string, subject: string) =>
-    h.store.applyUpsert(who, "at.stim.tv.follow", subject, `bafy${subject.slice(-6)}`, "repo", {
-      $type: "at.stim.tv.follow",
-      subject,
-      createdAt: iso(T0),
-    });
-  h.follows.set(V, [A, C]);
-  await h.f.refreshFollows(V);
-  check("Bluesky only: A and C followed, B not", h.store.isFollowed(A) && h.store.isFollowed(C) && !h.store.isFollowed(B));
-  follow(V, B);
-  follow(V, C);
-  h.f.rowFor(V);
-  check("after a tvlog follow, the row's set takes B in on the next render", h.store.isFollowed(B));
-  await h.f.settle();
-  check("B's catch-up ran", h.calls.catchups.includes(B), h.calls.catchups);
-  emit(h, commit(B, rk(1), "create", rec({ created: T0 - MIN })));
-  check("B's live log is stored", rowsOf(h.store, B) === 1);
+  const A = did(7001); // Bluesky follow only
+  const B = did(7002); // tvlog follow
   h.follows.set(V, [A]);
-  await h.f.refreshFollows(V);
-  check("a Bluesky refresh without C keeps C (still a tvlog follow) and B", h.store.isFollowed(C) && h.store.isFollowed(B) && h.store.isFollowed(A));
-  h.store.applyDelete(V, "at.stim.tv.follow", C);
-  h.f.syncTvlogFollows(V, true);
-  check("unfollowing C on tvlog (no Bluesky follow left): C no longer followed", !h.store.isFollowed(C));
+  for (const d of [A, B]) h.store.networkAccountSeen(d, T0);
+  tvFollow(h, V, [B]);
+  h.f.rowFor(V);
+  await h.f.settle();
+  check("no outbound getFollows for a viewer who never opted in (row render)", h.calls.follows === 0, h.calls.follows);
+  check("B (tvlog follow) is in the row's set; A (Bluesky only) is not", h.store.isFollowed(B) && !h.store.isFollowed(A));
+  check("B's catch-up ran", h.calls.catchups.includes(B), h.calls.catchups);
+  emit(h, commit(A, rk(1), "create", rec({ created: T0 - MIN })));
+  emit(h, commit(B, rk(1), "create", rec({ created: T0 - MIN })));
+  const row = h.f.rowFor(V);
+  check("the row shows B's log, never A's", row.length === 1 && row[0].did === B, row.map((r) => r.did));
+  check("A's log isn't even stored", rowsOf(h.store, A) === 0);
   h.store.applyDelete(V, "at.stim.tv.follow", B);
   h.f.syncTvlogFollows(V, true);
   h.clock.t += 2 * HOUR;
   h.f.prune();
-  check("unfollowing B: B's stored logs are pruned", !h.store.isFollowed(B) && rowsOf(h.store, B) === 0);
-  follow(V, A);
-  h.f.syncTvlogFollows(V, true);
-  h.store.applyDelete(V, "at.stim.tv.follow", A);
-  h.f.syncTvlogFollows(V, true);
-  check("A followed both ways, unfollowed on tvlog: still a Bluesky follow", h.store.isFollowed(A));
-  // A viewer with only tvlog follows (no Bluesky list yet) still gets a row.
-  const W = did(7100);
-  h.failFollows.on = true;
-  follow(W, B);
-  h.f.syncTvlogFollows(W, true);
-  emit(h, commit(B, rk(2), "create", rec({ created: h.clock.t - MIN })));
-  const row = h.f.rowFor(W);
-  await h.f.settle();
-  check("no Bluesky list, a tvlog follow: the row isn't empty", h.f.rowFor(W).length === 1 || row.length === 1, h.f.rowFor(W).length);
-  h.failFollows.on = false;
-  // A viewer gone 30 days loses their list and follow rows; on return the
-  // tvlog follows come back although their records didn't change.
-  h.follows.set(W, []);
-  await h.f.refreshFollows(W);
-  h.clock.t += 31 * DAY;
-  h.f.prune();
-  check("30 days away: the viewer's follow rows are dropped", !h.store.hasRowFollows(W));
-  h.f.rowFor(W);
-  check("...and their tvlog follows return on the next visit", h.store.isFollowed(B) && h.store.hasRowFollows(W));
-  // Find friends: Bluesky follows on tvlog = signed in here, or known with logs.
+  check("unfollowing B: out of the row's set, B's stored logs pruned", !h.store.isFollowed(B) && rowsOf(h.store, B) === 0 && h.f.rowFor(V).length === 0);
+  // Opting in changes nothing about the row: Bluesky follows only suggest.
+  h.store.setBskySuggest(V, true, h.clock.t);
+  await h.f.refreshFollows(V);
+  check("opted in: one Bluesky read", h.calls.follows === 1);
+  check("...A is now a suggestion candidate (tracked), still not in the row's set", h.store.isFollowed(A) && !h.store.hasRowFollows(V));
+  check("health counts tvlog follows (a number)", typeof h.f.health().tvlogFollows === "number");
+}
+
+console.log("Bluesky suggestions: opt-in, refresh, opt-out deletes, in-flight read discarded");
+{
+  const h = harness();
   const X = did(7200);
-  const Y = did(7201);
-  const Z = did(7202);
+  const A = did(7201); // on tvlog (logs seen)
+  const Y = did(7202); // on tvlog (signed in here)
+  const Z = did(7203); // not on tvlog
   h.follows.set(X, [A, Y, Z]);
+  check("unasked: state null", h.store.bskySuggest(X) === null);
+  check("unasked: Find friends' Bluesky list is empty and nothing is fetched", (await h.f.blueskyFollowsOnTvlog(X, 0, 100)).length === 0 && h.calls.follows === 0);
+  h.store.setBskySuggest(X, false, T0);
+  check("Not now: off, still nothing fetched", h.store.bskySuggest(X) === "off" && h.f.followsState(X) === "off" && h.calls.follows === 0);
+  h.store.setBskySuggest(X, true, T0);
   await h.f.refreshFollows(X);
   h.store.upsertAccount({ did: Y, handle: null, pds: null, routing: "public", diarySpace: null, watchlistSpace: null });
   h.store.networkAccountSeen(A, h.clock.t);
   const on = await h.f.blueskyFollowsOnTvlog(X, 0, 100);
   check("Bluesky follows on tvlog: A (logs seen) and Y (signed in), not Z", on.includes(A) && on.includes(Y) && !on.includes(Z) && on.length === 2, on);
-  const profiles = await h.f.profilesWithin([A, Y], 1000);
-  check("people profiles fetched through the queue and returned", profiles.get(A)?.handle?.endsWith(".bsky.social") === true && profiles.has(Y));
-  check("health counts tvlog follows (a number)", typeof h.f.health().tvlogFollows === "number");
+  check("fresh within 6 h: a visit doesn't re-read", h.f.followsState(X) === "fresh" && h.calls.follows === 1);
+  h.clock.t += 6 * HOUR + 1;
+  check("stale after 6 h: re-read on a visit", h.f.followsState(X) === "stale");
+  await h.f.settle();
+  check("...once", h.calls.follows === 2);
+  // Stop: the list goes at once.
+  h.store.setBskySuggest(X, false, h.clock.t);
+  check("Stop suggesting: stored Bluesky list and its fetch time deleted", h.store.followList(X) === null && h.store.blueskyFollowsOnTvlog(X, 100).length === 0 && h.store.bskySuggest(X) === "off");
+  check("...and no refreshes after", h.f.followsState(X) === "off" && h.calls.follows === 2);
+  // A read in flight when they stop writes nothing.
+  let release: () => void = () => {};
+  const h2 = harness({
+    fetchFollowsPage: async () => {
+      await new Promise<void>((r) => (release = r));
+      return { dids: [A] };
+    },
+  });
+  h2.store.setBskySuggest(X, true, T0);
+  const p = h2.f.refreshFollows(X);
+  await new Promise((r) => setTimeout(r, 0));
+  h2.store.setBskySuggest(X, false, T0);
+  release();
+  check("a read finishing after Stop stores nothing", (await p) === false && h2.store.followList(X) === null && h2.store.blueskyFollowsOnTvlog(X, 100).length === 0);
+  const src = fs.readFileSync(new URL("../src/app/page.tsx", import.meta.url), "utf8");
+  check("home: no follows read of its own (only via the opt-in-gated core)", !/getFollows|fetchFollowsPage|refreshFollows/.test(src));
 }
 
-console.log("schema: v4 migrates to the latest (v10)");
+console.log("People you know: followers + opted-in Bluesky follows on tvlog, minus followed and dismissed");
+{
+  const h = harness();
+  const V = did(7300);
+  const F = did(7301); // follows V on tvlog
+  const A = did(7302); // V's Bluesky follow, on tvlog, with logs
+  const B = did(7303); // V's Bluesky follow, on tvlog, already followed by V
+  const N = did(7304); // V's Bluesky follow, not on tvlog
+  tvFollow(h, F, [V]);
+  tvFollow(h, V, [B]);
+  for (const d of [A, B]) h.store.networkAccountSeen(d, T0);
+  let s = await h.f.suggestionsWithin(V, 1000);
+  check("not opted in: only the follower, no Bluesky read", s.length === 1 && s[0].did === F && s[0].followsYou && h.calls.follows === 0, s.map((x) => x.did));
+  h.follows.set(V, [A, B, N]);
+  h.store.setBskySuggest(V, true, T0);
+  await h.f.refreshFollows(V);
+  await h.f.settle();
+  emit(h, commit(A, rk(1), "create", rec({ tmdbId: "500", created: T0 - MIN })));
+  emit(h, commit(A, rk(2), "create", rec({ tmdbId: "500", episode: 2, created: T0 - 30 * 1000 })));
+  check("an opted-in viewer's Bluesky candidate's logs are stored (tracked)", rowsOf(h.store, A) === 2);
+  s = await h.f.suggestionsWithin(V, 1000);
+  check("opted in: A (with what they watched) first, then F; not B (followed), not N (not here)", s.length === 2 && s[0].did === A && s[1].did === F, s.map((x) => x.did));
+  check("A's card: collapsed like the row (2 eps of the show)", s[0].item?.tmdbId === 500 && s[0].item?.episodes === 2, s[0].item);
+  check("F's card has no log (none stored)", s[1].item === null);
+  h.store.dismissSuggestion(V, A, T0);
+  s = await h.f.suggestionsWithin(V, 1000);
+  check("dismissed: A is gone for good", s.length === 1 && s[0].did === F);
+  const NEW = did(7305);
+  h.store.networkAccountSeen(NEW, T0);
+  h.follows.set(V, [A, B, N, NEW]);
+  h.clock.t += 6 * HOUR + 1;
+  h.f.followsState(V);
+  await h.f.settle();
+  s = await h.f.suggestionsWithin(V, 1000);
+  check("a NEW person joining later appears on its own; dismissed ones stay hidden", s.some((x) => x.did === NEW) && !s.some((x) => x.did === A), s.map((x) => x.did));
+  tvFollow(h, V, [B, NEW]);
+  s = await h.f.suggestionsWithin(V, 1000);
+  check("following them moves them out of suggestions", !s.some((x) => x.did === NEW));
+  check("capped at 10", (await h.f.suggestionsWithin(V, 0, 10)).length <= 10);
+  h.store.setBskySuggest(V, false, h.clock.t);
+  s = await h.f.suggestionsWithin(V, 1000);
+  check("opted out: back to followers only", s.length === 1 && s[0].did === F);
+  check("dismissals survive opting out", h.store.dismissedSuggestions(V).has(A));
+  const hh = h.f.health();
+  check("health: opt-ins and dismissals as counts", hh.bskySuggestOn === 0 && hh.dismissedSuggestions === 1);
+}
+
+console.log("migration v10 -> v11: Bluesky-derived rows wiped, tvlog follows kept");
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "friends-v11-"));
+  const file = path.join(dir, "appview.sqlite");
+  const s = openStore(file);
+  s.close();
+  const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite");
+  const raw = new DatabaseSync(file);
+  // Back to v10 as deployed: a viewer with a Bluesky list (via 1), a tvlog
+  // follow (via 2), and one both (via 3); logs of all three.
+  raw.exec("DROP TABLE bsky_follows; DROP TABLE suggest_prefs; DROP TABLE suggest_dismissed; PRAGMA user_version = 10;");
+  const V = did(1);
+  const [Bs, Tv, Both] = [did(2), did(3), did(4)];
+  raw.prepare("INSERT INTO follow_lists (viewer, fetched_at, follows, truncated) VALUES (?, ?, 2, 0)").run(V, T0);
+  for (const [d, via] of [[Bs, 1], [Tv, 2], [Both, 3]] as const) {
+    raw.prepare("INSERT INTO follows (viewer, did, via) VALUES (?, ?, ?)").run(V, d, via);
+    raw.prepare("INSERT INTO network_logs (did, rkey, tmdb_id, season, episode, watched_ms, watched_precision, created_ms, indexed_at) VALUES (?, 'r1', 1, 1, 1, ?, NULL, ?, ?)").run(d, T0, T0, T0);
+    raw.prepare("INSERT INTO network_accounts (did, first_seen_at, catchup_state) VALUES (?, ?, 'done')").run(d, T0);
+  }
+  raw.close();
+  const m = openStore(file);
+  const rowDids = new Set(m.friendsCandidates(V, 0, 100).map((l) => l.did));
+  check("schema is v11", m.schemaVersion() === 11);
+  check("the row is tvlog follows only at once (Tv, Both; not Bs)", rowDids.has(Tv) && rowDids.has(Both) && !rowDids.has(Bs) && rowDids.size === 2, [...rowDids]);
+  check("stored Bluesky lists deleted; nobody opted in", m.followList(V) === null && m.networkCounts().followLists === 0 && m.bskySuggest(V) === null && m.blueskyFollowsOnTvlog(V, 100).length === 0);
+  check("logs only a Bluesky list kept are dropped, that account back to idle", rowsOf(m, Bs) === 0 && m.networkCounts().rows === 2 && m.networkCatchupsDue(T0, 0, 5, 10).length === 0);
+  m.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
+console.log("schema: v4 migrates to the latest (v11)");
 {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "friends-mig-"));
   const file = path.join(dir, "appview.sqlite");
@@ -785,10 +879,10 @@ console.log("schema: v4 migrates to the latest (v10)");
   s.close();
   const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite");
   const raw = new DatabaseSync(file);
-  raw.exec("DROP TABLE network_logs; DROP TABLE network_accounts; DROP TABLE follow_lists; DROP TABLE follows; DROP TABLE network_profiles; DROP TABLE favorites; DROP TABLE tv_follows; ALTER TABLE accounts DROP COLUMN favorites_indexed_at; ALTER TABLE accounts DROP COLUMN follows_indexed_at; ALTER TABLE accounts DROP COLUMN settings_indexed_at; DROP TABLE friend_notes; DROP TABLE friend_spaces; PRAGMA user_version = 4;");
+  raw.exec("DROP TABLE network_logs; DROP TABLE network_accounts; DROP TABLE follow_lists; DROP TABLE follows; DROP TABLE network_profiles; DROP TABLE favorites; DROP TABLE tv_follows; ALTER TABLE accounts DROP COLUMN favorites_indexed_at; ALTER TABLE accounts DROP COLUMN follows_indexed_at; ALTER TABLE accounts DROP COLUMN settings_indexed_at; DROP TABLE friend_notes; DROP TABLE friend_spaces; DROP TABLE bsky_follows; DROP TABLE suggest_prefs; DROP TABLE suggest_dismissed; PRAGMA user_version = 4;");
   raw.close();
   const m = openStore(file);
-  check("v4 -> v10, existing data kept, new tables usable", m.schemaVersion() === 10 && m.privateNotes(did(1)).get("3m1") === "p" && m.networkCounts().rows === 0 && m.tvFollowTotal() === 0);
+  check("v4 -> v11, existing data kept, new tables usable", m.schemaVersion() === 11 && m.privateNotes(did(1)).get("3m1") === "p" && m.networkCounts().rows === 0 && m.tvFollowTotal() === 0);
   m.close();
   fs.rmSync(dir, { recursive: true, force: true });
 }
@@ -811,7 +905,7 @@ console.log("the friends query: plan and timing (5,000 follows x 100k rows)");
   const V = did(99_999);
   // Follows half of the accounts (every other one), so 50k candidate rows.
   const follows = Array.from({ length: 5000 }, (_, i) => did(i * 2 + 1));
-  s.replaceFollows(V, follows, false, T0);
+  s.setTvlogRowFollows(V, follows);
   check("100k rows loaded", s.networkCounts().rows === N_ACCOUNTS * PER, s.networkCounts().rows);
   const plan = s.explain(
     `SELECT l.did, l.rkey, l.tmdb_id, l.season, l.episode, l.created_ms
@@ -841,7 +935,7 @@ console.log("the friends query: plan and timing (5,000 follows x 100k rows)");
     const rowsA = Array.from({ length: 30 }, (_, i) => ({ rkey: rk(a * 30 + i), tmdbId: 1 + a, season: 1, episode: i + 1, watchedMs: T0 - i * HOUR, watchedAtPrecision: null, createdMs: T0 - i * HOUR - a }));
     s2.networkCatchUp(did(a * 250 + 1), rowsA as never, rowsA.map((r) => r.rkey), true, T0, PER_ACCOUNT_CAP);
   }
-  s2.replaceFollows(V, Array.from({ length: 5000 }, (_, i) => did(i + 1)), false, T0);
+  s2.setTvlogRowFollows(V, Array.from({ length: 5000 }, (_, i) => did(i + 1)));
   const t2: number[] = [];
   for (let i = 0; i < 20; i++) {
     t = performance.now();

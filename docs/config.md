@@ -23,7 +23,7 @@ name this table doesn't list. Production sets the first five (`TVLOG_DATA_DIR` t
 | Name | Default | What it does | Read in |
 | --- | --- | --- | --- |
 | `TVLOG_APPVIEW` | on | `off` disables the appview (index, Jetstream, backfill); every read goes to the PDS | `src/lib/appview/service.ts` |
-| `TVLOG_FRIENDS` | on (needs the appview) | `off` / `0` / `false` turns the Friends row off: no network socket, no catch-ups | `src/lib/friends/feed.ts` |
+| `TVLOG_FRIENDS` | on (needs the appview) | `off` / `0` / `false` turns the home's Following row and People you know off: no network socket, no catch-ups, no Bluesky follows read for anyone, no "See who you know on tvlog?" | `src/lib/friends/feed.ts` |
 | `TVLOG_LIST_COPY` | on | `off` holds the background one-time copy of Popfeed lists into `at.stim.tv.list` | `src/lib/appview/service.ts` |
 | `TVLOG_OAUTH_INCLUDE` | off | `on` requests `include:at.stim.tv.authApp` instead of the explicit `repo:` scopes (falls back on `invalid_scope`) | `src/lib/atproto/scopes.ts` |
 | `TVLOG_TMDB_CACHE` | on | `off` keeps the TMDB cache in memory only (no SQLite disk tier) | `src/lib/tmdb.ts` |
@@ -38,8 +38,8 @@ name this table doesn't list. Production sets the first five (`TVLOG_DATA_DIR` t
 | Name | Default | What it does | Read in |
 | --- | --- | --- | --- |
 | `TVLOG_OWNER_DID` | the owner's DID (`did:plc:gqorgf2irpe5vy6osekgc3be`) | Whose follows make someone a friend; who may read `/api/metrics` | `src/lib/tiers/limits.ts` |
-| `TVLOG_FOLLOWS_API` | `https://public.api.bsky.app` | Where the owner's follow list is read | `src/lib/tiers/limits.ts` |
-| `TVLOG_FOLLOWS_REFRESH_MIN` | 60 | Minutes between follow-list refreshes (min 1) | `src/lib/tiers/limits.ts` |
+| `TVLOG_FOLLOWS_API` | `https://public.api.bsky.app` | Where Bluesky follow lists are read: the owner's (the friend tier) and, only for viewers who opted in to Bluesky suggestions, theirs | `src/lib/tiers/limits.ts` |
+| `TVLOG_FOLLOWS_REFRESH_MIN` | 60 | Minutes between refreshes of the **owner's** follow list (the friend tier only; a viewer's opted-in list uses a fixed 6 h, on visits) (min 1) | `src/lib/tiers/limits.ts` |
 | `TVLOG_GUEST_CEILING` | 25 | How many guests (non-friends) may sign in | `src/lib/tiers/limits.ts` |
 | `TVLOG_GUEST_TMDB_PER_MIN` | 30 | A guest's TMDB lookups per minute | `src/lib/tiers/limits.ts` |
 | `TVLOG_GUEST_PROFILE_READS_PER_MIN` | 10 | A guest's reads of other people's PDSes per minute | `src/lib/tiers/limits.ts` |

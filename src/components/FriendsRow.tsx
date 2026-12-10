@@ -23,7 +23,7 @@ export interface FriendsRowEntry {
   posterUrl: string | null;
 }
 
-function Avatar({ url, name }: { url: string | null; name: string }) {
+export function Avatar({ url, name }: { url: string | null; name: string }) {
   return (
     <span className="relative inline-flex h-4 w-4 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#2a2a2a] text-[8px] font-semibold leading-none text-gray-300">
       {url ? (
@@ -36,8 +36,9 @@ function Avatar({ url, name }: { url: string | null; name: string }) {
 }
 
 /**
- * The home's Friends row: recent logs by people the viewer follows on
- * Bluesky (src/lib/friends), the compact Discover row's sibling (PosterRow,
+ * The home's Following row: recent logs by people the viewer follows on
+ * tvlog (src/lib/friends; not "Friends", which on tvlog means mutual
+ * follows), the compact Discover row's sibling (PosterRow,
  * shape="still": items are episodes, so 16:9 art): the episode's still (the
  * show's backdrop or poster when there is none; a run shows its newest
  * episode's), then two single lines — who (avatar + name) and what ("S1E4
@@ -55,12 +56,12 @@ export default function FriendsRow({
 }) {
   return (
     <PosterRowSection
-      id="friends"
-      heading="Friends"
+      id="following"
+      heading="Following"
       shape="still"
       eager={3}
       className={first ? "" : POSTER_ROW_SECTION_GAP}
-      data-friends
+      data-following
       items={items.map((it, i) => {
         const what = friendsWhat(it);
         return {

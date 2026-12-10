@@ -10,7 +10,15 @@ import { watching as readWatching } from "@/lib/appview/readers";
 import Watching from "@/components/Watching";
 import DiscoverRow from "@/components/DiscoverRow";
 import FriendsRow from "@/components/FriendsRow";
-import { friendsRowFor, type FriendsRowItem } from "@/lib/friends/server";
+import PeopleYouKnowRow from "@/components/PeopleYouKnowRow";
+import { BlueskyPrompt } from "@/components/BlueskySuggest";
+import {
+  blueskySuggestState,
+  friendsRowFor,
+  suggestionsFor,
+  type FriendsRowItem,
+  type SuggestionCard,
+} from "@/lib/friends/server";
 import { getTrendingTv } from "@/lib/tmdb";
 import {
   DISCOVER_WAIT_MS,
@@ -46,9 +54,13 @@ export default async function Home() {
     console.warn("[home] trending unavailable; no Discover row", errFields(err)),
   );
 
-  // The Friends row: one local query (plus cached show details), bounded
-  // the same way; never a per-friend network call.
+  // The Following row (the viewer's tvlog follows) and People you know:
+  // local queries (plus cached show details), bounded the same way; never a
+  // per-person network call. Bluesky follows are read only for a viewer who
+  // said yes to "See who you know on tvlog?" (asked here once).
   const friends = friendsRowFor(session.did);
+  const people = suggestionsFor(session.did);
+  const bluesky = blueskySuggestState(session.did);
 
   // A cookie the server can no longer back (OAuth store wiped by a restart):
   // clear it and go to sign-in, rather than a landing page under a stale header.
@@ -67,20 +79,48 @@ export default async function Home() {
     watching = { shows: [], inProgressCount: 0, recentCount: 0 };
   }
 
-  return <HomeView watching={watching} trending={await trending} friends={await friends} />;
+  return (
+    <HomeView
+      watching={watching}
+      trending={await trending}
+      friends={await friends}
+      people={await people}
+      askBluesky={bluesky === null}
+    />
+  );
 }
 
 function HomeView({
   watching,
   trending,
   friends,
+  people,
+  askBluesky,
 }: {
   watching: WatchingResult;
   trending: TrendingShow[];
   friends: FriendsRowItem[];
+  people: SuggestionCard[];
+  askBluesky: boolean;
 }) {
   const known = watching.knownTmdbIds ?? [];
   const discover = pickDiscover(trending, known);
+  // Under Discover: the one-time question, Following, People you know. The
+  // first one present sits at the top when there is no Discover row.
+  const slots = [
+    askBluesky ? "ask" : null,
+    friends.length > 0 ? "following" : null,
+    people.length > 0 ? "people" : null,
+  ].filter(Boolean);
+  const first = (k: string) => discover.length === 0 && slots[0] === k;
+  const social =
+    slots.length === 0 ? null : (
+      <>
+        {askBluesky && <BlueskyPrompt first={first("ask")} />}
+        {friends.length > 0 && <FriendsRow items={friends} first={first("following")} />}
+        {people.length > 0 && <PeopleYouKnowRow people={people} first={first("people")} />}
+      </>
+    );
   return (
     <Watching
       shows={watching.shows}
@@ -90,7 +130,7 @@ function HomeView({
       hasLogs={watching.hasLogs ?? true}
       hasWatchlist={watching.hasWatchlist ?? false}
       discover={discover.length > 0 ? <DiscoverRow shows={discover} /> : null}
-      friends={friends.length > 0 ? <FriendsRow items={friends} first={discover.length === 0} /> : null}
+      friends={social}
     />
   );
 }

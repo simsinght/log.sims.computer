@@ -165,14 +165,18 @@ console.log("the index: derive, backfill plan, stream, write-through, queries");
   check("a backfill that read follows sets followsIndexedAt and replaces the rows", s.getAccount(C)?.followsIndexedAt === 1234 && s.tvFollows(C, B) && !s.tvFollows(C, D));
   check("an account never read has followsIndexedAt null", s.getAccount(D)?.followsIndexedAt === null);
   check("table counts carry follows (metrics)", s.tableCounts().follows === s.tvFollowTotal());
-  // The Friends row's follow set: two sources as bits.
-  s.replaceFollows(A, [B, C], false, 1);
-  s.setTvlogRowFollows(A, [C, D]);
-  check("Bluesky + tvlog: the union", [B, C, D].every((d) => s.isFollowed(d)) && s.hasRowFollows(A));
-  s.replaceFollows(A, [], false, 2);
-  check("Bluesky list emptied: tvlog follows stay", !s.isFollowed(B) && s.isFollowed(C) && s.isFollowed(D));
-  s.setTvlogRowFollows(A, []);
-  check("tvlog follows emptied too: nothing", !s.hasRowFollows(A));
+  // The Following row's follow set: tvlog follows only (v11). A Bluesky
+  // list is stored only for a viewer who turned suggestions on, apart.
+  const V = "did:plc:viewerzzzzzzzzzzzzzzzzzz";
+  check("a Bluesky list without opting in is not stored", s.replaceFollows(V, [B], false, 1) === false && s.followList(V) === null);
+  s.setBskySuggest(V, true, 1);
+  check("opted in: stored apart from the row's set", s.replaceFollows(V, [B], false, 1) === true && s.blueskyFollowsOnTvlog(V, 10).includes(B) && !s.hasRowFollows(V));
+  s.setTvlogRowFollows(V, [C, D]);
+  check("tvlog follows are the row's set", s.hasRowFollows(V) && s.friendsCandidates(V, 0, 10).length === 0);
+  s.setBskySuggest(V, false, 2);
+  check("opted out: the Bluesky list is gone, tvlog follows stay", s.followList(V) === null && s.blueskyFollowsOnTvlog(V, 10).length === 0 && s.hasRowFollows(V));
+  s.setTvlogRowFollows(V, []);
+  check("tvlog follows emptied: nothing", !s.hasRowFollows(V));
   s.close();
 }
 
@@ -182,21 +186,20 @@ console.log("migration v7 -> v8");
   const file = path.join(dir, "appview.sqlite");
   const s = openStore(file);
   s.upsertAccount({ did: A, handle: null, pds: null, routing: "public", diarySpace: null, watchlistSpace: null });
-  s.replaceFollows(A, [B], false, 1);
   s.stagePage(A, []);
   s.commitStage(A, [], new Set(), { pages: 0, ms: 0, at: 99 });
   s.close();
   const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite");
   const raw = new DatabaseSync(file);
   raw.exec("ALTER TABLE network_profiles DROP COLUMN tv_display_name; ALTER TABLE network_profiles DROP COLUMN tv_checked_at; ALTER TABLE network_profiles DROP COLUMN name_lc; ALTER TABLE network_profiles DROP COLUMN tv_name_lc; ALTER TABLE network_accounts DROP COLUMN logs_seen; ALTER TABLE accounts DROP COLUMN settings_indexed_at;");
-  raw.exec("DROP TABLE tv_follows; ALTER TABLE accounts DROP COLUMN follows_indexed_at; ALTER TABLE follows DROP COLUMN via; DROP TABLE friend_notes; DROP TABLE friend_spaces; PRAGMA user_version = 7;");
+  raw.exec("DROP TABLE tv_follows; ALTER TABLE accounts DROP COLUMN follows_indexed_at; ALTER TABLE follows DROP COLUMN via; DROP TABLE friend_notes; DROP TABLE friend_spaces; DROP TABLE bsky_follows; DROP TABLE suggest_prefs; DROP TABLE suggest_dismissed; PRAGMA user_version = 7;");
+  raw.prepare("INSERT INTO follows (viewer, did) VALUES (?, ?)").run(A, B);
+  raw.prepare("INSERT INTO follow_lists (viewer, fetched_at, follows, truncated) VALUES (?, 1, 1, 0)").run(A);
   check("set up: a v7 file with a reconciled account and a Bluesky follow", (raw.prepare("SELECT last_reconcile_at AS t FROM accounts").get() as { t: number }).t === 99);
   raw.close();
   const m = openStore(file);
-  check("opens at v10 (the ladder end)", m.schemaVersion() === 10);
-  check("existing follow rows are Bluesky follows (via 1) and still count", m.isFollowed(B));
-  m.setTvlogRowFollows(A, []);
-  check("...and a tvlog sync doesn't remove them", m.isFollowed(B));
+  check("opens at v11 (the ladder end)", m.schemaVersion() === 11);
+  check("v8 made existing follow rows Bluesky follows; v11 deleted them (nobody had opted in)", !m.isFollowed(B) && m.followList(A) === null);
   check("every account re-reads (last_reconcile_at cleared) and has no follows read yet", m.getAccount(A)?.lastReconcileAt === null && m.getAccount(A)?.followsIndexedAt === null);
   check("tv_follows usable", m.tvFollowTotal() === 0);
   m.close();

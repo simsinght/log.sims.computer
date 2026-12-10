@@ -1,22 +1,27 @@
 /**
- * The Friends row's machinery: the network log index (the last month of
- * public at.stim.tv.log records of accounts some viewer here follows, kept
- * lean), each viewer's cached Bluesky follows, the cached profiles, and the
- * one query that turns them into a row. The network calls, the clock and the
+ * The home's Following row and "People you know" suggestions: the network
+ * log index (the last month of public at.stim.tv.log records of TRACKED
+ * accounts, kept lean), the Bluesky follow lists of viewers who asked for
+ * suggestions, the cached profiles, and the queries that turn them into
+ * rows. The network calls, the clock and the
  * store are injected, so scripts/friends-check.ts drives it with fakes; the
  * app's wiring (the Jetstream socket, real fetchers, the flag) is ./server.ts.
  *
  * Light by construction (the server's compute is offered to every user):
- *  - only accounts in some cached follow list have rows; any other account
+ *  - only tracked accounts have rows (store.ts TRACKED: followed on tvlog
+ *    by a viewer here, in an opted-in viewer's Bluesky follows, or following
+ *    someone on tvlog); any other account
  *    on the feed costs one `network_accounts` row (that it exists) and
  *    nothing else. When a viewer follows it later, a lazy catch-up covers it;
  *  - a catch-up is ONE page of an account's newest 20 records (only those
  *    inside the 30-day window are kept), run one at a time with a pause,
  *    only for followed accounts;
  *  - relay discovery (at most daily) only learns which accounts exist;
- *  - a viewer's follow list is read only when that viewer loads the home and
- *    the cached one is over 6 h old: one request chain at a time across the
- *    server, capped in pages; dropped after 30 days without a visit;
+ *  - a viewer's Bluesky follow list is read ONLY when they turned Bluesky
+ *    suggestions on (store.bskySuggest = "on"), when they ask (Check) and
+ *    then when they load the home or Find friends and the cached one is over
+ *    6 h old: one request chain at a time across the server, capped in
+ *    pages; dropped after 30 days without a visit, deleted when they stop;
  *  - profiles are fetched only for accounts about to appear in a row or in
  *    a people list, and for the members directory (every known tvlog
  *    account: signed in here, or seen with tvlog records), 25 per request,
@@ -31,15 +36,13 @@
  *    renders (and a Members search may start the directory's refresh).
  * Nothing here runs during a page render except the one local query.
  *
- * Who counts as followed (THE decision, here and nowhere else): the UNION of
- * the viewer's Bluesky follows (getFollows; follows.via bit 1) and their
- * follows on tvlog (at.stim.tv.follow records in the appview index; bit 2,
- * kept in step by syncTvlogFollows). Bluesky follows keep the row from being
- * empty on day one; once people follow each other on tvlog, dropping bit 1
- * here (refreshFollows / followsState) makes it tvlog follows only, or a
- * mutuals query makes it friends only. A tvlog-followed account is always
- * tracked: it gets a network_accounts row and its catch-up, whether or not
- * relay discovery has seen it.
+ * Who the Following row shows (THE decision, here and nowhere else): the
+ * viewer's follows on tvlog (at.stim.tv.follow records in the appview index,
+ * kept in step in the `follows` table by syncTvlogFollows), nothing else.
+ * Bluesky follows never put anyone in it: they only feed "People you know"
+ * (suggestions), and only for a viewer who asked. A tvlog-followed account
+ * is always tracked: it gets a network_accounts row and its catch-up,
+ * whether or not relay discovery has seen it.
  *
  * Privacy: logs, counters and health carry counts and durations only, never
  * a DID, handle, title or record contents.
@@ -81,7 +84,7 @@ export const LIMITS = {
   discoverEveryMs: 24 * HOUR,
   /** ...and at most this many accounts from it. */
   discoverMaxAccounts: 5_000,
-  /** A viewer's follow list is re-read after this (in the background). */
+  /** A viewer's Bluesky follow list (opted in only) is re-read after this (in the background). */
   followsTtlMs: 6 * HOUR,
   /** A failed follow-list read is retried after this (the old list stays). */
   followsRetryMs: 15 * MINUTE,
@@ -105,6 +108,8 @@ export const LIMITS = {
   housekeepEveryMs: HOUR,
   /** A viewer's tvlog follows taken into the row's follow set, at most. */
   tvFollowsMax: 5_000,
+  /** "People you know": candidates considered per query (followers + Bluesky follows on tvlog). */
+  suggestCandidates: 200,
   /** Members' settings records read per directory refresh (one at a time). */
   tvNameBatch: 100,
   tvNamePauseMs: 1_000,
@@ -127,7 +132,7 @@ export interface FriendsDeps {
   listRecentLogs: (did: string, limit: number) => Promise<{ records: { rkey: string; value: unknown }[]; complete: boolean }>;
   /** One page of the relay's accounts with at.stim.tv.log records. Throws on failure / when unsupported. */
   listReposByCollection?: (cursor: string | undefined) => Promise<{ dids: string[]; cursor?: string }>;
-  /** One page of `viewer`'s public follows. Throws on failure. */
+  /** One page of `viewer`'s public Bluesky follows (called only for an opted-in viewer). Throws on failure. */
   fetchFollowsPage: (viewer: string, cursor: string | undefined) => Promise<FollowsPage>;
   /** app.bsky.actor.getProfiles for ≤ 25 DIDs: the raw profile objects. Throws on failure. */
   fetchProfiles: (dids: string[]) => Promise<unknown[]>;
@@ -135,6 +140,17 @@ export interface FriendsDeps {
   fetchSettings?: (did: string) => Promise<Record<string, unknown> | null>;
   log?: (level: "info" | "warn" | "error", msg: string, fields?: Record<string, unknown>) => void;
   limits?: Partial<typeof LIMITS>;
+}
+
+/** A "People you know" card: the person, and their newest public log item when the index has one. */
+export interface Suggestion {
+  did: string;
+  name: string;
+  handle: string | null;
+  avatar: string | null;
+  /** They follow the viewer on tvlog. */
+  followsYou: boolean;
+  item: FriendsItem | null;
 }
 
 export interface RowItem extends FriendsItem {
@@ -214,7 +230,7 @@ export function createFriends(deps: FriendsDeps) {
       }
       const v = deriveNetworkLog(c.rkey, c.record, Math.floor(c.timeUs / 1000));
       store.networkAccountSeen(c.did, now());
-      // Only accounts someone here follows are stored; the rest are just known.
+      // Only tracked accounts are stored; the rest are just known.
       if (!store.isFollowed(c.did)) {
         count(v.ok || v.reason !== "invalid" ? "network.ignored" : "network.invalid");
         housekeepSoon();
@@ -377,9 +393,6 @@ export function createFriends(deps: FriendsDeps) {
       const t = now();
       const rows = store.pruneNetwork(t - RETENTION_MS, PER_ACCOUNT_CAP);
       const caches = store.pruneFriendsCaches(t - L.followsKeepMs, t - 7 * L.profileTtlMs);
-      // A dropped viewer's tvlog follows went with their list: re-sync them
-      // on their next visit even though their records haven't changed.
-      if (caches.followLists) tvSynced.clear();
       if (rows || caches.followLists || caches.profiles) {
         log("info", "pruned", { rows, followLists: caches.followLists, profiles: caches.profiles });
       }
@@ -395,11 +408,18 @@ export function createFriends(deps: FriendsDeps) {
   // One follow-list read at a time across the server.
   let followsChain: Promise<unknown> = Promise.resolve();
 
-  /** Re-reads `viewer`'s follows (joins one in flight). Never throws; false keeps the old list. */
+  /**
+   * Re-reads `viewer`'s Bluesky follows (joins one in flight), only while
+   * they have Bluesky suggestions on: otherwise nothing is fetched. Never
+   * throws; false keeps the old list.
+   */
   function refreshFollows(viewer: string): Promise<boolean> {
     const inflight = followsInflight.get(viewer);
     if (inflight) return inflight;
+    if (store.bskySuggest(viewer) !== "on") return Promise.resolve(false);
     const run = followsChain.then(async (): Promise<boolean> => {
+      // Turned off while waiting its turn: nothing to read.
+      if (store.bskySuggest(viewer) !== "on") return false;
       count("friends.followsFetches");
       try {
         const dids = new Set<string>();
@@ -411,10 +431,10 @@ export function createFriends(deps: FriendsDeps) {
           cursor = page.cursor || undefined;
           pages++;
         } while (cursor && pages < L.followsMaxPages);
-        store.replaceFollows(viewer, [...dids], !!cursor, now());
+        // Written only if still on (store.replaceFollows checks, in its transaction).
+        if (!store.replaceFollows(viewer, [...dids], !!cursor, now())) return false;
         followsFailedAt.delete(viewer);
-        syncTvlogFollows(viewer, true);
-        // Known accounts this viewer follows that were never caught up.
+        // Suggestion candidates on tvlog never caught up: their recent logs.
         if (store.queueFollowedCatchups(viewer)) void kickCatchups();
         return true;
       } catch (err) {
@@ -435,7 +455,7 @@ export function createFriends(deps: FriendsDeps) {
 
   /**
    * Puts the viewer's tvlog follows (the index's at.stim.tv.follow rows)
-   * into the row's follow set, exactly (see the header: the union). Cheap
+   * into the row's follow set, exactly (see the header). Cheap
    * when nothing changed (the account's write generation is unchanged).
    * Newly followed accounts are made known and caught up. Returns how many
    * follow rows changed. Never throws.
@@ -463,8 +483,12 @@ export function createFriends(deps: FriendsDeps) {
     }
   }
 
-  /** The viewer's cached list state; kicks a background refresh when due. */
-  function followsState(viewer: string): "fresh" | "stale" | "none" {
+  /**
+   * The viewer's cached Bluesky list state; kicks a background refresh when
+   * due. "off": they haven't turned Bluesky suggestions on (nothing fetched).
+   */
+  function followsState(viewer: string): "fresh" | "stale" | "none" | "off" {
+    if (store.bskySuggest(viewer) !== "on") return "off";
     const meta = store.followList(viewer);
     const t = now();
     const failed = followsFailedAt.get(viewer);
@@ -611,10 +635,10 @@ export function createFriends(deps: FriendsDeps) {
   // --- the row ----------------------------------------------------------------------
 
   /**
-   * The viewer's row from what is cached, right now: one local query, no
-   * network. Items whose author has no cached profile yet are left out (and
-   * the profile fetched in the background); stale profiles are shown and
-   * refreshed. [] when there is no follow list yet (one is being fetched).
+   * The viewer's Following row from what is cached, right now: one local
+   * query, no network. Items whose author has no cached profile yet are left
+   * out (and the profile fetched in the background); stale profiles are
+   * shown and refreshed. [] when they follow nobody on tvlog.
    */
   function rowFor(viewer: string): RowItem[] {
     return rowWithMissing(viewer).items;
@@ -626,7 +650,7 @@ export function createFriends(deps: FriendsDeps) {
     housekeepSoon();
     try {
       syncTvlogFollows(viewer);
-      if (followsState(viewer) === "none" && !store.hasRowFollows(viewer)) return { items: [], missing: 0 };
+      if (!store.hasRowFollows(viewer)) return { items: [], missing: 0 };
       const t = now();
       // Collapse with some headroom: items without a profile are dropped after.
       const want = FRIENDS_MAX * 2;
@@ -676,9 +700,7 @@ export function createFriends(deps: FriendsDeps) {
   }
 
   /**
-   * The row, waiting up to `waitMs` for a first follow-list read when the
-   * viewer has none cached (a short list arrives in time; a long one fills
-   * the cache for the next visit). Never rejects.
+   * The row, waiting up to `waitMs` for missing profiles. Never rejects.
    */
   async function rowWithin(viewer: string, waitMs: number): Promise<RowItem[]> {
     const deadline = now() + waitMs;
@@ -693,11 +715,6 @@ export function createFriends(deps: FriendsDeps) {
         }),
       ]).finally(() => clearTimeout(timer));
     };
-    if (!store.followList(viewer)) {
-      followsState(viewer);
-      const inflight = followsInflight.get(viewer);
-      if (!inflight || !(await within(inflight, false))) return [];
-    }
     const first = rowWithMissing(viewer);
     // Authors without a cached profile yet: their profiles were just queued;
     // a short wait usually has them (else they show on the next visit).
@@ -739,19 +756,81 @@ export function createFriends(deps: FriendsDeps) {
 
   /**
    * The viewer's Bluesky follows that are on tvlog (signed in here, or with
-   * public logs the server has seen), from the cached follow list; a viewer
-   * with none cached waits up to `waitMs` for the first read (a stale one is
-   * refreshed in the background, as for the row). Never rejects.
+   * public logs the server has seen), from the cached follow list; [] unless
+   * they turned Bluesky suggestions on. A viewer with none cached waits up
+   * to `waitMs` for the first read (a stale one is refreshed in the
+   * background). Never rejects.
    */
   async function blueskyFollowsOnTvlog(viewer: string, waitMs: number, limit: number): Promise<string[]> {
     try {
-      if (followsState(viewer) === "none") {
+      const state = followsState(viewer);
+      if (state === "off") return [];
+      if (state === "none") {
         const inflight = followsInflight.get(viewer);
         if (inflight) await racing(inflight, waitMs, false);
       }
       return store.blueskyFollowsOnTvlog(viewer, limit);
     } catch (err) {
       log("warn", "follows on tvlog failed", { error: errCode(err) });
+      return [];
+    }
+  }
+
+  /**
+   * "People you know" for `viewer`: accounts on tvlog they don't follow on
+   * tvlog and haven't dismissed, from two sources: people who follow them on
+   * tvlog (no Bluesky involved), and, only when they turned Bluesky
+   * suggestions on, their Bluesky follows who are on tvlog. Each with what
+   * they've been watching lately when the network index has public logs of
+   * theirs (the Following row's item, collapsed the same way), those first,
+   * newest first; then the rest. At most `max` (FRIENDS_MAX). Waits up to
+   * `waitMs` for a first Bluesky read and for missing profiles. Never rejects.
+   */
+  async function suggestionsWithin(viewer: string, waitMs: number, max: number = FRIENDS_MAX): Promise<Suggestion[]> {
+    const deadline = now() + waitMs;
+    try {
+      const on = followsState(viewer) !== "off";
+      if (on && !store.followList(viewer)) {
+        const inflight = followsInflight.get(viewer);
+        if (inflight) await racing(inflight, Math.max(0, deadline - now()), false);
+      }
+      const followers = store.tvFollowers(viewer, L.suggestCandidates).map((f) => f.did);
+      const bsky = on ? store.blueskyFollowsOnTvlog(viewer, L.suggestCandidates) : [];
+      const skip = new Set(store.tvFollowing(viewer, L.tvFollowsMax).map((f) => f.did));
+      for (const d of store.dismissedSuggestions(viewer)) skip.add(d);
+      skip.add(viewer);
+      const followerSet = new Set(followers);
+      const candidates = [...new Set([...followers, ...bsky])]
+        .filter((d) => !skip.has(d) && isPlausibleDid(d))
+        .slice(0, L.suggestCandidates);
+      if (candidates.length === 0) return [];
+      const t = now();
+      // One item per person: their newest (collapsed) one.
+      const latest = new Map<string, FriendsItem>();
+      for (const it of collapseFriendsItems(store.networkLogsOf(candidates, t - RETENTION_MS, PER_ACCOUNT_CAP), Infinity)) {
+        if (!latest.has(it.did)) latest.set(it.did, it);
+      }
+      const ordered = [
+        ...candidates.filter((d) => latest.has(d)).sort((a, b) => latest.get(b)!.createdMs - latest.get(a)!.createdMs),
+        ...candidates.filter((d) => !latest.has(d)),
+      ];
+      // Profiles for a few more than needed (some may have no name).
+      const top = ordered.slice(0, max * 2);
+      const profiles = await profilesWithin(top, Math.max(0, deadline - now()));
+      const out: Suggestion[] = [];
+      for (const d of top) {
+        const p = profiles.get(d);
+        // No Bluesky profile name: the handle the index has (signed in here).
+        const handle = p?.handle ?? store.getAccount(d)?.handle ?? null;
+        const name = friendName(p) || handle;
+        if (!name) continue;
+        out.push({ did: d, name, handle, avatar: p?.avatar ?? null, followsYou: followerSet.has(d), item: latest.get(d) ?? null });
+        if (out.length >= max) break;
+      }
+      count("friends.suggestionQueries");
+      return out;
+    } catch (err) {
+      log("warn", "suggestions failed; none shown", { error: errCode(err) });
       return [];
     }
   }
@@ -764,6 +843,8 @@ export function createFriends(deps: FriendsDeps) {
       profiles: c.profiles,
       followLists: c.followLists,
       catchupsPending: c.catchupsPending,
+      bskySuggestOn: c.bskySuggestOn,
+      dismissedSuggestions: c.dismissed,
       tvlogFollows: store.tvFollowTotal(),
       cursorUs: cursorUs ?? loadCursor() ?? 0,
       lastMessageAt,
@@ -785,6 +866,7 @@ export function createFriends(deps: FriendsDeps) {
     syncTvlogFollows,
     profilesWithin,
     blueskyFollowsOnTvlog,
+    suggestionsWithin,
     refreshDirectory,
     directoryWithin,
     wantTvNames,

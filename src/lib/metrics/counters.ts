@@ -52,7 +52,7 @@ export const COUNTERS = [
   "network.connects",
   "network.reconnects",
   "network.gaps", // started from now (no cursor, or older than the replay window)
-  // The Friends row (src/lib/friends/core.ts)
+  // The Following row and "People you know" (src/lib/friends/core.ts)
   "friends.catchups",
   "friends.catchupFailures",
   "friends.catchupRecords",
@@ -65,6 +65,9 @@ export const COUNTERS = [
   "friends.profileFailures",
   "friends.queries",
   "friends.queryMs",
+  "friends.suggestionQueries",
+  "friends.bskyOptIns", // "See who you know on tvlog?" → Check (or Find friends)
+  "friends.bskyOptOuts", // Not now / Stop suggesting from Bluesky
   // Friends-only notes (src/lib/friendsNotes/server.ts): counts and durations only
   "friendsNotes.reconciles",
   "friendsNotes.reconcileFailures",

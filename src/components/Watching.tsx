@@ -135,7 +135,8 @@ export default function Watching({
   hasWatchlist: boolean;
   // The Discover row (server-rendered; null when there is nothing to show).
   discover?: ReactNode;
-  // The Friends row, under Discover (server-rendered; null when empty).
+  // Following / People you know (and the one-time Bluesky question), under
+  // Discover (server-rendered; null when empty).
   friends?: ReactNode;
 }) {
   const router = useRouter();

@@ -426,7 +426,59 @@ const MIGRATIONS: string[] = [
   ALTER TABLE accounts ADD COLUMN settings_indexed_at INTEGER;
   UPDATE accounts SET last_reconcile_at = NULL;
   `,
+  // 11: tvlog's own graph (December 2026). The home's row is the viewer's
+  // tvlog follows only (follows keeps just those: via = 2). A viewer's
+  // Bluesky follow list is read only after they asked ("See who you know
+  // on tvlog?" → Check, or Find friends), lives in bsky_follows (DIDs only;
+  // follow_lists keeps its fetch time), feeds suggestions only, and is
+  // deleted when they stop it. suggest_prefs: each viewer's answer (absent
+  // = not asked yet; 'on' / 'off'); suggest_dismissed: people they hid from
+  // "People you know". Nobody had opted in before this: every stored
+  // Bluesky follow list goes, and with it the network rows only those lists
+  // kept (the next prune would drop them anyway). Not the owner-tier list
+  // (src/lib/tiers: friends-cache.json), which is not in this database.
+  `
+  DELETE FROM follows WHERE (via & 2) = 0;
+  UPDATE follows SET via = 2;
+  DELETE FROM follow_lists;
+  CREATE TABLE bsky_follows (
+    viewer TEXT NOT NULL,
+    did TEXT NOT NULL,
+    PRIMARY KEY (viewer, did)
+  ) WITHOUT ROWID;
+  CREATE INDEX bsky_follows_by_did ON bsky_follows (did);
+  CREATE TABLE suggest_prefs (
+    viewer TEXT PRIMARY KEY,
+    bluesky TEXT NOT NULL,
+    answered_at INTEGER NOT NULL
+  ) WITHOUT ROWID;
+  CREATE TABLE suggest_dismissed (
+    viewer TEXT NOT NULL,
+    did TEXT NOT NULL,
+    dismissed_at INTEGER NOT NULL,
+    PRIMARY KEY (viewer, did)
+  ) WITHOUT ROWID;
+  DELETE FROM network_logs
+    WHERE NOT EXISTS (SELECT 1 FROM follows f WHERE f.did = network_logs.did)
+      AND NOT EXISTS (SELECT 1 FROM tv_follows t WHERE t.did = network_logs.did);
+  UPDATE network_accounts SET catchup_state = 'idle', catchup_attempts = 0
+    WHERE catchup_state != 'idle'
+      AND NOT EXISTS (SELECT 1 FROM follows f WHERE f.did = network_accounts.did)
+      AND NOT EXISTS (SELECT 1 FROM tv_follows t WHERE t.did = network_accounts.did);
+  `,
 ];
+
+/**
+ * Accounts whose public logs the network index keeps (`col` names the DID
+ * column): followed on tvlog by a viewer of the row (follows), a suggestion
+ * candidate of an opted-in viewer (bsky_follows: only those on tvlog ever
+ * have logs), or following someone on tvlog (tv_follows.did: indexed
+ * accounts, i.e. signed in here; the "Follows you" suggestions).
+ */
+const TRACKED = (col: string) =>
+  `(EXISTS (SELECT 1 FROM follows f WHERE f.did = ${col})
+    OR EXISTS (SELECT 1 FROM bsky_follows b WHERE b.did = ${col})
+    OR EXISTS (SELECT 1 FROM tv_follows t WHERE t.did = ${col}))`;
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
 
@@ -527,6 +579,9 @@ function makeStore(db: DatabaseSync, file: string) {
   // Not persisted: a new process starts every account at 0 with empty caches.
   const generations = new Map<string, number>();
   const bump = (did: string) => generations.set(did, (generations.get(did) ?? 0) + 1);
+
+  const bskyOn = (viewer: string) =>
+    q("SELECT 1 FROM suggest_prefs WHERE viewer = ? AND bluesky = 'on'").get(viewer) !== undefined;
 
   let depth = 0;
   function tx<T>(fn: () => T): T {
@@ -1897,34 +1952,36 @@ function makeStore(db: DatabaseSync, file: string) {
         q(
           `UPDATE network_accounts SET catchup_state = 'pending', catchup_attempts = 0
            WHERE catchup_state != 'idle'
-             AND EXISTS (SELECT 1 FROM follows f WHERE f.did = network_accounts.did)`,
+             AND ${TRACKED("network_accounts.did")}`,
         ).run().changes,
       );
     },
 
-    /** Is `did` in any cached follow list? (Only followed accounts' logs are stored.) */
+    /** Is `did` tracked (TRACKED: followed on tvlog, a suggestion candidate)? Only those accounts' logs are stored. */
     isFollowed(did: string): boolean {
-      return q("SELECT 1 FROM follows WHERE did = ? LIMIT 1").get(did) !== undefined;
+      return q(`SELECT 1 WHERE ${TRACKED("?1")}`).get(did) !== undefined;
     },
 
-    /** Known accounts this viewer follows that were never caught up: queue them. */
+    /** Known accounts in this viewer's row or suggestions that were never caught up: queue them. */
     queueFollowedCatchups(viewer: string): number {
       return Number(
         q(
           `UPDATE network_accounts SET catchup_state = 'pending', catchup_attempts = 0
            WHERE catchup_state = 'idle'
-             AND did IN (SELECT did FROM follows WHERE viewer = ?)`,
+             AND (did IN (SELECT did FROM follows WHERE viewer = ?1)
+               OR did IN (SELECT did FROM bsky_follows WHERE viewer = ?1)
+               OR did IN (SELECT did FROM tv_follows WHERE subject = ?1))`,
         ).run(viewer).changes,
       );
     },
 
-    /** Every known, never-caught-up account that some cached follow list holds: queue it. */
+    /** Every known, never-caught-up tracked account: queue it. */
     queueAllFollowedCatchups(): number {
       return Number(
         q(
           `UPDATE network_accounts SET catchup_state = 'pending', catchup_attempts = 0
            WHERE catchup_state = 'idle'
-             AND EXISTS (SELECT 1 FROM follows f WHERE f.did = network_accounts.did)`,
+             AND ${TRACKED("network_accounts.did")}`,
         ).run().changes,
       );
     },
@@ -2007,8 +2064,8 @@ function makeStore(db: DatabaseSync, file: string) {
 
     /**
      * Retention: rows older than `minCreatedMs`, each account past its newest
-     * `cap`, and every row of an account no cached follow list holds any more
-     * (it goes back to idle, so a later follow catches it up again).
+     * `cap`, and every row of an account no longer TRACKED (it goes back to
+     * idle, so a later follow catches it up again).
      */
     pruneNetwork(minCreatedMs: number, cap: number): number {
       return tx(() => {
@@ -2016,13 +2073,13 @@ function makeStore(db: DatabaseSync, file: string) {
         n += Number(
           q(
             `DELETE FROM network_logs
-             WHERE NOT EXISTS (SELECT 1 FROM follows f WHERE f.did = network_logs.did)`,
+             WHERE NOT ${TRACKED("network_logs.did")}`,
           ).run().changes,
         );
         q(
           `UPDATE network_accounts SET catchup_state = 'idle', catchup_attempts = 0
            WHERE catchup_state != 'idle'
-             AND NOT EXISTS (SELECT 1 FROM follows f WHERE f.did = network_accounts.did)`,
+             AND NOT ${TRACKED("network_accounts.did")}`,
         ).run();
         n += Number(
           q(
@@ -2038,9 +2095,9 @@ function makeStore(db: DatabaseSync, file: string) {
     },
 
     /**
-     * Drops follow lists not refreshed since `before` (with every follow row
-     * of those viewers, tvlog ones too: friends/core.ts puts those back on
-     * the viewer's next visit), and profiles of accounts with no rows left.
+     * Drops Bluesky follow lists not refreshed since `before` (an opted-in
+     * viewer who hasn't visited: read again on their next visit), and
+     * profiles of accounts with no rows left. tvlog follows stay.
      */
     pruneFriendsCaches(followsBefore: number, profilesBefore: number): { followLists: number; profiles: number } {
       return tx(() => {
@@ -2048,7 +2105,7 @@ function makeStore(db: DatabaseSync, file: string) {
           (r) => r.viewer,
         );
         for (const v of stale) {
-          q("DELETE FROM follows WHERE viewer = ?").run(v);
+          q("DELETE FROM bsky_follows WHERE viewer = ?").run(v);
           q("DELETE FROM follow_lists WHERE viewer = ?").run(v);
         }
         // Members of the directory (signed in here, or seen with tvlog
@@ -2067,7 +2124,15 @@ function makeStore(db: DatabaseSync, file: string) {
       });
     },
 
-    networkCounts(): { accounts: number; rows: number; profiles: number; followLists: number; catchupsPending: number } {
+    networkCounts(): {
+      accounts: number;
+      rows: number;
+      profiles: number;
+      followLists: number;
+      catchupsPending: number;
+      bskySuggestOn: number;
+      dismissed: number;
+    } {
       const n = (sql: string) => (q(sql).get() as { n: number }).n;
       return {
         accounts: n("SELECT COUNT(*) AS n FROM network_accounts"),
@@ -2075,6 +2140,8 @@ function makeStore(db: DatabaseSync, file: string) {
         profiles: n("SELECT COUNT(*) AS n FROM network_profiles"),
         followLists: n("SELECT COUNT(*) AS n FROM follow_lists"),
         catchupsPending: n("SELECT COUNT(*) AS n FROM network_accounts WHERE catchup_state = 'pending'"),
+        bskySuggestOn: n("SELECT COUNT(*) AS n FROM suggest_prefs WHERE bluesky = 'on'"),
+        dismissed: n("SELECT COUNT(*) AS n FROM suggest_dismissed"),
       };
     },
 
@@ -2093,30 +2160,98 @@ function makeStore(db: DatabaseSync, file: string) {
     },
 
     /**
-     * Replaces the viewer's cached Bluesky follow list in one transaction:
-     * the Bluesky bit (via & 1) of the viewer's rows; a row that only had
-     * that bit goes, a tvlog follow (via & 2) stays.
+     * Replaces the viewer's cached Bluesky follow list (bsky_follows) in one
+     * transaction, only while they have Bluesky suggestions on (a read that
+     * finishes after they turned it off writes nothing). False when off.
      */
-    replaceFollows(viewer: string, dids: string[], truncated: boolean, now: number): void {
-      tx(() => {
-        q("UPDATE follows SET via = via & ~1 WHERE viewer = ?").run(viewer);
-        q("DELETE FROM follows WHERE viewer = ? AND via = 0").run(viewer);
-        const ins = q(
-          `INSERT INTO follows (viewer, did, via) VALUES (?, ?, 1)
-           ON CONFLICT (viewer, did) DO UPDATE SET via = via | 1`,
-        );
+    replaceFollows(viewer: string, dids: string[], truncated: boolean, now: number): boolean {
+      return tx(() => {
+        if (!bskyOn(viewer)) return false;
+        q("DELETE FROM bsky_follows WHERE viewer = ?").run(viewer);
+        const ins = q("INSERT OR IGNORE INTO bsky_follows (viewer, did) VALUES (?, ?)");
         for (const d of dids) ins.run(viewer, d);
         q(
           `INSERT INTO follow_lists (viewer, fetched_at, follows, truncated) VALUES (?, ?, ?, ?)
            ON CONFLICT (viewer) DO UPDATE SET fetched_at = excluded.fetched_at,
              follows = excluded.follows, truncated = excluded.truncated`,
         ).run(viewer, now, dids.length, truncated ? 1 : 0);
+        return true;
       });
     },
 
+    // --- suggestions (schema v11) ----------------------------------------------
+
+    /** The viewer's answer to "See who you know on tvlog?": null = not asked yet. */
+    bskySuggest(viewer: string): "on" | "off" | null {
+      const r = q("SELECT bluesky FROM suggest_prefs WHERE viewer = ?").get(viewer) as { bluesky: string } | undefined;
+      return r ? (r.bluesky === "on" ? "on" : "off") : null;
+    },
+
     /**
-     * Sets the viewer's tvlog follows in the Friends row's follow set (the
-     * tvlog bit, via & 2) to exactly `dids`; a row left with no bit goes.
+     * Turns Bluesky suggestions on, or off ("Not now", "Stop suggesting from
+     * Bluesky"): off also deletes the viewer's stored Bluesky follow list.
+     */
+    setBskySuggest(viewer: string, on: boolean, now: number): void {
+      tx(() => {
+        q(
+          `INSERT INTO suggest_prefs (viewer, bluesky, answered_at) VALUES (?, ?, ?)
+           ON CONFLICT (viewer) DO UPDATE SET bluesky = excluded.bluesky, answered_at = excluded.answered_at`,
+        ).run(viewer, on ? "on" : "off", now);
+        if (!on) {
+          q("DELETE FROM bsky_follows WHERE viewer = ?").run(viewer);
+          q("DELETE FROM follow_lists WHERE viewer = ?").run(viewer);
+        }
+      });
+    },
+
+    /** Hides `did` from the viewer's "People you know" for good (at most `cap` kept per viewer, oldest dropped). */
+    dismissSuggestion(viewer: string, did: string, now: number, cap = 2000): void {
+      tx(() => {
+        q(
+          `INSERT INTO suggest_dismissed (viewer, did, dismissed_at) VALUES (?, ?, ?)
+           ON CONFLICT (viewer, did) DO UPDATE SET dismissed_at = excluded.dismissed_at`,
+        ).run(viewer, did, now);
+        q(
+          `DELETE FROM suggest_dismissed WHERE viewer = ?1 AND did IN (
+             SELECT did FROM suggest_dismissed WHERE viewer = ?1 ORDER BY dismissed_at DESC, did LIMIT -1 OFFSET ?2)`,
+        ).run(viewer, cap);
+      });
+    },
+
+    dismissedSuggestions(viewer: string): Set<string> {
+      return new Set(
+        (q("SELECT did FROM suggest_dismissed WHERE viewer = ?").all(viewer) as { did: string }[]).map((r) => r.did),
+      );
+    },
+
+    /**
+     * The newest network logs of each of `dids` (suggestion cards: what
+     * they've been watching), newest first, at most `perAccount` each.
+     */
+    networkLogsOf(dids: string[], minCreatedMs: number, perAccount: number): FriendLog[] {
+      const out: FriendLog[] = [];
+      const st = q(
+        `SELECT did, rkey, tmdb_id, season, episode, created_ms FROM network_logs
+         WHERE did = ? AND created_ms >= ? ORDER BY created_ms DESC, rkey DESC LIMIT ?`,
+      );
+      for (const d of dids) {
+        for (const r of st.all(d, minCreatedMs, perAccount) as {
+          did: string;
+          rkey: string;
+          tmdb_id: number;
+          season: number;
+          episode: number;
+          created_ms: number;
+        }[]) {
+          out.push({ did: r.did, rkey: r.rkey, tmdbId: r.tmdb_id, season: r.season, episode: r.episode, createdMs: r.created_ms });
+        }
+      }
+      return out.sort((a, b) => b.createdMs - a.createdMs || (a.rkey < b.rkey ? 1 : -1));
+    },
+
+    /**
+     * Sets the viewer's tvlog follows in the Following row's follow set
+     * (via = 2; since v11 the set holds nothing else) to exactly `dids`.
      * Returns how many rows changed.
      */
     setTvlogRowFollows(viewer: string, dids: string[]): number {
@@ -2145,13 +2280,14 @@ function makeStore(db: DatabaseSync, file: string) {
       });
     },
 
-    /** Whether the viewer has any follow in the Friends row's set (either source). */
+    /** Whether the viewer has any follow in the Following row's set. */
     hasRowFollows(viewer: string): boolean {
       return q("SELECT 1 FROM follows WHERE viewer = ? LIMIT 1").get(viewer) !== undefined;
     },
 
     /**
-     * The viewer's Bluesky follows that are on tvlog: the account has signed
+     * The viewer's Bluesky follows (bsky_follows: only stored while they
+     * have Bluesky suggestions on) that are on tvlog: the account has signed
      * in here (accounts) or was seen with tvlog records (network_accounts,
      * logs_seen), the members directory's rule. No
      * crawl: only what the server already knows. Up to `limit`.
@@ -2159,8 +2295,8 @@ function makeStore(db: DatabaseSync, file: string) {
     blueskyFollowsOnTvlog(viewer: string, limit: number): string[] {
       return (
         q(
-          `SELECT f.did FROM follows f
-           WHERE f.viewer = ? AND (f.via & 1) != 0 AND f.did != ?
+          `SELECT f.did FROM bsky_follows f
+           WHERE f.viewer = ? AND f.did != ?
              AND (EXISTS (SELECT 1 FROM accounts a WHERE a.did = f.did)
                OR EXISTS (SELECT 1 FROM network_accounts n WHERE n.did = f.did AND n.logs_seen = 1))
            LIMIT ?`,

@@ -5,9 +5,10 @@ import EpisodeArt from "@/components/EpisodeArt";
 import { sectionHeading } from "@/components/ui/headings";
 
 /**
- * The home's compact poster rows (Discover, and Friends under it): a heading,
+ * The home's compact poster rows (Discover, then Following and People you
+ * know under it): a heading,
  * then one tight horizontal row of 2:3 posters, about 4.3 visible at a 402pt
- * phone width (or, shape="still", 16:9 episode stills for Friends: 146 wide,
+ * phone width (or, shape="still", 16:9 episode stills for Following: 146 wide,
  * 82 tall, same gap, radius and heading). Sized so two of them (one with a two-line caption) fit in the
  * top half of an 874pt-tall screen, header included.
  *
@@ -18,7 +19,7 @@ import { sectionHeading } from "@/components/ui/headings";
 // Poster width; height follows at 2:3 (82 → 123).
 const POSTER_ROW_CARD_WIDTH = "w-[82px]";
 const POSTER_ROW_IMAGE_SIZES = "82px";
-// shape="still" (the Friends row: items are episodes): a 16:9 episode still,
+// shape="still" (Following / People you know: items are episodes): a 16:9 episode still,
 // 146 wide → 82 tall, about 2.6 visible at 402pt.
 const POSTER_ROW_STILL_WIDTH = "w-[146px]";
 const POSTER_ROW_STILL_SIZES = "146px";
@@ -40,10 +41,10 @@ export interface PosterRowItem {
   // The link's accessible name (the show's title); never drawn.
   label: string;
   // Optional lines under the poster (Discover has none). Kept short: the
-  // Friends row's budget is two text-xs lines (32px).
+  // Following row's budget is two text-xs lines (32px).
   caption?: ReactNode;
   // A line between the art and the caption that is its own link (the
-  // Friends row's author, to their profile). With one, the art and the
+  // Following row's author, to their profile). With one, the art and the
   // caption are two links to `href` (the caption's hidden from assistive
   // tech and the tab order: the art's link already names the item).
   byline?: ReactNode;
@@ -51,6 +52,10 @@ export interface PosterRowItem {
   // posterUrl shown whole (EpisodeArt's fallbacks).
   stillUrl?: string | null;
   backdropUrl?: string | null;
+  // Drawn instead of the art (same frame): "People you know" without a log.
+  art?: ReactNode;
+  // Over the art's top-right corner, outside its link (a dismiss button).
+  overlay?: ReactNode;
 }
 
 /** A section heading + row; renders nothing when there are no items. */
@@ -107,14 +112,16 @@ function PosterRow({
       className={`${posterRowClass} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/40`}
     >
       {items.map((item, i) => (
-        <li key={item.key} className={`${still ? POSTER_ROW_STILL_WIDTH : POSTER_ROW_CARD_WIDTH} shrink-0 snap-start`}>
+        <li key={item.key} className={`${still ? POSTER_ROW_STILL_WIDTH : POSTER_ROW_CARD_WIDTH} relative shrink-0 snap-start`}>
           <Link
             href={item.href}
             prefetch={false}
             aria-label={item.label}
             className="block"
           >
-            {still ? (
+            {item.art ? (
+              item.art
+            ) : still ? (
               <EpisodeArt
                 stillUrl={item.stillUrl ?? null}
                 backdropUrl={item.backdropUrl ?? null}
@@ -128,6 +135,7 @@ function PosterRow({
             )}
             {!item.byline && item.caption && <div className="mt-1">{item.caption}</div>}
           </Link>
+          {item.overlay && <div className="absolute right-0 top-0">{item.overlay}</div>}
           {item.byline && <div className="mt-1">{item.byline}</div>}
           {item.byline && item.caption && (
             <Link href={item.href} prefetch={false} tabIndex={-1} aria-hidden className="block">

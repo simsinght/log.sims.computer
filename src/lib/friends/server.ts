@@ -22,7 +22,9 @@ import { getStore } from "@/lib/appview/service";
 import { createJetstream, jetstreamHealth, type Jetstream } from "@/lib/appview/jetstream";
 import { FOLLOWS_API } from "@/lib/tiers/limits";
 import { getSeasonEpisodesShared, getShowDetailShared, type ShowDetail, type TmdbEpisode } from "@/lib/tmdb";
-import { createFriends, type Friends, type RowItem } from "./core";
+import { createFriends, type Friends, type RowItem, type Suggestion } from "./core";
+import type { FriendsItem } from "./feed";
+import { count } from "@/lib/metrics/counters";
 import { NETWORK_COLLECTION, friendsEnabled, isPlausibleDid, type FriendProfile } from "./feed";
 import { guardedGetJson, vetUrl } from "@/lib/net/safeFetch";
 import { getPublicRecord } from "@/lib/social/remote";
@@ -210,13 +212,16 @@ export function startFriends(): void {
   }
 }
 
-export interface FriendsRowItem extends RowItem {
+/** A row item's show title and art. */
+export interface ItemArt {
   title: string;
   /** The (newest) episode's still, else the show's backdrop / poster (EpisodeArt's fallbacks). */
   stillUrl: string | null;
   backdropUrl: string | null;
   posterUrl: string | null;
 }
+
+export type FriendsRowItem = RowItem & ItemArt;
 
 // Stills ~145pt wide at 3x: the Next up cards' size.
 const STILL_SIZE = "w780";
@@ -241,11 +246,42 @@ function by<T>(p: Promise<T>, deadline: number, fallback: T): Promise<T> {
 }
 
 /**
- * The home's Friends row for `viewer`: one local query, then cached TMDB
- * data for at most ten items, all fetched `shared` (never a guest's lookup
- * allowance): the show (its name; required) and the season (the episode's
- * still; optional — the show's backdrop or poster stands in when it isn't
- * there in time). [] when off. Never rejects; done within `waitMs`.
+ * Show titles and art for row items: cached TMDB data, all fetched `shared`
+ * (never a guest's lookup allowance): the show (its name; required) and the
+ * season (the episode's still; optional — the show's backdrop or poster
+ * stands in when it isn't there by `deadline`). Items without a show title
+ * by then come back null.
+ */
+function decorate<T extends FriendsItem>(items: T[], deadline: number): Promise<(T & ItemArt) | null>[] {
+  const ids = [...new Set(items.map((i) => i.tmdbId))];
+  const seasons = [...new Set(items.map((i) => `${i.tmdbId}:${i.season}`))];
+  // Both started at once; shows are needed, stills are a bonus.
+  const showP = ids.map((id) => by(getShowDetailShared(id).then((d) => d as ShowDetail | null), deadline, null));
+  const seasonP = seasons.map((k) => {
+    const [id, sn] = k.split(":").map(Number);
+    return by(getSeasonEpisodesShared(id, sn).then((e) => e as TmdbEpisode[] | null), deadline, null);
+  });
+  const shows = new Map(ids.map((id, i) => [id, showP[i]] as const));
+  const eps = new Map(seasons.map((k, i) => [k, seasonP[i]] as const));
+  return items.map(async (it) => {
+    const d = await shows.get(it.tmdbId);
+    if (!d?.title) return null;
+    const season = await eps.get(`${it.tmdbId}:${it.season}`);
+    const ep = season?.find((e) => e.episodeNumber === it.episode);
+    return {
+      ...it,
+      title: d.title,
+      stillUrl: imageUrl(ep?.stillPath, STILL_SIZE),
+      backdropUrl: imageUrl(d.backdropPath, BACKDROP_SIZE),
+      posterUrl: imageUrl(d.posterPath, POSTER_SIZE),
+    };
+  });
+}
+
+/**
+ * The home's Following row for `viewer` (their tvlog follows' recent logs):
+ * one local query, then cached TMDB data for at most ten items. [] when off.
+ * Never rejects; done within `waitMs`.
  */
 export async function friendsRowFor(viewer: string, waitMs: number = FRIENDS_WAIT_MS): Promise<FriendsRowItem[]> {
   const f = friends();
@@ -254,35 +290,90 @@ export async function friendsRowFor(viewer: string, waitMs: number = FRIENDS_WAI
   try {
     const items = await by(f.rowWithin(viewer, Math.max(0, waitMs - 500)), deadline - 400, []);
     if (items.length === 0) return [];
-    const ids = [...new Set(items.map((i) => i.tmdbId))];
-    const seasons = [...new Set(items.map((i) => `${i.tmdbId}:${i.season}`))];
-    // Both started at once; shows are needed, stills are a bonus.
-    const showP = ids.map((id) => by(getShowDetailShared(id).then((d) => d as ShowDetail | null), deadline, null));
-    const seasonP = seasons.map((k) => {
-      const [id, sn] = k.split(":").map(Number);
-      return by(getSeasonEpisodesShared(id, sn).then((e) => e as TmdbEpisode[] | null), deadline, null);
-    });
-    const shows = new Map(ids.map((id, i) => [id, showP[i]] as const));
-    const eps = new Map(seasons.map((k, i) => [k, seasonP[i]] as const));
     const out: FriendsRowItem[] = [];
-    for (const it of items) {
-      const d = await shows.get(it.tmdbId);
-      if (!d?.title) continue;
-      const season = await eps.get(`${it.tmdbId}:${it.season}`);
-      const ep = season?.find((e) => e.episodeNumber === it.episode);
-      out.push({
-        ...it,
-        title: d.title,
-        stillUrl: imageUrl(ep?.stillPath, STILL_SIZE),
-        backdropUrl: imageUrl(d.backdropPath, BACKDROP_SIZE),
-        posterUrl: imageUrl(d.posterPath, POSTER_SIZE),
-      });
+    for (const p of decorate(items, deadline)) {
+      const it = await p;
+      if (it) out.push(it);
     }
     return out;
   } catch (err) {
     console.warn("[friends] row failed; leaving it out", { error: (err as { name?: string })?.name ?? "unknown" });
     return [];
   }
+}
+
+/** A "People you know" card: the person, and what they've been watching when known (with its art). */
+export interface SuggestionCard extends Omit<Suggestion, "item"> {
+  item: (FriendsItem & ItemArt) | null;
+}
+
+/**
+ * The home's "People you know" (core.ts suggestionsWithin), with art for
+ * the ones that have recent public logs. A person whose show can't be named
+ * in time is still shown, without the log. [] when off. Never rejects.
+ */
+export async function suggestionsFor(viewer: string, waitMs: number = FRIENDS_WAIT_MS): Promise<SuggestionCard[]> {
+  const f = friends();
+  if (!f) return [];
+  const deadline = Date.now() + waitMs;
+  try {
+    const people = await by(f.suggestionsWithin(viewer, Math.max(0, waitMs - 500)), deadline - 400, []);
+    const withItems = people.filter((p) => p.item);
+    const arts = decorate(withItems.map((p) => p.item!), deadline);
+    const art = new Map<string, FriendsItem & ItemArt>();
+    for (let i = 0; i < withItems.length; i++) {
+      const a = await arts[i];
+      if (a) art.set(withItems[i].did, a);
+    }
+    return people.map((p) => ({ ...p, item: art.get(p.did) ?? null }));
+  } catch (err) {
+    console.warn("[friends] suggestions failed; leaving them out", { error: (err as { name?: string })?.name ?? "unknown" });
+    return [];
+  }
+}
+
+/**
+ * The viewer's answer to "See who you know on tvlog?": null = not asked
+ * yet, "unavailable" when the machinery is off (nothing is offered).
+ */
+export function blueskySuggestState(viewer: string): "on" | "off" | null | "unavailable" {
+  try {
+    const store = getStore();
+    if (!friends() || !store) return "unavailable";
+    return store.bskySuggest(viewer);
+  } catch {
+    return "unavailable";
+  }
+}
+
+/**
+ * Turns Bluesky suggestions on (then reads the viewer's public Bluesky
+ * follows, waiting up to `waitMs` for it) or off (deletes the stored list;
+ * also "Not now"). False when unavailable.
+ */
+export async function setBlueskySuggest(
+  viewer: string,
+  on: boolean,
+  waitMs = 4_000,
+): Promise<{ ok: false } | { ok: true; found: number }> {
+  const f = friends();
+  const store = getStore();
+  if (!f || !store) return { ok: false };
+  store.setBskySuggest(viewer, on, Date.now());
+  count(on ? "friends.bskyOptIns" : "friends.bskyOptOuts");
+  if (!on) return { ok: true, found: 0 };
+  await by(f.refreshFollows(viewer), Date.now() + waitMs, false);
+  // How many of them are here that the viewer doesn't follow yet.
+  const following = new Set(store.tvFollowing(viewer, 5_000).map((x) => x.did));
+  return { ok: true, found: store.blueskyFollowsOnTvlog(viewer, 200).filter((d) => !following.has(d)).length };
+}
+
+/** Hides `did` from the viewer's "People you know" for good. */
+export function dismissSuggestion(viewer: string, did: string): boolean {
+  const store = getStore();
+  if (!store || !isPlausibleDid(did)) return false;
+  store.dismissSuggestion(viewer, did, Date.now());
+  return true;
 }
 
 /**
@@ -305,7 +396,7 @@ export async function profilesFor(dids: string[], waitMs = 2_500): Promise<Map<s
   return f.profilesWithin(dids, waitMs);
 }
 
-/** The viewer's Bluesky follows who are on tvlog (Find friends). [] when the Friends machinery is off. */
+/** The viewer's Bluesky follows who are on tvlog (Find friends). [] unless they turned Bluesky suggestions on, or when the machinery is off. */
 export async function blueskyFollowsOnTvlog(viewer: string, waitMs = 2_500, limit = 200): Promise<string[]> {
   const f = friends();
   if (!f) return [];
@@ -336,7 +427,14 @@ export function wantTvName(did: string): void {
 export function friendsHealth():
   | { enabled: false }
   | ({ enabled: true; network: ReturnType<typeof jetstreamHealth> } & Record<
-      "knownAccounts" | "rows" | "profiles" | "followLists" | "catchupsPending" | "tvlogFollows",
+      | "knownAccounts"
+      | "rows"
+      | "profiles"
+      | "followLists"
+      | "catchupsPending"
+      | "tvlogFollows"
+      | "bskySuggestOn"
+      | "dismissedSuggestions",
       number
     >) {
   try {
@@ -352,6 +450,8 @@ export function friendsHealth():
       followLists: h.followLists,
       catchupsPending: h.catchupsPending,
       tvlogFollows: h.tvlogFollows,
+      bskySuggestOn: h.bskySuggestOn,
+      dismissedSuggestions: h.dismissedSuggestions,
     };
   } catch {
     return { enabled: false };
@@ -366,6 +466,7 @@ export function friendsGauges(): Record<string, number> {
     "network.open": h.network.connected ? 1 : 0,
     "friends.knownAccounts": h.knownAccounts,
     "friends.followLists": h.followLists,
+    "friends.bskySuggestOn": h.bskySuggestOn,
     "friends.profiles": h.profiles,
     "rows.networkLogs": h.rows,
   };

@@ -118,9 +118,10 @@ async function Lists({ agent }: { agent: Agent & { did: string } }) {
   );
 }
 
-// "Following 3 · Friends 1" under the header, each only when above zero
-// (nothing at all for someone who follows no one on tvlog), linking to the
-// list. Friends = you follow each other.
+// "Following 3 · Followers 2 · Friends 1" under the header, each only when
+// above zero (nothing at all when all are zero), linking to the list
+// (/profile/following: its Friends, Following and Followers sections).
+// Friends = you follow each other. Followers: so being followed is visible.
 async function FollowCounts({ agent }: { agent: Agent & { did: string } }) {
   let following: string[] = [];
   try {
@@ -128,22 +129,25 @@ async function FollowCounts({ agent }: { agent: Agent & { did: string } }) {
   } catch {
     return null;
   }
-  if (following.length === 0) return null;
-  const friends = mutuals(following, followersOf(agent.did)).length;
+  const followers = followersOf(agent.did);
+  const friends = mutuals(following, followers).length;
+  const parts = [
+    { label: "Following", n: following.length, href: "/profile/following" },
+    { label: "Followers", n: followers.length, href: "/profile/following#followers" },
+    { label: "Friends", n: friends, href: "/profile/following#friends" },
+  ].filter((p) => p.n > 0);
+  if (parts.length === 0) return null;
   const n = (v: number) => <span className="font-semibold text-gray-200">{v.toLocaleString("en-US")}</span>;
   return (
     <p className="mt-3 text-center text-sm text-gray-400">
-      <Link href="/profile/following" prefetch={false} className="hover:text-gray-200">
-        Following {n(following.length)}
-      </Link>
-      {friends > 0 && (
-        <>
-          <span aria-hidden> · </span>
-          <Link href="/profile/following#friends" prefetch={false} className="hover:text-gray-200">
-            Friends {n(friends)}
+      {parts.map((p, i) => (
+        <span key={p.label}>
+          {i > 0 && <span aria-hidden> · </span>}
+          <Link href={p.href} prefetch={false} className="hover:text-gray-200">
+            {p.label} {n(p.n)}
           </Link>
-        </>
-      )}
+        </span>
+      ))}
     </p>
   );
 }
