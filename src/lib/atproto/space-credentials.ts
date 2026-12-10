@@ -37,6 +37,7 @@ import {
 } from "@/lib/atproto/space-uri";
 import { resolveIdentity } from "@/lib/atproto/identity";
 import { guardedFetch } from "@/lib/net/safeFetch";
+import { ttlCache } from "@/lib/ttlCache";
 
 type AudienceDid = Parameters<typeof createSpaceSigHeaders>[0]["audience"];
 
@@ -62,7 +63,7 @@ interface CachedCredential {
 // Held in module memory, not the session cookie: a private key must not ride
 // in a cookie. A restart or a second instance just re-mints (cheap).
 const sessions = new Map<string, Map<string, CachedCredential>>();
-const pdsCache = new Map<string, { url: string; expiresAtMs: number }>();
+const pdsCache = ttlCache<string, string>({ ttlMs: PDS_TTL_MS });
 
 function credentialsFor(sessionDid: string): Map<string, CachedCredential> {
   let m = sessions.get(sessionDid);
@@ -75,10 +76,8 @@ function credentialsFor(sessionDid: string): Map<string, CachedCredential> {
 
 async function pdsUrlFor(did: string): Promise<string> {
   const hit = pdsCache.get(did);
-  if (hit && hit.expiresAtMs > Date.now()) return hit.url;
-  const url = (await resolveIdentity(did)).pdsUrl;
-  pdsCache.set(did, { url, expiresAtMs: Date.now() + PDS_TTL_MS });
-  return url;
+  if (hit !== undefined) return hit;
+  return pdsCache.set(did, (await resolveIdentity(did)).pdsUrl);
 }
 
 const bareAgents = new Map<string, AtpAgent>();

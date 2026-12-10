@@ -1,47 +1,36 @@
-import { NextRequest, NextResponse } from "next/server";
-import { getAuthedAgent } from "@/lib/atproto/agent";
-import { addShowToList, removeShowFromList } from "@/lib/atproto/lists";
-import { listError, parseTmdbId } from "@/lib/listsApi";
+import { NextResponse } from "next/server";
+import { addShowToList, ListError, removeShowFromList } from "@/lib/atproto/lists";
+import { errorJson, errorResponse, parseTmdbId, readJson, trimmedString, withAuth } from "@/lib/route";
 
 export const runtime = "nodejs";
+
+type Params = { params: Promise<{ rkey: string }> };
 
 /**
  * A custom list's shows: POST { tmdbId, title } adds one (idempotent),
  * DELETE ?tmdbId= takes it off.
  */
-export async function POST(request: NextRequest, { params }: { params: Promise<{ rkey: string }> }) {
-  const agent = await getAuthedAgent();
-  if (!agent || !agent.did) {
-    return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
-  }
+export const POST = withAuth<Params>(async (agent, request, { params }) => {
   const { rkey } = await params;
-  let body: { tmdbId?: unknown; title?: unknown };
-  try {
-    body = (await request.json()) as typeof body;
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
-  }
+  const body = await readJson<{ tmdbId?: unknown; title?: unknown }>(request);
+  if (body instanceof Response) return body;
   const tmdbId = parseTmdbId(body.tmdbId);
-  if (tmdbId === null) return NextResponse.json({ error: "Invalid tmdbId" }, { status: 400 });
-  const title = typeof body.title === "string" ? body.title.trim() : "";
+  if (tmdbId === null) return errorJson("Invalid tmdbId");
+  const title = trimmedString(body.title);
   try {
     return NextResponse.json(await addShowToList(agent, agent.did, rkey, { tmdbId, title }));
   } catch (err) {
-    return listError(err);
+    return errorResponse(err, [ListError]);
   }
-}
+});
 
-export async function DELETE(request: NextRequest, { params }: { params: Promise<{ rkey: string }> }) {
-  const agent = await getAuthedAgent();
-  if (!agent || !agent.did) {
-    return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
-  }
+export const DELETE = withAuth<Params>(async (agent, request, { params }) => {
   const { rkey } = await params;
   const tmdbId = parseTmdbId(request.nextUrl.searchParams.get("tmdbId"));
-  if (tmdbId === null) return NextResponse.json({ error: "Invalid tmdbId" }, { status: 400 });
+  if (tmdbId === null) return errorJson("Invalid tmdbId");
   try {
     return NextResponse.json(await removeShowFromList(agent, agent.did, rkey, tmdbId));
   } catch (err) {
-    return listError(err);
+    return errorResponse(err, [ListError]);
   }
-}
+});

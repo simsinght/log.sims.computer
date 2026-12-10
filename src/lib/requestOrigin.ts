@@ -9,8 +9,3 @@ import { originForHeaders } from "@/config/hosts";
 export async function requestOrigin(): Promise<string> {
   return originForHeaders(await headers());
 }
-
-/** An absolute URL for `path` on the current request's configured origin. */
-export async function absoluteUrl(path: string): Promise<URL> {
-  return new URL(path, await requestOrigin());
-}

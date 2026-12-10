@@ -6,6 +6,9 @@ import { SLOW_DOWN_MESSAGE, takeGuestLookup } from "@/lib/tiers/server";
 import { addMsSince, count, tmdbKind } from "@/lib/metrics/counters";
 import { deriveTrendingTv, type TrendingShow } from "@/lib/discover";
 import { derivePersonSearch, type TmdbPersonSearchResult } from "@/lib/personSearch";
+import { singleton } from "@/lib/singleton";
+import { inRoot } from "@/lib/rootContext";
+import { tmdbApiBaseOverride, tmdbApiKey, tmdbDiskCacheOff, tmdbLogRequests } from "@/lib/config";
 
 export type { TmdbPersonSearchResult };
 
@@ -120,7 +123,7 @@ export function isSlowDown(err: unknown): boolean {
 }
 
 function apiKey(): string | undefined {
-  return process.env.TMDB_API_KEY;
+  return tmdbApiKey();
 }
 
 export function isConfigured(): boolean {
@@ -131,13 +134,13 @@ export function isConfigured(): boolean {
 // (path only — never the query string, which carries the key). This is how
 // the per-surface TMDB counts in docs/access-patterns.md are measured.
 function logRequest(path: string): void {
-  if (process.env.TMDB_LOG_REQUESTS === "1") console.log(`[tmdb] GET ${path}`);
+  if (tmdbLogRequests()) console.log(`[tmdb] GET ${path}`);
 }
 
 // Ops/testing override for the API origin (e.g. an unroutable host to rehearse
 // a TMDB outage). Unset in production.
 function apiBase(): string {
-  return process.env.TMDB_API_BASE_URL?.trim() || TMDB_BASE_URL;
+  return tmdbApiBaseOverride() ?? TMDB_BASE_URL;
 }
 
 /**
@@ -178,26 +181,26 @@ async function fetchTmdbJson(path: string, timeoutMs: number): Promise<unknown> 
  * TVLOG_DATA_DIR when there is one. On globalThis, like the appview: route
  * chunks and dev HMR may each load this module, but there is one file handle.
  */
-const cacheGlobal = globalThis as unknown as { __tvlogTmdbCache?: TmdbCache };
-
 function tmdbCache(): TmdbCache {
-  if (cacheGlobal.__tvlogTmdbCache) return cacheGlobal.__tvlogTmdbCache;
-  const root = (globalThis as { __tvlogRootContext?: <R>(f: () => R) => R }).__tvlogRootContext;
+  return singleton("__tvlogTmdbCache", openTmdbCache);
+}
+
+function openTmdbCache(): TmdbCache {
   const common = {
     fetchRaw: (p: string, t: number) => countedUpstream(p, () => fetchTmdbJson(p, t)),
     admit: admitLookup,
     // Background refreshes run in the server's root async context (captured
     // in src/instrumentation.ts), never inside the render that triggered
     // them, where Next's fetch de-duplication could replay its responses.
-    detached: <R,>(fn: () => R): R => (root ? root(fn) : fn()),
+    detached: inRoot,
   };
   let cache: TmdbCache;
-  const dir = process.env.TVLOG_TMDB_CACHE === "off" ? null : dataDir();
+  const dir = tmdbDiskCacheOff() ? null : dataDir();
   if (!dir) {
     cache = createTmdbCache({
       ...common,
       store: null,
-      disabledReason: process.env.TVLOG_TMDB_CACHE === "off" ? "TVLOG_TMDB_CACHE=off" : "no usable TVLOG_DATA_DIR",
+      disabledReason: tmdbDiskCacheOff() ? "TVLOG_TMDB_CACHE=off" : "no usable TVLOG_DATA_DIR",
     });
   } else {
     try {
@@ -212,7 +215,6 @@ function tmdbCache(): TmdbCache {
       cache = createTmdbCache({ ...common, store: null, disabledReason: "file failed to open" });
     }
   }
-  cacheGlobal.__tvlogTmdbCache = cache;
   return cache;
 }
 

@@ -1,7 +1,7 @@
 /**
  * The OAuth scopes both tvlog clients ask for, and the questions the app
- * asks of a granted scope. Standalone (no imports) so the check scripts can
- * load it: `node scripts/oauth-scope-check.ts` verifies these strings against
+ * asks of a granted scope. Standalone (its one import, ../config.ts, has
+ * none of its own) so the check scripts can load it: `node scripts/oauth-scope-check.ts` verifies these strings against
  * the reference grammar in @atproto/oauth-scopes and against every collection
  * the app writes.
  *
@@ -23,6 +23,7 @@
  * re-derives a refreshed token's scope from the original request, never from
  * the current metadata), so a change never breaks a signed-in session.
  */
+import { includeEnabled } from "../config.ts";
 
 // Every collection the app writes to the user's PUBLIC repo, under either
 // client (a spaces-client token replaces the default one for that DID, so
@@ -120,11 +121,6 @@ export interface ClientScopes {
   request: string;
   // What it asks for when that is refused with invalid_scope, in order.
   fallbacks: string[];
-}
-
-/** Whether the permission-set consent is on (TVLOG_OAUTH_INCLUDE=on). */
-export function includeEnabled(env: Record<string, string | undefined> = process.env): boolean {
-  return (env.TVLOG_OAUTH_INCLUDE ?? "").trim().toLowerCase() === "on";
 }
 
 /**

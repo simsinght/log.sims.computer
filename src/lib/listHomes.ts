@@ -41,12 +41,8 @@ import {
 
 export type ListHome = "public" | "friends" | "private";
 
-export const LIST_HOMES: readonly ListHome[] = ["public", "friends", "private"];
-
 /** Narrowest audience first: the order a list found in two homes is resolved in. */
 const NARROWNESS: Record<ListHome, number> = { private: 0, friends: 1, public: 2 };
-
-export const HOME_LABELS: Record<ListHome, string> = { public: "Public", friends: "Friends", private: "Private" };
 
 /** `visibility` from a request body: absent, one of the three, or invalid. */
 export function parseListHome(raw: unknown): { ok: true; value: ListHome | undefined } | { ok: false } {
@@ -224,57 +220,6 @@ export function showCount(list: ResolvedList): number {
 
 export function canAddShow(list: ResolvedList): boolean {
   return showCount(list) < MAX_LIST_ITEMS;
-}
-
-/** "2 public, 1 friends": the Settings line's counts, zero homes left out. */
-export function homeCountsLine(counts: Partial<Record<ListHome, number>>): string {
-  const parts = LIST_HOMES.filter((h) => (counts[h] ?? 0) > 0).map((h) => `${counts[h]} ${h}`);
-  return parts.join(", ");
-}
-
-// --- Settings: "Who can see what" -----------------------------------------------
-
-export interface PrivacyRow {
-  label: string;
-  value: string;
-  href?: string;
-}
-
-/**
- * The Settings section's lines for one account (pure): where each kind of
- * data lives for it. A whole diary in a space makes logs and their notes
- * private; otherwise notes follow the account's default (linked to its
- * control). Shelves are public, the watchlist shared when it lives in a
- * shared space. Lists are per list, with counts when every home was read.
- */
-export function privacyRows(input: {
-  diaryLocation: "repo" | "space";
-  noteVisibility: ListHome;
-  notesControl: string | null;
-  watchlistShared: boolean;
-  listCounts: Partial<Record<ListHome, number>> | null;
-}): PrivacyRow[] {
-  const spaceDiary = input.diaryLocation === "space";
-  const counts = input.listCounts ? homeCountsLine(input.listCounts) : "";
-  const notes: PrivacyRow = spaceDiary
-    ? { label: "Notes", value: "Private" }
-    : {
-        label: "Notes",
-        value: HOME_LABELS[input.noteVisibility],
-        ...(input.notesControl ? { href: input.notesControl } : {}),
-      };
-  return [
-    { label: "Logs", value: spaceDiary ? "Private" : "Public" },
-    { label: "Favorites", value: "Public" },
-    { label: "Follows", value: "Public" },
-    { label: "Display name", value: "Public" },
-    {
-      label: "Shelves (Watching, Watched, Watchlist)",
-      value: input.watchlistShared ? "Public, watchlist shared" : "Public",
-    },
-    { label: "Lists", value: counts ? `Per list · ${counts}` : "Per list", href: "/lists" },
-    notes,
-  ];
 }
 
 export { LIST_COLLECTION, LIST_ITEM_COLLECTION };

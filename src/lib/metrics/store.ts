@@ -36,8 +36,6 @@ const MIGRATIONS: string[] = [
   `,
 ];
 
-export const METRICS_SCHEMA_VERSION = MIGRATIONS.length;
-
 type SqliteModule = typeof import("node:sqlite");
 
 function loadSqlite(): SqliteModule {

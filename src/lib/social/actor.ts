@@ -16,6 +16,8 @@
 import { FOLLOWS_API } from "@/lib/tiers/limits";
 import { deriveProfile, isPlausibleDid } from "@/lib/friends/feed";
 import { didDocInfo } from "./remote";
+import { inRoot } from "@/lib/rootContext";
+import { singleton } from "@/lib/singleton";
 
 export interface Actor {
   did: string;
@@ -47,11 +49,6 @@ export function parseActor(raw: string): string | null {
   return HANDLE_RE.test(s) ? s : null;
 }
 
-function inRoot<R>(fn: () => R): R {
-  const root = (globalThis as { __tvlogRootContext?: <T>(f: () => T) => T }).__tvlogRootContext;
-  return root ? root(fn) : fn();
-}
-
 async function getJson(url: URL): Promise<{ status: number; body: unknown }> {
   const res = await inRoot(() =>
     fetch(url, {
@@ -78,8 +75,9 @@ async function resolveHandle(handle: string): Promise<string | null> {
   return status === 200 && isPlausibleDid(did) ? did : null;
 }
 
-const g = globalThis as unknown as { __tvlogActors?: Map<string, { at: number; actor: Actor | null }> };
-const cache = (g.__tvlogActors ??= new Map());
+// A plain Map, not ttlCache: one eviction can make room for up to three
+// keys (input, DID, handle), and the TTL depends on hit or miss.
+const cache = singleton("__tvlogActors", () => new Map<string, { at: number; actor: Actor | null }>());
 
 function remember(key: string, actor: Actor | null): Actor | null {
   if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value as string);

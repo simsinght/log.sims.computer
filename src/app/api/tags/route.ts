@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getAuthedAgent } from "@/lib/atproto/agent";
+import { withAuth } from "@/lib/route";
 import { getSession } from "@/lib/session";
 import { resolveRouting } from "@/lib/atproto/routing";
 import { listWatches } from "@/lib/atproto/records";
@@ -12,12 +12,7 @@ export const dynamic = "force-dynamic";
 // sweep — and the underlying listRecords page ceiling is 100 anyway.
 const TAG_SCAN_LIMIT = 100;
 
-export async function GET() {
-  const agent = await getAuthedAgent();
-  if (!agent || !agent.did) {
-    return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
-  }
-
+export const GET = withAuth(async (agent) => {
   try {
     const routing = await resolveRouting(agent, await getSession());
     const watches = await listWatches(
@@ -43,4 +38,4 @@ export async function GET() {
   } catch (err) {
     return upstreamError(err);
   }
-}
+});

@@ -23,17 +23,13 @@ import { SETTINGS_COLLECTION, SETTINGS_RKEY } from "@/lib/atproto/diaryMode";
 import { getStore } from "@/lib/appview/service";
 import { wantTvName } from "@/lib/friends/server";
 import { cleanDisplayName } from "@/lib/displayName";
+import { singleton } from "@/lib/singleton";
+import { ttlCache } from "@/lib/ttlCache";
 
 const OWN_TTL_MS = 5 * 60_000;
 const OWN_CACHE_MAX = 500;
 
-const g = globalThis as unknown as { __tvlogOwnNames?: Map<string, { at: number; name: string | null }> };
-const own = (g.__tvlogOwnNames ??= new Map());
-
-function rememberOwn(did: string, name: string | null): void {
-  if (own.size >= OWN_CACHE_MAX) own.delete(own.keys().next().value as string);
-  own.set(did, { at: Date.now(), name });
-}
+const own = singleton("__tvlogOwnNames", () => ttlCache<string, string | null>({ ttlMs: OWN_TTL_MS, max: OWN_CACHE_MAX }));
 
 /** The index's answer for `did`: known (its settings are indexed) or not. */
 function fromIndex(did: string): { known: true; name: string | null } | { known: false; name: string | null; checked: boolean } {
@@ -54,14 +50,13 @@ export async function ownDisplayName(agent: Agent & { did: string }): Promise<st
   const idx = fromIndex(agent.did);
   if (idx.known) return idx.name;
   const hit = own.get(agent.did);
-  if (hit && Date.now() - hit.at < OWN_TTL_MS) return hit.name;
+  if (hit !== undefined) return hit;
   try {
     const rec = await getRecord(agent, PUBLIC_REPO, { repo: agent.did, collection: SETTINGS_COLLECTION, rkey: SETTINGS_RKEY });
-    const name = cleanDisplayName(rec?.value.displayName);
-    rememberOwn(agent.did, name);
-    return name;
+    return own.set(agent.did, cleanDisplayName(rec?.value.displayName));
   } catch {
-    return hit?.name ?? null;
+    // The last name read, however old: better than Bluesky's for a blip.
+    return own.peek(agent.did) ?? null;
   }
 }
 
@@ -107,7 +102,7 @@ export async function writeOwnDisplayName(agent: Agent & { did: string }, name: 
         validate: false,
         swapRecord: existing ? existing.cid || undefined : null,
       });
-      rememberOwn(agent.did, name);
+      own.set(agent.did, name);
       return name;
     } catch (err) {
       if (attempt === 0 && isSwapError(err)) continue;

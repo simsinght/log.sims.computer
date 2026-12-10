@@ -32,6 +32,9 @@ import {
 } from "@/lib/lists";
 import { labelled } from "@/lib/listHomes";
 import { count, addMsSince } from "@/lib/metrics/counters";
+import { inRoot } from "@/lib/rootContext";
+import { singleton } from "@/lib/singleton";
+import { errName } from "@/lib/errors";
 
 const NEGATIVE_TTL_MS = 2 * 60_000;
 // A friend's lists change more often than a page is reloaded: a minute, and
@@ -53,21 +56,10 @@ interface Globals {
   cache: Map<string, Entry>;
   inflight: Map<string, Promise<void>>;
 }
-const g = globalThis as unknown as { __tvlogFriendsLists?: Globals };
-const S: Globals = (g.__tvlogFriendsLists ??= { cache: new Map(), inflight: new Map() });
+const S: Globals = singleton("__tvlogFriendsLists", (): Globals => ({ cache: new Map(), inflight: new Map() }));
 
 function k(viewer: string, author: string): string {
   return `${viewer} ${author}`;
-}
-
-function detached<T>(fn: () => T): T {
-  const root = (globalThis as { __tvlogRootContext?: <R>(f: () => R) => R }).__tvlogRootContext;
-  return root ? root(fn) : fn();
-}
-
-function errName(err: unknown): string {
-  const e = err as { name?: string; status?: number; error?: string };
-  return [e?.name, e?.status, e?.error].filter((x) => x !== undefined && x !== "").join(":") || "unknown";
 }
 
 /** Whether viewer and author follow each other on tvlog (the index); false without one. */
@@ -89,7 +81,7 @@ function fetchFor(agent: Agent, viewer: string, author: string): Promise<void> {
   const key = k(viewer, author);
   const inflight = S.inflight.get(key);
   if (inflight) return inflight;
-  const p = detached(async () => {
+  const p = inRoot(async () => {
     const started = Date.now();
     try {
       const uri = (c: string, rkey: string) => `at://${author}/${c}/${rkey}`;

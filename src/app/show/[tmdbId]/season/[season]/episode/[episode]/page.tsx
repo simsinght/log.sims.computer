@@ -12,12 +12,12 @@ import {
   type TmdbEpisode,
 } from "@/lib/tmdb";
 import SlowDown from "@/components/SlowDown";
-import { errFields } from "@/lib/atproto/spaces";
+import { errFields } from "@/lib/errors";
 import EpisodeArt from "@/components/EpisodeArt";
 import EpisodeTitleRow, {
   type SharePlacement,
 } from "@/components/EpisodeTitleRow";
-import { favoriteKey } from "@/lib/favorites";
+import { favoriteRkey } from "@/lib/favorites";
 import PeopleRow from "@/components/PeopleRow";
 import ClampedText from "@/components/ClampedText";
 import { EpisodeNote, FriendNotes } from "@/components/ShowNotes";
@@ -236,7 +236,7 @@ export default async function EpisodePage({
                     title: show.title,
                     name: `${show.title} ${label}`,
                     initial: state.favorites.includes(
-                      favoriteKey({ tmdbId: show.tmdbId, season: seasonNumber, episode: episodeNumber }),
+                      favoriteRkey({ tmdbId: show.tmdbId, season: seasonNumber, episode: episodeNumber }),
                     ),
                   }
                 : null

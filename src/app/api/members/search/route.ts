@@ -1,4 +1,5 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
+import { errorJson, notAuthenticated } from "@/lib/route";
 import { getSession } from "@/lib/session";
 import { getStore } from "@/lib/appview/service";
 import { membersDirectoryWithin } from "@/lib/friends/server";
@@ -6,6 +7,7 @@ import { count } from "@/lib/metrics/counters";
 import { createTokenBuckets } from "@/lib/tiers/bucket";
 import { MEMBERS, parseMemberQuery, toMemberResult } from "@/lib/members";
 import { SLOW_DOWN_MESSAGE } from "@/lib/tiers/messages";
+import { singleton } from "@/lib/singleton";
 
 export const runtime = "nodejs";
 
@@ -22,13 +24,13 @@ export const runtime = "nodejs";
  * is never logged or counted by content. With the index off: no results.
  */
 
-const g = globalThis as unknown as { __tvlogMembersSearch?: ReturnType<typeof createTokenBuckets> };
-
 function buckets() {
-  return (g.__tvlogMembersSearch ??= createTokenBuckets({
-    capacity: MEMBERS.perMinute,
-    perMinute: MEMBERS.perMinute,
-  }));
+  return singleton("__tvlogMembersSearch", () =>
+    createTokenBuckets({
+      capacity: MEMBERS.perMinute,
+      perMinute: MEMBERS.perMinute,
+    }),
+  );
 }
 
 const NO_STORE = { "Cache-Control": "no-store" };
@@ -36,10 +38,10 @@ const NO_STORE = { "Cache-Control": "no-store" };
 export async function GET(request: NextRequest) {
   const session = await getSession();
   const viewer = session.did;
-  if (!viewer) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
+  if (!viewer) return notAuthenticated();
 
   const parsed = parseMemberQuery(request.nextUrl.searchParams.get("q"));
-  if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400 });
+  if (!parsed.ok) return errorJson(parsed.error);
 
   if (!buckets().take(viewer)) {
     count("members.refused");

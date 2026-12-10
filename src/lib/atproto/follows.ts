@@ -4,7 +4,7 @@
  * Writes go through ./write (budget, metrics, appview write-through).
  */
 import type { Agent } from "@atproto/api";
-import { PUBLIC_REPO, deleteRecord, getRecord, listRecords, putRecord } from "./write.ts";
+import { PUBLIC_REPO, deleteRecord, listRecords, putRecord } from "./write.ts";
 import { rkeyFromUri } from "./writeObserver.ts";
 import { grantedScope } from "./listCopy.ts";
 import { ReauthRequiredError, scopeCanFollow } from "./scopes.ts";
@@ -44,12 +44,6 @@ export async function deleteFollow(agent: Agent, did: string, subject: string): 
   const rkey = followRkey(subject);
   await deleteRecord(agent, PUBLIC_REPO, { repo: did, collection: FOLLOW_COLLECTION, rkey });
   return { rkey };
-}
-
-/** Whether the account follows `subject`: one getRecord at the subject's key. */
-export async function getOwnFollow(agent: Agent, did: string, subject: string): Promise<boolean> {
-  const r = await getRecord(agent, PUBLIC_REPO, { repo: did, collection: FOLLOW_COLLECTION, rkey: followRkey(subject) });
-  return r !== null && toFollow(rkeyFromUri(r.uri), r.value) !== null;
 }
 
 /** Every usable follow in the account's repo, newest first (bounded walk). */

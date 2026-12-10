@@ -1,8 +1,8 @@
-import { NextResponse, type NextRequest } from "next/server";
-import { getAuthedAgent } from "@/lib/atproto/agent";
+import { NextResponse } from "next/server";
+import { errorJson, withAuth } from "@/lib/route";
 import { getSession } from "@/lib/session";
 import { resolveRouting } from "@/lib/atproto/routing";
-import { errFields } from "@/lib/atproto/spaces";
+import { errFields } from "@/lib/errors";
 import { isValidSeasonsCursor } from "@/lib/historySeasons";
 import { historySeasonsPage } from "@/lib/appview/readers";
 import { upstreamError } from "@/lib/apiErrors";
@@ -20,22 +20,17 @@ export const dynamic = "force-dynamic";
 // can't be confirmed gets an error, never its public repo.
 // With ?q=&tag=&binge= (src/lib/historyFilter.ts) only the rows with a
 // matching log, matched over the whole history (src/lib/historySearch.ts).
-export async function GET(request: NextRequest) {
-  const agent = await getAuthedAgent();
-  if (!agent || !agent.did) {
-    return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
-  }
-
+export const GET = withAuth(async (agent, request) => {
   const cursor = request.nextUrl.searchParams.get("cursor") ?? undefined;
   if (cursor !== undefined && !isValidSeasonsCursor(cursor)) {
-    return NextResponse.json({ error: "Bad cursor" }, { status: 400 });
+    return errorJson("Bad cursor");
   }
 
   const filter = parseHistoryFilter(request.nextUrl.searchParams);
 
   try {
     const routing = await resolveRouting(agent, await getSession());
-    const page = await historySeasonsPage(agent as typeof agent & { did: string }, routing, cursor, filter);
+    const page = await historySeasonsPage(agent, routing, cursor, filter);
     return NextResponse.json(page, {
       headers: { "Cache-Control": "private, no-store" },
     });
@@ -43,4 +38,4 @@ export async function GET(request: NextRequest) {
     console.error("[history] seasons page failed", { did: agent.did, ...errFields(err) });
     return upstreamError(err);
   }
-}
+});

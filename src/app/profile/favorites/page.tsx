@@ -1,6 +1,6 @@
 import { requireAgent } from "@/lib/requireAuth";
 import { favorites } from "@/lib/appview/readers";
-import { errFields } from "@/lib/atproto/spaces";
+import { errFields } from "@/lib/errors";
 import type { Favorite } from "@/lib/favorites";
 import { FavoritesGrid } from "@/components/ProfileRows";
 import { Page, PageTitle } from "@/components/ui/Page";

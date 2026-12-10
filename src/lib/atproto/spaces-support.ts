@@ -20,6 +20,7 @@
  * can choose it: the probe goes through the SSRF guard (guardedFetch).
  */
 import { guardedFetch } from "../net/safeFetch.ts";
+import { singleton } from "../singleton.ts";
 
 export type SpacesSupport = "supported" | "unsupported" | "unknown";
 
@@ -49,7 +50,7 @@ type FetchLike = (
 
 export async function probeSpacesSupport(
   pdsUrl: string,
-  fetchImpl: FetchLike = guardedFetch as unknown as FetchLike,
+  fetchImpl: FetchLike = guardedFetch,
   timeoutMs = 5000,
 ): Promise<SpacesSupport> {
   try {
@@ -71,10 +72,7 @@ export async function probeSpacesSupport(
 // a few minutes (so a blip doesn't stick).
 const DEFINITIVE_MS = 24 * 60 * 60 * 1000;
 const UNKNOWN_MS = 5 * 60 * 1000;
-const g = globalThis as unknown as {
-  __tvlogSpacesSupport?: Map<string, { value: SpacesSupport; at: number }>;
-};
-const cache = (g.__tvlogSpacesSupport ??= new Map());
+const cache = singleton("__tvlogSpacesSupport", () => new Map<string, { value: SpacesSupport; at: number }>());
 
 export async function spacesSupportFor(
   pdsUrl: string,

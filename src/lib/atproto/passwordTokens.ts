@@ -1,5 +1,6 @@
 import type { AtpSessionData } from "@atproto/api";
 import { openKeyValueMap, type KeyValueMap } from "@/lib/durableStore";
+import { singleton } from "@/lib/singleton";
 
 // Latest app-password tokens per DID, kept server-side.
 //
@@ -13,13 +14,8 @@ import { openKeyValueMap, type KeyValueMap } from "@/lib/durableStore";
 //
 // Durable under TVLOG_DATA_DIR like the OAuth session store, in memory without.
 
-const globalRef = globalThis as typeof globalThis & {
-  __tvlogPasswordTokens?: KeyValueMap<AtpSessionData>;
-};
-
 function tokens(): KeyValueMap<AtpSessionData> {
-  return (globalRef.__tvlogPasswordTokens ??=
-    openKeyValueMap<AtpSessionData>("password-sessions"));
+  return singleton("__tvlogPasswordTokens", () => openKeyValueMap<AtpSessionData>("password-sessions"));
 }
 
 /** How many app-password sessions are stored (a count, for the resource metrics). */

@@ -27,8 +27,12 @@ export async function register(): Promise<void> {
       // page render's context (whose fetch de-duplication would replay that
       // render's earlier responses to a later re-read of the same URLs).
       const { AsyncLocalStorage } = await import("node:async_hooks");
-      (globalThis as { __tvlogRootContext?: unknown }).__tvlogRootContext =
-        AsyncLocalStorage.snapshot();
+      const { setRootContext } = await import("@/lib/rootContext");
+      setRootContext(AsyncLocalStorage.snapshot());
+      // Friends-only notes hear of follow changes from the appview, which
+      // doesn't import them: registered before the stream starts.
+      const { startFriendsNotes } = await import("@/lib/friendsNotes/server");
+      startFriendsNotes();
       const { startAppview } = await import("@/lib/appview/service");
       startAppview();
     } catch (err) {

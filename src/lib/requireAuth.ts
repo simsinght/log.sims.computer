@@ -4,6 +4,7 @@ import type { Agent } from "@atproto/api";
 import { getAuthedAgent } from "@/lib/atproto/agent";
 import { getSession } from "@/lib/session";
 import { PATH_HEADER, loginPath, safeNextPath } from "@/lib/authGate";
+import { notAuthenticated } from "@/lib/route";
 
 async function currentPath(): Promise<string> {
   const h = await headers();
@@ -31,5 +32,5 @@ export async function requireAgent(): Promise<Agent & { did: string }> {
 export async function apiUnauthorized(): Promise<Response | null> {
   const session = await getSession();
   if (session.did) return null;
-  return Response.json({ error: "Not authenticated" }, { status: 401 });
+  return notAuthenticated();
 }

@@ -1,6 +1,6 @@
-import { NextRequest, NextResponse } from "next/server";
-import { getAuthedAgent } from "@/lib/atproto/agent";
-import { errFields } from "@/lib/atproto/spaces";
+import { NextResponse } from "next/server";
+import { errorJson, readJson, withAuth } from "@/lib/route";
+import { errFields } from "@/lib/errors";
 import { upstreamError } from "@/lib/apiErrors";
 import { parseOwnDisplayName } from "@/lib/displayName";
 import { writeOwnDisplayName } from "@/lib/displayNameServer";
@@ -15,27 +15,19 @@ export const runtime = "nodejs";
  * 400 when it has line breaks or other invisible characters, or is over 64
  * characters. Answers { displayName } as it now is.
  */
-export async function PUT(request: NextRequest) {
-  const agent = await getAuthedAgent();
-  if (!agent || !agent.did) {
-    return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
-  }
-  let body: { displayName?: unknown };
-  try {
-    body = (await request.json()) as typeof body;
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
-  }
+export const PUT = withAuth(async (agent, request) => {
+  const body = await readJson<{ displayName?: unknown }>(request);
+  if (body instanceof Response) return body;
   if (typeof body !== "object" || body === null || !("displayName" in body)) {
-    return NextResponse.json({ error: "displayName is required (null to clear)" }, { status: 400 });
+    return errorJson("displayName is required (null to clear)");
   }
   const parsed = parseOwnDisplayName(body.displayName);
-  if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400 });
+  if (!parsed.ok) return errorJson(parsed.error);
   try {
-    const displayName = await writeOwnDisplayName(agent as typeof agent & { did: string }, parsed.value);
+    const displayName = await writeOwnDisplayName(agent, parsed.value);
     return NextResponse.json({ displayName });
   } catch (err) {
     console.error("[settings/display-name] write failed", errFields(err));
     return upstreamError(err, { message: "Couldn't save your name to your PDS. Try again in a moment." });
   }
-}
+});

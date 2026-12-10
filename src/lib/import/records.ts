@@ -11,7 +11,6 @@ import { TV, TV_SHOW_WORK_TYPE } from "../mediaType.ts";
 import {
   LIST_COLLECTION,
   LIST_ITEM_COLLECTION,
-  SHELF_NAMES,
   isShelfItem,
   listUriFor,
   shelfListRkey,
@@ -34,8 +33,6 @@ export type ListType =
   | "currently_watching_tv_shows"
   | "watched_tv_shows"
   | "tv_show_watchlist";
-
-export const LIST_NAMES: Record<ListType, string> = SHELF_NAMES as Record<ListType, string>;
 
 export interface RepoRecord {
   uri: string;

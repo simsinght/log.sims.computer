@@ -1,4 +1,5 @@
 import type { SessionOptions } from "iron-session";
+import { isProduction } from "./config.ts";
 
 // Kept free of next/headers so middleware can import it too: the middleware
 // unseals the same cookie with the same password the route handlers use.
@@ -74,7 +75,7 @@ export const sessionOptions: SessionOptions = {
   cookieOptions: {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    secure: isProduction(),
     path: "/",
   },
 };

@@ -25,22 +25,19 @@ import { getSeasonEpisodesShared, getShowDetailShared, type ShowDetail, type Tmd
 import { createFriends, type Friends, type RowItem, type Suggestion } from "./core";
 import type { FriendsItem } from "./feed";
 import { count } from "@/lib/metrics/counters";
-import { NETWORK_COLLECTION, friendsEnabled, isPlausibleDid, type FriendProfile } from "./feed";
+import { NETWORK_COLLECTION, isPlausibleDid, type FriendProfile } from "./feed";
 import { guardedGetJson, vetUrl } from "@/lib/net/safeFetch";
 import { getPublicRecord } from "@/lib/social/remote";
 import { SETTINGS_COLLECTION, SETTINGS_RKEY } from "@/lib/atproto/diaryMode";
+import { inRoot } from "@/lib/rootContext";
+import { singleton } from "@/lib/singleton";
+import { friendsEnabled, jetstreamHosts, relayUrl } from "@/lib/config";
 
 const FETCH_TIMEOUT_MS = 8_000;
 const MAX_BODY_BYTES = 1024 * 1024;
-const RELAY = process.env.TVLOG_RELAY_URL?.trim() || "https://bsky.network";
+const RELAY = relayUrl();
 /** How long the home waits for the row (alongside its other reads), like Discover. */
 export const FRIENDS_WAIT_MS = 1500;
-
-
-function inRoot<R>(fn: () => R): R {
-  const root = (globalThis as { __tvlogRootContext?: <T>(f: () => T) => T }).__tvlogRootContext;
-  return root ? root(fn) : fn();
-}
 
 function fetchError(name: string, status?: number): Error {
   return Object.assign(new Error("request failed"), { name, status });
@@ -157,8 +154,7 @@ interface FriendsGlobal {
   jet: Jetstream | null;
   started: boolean;
 }
-const g = globalThis as unknown as { __tvlogFriends?: FriendsGlobal };
-const S: FriendsGlobal = (g.__tvlogFriends ??= { friends: null, jet: null, started: false });
+const S: FriendsGlobal = singleton("__tvlogFriends", (): FriendsGlobal => ({ friends: null, jet: null, started: false }));
 
 function friends(): Friends | null {
   if (S.friends) return S.friends;
@@ -183,7 +179,7 @@ export function startFriends(): void {
     const f = friends();
     if (!f || S.started) return;
     S.started = true;
-    const hosts = process.env.TVLOG_JETSTREAM_HOSTS?.split(",").map((h) => h.trim()).filter(Boolean);
+    const hosts = jetstreamHosts();
     S.jet = createJetstream({
       hosts,
       collections: [NETWORK_COLLECTION],

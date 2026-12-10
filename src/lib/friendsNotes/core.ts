@@ -172,11 +172,6 @@ export interface NoteMeta {
   updatedMs: number;
 }
 
-const RKEY_RE = /^[A-Za-z0-9._:~-]{1,512}$/;
-export function isPlausibleRkey(rkey: string): boolean {
-  return RKEY_RE.test(rkey) && rkey !== "." && rkey !== "..";
-}
-
 /**
  * What the metadata index keeps of one at.stim.tv.note: the show, season
  * and episode and when it was last written. Never the text. Null for a

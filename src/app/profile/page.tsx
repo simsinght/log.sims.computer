@@ -4,7 +4,7 @@ import type { Agent } from "@atproto/api";
 import { requireAgent } from "@/lib/requireAuth";
 import { getSession, type AppSession } from "@/lib/session";
 import { resolveRouting } from "@/lib/atproto/routing";
-import { errFields } from "@/lib/atproto/spaces";
+import { errFields } from "@/lib/errors";
 import type { WatchlistShow } from "@/lib/atproto/records";
 import { RECENT_ROW_LIMIT, type RecentSeason } from "@/lib/recentWatches";
 import { customLists, favorites, recentSeasons, watchlist } from "@/lib/appview/readers";

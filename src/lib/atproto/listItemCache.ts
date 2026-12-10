@@ -25,7 +25,10 @@
 // listItems only ever live in the public repo (the shared-watchlist space uses
 // its own collection and is not cached), so the key is DID + "public".
 // Single-process like the TMDB/OAuth caches; on globalThis so dev HMR doesn't
-// fork it. No imports, so it can be checked standalone.
+// fork it. Its one import (../singleton.ts) has none of its own, so it can be
+// checked standalone.
+import { singleton } from "../singleton.ts";
+
 const LIST_ITEMS_TTL_MS = 60 * 1000;
 const LIST_ITEMS_MAX_ACCOUNTS = 50;
 
@@ -37,13 +40,7 @@ interface ListItemsState {
   inflight?: { gen: number; promise: Promise<SlimItem[]> };
 }
 
-const listItemsGlobal = globalThis as unknown as {
-  __tvlogListItems?: Map<string, ListItemsState>;
-};
-const listItemsCache = (listItemsGlobal.__tvlogListItems ??= new Map<
-  string,
-  ListItemsState
->());
+const listItemsCache = singleton("__tvlogListItems", () => new Map<string, ListItemsState>());
 
 function listItemsKey(did: string): string {
   return `${did}|public`;

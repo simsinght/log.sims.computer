@@ -35,7 +35,7 @@ const read = (p: string) => fs.readFileSync(new URL(`../${p}`, import.meta.url),
 const login = read("src/app/api/auth/test-login/route.ts");
 check("test-login reads its credentials only through the gate", /testLoginCredentials\(\)/.test(login) && !/process\.env\.ATP_TEST/.test(login));
 const record = read("src/app/api/debug/record/route.ts");
-check("debug/record answers 404 when off", /if \(!debugRoutesEnabled\(\)\)[\s\S]{0,120}status: 404/.test(record));
+check("debug/record answers 404 when off", /if \(!debugRoutesEnabled\(\)\)[\s\S]{0,120}(status: 404|errorJson\("Not found", 404\))/.test(record));
 const mw = read("src/middleware.ts");
 check("the middleware 404s /api/debug/** before the sign-in gate", /startsWith\("\/api\/debug\/"\)\) && !debugRoutesEnabled\(\)/.test(mw) && mw.indexOf("debugRoutesEnabled()") < mw.indexOf("isPublicPath(pathname)"));
 check("the sample import (page and route) uses the same gate", /testLoginCredentials\(\) !== null/.test(read("src/app/settings/page.tsx")) && /testLoginCredentials\(\) !== null/.test(read("src/app/api/import/route.ts")));

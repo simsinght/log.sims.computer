@@ -20,14 +20,11 @@ import {
 import { resolveIdentity } from "@/lib/atproto/identity";
 import type { AppSession } from "@/lib/session";
 import { spacesExpectedFor } from "@/lib/atproto/spaces-hosts";
-import { noteSignIn } from "@/lib/appview/service";
+import { singleton } from "@/lib/singleton";
+import { errFields } from "@/lib/errors";
 
 // The unauthenticated "does this PDS support spaces" check (Settings).
-export {
-  classifySpacesProbe,
-  spacesSupportFor,
-  type SpacesSupport,
-} from "@/lib/atproto/spaces-support";
+export { spacesSupportFor } from "@/lib/atproto/spaces-support";
 
 // A space's `type` is an NSID describing its modality; `skey` differentiates
 // multiple spaces of the same type under one owner. tvlog fixes both so the
@@ -95,17 +92,6 @@ function errText(err: unknown): { status?: number; text: string } {
     status: e?.status,
     text: `${e?.error ?? ""} ${e?.message ?? ""}`.toLowerCase(),
   };
-}
-
-// Structured fields for logging a caught error — status/error/message only, no
-// request/response bodies or tokens.
-export function errFields(err: unknown): {
-  status?: number;
-  error?: string;
-  message?: string;
-} {
-  const e = err as Xrpcish;
-  return { status: e?.status, error: e?.error, message: e?.message };
 }
 
 function isMethodUnsupported(err: unknown): boolean {
@@ -306,11 +292,6 @@ export async function probeFriendsSpace(agent: Agent, ownerDid: string): Promise
     if (isSpaceNotFoundText(err)) return "missing";
     return "unknown";
   }
-}
-
-/** Does the author's friends space exist? (A scope error throws.) */
-export function friendsSpaceExists(agent: Agent, ownerDid: string): Promise<boolean> {
-  return spaceExists(agent, friendsSpaceUri(ownerDid));
 }
 
 /**
@@ -525,6 +506,17 @@ export function isOwnedBy(spaceUri: string, ownerDid: string): boolean {
 }
 
 /**
+ * Told about every sign-in (initSpacesForSession): the appview
+ * (src/lib/appview/service.ts noteSignIn) registers itself here when it
+ * loads, at server start, so this module doesn't import it. Never throws.
+ */
+const signInObserver = singleton<{ fn?: (did: string | undefined) => void }>("__tvlogSignInObserver", () => ({}));
+
+export function observeSignIn(fn: (did: string | undefined) => void): void {
+  signInObserver.fn = fn;
+}
+
+/**
  * Best-effort sign-in hook. Probes and caches spaces capability on the
  * session for an account that uses its diary space — the whole diary there
  * (diary mode "space"), private notes, or a token from the spaces client
@@ -541,7 +533,7 @@ export async function initSpacesForSession(
 ): Promise<void> {
   const did = agent.did;
   // Both sign-in paths come through here: tell the appview (never throws).
-  noteSignIn(did);
+  signInObserver.fn?.(did);
   const usesSpace =
     spacesExpectedFor(session) || session.diaryMode?.noteVisibility === "private";
   if (!usesSpace && session.oauthClient !== "spaces") {

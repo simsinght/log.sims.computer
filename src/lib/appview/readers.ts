@@ -99,6 +99,7 @@ import {
   watchesOfMatchedShows,
   type FilterView,
 } from "@/lib/historySearch";
+import { readerLog } from "@/lib/config";
 
 type Caller = Agent & { did: string };
 
@@ -131,7 +132,7 @@ function pagingStore(did: string): Store | null {
 
 // TVLOG_READER_LOG=1 logs which path answered each read (reader name and
 // path only — never a DID or record contents). For measuring and checks.
-const LOG_PATHS = process.env.TVLOG_READER_LOG === "1";
+const LOG_PATHS = readerLog();
 function served<T>(reader: string, path: "index" | "pds", value: T): T {
   if (LOG_PATHS) console.info(`[readers] ${reader} ${path}`);
   return value;
@@ -682,12 +683,6 @@ async function ownLists(agent: Caller, reader: string): Promise<OwnListView> {
  */
 export async function customLists(agent: Caller): Promise<CustomList[]> {
   return customListsOf((await ownLists(agent, "lists")).resolved);
-}
-
-/** The caller's lists with what Settings' "Who can see what" needs. */
-export async function ownListsSummary(agent: Caller): Promise<{ lists: CustomList[]; complete: boolean }> {
-  const view = await ownLists(agent, "lists");
-  return { lists: customListsOf(view.resolved), complete: view.read.friends && view.read.private };
 }
 
 /** Someone's PUBLIC custom lists from the index (other people's profiles: src/lib/social/person.ts). */

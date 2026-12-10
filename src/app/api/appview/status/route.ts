@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
-import { getAuthedAgent } from "@/lib/atproto/agent";
+import { withAuth, type AuthedAgent } from "@/lib/route";
 import { getSession } from "@/lib/session";
 import { resolveRouting } from "@/lib/atproto/routing";
 import { listRecords, type WriteDestination } from "@/lib/atproto/write";
@@ -9,6 +9,7 @@ import { appviewRuntime, getStore } from "@/lib/appview/service";
 import { planFor } from "@/lib/appview/backfill";
 import { readinessFor } from "@/lib/appview/readers";
 import { runAb } from "@/lib/appview/ab";
+import { indexedWatchRkeys } from "@/lib/watchIndex";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -23,23 +24,15 @@ export const dynamic = "force-dynamic";
  * only — never record contents. POST re-runs the caller's backfill
  * (read-only on the PDS). ?wait=1 waits for a running backfill first.
  */
-export async function GET(request: NextRequest) {
-  return handle(request, false);
-}
+export const GET = withAuth((agent, request) => handle(agent, request, false));
 
-export async function POST(request: NextRequest) {
-  return handle(request, true);
-}
+export const POST = withAuth((agent, request) => handle(agent, request, true));
 
 function hash(lines: string[]): string {
   return createHash("sha256").update(lines.join("\n")).digest("hex").slice(0, 16);
 }
 
-async function handle(request: NextRequest, force: boolean) {
-  const agent = await getAuthedAgent();
-  if (!agent?.did) {
-    return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
-  }
+async function handle(agent: AuthedAgent, request: NextRequest, force: boolean) {
   const did = agent.did;
   const params = request.nextUrl.searchParams;
   try {
@@ -55,19 +48,12 @@ async function handle(request: NextRequest, force: boolean) {
     const account = store.getAccount(did);
     if (!account) return NextResponse.json({ enabled: true, account: null });
 
-    // (a) The in-memory watch index (src/lib/watchIndex.ts), read from its
-    // globalThis map without touching that module: same key, same filter.
-    const key =
-      routing.diary.kind === "space" ? `${did}|space|${routing.diary.spaceUri}` : `${did}|public`;
-    const wi = (
-      globalThis as unknown as {
-        __tvlogWatchIndex?: Map<string, { watches: { rkey: string }[] | null }>;
-      }
-    ).__tvlogWatchIndex?.get(key)?.watches;
+    // (a) The in-memory watch index (src/lib/watchIndex.ts), when warm.
+    const wi = indexedWatchRkeys(did, routing.diary);
     const dbRkeys = store.tvEpisodeWatchRkeys(did);
     let watchIndex: Record<string, unknown> = { warm: false };
     if (wi) {
-      const idx = wi.map((w) => w.rkey).sort();
+      const idx = wi.sort();
       const sorted = [...dbRkeys].sort();
       watchIndex = {
         warm: true,
@@ -114,7 +100,7 @@ async function handle(request: NextRequest, force: boolean) {
     const abParam = params.get("ab");
     if (abParam) {
       ab = await runAb(
-        agent as typeof agent & { did: string },
+        agent,
         routing,
         store,
         abParam === "1" ? null : abParam.split(","),

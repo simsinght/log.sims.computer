@@ -36,6 +36,7 @@ import {
   queryTokens,
   type HistoryFilter,
 } from "@/lib/historyFilter";
+import { singleton } from "@/lib/singleton";
 
 export type FilterView = "episodes" | "seasons" | "shows";
 
@@ -148,10 +149,7 @@ interface CacheEntry {
   binge?: Promise<BingeLevels>;
 }
 
-const g = globalThis as unknown as {
-  __tvlogHistorySearch?: Map<string, CacheEntry>;
-};
-const cache = (g.__tvlogHistorySearch ??= new Map<string, CacheEntry>());
+const cache = singleton("__tvlogHistorySearch", () => new Map<string, CacheEntry>());
 
 /**
  * The cache entry for an account at `key` (the appview's change generation):

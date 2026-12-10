@@ -31,6 +31,7 @@
 import { isSpacesPdsUrl } from "./spaces-hosts.ts";
 import { resolveIdentity } from "./identity.ts";
 import { guardedFetch } from "../net/safeFetch.ts";
+import { singleton } from "../singleton.ts";
 
 export const SETTINGS_COLLECTION = "at.stim.tv.settings";
 export const SETTINGS_RKEY = "self";
@@ -140,7 +141,7 @@ type FetchLike = (
 export async function readSettingsRecord(
   pdsUrl: string,
   did: string,
-  fetchImpl: FetchLike = guardedFetch as unknown as FetchLike,
+  fetchImpl: FetchLike = guardedFetch,
   timeoutMs = READ_TIMEOUT_MS,
 ): Promise<SettingsRead> {
   try {
@@ -216,8 +217,7 @@ export function needsSpacesClient(mode: DiaryMode): boolean {
 
 // --- per-process cache --------------------------------------------------------
 
-const g = globalThis as unknown as { __tvlogDiaryModes?: Map<string, CachedMode> };
-const processCache = (g.__tvlogDiaryModes ??= new Map<string, CachedMode>());
+const processCache = singleton("__tvlogDiaryModes", () => new Map<string, CachedMode>());
 
 export function cachedModeFor(did: string): CachedMode | undefined {
   return processCache.get(did);

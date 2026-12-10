@@ -20,10 +20,10 @@ import type { Agent } from "@atproto/api";
 import { dataDir } from "@/lib/durableStore";
 import { resolveIdentity } from "@/lib/atproto/identity";
 import { setWriteListener, type WriteEvent } from "@/lib/atproto/writeObserver";
-import type { RecordRouting } from "@/lib/atproto/routing";
+import { observeRouting, type RecordRouting } from "@/lib/atproto/routing";
+import { observeSignIn } from "@/lib/atproto/spaces";
 import { DRIVER, openStore, type AccountRow, type Store } from "./store";
 import { FOLLOW, LIST, LIST_ITEM, PUBLIC_COLLECTIONS, WATCH, isIndexedCollection } from "./derive";
-import { friendsFollowChanged } from "@/lib/friendsNotes/server";
 import { runBackfill } from "./backfill";
 import { createJetstream, jetstreamHealth, type JetEvent, type Jetstream } from "./jetstream";
 import { count } from "@/lib/metrics/counters";
@@ -33,6 +33,9 @@ import {
   noteCopied,
   sessionCanWriteLists,
 } from "@/lib/atproto/listCopy";
+import { inRoot } from "@/lib/rootContext";
+import { singleton } from "@/lib/singleton";
+import { appviewOff, jetstreamHosts, listCopyOff } from "@/lib/config";
 
 const DB_FILE = "appview.sqlite";
 const CURSOR_KEY = "jetstream.cursor_us";
@@ -87,8 +90,7 @@ interface AppviewGlobal {
   migratedNoStore: Set<string>;
 }
 
-const g = globalThis as unknown as { __tvlogAppview?: AppviewGlobal };
-const S: AppviewGlobal = (g.__tvlogAppview ??= {
+const S: AppviewGlobal = singleton("__tvlogAppview", (): AppviewGlobal => ({
   init: "uninitialized",
   disabledReason: null,
   store: null,
@@ -109,24 +111,13 @@ const S: AppviewGlobal = (g.__tvlogAppview ??= {
   migrationAttempt: new Map(),
   migrationNotBefore: new Map(),
   migratedNoStore: new Set(),
-});
+}));
 
 S.stale ??= new Map();
 S.migrating ??= new Set();
 S.migrationAttempt ??= new Map();
 S.migrationNotBefore ??= new Map();
 S.migratedNoStore ??= new Set();
-
-// Runs `fn` in the server's root async context (captured by
-// src/instrumentation.ts), outside whichever request happened to trigger it.
-// Without this, a re-read started from a page render — or scheduled by a
-// timer that inherited one — runs inside that render's context, where
-// Next's fetch de-duplication can hand it the render's earlier listRecords
-// responses instead of reading the PDS again.
-function detached<T>(fn: () => T): T {
-  const root = (globalThis as { __tvlogRootContext?: <R>(f: () => R) => R }).__tvlogRootContext;
-  return root ? root(fn) : fn();
-}
 
 function log(msg: string, fields?: Record<string, unknown>): void {
   if (fields) console.info(`[appview] ${msg}`, fields);
@@ -148,8 +139,7 @@ export function getStore(): Store | null {
   if (S.init === "ready") return S.store;
   if (S.init === "disabled") return null;
   S.init = "disabled";
-  const off = process.env.TVLOG_APPVIEW?.trim().toLowerCase();
-  if (off === "0" || off === "off" || off === "false") {
+  if (appviewOff()) {
     S.disabledReason = "TVLOG_APPVIEW=off";
     return null;
   }
@@ -187,7 +177,7 @@ export function startAppview(): void {
     if (!store || S.started) return;
     S.started = true;
     // Ops/testing override: comma-separated wss:// hosts.
-    const hosts = process.env.TVLOG_JETSTREAM_HOSTS?.split(",").map((h) => h.trim()).filter(Boolean);
+    const hosts = jetstreamHosts();
     S.jet = createJetstream({
       hosts,
       collections: PUBLIC_COLLECTIONS,
@@ -262,10 +252,18 @@ function onEvent(e: JetEvent): void {
 }
 
 // A follow (the record key IS the subject's DID) changed: friends-only
-// notes keep both sides' member lists in step (src/lib/friendsNotes).
+// notes keep both sides' member lists in step. They register here
+// (src/lib/friendsNotes/server.ts startFriendsNotes, at server start), so the
+// appview doesn't import them.
+const followObserver = singleton<{ fn?: (did: string, subject: string) => void }>("__tvlogFollowObserver", () => ({}));
+
+export function observeFollowChanges(fn: (did: string, subject: string) => void): void {
+  followObserver.fn = fn;
+}
+
 function followChanged(did: string, subject: string): void {
   try {
-    friendsFollowChanged(did, subject);
+    followObserver.fn?.(did, subject);
   } catch {
     // never in the way of indexing
   }
@@ -356,7 +354,7 @@ function backfill(did: string, userAgent: Agent | null, why: string): Promise<bo
   S.dirty.delete(did);
   count("appview.backfills");
   if (why === "reconcile") count("appview.reconciles");
-  const p = detached(async () => {
+  const p = inRoot(async () => {
     const account = store.getAccount(did);
     if (!account) return;
     if (!account.pds) {
@@ -453,7 +451,7 @@ function migrateLists(agent: Agent, routing: RecordRouting, store: Store | null)
   // Ops switch: TVLOG_LIST_COPY=off holds the background copy (pages keep
   // showing the Popfeed records through the plan; a list write still runs
   // the copy for its own account first, ensureOwnLists).
-  if ((process.env.TVLOG_LIST_COPY ?? "").trim().toLowerCase() === "off") return;
+  if (listCopyOff()) return;
   try {
     if (S.migrating.has(did)) return;
     if (store ? store.migrationCompletedAt(did, LIST_COPY_MIGRATION) !== null : S.migratedNoStore.has(did)) {
@@ -469,7 +467,7 @@ function migrateLists(agent: Agent, routing: RecordRouting, store: Store | null)
     logError("list copy check failed", err);
     return;
   }
-  void detached(async () => {
+  void inRoot(async () => {
     try {
       // A token from before the move can't write the new collections: stop
       // here, quietly, and let it try again after the user signs in again.
@@ -522,6 +520,12 @@ function migrateLists(agent: Agent, routing: RecordRouting, store: Store | null)
 }
 
 // --- request hooks ----------------------------------------------------------
+
+// Routing and sign-in tell the appview through these (src/lib/atproto/
+// routing.ts, spaces.ts), so those lower layers don't import this module.
+// Registered when this module loads: at server start (instrumentation.ts).
+observeRouting(noteRouting);
+observeSignIn(noteSignIn);
 
 /** Sign-in hook: the next routing call reconciles if the index is a bit old. */
 export function noteSignIn(did: string | undefined): void {
@@ -650,11 +654,11 @@ export type Readiness =
 // file gone) trips this for a minute: every reader answers from the PDS until
 // it clears, instead of failing page after page on the same broken store.
 const READ_FAILURE_COOLDOWN_MS = 60_000;
-const readFailure = globalThis as unknown as { __tvlogIndexReadFailedUntil?: number };
+const readFailure = singleton("__tvlogIndexReadFailure", () => ({ until: 0 }));
 
 /** Called by a reader whose index query threw; logs the error code only. */
 export function noteIndexReadFailure(err: unknown): void {
-  readFailure.__tvlogIndexReadFailedUntil = Date.now() + READ_FAILURE_COOLDOWN_MS;
+  readFailure.until = Date.now() + READ_FAILURE_COOLDOWN_MS;
   const e = err as { code?: string; name?: string };
   console.error("[appview] index read failed; serving from the PDS", {
     code: e?.code ?? e?.name ?? "unknown",
@@ -663,7 +667,7 @@ export function noteIndexReadFailure(err: unknown): void {
 
 export function indexReadiness(did: string, routing?: RecordRouting): Readiness {
   try {
-    if ((readFailure.__tvlogIndexReadFailedUntil ?? 0) > Date.now()) {
+    if (readFailure.until > Date.now()) {
       return { ready: false, reason: "read-failed" };
     }
     const store = getStore();

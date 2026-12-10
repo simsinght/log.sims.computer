@@ -36,12 +36,12 @@ import {
   ReauthRequiredError,
   SPACES_OAUTH_SCOPE,
   clientScopes,
-  includeEnabled,
   isReauthError,
   scopeAllowsRepo,
   scopeCanFollow,
   scopeCanWriteLists,
 } from "../src/lib/atproto/scopes.ts";
+import { includeEnabled } from "../src/lib/config.ts";
 
 // What sessions from before the lists moved (December 2026) were granted:
 // the Popfeed list collections instead of tvlog's own.

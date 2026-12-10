@@ -35,7 +35,7 @@ import { executeImport, planPoints, type ImportPace } from "./importer.ts";
 import { agentHost } from "@/lib/atproto/write";
 import { forgetOwnLists } from "@/lib/ownLists";
 import { importEstimateMessage, isBlueskyHost, reportsLimits } from "@/lib/atproto/writeBudget";
-import { openKeyValueMap, type KeyValueMap } from "@/lib/durableStore";
+import { openKeyValueMap } from "@/lib/durableStore";
 import { createImportQueue } from "@/lib/tiers/importQueue";
 import {
   GUEST_IMPORT_BATCH_PAUSE_MS,
@@ -47,6 +47,7 @@ import {
 import { invalidateWatchIndex } from "@/lib/watchIndex";
 import { invalidateListItems } from "@/lib/atproto/listItemCache";
 import { count } from "@/lib/metrics/counters";
+import { singleton } from "@/lib/singleton";
 
 // "ready": parsed and planned, waiting for the user to confirm (the preview);
 // nothing has been written. The plan (the parsed export) is held in memory
@@ -91,14 +92,8 @@ export interface ImportMarker {
   total: number;
 }
 
-const store = globalThis as unknown as {
-  __importJobs?: Map<string, ImportJobState>;
-  __importQueue?: ReturnType<typeof createImportQueue>;
-  __importMarkers?: KeyValueMap<ImportMarker>;
-};
-const jobs = store.__importJobs ?? (store.__importJobs = new Map());
-const markers =
-  store.__importMarkers ?? (store.__importMarkers = openKeyValueMap<ImportMarker>("import-jobs"));
+const jobs = singleton("__importJobs", () => new Map<string, ImportJobState>());
+const markers = singleton("__importMarkers", () => openKeyValueMap<ImportMarker>("import-jobs"));
 
 // Rewriting the marker file on every progress tick would be wasteful.
 const MARKER_EVERY_MS = 15_000;
@@ -120,9 +115,7 @@ function dropMarker(did: string): void {
     // the marker is a courtesy; never fail an import over it
   }
 }
-const queue =
-  store.__importQueue ??
-  (store.__importQueue = createImportQueue({ guestSlots: GUEST_IMPORT_SLOTS }));
+const queue = singleton("__importQueue", () => createImportQueue({ guestSlots: GUEST_IMPORT_SLOTS }));
 
 /** Guest imports ahead of this account's queued one (0 = next), or null. */
 export function queuePosition(did: string): number | null {

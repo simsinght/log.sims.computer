@@ -30,6 +30,7 @@ import {
   type WriteDestination,
 } from "@/lib/atproto/write";
 import { earlierWhen, withPrecision, type WatchPrecision, type WatchWhen } from "@/lib/watchDate";
+import { singleton } from "@/lib/singleton";
 
 export interface EpisodeWatch {
   rkey: string;
@@ -60,8 +61,7 @@ interface Entry {
   building: Promise<EpisodeWatch[]> | null;
 }
 
-const g = globalThis as unknown as { __tvlogWatchIndex?: Map<string, Entry> };
-const index = (g.__tvlogWatchIndex ??= new Map<string, Entry>());
+const index = singleton("__tvlogWatchIndex", () => new Map<string, Entry>());
 
 // Write-throughs that arrive while an entry is (re)building: an upserted
 // watch, or the rkey of a deleted one.
@@ -70,6 +70,11 @@ const pending = new WeakMap<Entry, PendingWrite[]>();
 
 function keyFor(did: string, dest: WriteDestination): string {
   return dest.kind === "space" ? `${did}|space|${dest.spaceUri}` : `${did}|public`;
+}
+
+/** The record keys in this diary's index when it is built, else null (GET /api/appview/status). */
+export function indexedWatchRkeys(did: string, dest: WriteDestination): string[] | null {
+  return index.get(keyFor(did, dest))?.watches?.map((w) => w.rkey) ?? null;
 }
 
 function rkeyOf(uri: string): string {

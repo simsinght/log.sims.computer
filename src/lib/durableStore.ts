@@ -16,6 +16,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { dataDirEnv } from "./config.ts";
 
 export const DATA_DIR_ENV = "TVLOG_DATA_DIR";
 
@@ -37,7 +38,7 @@ function errCode(err: unknown): string {
 export function dataDir(): string | null {
   if (dirState.checked) return dirState.dir;
   dirState = { dir: null, checked: true };
-  const raw = process.env[DATA_DIR_ENV]?.trim();
+  const raw = dataDirEnv();
   if (!raw) return null;
   const dir = path.resolve(raw);
   try {

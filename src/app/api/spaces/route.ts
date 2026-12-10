@@ -1,12 +1,12 @@
-import { NextRequest, NextResponse } from "next/server";
-import { getAuthedAgent } from "@/lib/atproto/agent";
+import { NextResponse } from "next/server";
+import { errFields } from "@/lib/errors";
+import { errorJson, readJson, withAuth, type AuthedAgent } from "@/lib/route";
 import { getSession } from "@/lib/session";
 import {
   addSpaceMember,
   createWatchlistSpace,
   detectSpacesCapability,
   diarySpaceUri,
-  errFields,
   getAppSpaces,
   isOwnedBy,
   removeSpaceMember,
@@ -28,7 +28,7 @@ export const runtime = "nodejs";
 // fresh probe read the account as not-capable off an error (definitive or not) —
 // the cached path and the capable cases have no error to report.
 async function resolveCapability(
-  agent: Awaited<ReturnType<typeof getAuthedAgent>>,
+  agent: AuthedAgent,
   ownerDid: string,
 ): Promise<{ capable: boolean; unauthorized: boolean; probeError?: unknown }> {
   const session = await getSession();
@@ -43,7 +43,6 @@ async function resolveCapability(
       unauthorized: session.spacesUnauthorized ?? false,
     };
   }
-  if (!agent) return { capable: false, unauthorized: false };
   const { capable, definitive, unauthorized, error } =
     await detectSpacesCapability(agent, ownerDid);
   if (definitive) {
@@ -58,12 +57,7 @@ async function resolveCapability(
   };
 }
 
-export async function GET() {
-  const agent = await getAuthedAgent();
-  if (!agent || !agent.did) {
-    return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
-  }
-
+export const GET = withAuth(async (agent) => {
   const { capable, unauthorized, probeError } = await resolveCapability(
     agent,
     agent.did,
@@ -97,14 +91,9 @@ export async function GET() {
     });
     return upstreamError(err);
   }
-}
+});
 
-export async function POST(request: NextRequest) {
-  const agent = await getAuthedAgent();
-  if (!agent || !agent.did) {
-    return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
-  }
-
+export const POST = withAuth(async (agent, request) => {
   const { capable, unauthorized, probeError } = await resolveCapability(
     agent,
     agent.did,
@@ -116,10 +105,7 @@ export async function POST(request: NextRequest) {
         ...errFields(probeError),
       });
     }
-    return NextResponse.json(
-      { error: "This account doesn't support spaces." },
-      { status: 400 },
-    );
+    return errorJson("This account doesn't support spaces.");
   }
   if (unauthorized) {
     return NextResponse.json(
@@ -132,12 +118,8 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  let body: { action?: unknown; space?: unknown; identifier?: unknown; did?: unknown };
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
-  }
+  const body = await readJson<{ action?: unknown; space?: unknown; identifier?: unknown; did?: unknown }>(request);
+  if (body instanceof Response) return body;
 
   const action = typeof body.action === "string" ? body.action : "";
   const space = typeof body.space === "string" ? body.space : "";
@@ -146,10 +128,7 @@ export async function POST(request: NextRequest) {
   // removeMembers would fail NotAuthorized server-side anyway; rejecting up front
   // keeps the error clear.
   if (action !== "createWatchlist" && !isOwnedBy(space, agent.did)) {
-    return NextResponse.json(
-      { error: "Unknown or unowned space." },
-      { status: 400 },
-    );
+    return errorJson("Unknown or unowned space.");
   }
 
   try {
@@ -169,10 +148,7 @@ export async function POST(request: NextRequest) {
       if (isDiary) {
         const priv = await spaceHomeRecords(agent, agent.did, "private");
         if (priv.lists.length > 0) {
-          return NextResponse.json(
-            { error: "You have private lists, which diary members could read. Make them Friends or Public first." },
-            { status: 409 },
-          );
+          return errorJson("You have private lists, which diary members could read. Make them Friends or Public first.", 409);
         }
       }
       const identifier =
@@ -183,12 +159,12 @@ export async function POST(request: NextRequest) {
     if (action === "removeMember") {
       const did = typeof body.did === "string" ? body.did : "";
       if (!did) {
-        return NextResponse.json({ error: "Missing DID" }, { status: 400 });
+        return errorJson("Missing DID");
       }
       await removeSpaceMember(agent, space, did);
       return NextResponse.json({ ok: true });
     }
-    return NextResponse.json({ error: "Unknown action" }, { status: 400 });
+    return errorJson("Unknown action");
   } catch (err) {
     console.error("[spaces] mutation failed", {
       did: agent.did,
@@ -197,4 +173,4 @@ export async function POST(request: NextRequest) {
     });
     return upstreamError(err);
   }
-}
+});

@@ -40,6 +40,10 @@ import { resolveIdentity } from "@/lib/atproto/identity";
 import { LIST_COLLECTION, LIST_ITEM_COLLECTION, isShelfListType, type ListRecordIn } from "@/lib/lists";
 import type { ListHome } from "@/lib/listHomes";
 import { count } from "@/lib/metrics/counters";
+import { inRoot } from "@/lib/rootContext";
+import { singleton } from "@/lib/singleton";
+import { ttlCache } from "@/lib/ttlCache";
+import { errName } from "@/lib/errors";
 
 export type SpaceHome = Exclude<ListHome, "public">;
 
@@ -62,8 +66,7 @@ interface Globals {
   touched: Map<string, Set<string>>;
 }
 
-const g = globalThis as unknown as { __tvlogOwnLists?: Globals };
-const S: Globals = (g.__tvlogOwnLists ??= { homes: new Map(), running: new Map(), touched: new Map() });
+const S: Globals = singleton("__tvlogOwnLists", () => ({ homes: new Map(), running: new Map(), touched: new Map() }));
 
 export function homeSpaceUri(did: string, home: SpaceHome): string {
   return home === "friends" ? friendsSpaceUri(did) : diarySpaceUri(did);
@@ -75,16 +78,6 @@ export function homeDest(did: string, home: ListHome): WriteDestination {
 
 function key(did: string, home: SpaceHome): string {
   return `${did} ${home}`;
-}
-
-function errName(err: unknown): string {
-  const e = err as { name?: string; status?: number; error?: string };
-  return [e?.name, e?.status, e?.error].filter((x) => x !== undefined && x !== "").join(":") || "unknown";
-}
-
-function detached<T>(fn: () => T): T {
-  const root = (globalThis as { __tvlogRootContext?: <R>(f: () => R) => R }).__tvlogRootContext;
-  return root ? root(fn) : fn();
 }
 
 function isMissingSpace(err: unknown): boolean {
@@ -122,7 +115,7 @@ function sync(agent: Agent, did: string, home: SpaceHome): Promise<void> {
   if (inflight) return inflight;
   const touched = new Set<string>();
   S.touched.set(k, touched);
-  const p = detached(async () => {
+  const p = inRoot(async () => {
     if (!(await mayRead(agent, did, home))) {
       S.homes.set(k, { lists: new Map(), items: new Map(), at: Date.now(), ok: false });
       return;
@@ -255,13 +248,13 @@ export type HomeAccess = "ok" | "reauth" | "unavailable";
 
 export const LISTS_GRANT_QUIET_MS = 24 * 60 * 60_000;
 
-const probes = new Map<string, { ok: boolean; at: number }>();
 const PROBE_TTL_MS = 10 * 60_000;
+const probes = ttlCache<string, boolean>({ ttlMs: PROBE_TTL_MS });
 
 async function probe(agent: Agent, did: string, home: SpaceHome): Promise<boolean> {
   const k = key(did, home);
   const hit = probes.get(k);
-  if (hit && Date.now() - hit.at < PROBE_TTL_MS) return hit.ok;
+  if (hit !== undefined) return hit;
   let ok = false;
   try {
     if (home === "friends") {
@@ -274,8 +267,7 @@ async function probe(agent: Agent, did: string, home: SpaceHome): Promise<boolea
   } catch {
     ok = false;
   }
-  probes.set(k, { ok, at: Date.now() });
-  return ok;
+  return probes.set(k, ok);
 }
 
 /** Pure: access from a granted scope (or "probe" when only the PDS can say). */

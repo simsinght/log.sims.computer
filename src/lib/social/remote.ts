@@ -14,6 +14,9 @@
  */
 import { guardedGetJson, vetUrl } from "@/lib/net/safeFetch";
 import { isPlausibleDid } from "@/lib/friends/feed";
+import { inRoot } from "@/lib/rootContext";
+import { singleton } from "@/lib/singleton";
+import { ttlCache } from "@/lib/ttlCache";
 
 const PLC_DIRECTORY = "https://plc.directory";
 const READ_TIMEOUT_MS = 5_000;
@@ -21,11 +24,6 @@ const MAX_BYTES = 1024 * 1024;
 // DID → PDS (and the handle the document claims, unverified).
 const DOC_TTL_MS = 10 * 60_000;
 const DOC_CACHE_MAX = 500;
-
-function inRoot<R>(fn: () => R): R {
-  const root = (globalThis as { __tvlogRootContext?: <T>(f: () => T) => T }).__tvlogRootContext;
-  return root ? root(fn) : fn();
-}
 
 function fail(name: string, status?: number): Error {
   return Object.assign(new Error("request failed"), { name, status });
@@ -37,14 +35,13 @@ export interface DidDocInfo {
   claimedHandle: string | null;
 }
 
-const g = globalThis as unknown as { __tvlogDidDocs?: Map<string, { at: number; info: DidDocInfo }> };
-const docs = (g.__tvlogDidDocs ??= new Map());
+const docs = singleton("__tvlogDidDocs", () => ttlCache<string, DidDocInfo>({ ttlMs: DOC_TTL_MS, max: DOC_CACHE_MAX }));
 
 /** The account's PDS from its DID document, fetched through safeFetch. Throws when there is none. */
 export async function didDocInfo(did: string): Promise<DidDocInfo> {
   if (!isPlausibleDid(did)) throw fail("UnsupportedDid");
   const hit = docs.get(did);
-  if (hit && Date.now() - hit.at < DOC_TTL_MS) return hit.info;
+  if (hit) return hit;
   let doc: { service?: { id?: unknown; serviceEndpoint?: unknown }[]; alsoKnownAs?: unknown };
   if (did.startsWith("did:plc:")) {
     doc = (await inRoot(() =>
@@ -66,13 +63,10 @@ export async function didDocInfo(did: string): Promise<DidDocInfo> {
   const aka = Array.isArray(doc?.alsoKnownAs)
     ? doc.alsoKnownAs.find((a): a is string => typeof a === "string" && a.startsWith("at://") && a.length < 260)
     : undefined;
-  const info: DidDocInfo = {
+  return docs.set(did, {
     pds: new URL(`https://${u.hostname.toLowerCase()}`),
     claimedHandle: aka ? aka.slice("at://".length).toLowerCase() : null,
-  };
-  if (docs.size >= DOC_CACHE_MAX) docs.delete(docs.keys().next().value as string);
-  docs.set(did, { at: Date.now(), info });
-  return info;
+  });
 }
 
 export interface RemoteRecord {

@@ -1,39 +1,28 @@
-import { NextRequest, NextResponse } from "next/server";
-import { getAuthedAgent } from "@/lib/atproto/agent";
-import { deleteList, renameList } from "@/lib/atproto/lists";
-import { listError } from "@/lib/listsApi";
+import { NextResponse } from "next/server";
+import { deleteList, ListError, renameList } from "@/lib/atproto/lists";
+import { errorResponse, readJson, withAuth } from "@/lib/route";
 
 export const runtime = "nodejs";
 
+type Params = { params: Promise<{ rkey: string }> };
+
 /** One custom list: PATCH { name } renames it; DELETE removes it and its items. */
-export async function PATCH(request: NextRequest, { params }: { params: Promise<{ rkey: string }> }) {
-  const agent = await getAuthedAgent();
-  if (!agent || !agent.did) {
-    return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
-  }
+export const PATCH = withAuth<Params>(async (agent, request, { params }) => {
   const { rkey } = await params;
-  let body: { name?: unknown };
-  try {
-    body = (await request.json()) as typeof body;
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
-  }
+  const body = await readJson<{ name?: unknown }>(request);
+  if (body instanceof Response) return body;
   try {
     return NextResponse.json(await renameList(agent, agent.did, rkey, body.name));
   } catch (err) {
-    return listError(err);
+    return errorResponse(err, [ListError]);
   }
-}
+});
 
-export async function DELETE(_request: NextRequest, { params }: { params: Promise<{ rkey: string }> }) {
-  const agent = await getAuthedAgent();
-  if (!agent || !agent.did) {
-    return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
-  }
+export const DELETE = withAuth<Params>(async (agent, _request, { params }) => {
   const { rkey } = await params;
   try {
     return NextResponse.json({ deleted: true, ...(await deleteList(agent, agent.did, rkey)) });
   } catch (err) {
-    return listError(err);
+    return errorResponse(err, [ListError]);
   }
-}
+});

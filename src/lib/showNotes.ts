@@ -1,9 +1,10 @@
 import { getAuthedAgent } from "@/lib/atproto/agent";
 import { getSession } from "@/lib/session";
 import { resolveRouting } from "@/lib/atproto/routing";
-import { errFields } from "@/lib/atproto/spaces";
+import { errFields } from "@/lib/errors";
 import type { EpisodeWatch } from "@/lib/watchIndex";
 import { showDiaryWatches } from "@/lib/appview/readers";
+import { hasDid } from "@/lib/authedAgent";
 
 /**
  * The signed-in account's diary watches for one show, for the Notes sections
@@ -22,9 +23,9 @@ export async function getShowDiaryWatches(
   try {
     const agent = await getAuthedAgent();
     did = agent?.did;
-    if (!agent || !did) return [];
+    if (!hasDid(agent)) return [];
     const routing = await resolveRouting(agent, await getSession());
-    return await showDiaryWatches(agent as typeof agent & { did: string }, routing, tmdbId);
+    return await showDiaryWatches(agent, routing, tmdbId);
   } catch (err) {
     console.error(`[${area}] diary notes read failed; rendering without notes`, {
       did,

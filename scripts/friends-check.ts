@@ -21,10 +21,10 @@ import {
   deriveNetworkLog,
   deriveProfile,
   friendName,
-  friendsEnabled,
   friendsWhat,
   type FriendLog,
 } from "../src/lib/friends/feed.ts";
+import { friendsEnabled } from "../src/lib/config.ts";
 import { LIMITS, createFriends, type FriendsDeps } from "../src/lib/friends/core.ts";
 import { openStore, type Store } from "../src/lib/appview/store.ts";
 import { createJetstream, type JetEvent } from "../src/lib/appview/jetstream.ts";

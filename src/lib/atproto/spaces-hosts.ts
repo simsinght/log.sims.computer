@@ -1,4 +1,4 @@
-import type { AppSession } from "@/lib/session";
+import { extraSpacesHosts } from "../config.ts";
 
 // PDS hosts tvlog uses permissioned spaces on. Shared by the login route
 // (which picks the spaces OAuth client for these hosts), sign-in (which only
@@ -22,7 +22,7 @@ const SPACES_HOSTS = new Set(
   [
     "pds.sims.computer",
     "spaces-alpha.host.bsky.network",
-    ...(process.env.SPACES_PDS_HOSTS ?? "").split(","),
+    ...extraSpacesHosts(),
   ]
     .map((h) => h.trim().toLowerCase())
     .filter(Boolean),
@@ -47,7 +47,14 @@ export function isSpacesPdsUrl(pdsUrl: string | null | undefined): boolean {
 // existed fall back to the flag sign-in set, then to the OAuth client the
 // login route picked or the stored PDS URL (app-password sessions). None of
 // it needs a network call; resolveRouting refreshes the mode first.
-export function spacesExpectedFor(session: AppSession): boolean {
+export function spacesExpectedFor(session: {
+  // The AppSession fields read here (src/lib/session.ts); structural, so this
+  // module doesn't import the session (which imports ./diaryMode, which imports this).
+  diaryMode?: { diaryLocation: string };
+  spacesExpected?: boolean;
+  oauthClient?: string;
+  pdsUrl?: string;
+}): boolean {
   if (session.diaryMode) return session.diaryMode.diaryLocation === "space";
   if (session.spacesExpected !== undefined) return session.spacesExpected;
   return session.oauthClient === "spaces" || isSpacesPdsUrl(session.pdsUrl);

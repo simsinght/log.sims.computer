@@ -3,7 +3,7 @@ import { Agent, AtpAgent } from "@atproto/api";
 import { getSession } from "@/lib/session";
 import { guardedFetch } from "@/lib/net/safeFetch";
 import { getSessionOAuthClient } from "@/lib/atproto/oauth";
-import { errFields } from "@/lib/atproto/spaces";
+import { errFields } from "@/lib/errors";
 import {
   forgetPasswordSession,
   latestPasswordSession,

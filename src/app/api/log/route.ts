@@ -1,6 +1,6 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { parseNewWhen } from "@/lib/watchEdit";
-import { getAuthedAgent } from "@/lib/atproto/agent";
+import { errorJson, errorResponse, parseTmdbId, readJson, trimmedString, withAuth } from "@/lib/route";
 import { getSession } from "@/lib/session";
 import { resolveRouting } from "@/lib/atproto/routing";
 import {
@@ -18,10 +18,9 @@ import {
 } from "@/lib/atproto/privateNotes";
 import { recordPrivateNoteWrite } from "@/lib/privateNotesIndex";
 import { ensureFriendsSpaceFor, friendsActivity, recordFriendsNoteWrite } from "@/lib/friendsNotes/server";
-import { upstreamError } from "@/lib/apiErrors";
 import { isTvMediaType } from "@/lib/mediaType";
 import { POINTS, assertWriteBudget } from "@/lib/atproto/writeBudget";
-import { errFields } from "@/lib/atproto/spaces";
+import { errFields } from "@/lib/errors";
 
 export const runtime = "nodejs";
 
@@ -60,48 +59,30 @@ function optionalInt(raw: unknown): number | undefined {
   return n;
 }
 
-export async function POST(request: NextRequest) {
-  const agent = await getAuthedAgent();
-  if (!agent || !agent.did) {
-    return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
-  }
+export const POST = withAuth(async (agent, request) => {
   const did = agent.did;
 
-  let body: LogBody;
-  try {
-    body = (await request.json()) as LogBody;
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
-  }
+  const body = await readJson<LogBody>(request);
+  if (body instanceof Response) return body;
 
-  const tmdbId =
-    typeof body.tmdbId === "number" ? body.tmdbId : Number(body.tmdbId);
-  if (!Number.isInteger(tmdbId) || tmdbId <= 0) {
-    return NextResponse.json({ error: "Invalid tmdbId" }, { status: 400 });
-  }
+  const tmdbId = parseTmdbId(body.tmdbId);
+  if (tmdbId === null) return errorJson("Invalid tmdbId");
 
   // tvlog logs TV shows only (src/lib/mediaType.ts): "movie", or anything
   // else, is refused before anything is written.
   const mediaType = body.mediaType;
   if (!isTvMediaType(mediaType)) {
-    return NextResponse.json(
-      { error: "tvlog logs TV shows only (mediaType must be \"tv\")" },
-      { status: 400 },
-    );
+    return errorJson("tvlog logs TV shows only (mediaType must be \"tv\")");
   }
 
-  const title = typeof body.title === "string" ? body.title.trim() : "";
-  if (!title) {
-    return NextResponse.json({ error: "Missing title" }, { status: 400 });
-  }
+  const title = trimmedString(body.title);
+  if (!title) return errorJson("Missing title");
 
   // Absent (or null / ""): watched, date unknown — written without the field.
   // watchedAtPrecision ("year" / "month" / "day"): a coarse date, whose
   // watchedAt is the period's local start (src/lib/watchDate.ts).
   const when = parseNewWhen(body.watchedAt, body.watchedAtPrecision);
-  if (!when.ok) {
-    return NextResponse.json({ error: when.error }, { status: 400 });
-  }
+  if (!when.ok) return errorJson(when.error);
   const { watchedAt, watchedAtPrecision } = when.value;
 
   const tags = normalizeTags(body.tags);
@@ -112,9 +93,7 @@ export async function POST(request: NextRequest) {
   // The owner's choice for this note ("public" / "private"); absent: the
   // account's default (routing.notes), as before.
   const visibility = parseNoteVisibility(body.noteVisibility);
-  if (!visibility.ok) {
-    return NextResponse.json({ error: "Invalid noteVisibility" }, { status: 400 });
-  }
+  if (!visibility.ok) return errorJson("Invalid noteVisibility");
   // The log sheet no longer has a Rewatch checkbox: the flag is derived below
   // from the account's history. An explicit `rewatch: true` is still honoured
   // so a client can expose the choice again without a route change.
@@ -227,14 +206,9 @@ export async function POST(request: NextRequest) {
       watchUri: watch.uri,
     });
   } catch (err) {
-    if (err instanceof PrivateNoteError) {
-      // `reauth: "friends"` lets the sheet offer the sign-in that allows
-      // friends-only notes; no X-Tvlog-Reauth header, so no global card.
-      return NextResponse.json(
-        { error: err.message, ...(err.reauth ? { reauth: err.reauth } : {}) },
-        { status: err.status },
-      );
-    }
-    return upstreamError(err);
+    // A PrivateNoteError's `reauth: "friends"` lets the sheet offer the
+    // sign-in that allows friends-only notes; no X-Tvlog-Reauth header, so
+    // no global card.
+    return errorResponse(err, [PrivateNoteError]);
   }
-}
+});

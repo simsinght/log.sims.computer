@@ -13,6 +13,7 @@ import {
 import { requestOrigin } from "@/lib/requestOrigin";
 import { NEXT_COOKIE, UPGRADE_COOKIE, safeNextPath } from "@/lib/authGate";
 import { tiers } from "@/lib/tiers/server";
+import { isProduction } from "@/lib/config";
 
 export const runtime = "nodejs";
 
@@ -177,7 +178,7 @@ async function startLogin(identifier: string | null, next: string | null) {
       res.cookies.set(NEXT_COOKIE, safeNext, {
         httpOnly: true,
         sameSite: "lax",
-        secure: process.env.NODE_ENV === "production",
+        secure: isProduction(),
         path: "/api/auth/",
         maxAge: 600,
       });

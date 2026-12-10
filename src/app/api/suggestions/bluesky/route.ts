@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getAuthedAgent } from "@/lib/atproto/agent";
+import { errorJson, withAuth } from "@/lib/route";
 import { setBlueskySuggest } from "@/lib/friends/server";
 
 export const runtime = "nodejs";
@@ -12,19 +12,14 @@ export const runtime = "nodejs";
  * stored list. Stored in the appview only, never in a record. Nothing is
  * ever followed by this.
  */
-async function set(on: boolean): Promise<Response> {
-  const agent = await getAuthedAgent();
-  if (!agent || !agent.did) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
-  const r = await setBlueskySuggest(agent.did, on);
-  if (!r.ok) return NextResponse.json({ error: "Not available right now" }, { status: 503 });
-  // found: their Bluesky follows on tvlog they don't follow here yet (a count).
-  return NextResponse.json({ bluesky: on ? "on" : "off", found: r.found });
+function set(on: boolean) {
+  return withAuth(async (agent) => {
+    const r = await setBlueskySuggest(agent.did, on);
+    if (!r.ok) return errorJson("Not available right now", 503);
+    // found: their Bluesky follows on tvlog they don't follow here yet (a count).
+    return NextResponse.json({ bluesky: on ? "on" : "off", found: r.found });
+  });
 }
 
-export async function PUT() {
-  return set(true);
-}
-
-export async function DELETE() {
-  return set(false);
-}
+export const PUT = set(true);
+export const DELETE = set(false);

@@ -32,12 +32,13 @@
  * the server refuses one, write.ts throws RateLimitedError and the route
  * answers 429 with rateLimitMessage (src/lib/apiErrors.ts).
  *
- * Standalone-loadable (erasable TS only; its one import, the resource-metrics
- * counters, has none of its own): the importer CLI and
+ * Standalone-loadable (erasable TS only; its imports, ../singleton.ts and the resource-metrics
+ * counters, have none of their own): the importer CLI and
  * scripts/rate-limit-check.ts load it under Node's type stripping, and client
  * components use the formatting helpers.
  */
 import { count } from "../metrics/counters.ts";
+import { singleton } from "../singleton.ts";
 
 export const POINTS = { create: 3, update: 2, delete: 1 } as const;
 
@@ -84,10 +85,6 @@ export interface Clock {
 const realClock: Clock = {
   now: () => Date.now(),
   sleep: (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms))),
-};
-
-const G = globalThis as unknown as {
-  __writeBudget?: { clock: Clock; accounts: Map<string, AccountBudget> };
 };
 
 /** Replace the clock (checks only). Returns the previous one. */
@@ -187,8 +184,8 @@ interface AccountBudget {
   blockedUntil: number | null;
 }
 
-function state() {
-  return (G.__writeBudget ??= { clock: realClock, accounts: new Map() });
+function state(): { clock: Clock; accounts: Map<string, AccountBudget> } {
+  return singleton("__writeBudget", () => ({ clock: realClock, accounts: new Map<string, AccountBudget>() }));
 }
 
 function account(did: string): AccountBudget {
@@ -408,7 +405,7 @@ export async function waitForBulkBudget(
 
 /** Whether `did`'s server has been seen reporting Bluesky-style write windows. */
 export function reportsLimits(did: string): boolean {
-  const a = G.__writeBudget?.accounts.get(did);
+  const a = state().accounts.get(did);
   return !!a && (a.hour !== null || a.day !== null);
 }
 
@@ -419,7 +416,7 @@ export function reportsLimits(did: string): boolean {
  * rather than halfway. Unknown state never throws.
  */
 export function assertWriteBudget(did: string, points: number): void {
-  const a = G.__writeBudget?.accounts.get(did);
+  const a = state().accounts.get(did);
   if (!a) return;
   const t = now();
   if (a.blockedUntil !== null && a.blockedUntil > t) throw new RateLimitedError(a.blockedUntil);
@@ -431,16 +428,6 @@ export function assertWriteBudget(did: string, points: number): void {
 }
 
 // --- import cost and duration --------------------------------------------------
-
-export interface WriteCounts {
-  creates: number;
-  updates: number;
-  deletes?: number;
-}
-
-export function pointsFor(c: WriteCounts): number {
-  return c.creates * POINTS.create + c.updates * POINTS.update + (c.deletes ?? 0) * POINTS.delete;
-}
 
 export interface BulkRate {
   perHour: number;

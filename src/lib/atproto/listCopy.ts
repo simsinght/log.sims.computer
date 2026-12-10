@@ -58,6 +58,7 @@ import {
   type ListCopyPlan,
   type ListRecordIn,
 } from "../lists.ts";
+import { singleton } from "../singleton.ts";
 
 // The name the appview records completion under (account_migrations).
 export const LIST_COPY_MIGRATION = "2026-12-08 social.popfeed.feed.list* -> at.stim.tv.list*";
@@ -214,8 +215,7 @@ interface GateState {
   copied: Set<string>;
   inflight: Map<string, Promise<void>>;
 }
-const gate = globalThis as unknown as { __tvlogListGate?: GateState };
-const G: GateState = (gate.__tvlogListGate ??= { copied: new Set(), inflight: new Map() });
+const G: GateState = singleton("__tvlogListGate", () => ({ copied: new Set(), inflight: new Map() }));
 
 /** Records that `did`'s copy has finished (this process). */
 export function noteCopied(did: string): void {
