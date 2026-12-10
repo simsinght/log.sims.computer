@@ -1511,3 +1511,45 @@ export async function searchPeople(query: string): Promise<TmdbPersonSearchResul
   const results = await tmdbFetch("/search/person", trimmed);
   return derivePersonSearch(results);
 }
+
+/**
+ * Link previews (src/lib/preview): the show, season and person lookups a
+ * signed-out crawler's request makes. The same cache entries as the pages',
+ * fetched `shared` (never a guest's allowance) but admitted by the previews'
+ * own budget, so a crawler storm is capped on its own and can't starve
+ * signed-in users. `admit` throws to refuse a miss.
+ */
+export interface PreviewAdmit {
+  admit: () => void;
+}
+
+export function getShowDetailForPreview(id: number, opts: PreviewAdmit): Promise<ShowDetail> {
+  return tmdbCache().memo(showDetailCache, id, `/tv/${id}`, (r) => deriveShowDetail(r as TmdbShowRaw), {
+    shared: true,
+    admit: opts.admit,
+  });
+}
+
+export function getSeasonEpisodesForPreview(
+  showId: number,
+  seasonNumber: number,
+  opts: PreviewAdmit,
+): Promise<TmdbEpisode[]> {
+  return tmdbCache().memo(
+    seasonEpisodesCache,
+    `${showId}:${seasonNumber}`,
+    `/tv/${showId}/season/${seasonNumber}`,
+    (r) => deriveSeasonEpisodes(showId, seasonNumber, r as { episodes?: TmdbEpisodeRaw[] }),
+    { shared: true, admit: opts.admit },
+  );
+}
+
+export function getPersonDetailForPreview(id: number, opts: PreviewAdmit): Promise<PersonDetail> {
+  return tmdbCache().memo(
+    personDetailCache,
+    id,
+    `/person/${id}?append_to_response=combined_credits`,
+    (r) => derivePersonDetail(r as TmdbPersonRaw),
+    { shared: true, admit: opts.admit },
+  );
+}

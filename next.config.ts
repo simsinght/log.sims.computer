@@ -8,9 +8,33 @@ import type { NextConfig } from "next";
 // processes, which inherit the env, agree on the same value.
 const buildId = (process.env.TVLOG_BUILD_ID ||= `b${Date.now().toString(36)}`);
 
+// Link-preview crawlers that get the page's <head> metadata in the initial
+// HTML (Next otherwise streams async metadata into the body for clients it
+// doesn't list as "HTML-limited"). Next's default list, plus the social and
+// chat previewers it misses: Bluesky's (Cardyb), Mastodon and friends,
+// Telegram, Signal, Iframely/Embedly (used by many apps), Matrix, Mattermost,
+// Zulip, Teams, Pinterest, Snapchat, Apple's. Only the metadata's timing
+// changes; the pages are the same.
+const HTML_LIMITED_BOTS = new RegExp(
+  [
+    "[\\w-]+-Google|Google-[\\w-]+|Chrome-Lighthouse|Slurp|DuckDuckBot|baiduspider|yandex|sogou|bitlybot|tumblr|vkShare",
+    "quora link preview|redditbot|ia_archiver|Bingbot|BingPreview|applebot|facebookexternalhit|facebookcatalog",
+    "Twitterbot|LinkedInBot|Slackbot|Discordbot|WhatsApp|SkypeUriPreview|Yeti|googleweblight",
+    "Cardyb|Bluesky|Mastodon|Pleroma|Akkoma|Misskey|TelegramBot|Signal|Iframely|Embedly|Synapse|matrix",
+    "Mattermost|Zulip|Teams|Pinterest|Snapchat|Google-PageRenderer",
+  ].join("|"),
+  "i",
+);
+
 const nextConfig: NextConfig = {
   output: "standalone",
+  htmlLimitedBots: HTML_LIMITED_BOTS,
   generateBuildId: async () => buildId,
+  // Read at runtime by the link-preview card renderer (src/lib/preview/card.tsx);
+  // not imported, so the standalone build has to be told to carry them.
+  outputFileTracingIncludes: {
+    "/og/**/*": ["./assets/og/fonts/Arimo-Bold-subset.ttf", "./assets/icon/tvlog-icon.svg"],
+  },
   env: { TVLOG_BUILD_ID: buildId },
   async headers() {
     return [

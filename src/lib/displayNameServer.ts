@@ -78,6 +78,14 @@ export function memberDisplayName(did: string): string | null {
   return idx.name;
 }
 
+/**
+ * The tvlog display name the index already holds for `did`, or null; never
+ * queues a read (link previews: a signed-out request must not cause work).
+ */
+export function indexedDisplayName(did: string): string | null {
+  return fromIndex(did).name;
+}
+
 function isSwapError(err: unknown): boolean {
   const e = err as { error?: unknown; message?: unknown };
   return e?.error === "InvalidSwap" || (typeof e?.message === "string" && /InvalidSwap/i.test(e.message));

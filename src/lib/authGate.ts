@@ -56,7 +56,12 @@ const PUBLIC_PREFIXES = [
   // cookies; gating them would break sign-in for everyone.
   "/api/auth/",
   "/icons/", // manifest icons
-  "/og/", // link-preview card: fetched by crawlers without cookies
+  // Link-preview cards: the static default card and the per-page ones
+  // (/og/show/…, /og/person/…, /og/profile/…; src/lib/preview), fetched by
+  // crawlers without cookies. The per-page preview shells are not listed:
+  // the middleware rewrites a signed-out GET of a shareable page to its
+  // shell itself (src/lib/preview/targets.ts).
+  "/og/",
   "/install/", // install-page screenshots
   "/_next/static/", // build assets (the login page needs them)
   "/_next/webpack-hmr", // dev only

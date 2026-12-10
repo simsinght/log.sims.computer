@@ -29,6 +29,7 @@ file. It also fails when the code reads a name this table doesn't list. Producti
 | `TVLOG_LIST_COPY` | on | `off` holds the background one-time copy of Popfeed lists into `at.stim.tv.list` | `config.ts` `listCopyOff()`, for `src/lib/appview/service.ts` |
 | `TVLOG_OAUTH_INCLUDE` | off | `on` requests `include:at.stim.tv.authApp` instead of the explicit `repo:` scopes (falls back on `invalid_scope`) | `config.ts` `includeEnabled()`, for `src/lib/atproto/scopes.ts` |
 | `TVLOG_TMDB_CACHE` | on | `off` keeps the TMDB cache in memory only (no SQLite disk tier) | `config.ts` `tmdbDiskCacheOff()`, for `src/lib/tmdb.ts` |
+| `TVLOG_LINK_PREVIEWS` | on | `off` turns per-page link previews off: a signed-out request for a show, season, episode, person or profile redirects to `/login` (generic card) as before, and `/og/show/…`, `/og/person/…`, `/og/profile/…` answer with the static default card. A kill switch for the NAS (docs/architecture.md "Link previews") | `config.ts` `linkPreviewsOff()`, for `src/middleware.ts` and `src/lib/preview/server.ts` |
 | `TVLOG_METRICS` | on | `off` stops the resource-metrics sampler | `config.ts` `metricsOff()`, for `src/lib/metrics/server.ts` |
 | `TVLOG_METRICS_INTERVAL_S` | 300 | Metrics sampling interval in seconds (min 1) | `config.ts` `metricsIntervalMs()`, for `src/lib/metrics/server.ts` |
 | `TVLOG_METRICS_TOKEN` | unset: only the owner's session can read `/api/metrics` | Bearer token for `/api/metrics` | `config.ts` `metricsToken()`, for `src/app/api/metrics/route.ts` |
