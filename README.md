@@ -106,7 +106,8 @@ More: [architecture](docs/architecture.md), [access patterns](docs/access-patter
 
 ## Running it locally
 
-Needs Node 22.19 or newer (for the built-in `node:sqlite`) and a
+Needs Node 22.20 or newer (the built-in `node:sqlite`; older 22.x can't bind the numbered
+parameters the index uses) and a
 [TMDB API key](https://www.themoviedb.org/settings/api). There is no `.env.example`; put these in
 `.env.local`:
 
@@ -122,10 +123,13 @@ npm ci
 npm run dev        # http://localhost:3000
 npm run typecheck
 npm run lint
+npm test           # typecheck + every scripts/*-check.* (offline, no secrets)
 ```
 
 Locally, sign in with an app password; OAuth needs the app on a public https URL. The feature
-checks are plain scripts: `node scripts/<name>-check.ts`.
+checks are plain scripts (`node scripts/<name>-check.ts`, or `npm test -- <name>`); CI
+(`.github/workflows/ci.yml`) runs typecheck, lint and `npm test` on every push to main and
+every pull request.
 
 **Deploying.** Production is one Docker container (`infra/Dockerfile`, `infra/compose.yaml`) on a
 Synology NAS at home, behind Cloudflare, answering on several domains, with a data volume for

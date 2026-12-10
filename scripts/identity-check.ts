@@ -130,6 +130,8 @@ console.log("guardedFetch");
     tlsOk = true;
   } catch {
     console.log("       (openssl unavailable: live-connection checks skipped)");
+    // CI must not pass by skipping them.
+    check("openssl is available (required under CI)", !process.env.CI);
   }
   if (tlsOk) {
     const cert = fs.readFileSync(path.join(dir, "c.pem"), "utf8");

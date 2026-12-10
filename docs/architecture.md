@@ -182,7 +182,7 @@ flowchart LR
 
 **Failure behaviour.** Everything is fail-soft and fire-and-forget: no `TVLOG_DATA_DIR` (dev, previews) or `TVLOG_APPVIEW=off` → disabled, app unchanged; a file that won't open or migrate → disabled for that process, logged; a lock or bad record → that operation is skipped and logged, the next reconcile repairs it (writes give up after 250 ms rather than block the event loop); stream down → backoff and resume from the cursor. None of it can fail a page or a write.
 
-**Driver.** Node's built-in `node:sqlite` (`DatabaseSync`), loaded via `process.getBuiltinModule` so the bundler never sees it. Unflagged since Node 22.13; the image is `node:22-slim` (22.23 when checked) and `engines` requires ≥ 22.19. Chosen over `better-sqlite3` because nothing native has to compile in the image or be traced into Next's standalone output, and the importer CLI can load the store under plain Node. Costs: Node prints one `ExperimentalWarning` at start, and the API is synchronous (fine for one process and short statements).
+**Driver.** Node's built-in `node:sqlite` (`DatabaseSync`), loaded via `process.getBuiltinModule` so the bundler never sees it. Unflagged since Node 22.13; the image is `node:22-slim` (22.23 when checked) and `engines` requires ≥ 22.20 (22.19 and older bind numbered parameters like `?1` wrongly: "column index out of range"). Chosen over `better-sqlite3` because nothing native has to compile in the image or be traced into Next's standalone output, and the importer CLI can load the store under plain Node. Costs: Node prints one `ExperimentalWarning` at start, and the API is synchronous (fine for one process and short statements).
 
 ### Readers and readiness
 

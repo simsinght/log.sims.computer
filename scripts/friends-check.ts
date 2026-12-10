@@ -623,6 +623,8 @@ console.log("guarded fetch: stranger-chosen URLs (SSRF, DNS pinning, redirects)"
     tlsOk = true;
   } catch {
     console.log("       (openssl unavailable: pinned-connection checks skipped)");
+    // CI must not pass by skipping them.
+    check("openssl is available (required under CI)", !process.env.CI);
   }
   if (tlsOk) {
     const cert = fs.readFileSync(path.join(dir, "c.pem"), "utf8");
