@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import Image from "next/image";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
   getSeasonEpisodes,
@@ -8,6 +9,7 @@ import {
   getShowDetail,
   isConfigured,
   isSlowDown,
+  seasonGuestRow,
   type PersonShowEpisodes,
   type TmdbEpisode,
   type ShowCredits,
@@ -29,7 +31,12 @@ import { FriendNotes, ShowNotes } from "@/components/ShowNotes";
 import { getShowWatchState } from "@/lib/showState";
 import { getShowDiaryWatches } from "@/lib/showNotes";
 import { firstWatchedAt } from "@/lib/watchIndex";
-import { SHOW_PERSON_PARAM, parseRouteInt, showHref } from "@/lib/routes";
+import {
+  SHOW_PERSON_PARAM,
+  parseRouteInt,
+  seasonHref,
+  showHref,
+} from "@/lib/routes";
 import {
   episodeRows,
   rowFallbackArt,
@@ -160,6 +167,17 @@ export default async function ShowPage({
       groups={[
         { id: "cast", label: "Cast", people: credits.cast },
         { id: "crew", label: "Crew", people: credits.crew },
+        // Unfurled, the season page is out of the way, so its Guests group
+        // lives here too (from the season response fetched above; no request).
+        ...(unfurled && onlySeason
+          ? [
+              {
+                id: "guests",
+                label: "Guests",
+                people: seasonGuestRow(tmdbId, onlySeason.seasonNumber, credits.cast),
+              },
+            ]
+          : []),
       ]}
     />
   );
@@ -246,7 +264,11 @@ export default async function ShowPage({
 
         {!personGroups && onlySeason && inlineEpisodes && (
           <section className="mt-8">
-            <h2 className={showSectionHeading}>Episodes</h2>
+            <h2 className={showSectionHeading}>
+              <Link href={seasonHref(show.tmdbId, onlySeason.seasonNumber)}>
+                Episodes
+              </Link>
+            </h2>
             <EpisodeList
               tmdbId={show.tmdbId}
               title={show.title}
