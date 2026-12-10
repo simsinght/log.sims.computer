@@ -37,8 +37,6 @@ export interface Favorite extends FavoriteSubject {
   createdMs: number;
 }
 
-export type FavoriteKind = "show" | "season" | "episode";
-
 // TMDB ids and season/episode numbers are small positive integers; the same
 // bound as the routes' parseRouteInt (nine digits).
 const MAX_NUMBER = 999_999_999;
@@ -47,11 +45,7 @@ function isCount(v: unknown, min: number): v is number {
   return typeof v === "number" && Number.isInteger(v) && v >= min && v <= MAX_NUMBER;
 }
 
-export function favoriteKind(s: FavoriteSubject): FavoriteKind {
-  return s.season === null ? "show" : s.episode === null ? "season" : "episode";
-}
-
-/** The record key for a subject (see the header). */
+/** The record key for a subject (see the header); also the key pages use in sets and maps. */
 export function favoriteRkey(s: FavoriteSubject): string {
   if (s.season === null) return String(s.tmdbId);
   if (s.episode === null) return `${s.tmdbId}-s${s.season}`;
@@ -70,9 +64,6 @@ export function parseFavoriteRkey(rkey: string): FavoriteSubject | null {
     episode: m[3] === undefined ? null : Number(m[3]),
   };
 }
-
-/** A stable string for sets and maps: the record key. */
-export const favoriteKey = favoriteRkey;
 
 export type SubjectResult =
   | { ok: true; subject: FavoriteSubject }

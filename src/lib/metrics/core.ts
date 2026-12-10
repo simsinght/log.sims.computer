@@ -73,7 +73,6 @@ export const GAUGE_KEYS = [
   "imports.guestRunning",
   "imports.guestQueued",
 ] as const;
-export type GaugeKey = (typeof GAUGE_KEYS)[number];
 
 const ALLOWED_KEYS = new Set<string>([...COUNTERS, ...FOLDED_COUNTERS, ...GAUGE_KEYS]);
 

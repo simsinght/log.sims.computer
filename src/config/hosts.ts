@@ -115,11 +115,6 @@ export function resolveOrigin(
   return origins[0];
 }
 
-/** Whether `origin` is one of the configured origins (exact, canonical). */
-export function isConfiguredOrigin(origins: readonly string[], origin: string): boolean {
-  return origins.includes(origin);
-}
-
 // The process's configuration, read once from the environment.
 const HOSTS_ENV = hostsEnv();
 export const APP_ORIGINS: readonly string[] = Object.freeze(parseHosts(HOSTS_ENV.hosts, HOSTS_ENV.baseUrl));

@@ -429,16 +429,6 @@ export function assertWriteBudget(did: string, points: number): void {
 
 // --- import cost and duration --------------------------------------------------
 
-export interface WriteCounts {
-  creates: number;
-  updates: number;
-  deletes?: number;
-}
-
-export function pointsFor(c: WriteCounts): number {
-  return c.creates * POINTS.create + c.updates * POINTS.update + (c.deletes ?? 0) * POINTS.delete;
-}
-
 export interface BulkRate {
   perHour: number;
   perDay: number;

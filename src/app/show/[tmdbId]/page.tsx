@@ -17,7 +17,7 @@ import { errFields } from "@/lib/errors";
 import WatchlistButton from "@/components/WatchlistButton";
 import FavoriteButton from "@/components/FavoriteButton";
 import AddToList from "@/components/AddToList";
-import { favoriteEpisodes, favoriteKey } from "@/lib/favorites";
+import { favoriteEpisodes, favoriteRkey } from "@/lib/favorites";
 import ShareButton from "@/components/ShareButton";
 import SeasonList from "@/components/SeasonList";
 import EpisodeList from "@/components/EpisodeList";
@@ -136,7 +136,7 @@ export default async function ShowPage({
         subject={showSubject}
         title={show.title}
         name={show.title}
-        initial={favorites.has(favoriteKey(showSubject))}
+        initial={favorites.has(favoriteRkey(showSubject))}
       />
       <AddToList tmdbId={show.tmdbId} title={show.title} />
     </>

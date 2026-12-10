@@ -24,11 +24,7 @@ import { singleton } from "@/lib/singleton";
 import { errFields } from "@/lib/errors";
 
 // The unauthenticated "does this PDS support spaces" check (Settings).
-export {
-  classifySpacesProbe,
-  spacesSupportFor,
-  type SpacesSupport,
-} from "@/lib/atproto/spaces-support";
+export { spacesSupportFor } from "@/lib/atproto/spaces-support";
 
 // A space's `type` is an NSID describing its modality; `skey` differentiates
 // multiple spaces of the same type under one owner. tvlog fixes both so the
@@ -296,11 +292,6 @@ export async function probeFriendsSpace(agent: Agent, ownerDid: string): Promise
     if (isSpaceNotFoundText(err)) return "missing";
     return "unknown";
   }
-}
-
-/** Does the author's friends space exist? (A scope error throws.) */
-export function friendsSpaceExists(agent: Agent, ownerDid: string): Promise<boolean> {
-  return spaceExists(agent, friendsSpaceUri(ownerDid));
 }
 
 /**
