@@ -14,6 +14,7 @@ import {
   readRememberedAccounts,
   type RememberedAccount,
 } from "@/lib/rememberedAccounts";
+import { CloseIcon } from "@/components/ui/icons";
 
 // One quiet line each. "resolve" also opens "Other ways to sign in", whose
 // first line says a DID or PDS URL works too (a brand-new PDS handle may not
@@ -89,16 +90,7 @@ function RememberedAccountTile({
             aria-hidden="true"
             className="absolute -right-1 -top-1 flex h-6 w-6 items-center justify-center rounded-full border border-gray-600 bg-[#2a2a2a] text-gray-200"
           >
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.5"
-              strokeLinecap="round"
-              className="h-3 w-3"
-            >
-              <path d="M6 6l12 12M18 6L6 18" />
-            </svg>
+            <CloseIcon strokeWidth={2.5} className="h-3 w-3" />
           </span>
         )}
       </span>

@@ -16,6 +16,7 @@ import {
   BINGE_STANDARD_EPISODE_MINUTES,
   type BingeLevel,
 } from "@/lib/showStats";
+import { FilterIcon, InfoIcon, SmallCheckIcon, SmallSearchIcon } from "@/components/ui/icons";
 
 // Typing settles this long before the views ask the server.
 const DEBOUNCE_MS = 300;
@@ -31,37 +32,7 @@ const quietButton =
   "flex min-h-11 items-center text-sm transition-colors disabled:opacity-50";
 
 function SearchIcon({ className = "" }: { className?: string }) {
-  return (
-    <svg
-      aria-hidden
-      viewBox="0 0 20 20"
-      className={`h-[18px] w-[18px] ${className}`}
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.6}
-      strokeLinecap="round"
-    >
-      <circle cx="8.5" cy="8.5" r="5.75" />
-      <path d="M13 13l4.25 4.25" />
-    </svg>
-  );
-}
-
-function Check() {
-  return (
-    <svg
-      aria-hidden
-      viewBox="0 0 20 20"
-      className="h-[18px] w-[18px] text-[#ededed]"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.8}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M4.5 10.5l3.5 3.5 7.5-8" />
-    </svg>
-  );
+  return <SmallSearchIcon className={`h-[18px] w-[18px] ${className}`} />;
 }
 
 /** The active-filter line as text (its title, and for screen readers): the tags, then the binge stage. */
@@ -77,42 +48,6 @@ const STAGE_LEVEL: Record<Exclude<BingeFilter, "any">, BingeLevel> = {
   kindling: 3,
   fire: 4,
 };
-
-// A funnel, drawn like FloatingNav's glass-button icons (24 grid, 2px stroke).
-function FiltersIcon({ className = "" }: { className?: string }) {
-  return (
-    <svg
-      aria-hidden
-      viewBox="0 0 24 24"
-      className={className}
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M4 5h16l-6.25 7.5V19l-3.5 1.75V12.5L4 5z" />
-    </svg>
-  );
-}
-
-function InfoIcon() {
-  return (
-    <svg
-      aria-hidden
-      viewBox="0 0 20 20"
-      className="h-4 w-4"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.5}
-      strokeLinecap="round"
-    >
-      <circle cx="10" cy="10" r="7.25" />
-      <path d="M10 9v4.5" />
-      <circle cx="10" cy="6.4" r="0.4" fill="currentColor" />
-    </svg>
-  );
-}
 
 const fieldClass =
   "glass-float flex h-12 min-w-0 flex-1 items-center rounded-full pl-4";
@@ -130,7 +65,7 @@ export function HistoryControlsPlaceholder() {
           <span className="pl-2 text-base text-gray-500">Search</span>
         </div>
         <div className={roundClass}>
-          <FiltersIcon className="h-5 w-5" />
+          <FilterIcon className="h-5 w-5" />
         </div>
       </div>
       <div aria-hidden className="history-fade sm:hidden" />
@@ -293,7 +228,7 @@ export default function HistoryControls() {
             sheetActive ? "text-[#ededed]" : "text-gray-400 hover:text-gray-200"
           }`}
         >
-          <FiltersIcon className="h-[18px] w-[18px]" />
+          <FilterIcon className="h-[18px] w-[18px]" />
           {sheetActive && (
             <span
               aria-hidden
@@ -443,7 +378,7 @@ function HistoryBar({
           aria-label={filtersActive ? "Filters (on)" : "Filters"}
           className={`${roundClass} active:scale-95`}
         >
-          <FiltersIcon className="h-5 w-5" />
+          <FilterIcon className="h-5 w-5" />
           {filtersActive && (
             <span
               aria-hidden
@@ -624,7 +559,7 @@ function FilterSheet({ onClose }: { onClose: () => void }) {
                 info ? "text-gray-300" : "text-gray-500 hover:text-gray-300"
               }`}
             >
-              <InfoIcon />
+              <InfoIcon className="h-4 w-4" />
             </button>
           </div>
           {info && (
@@ -710,7 +645,7 @@ function FilterSheet({ onClose }: { onClose: () => void }) {
                     All
                   </span>
                   <span className="w-[18px] shrink-0">
-                    {filter.tags.length === 0 && <Check />}
+                    {filter.tags.length === 0 && <SmallCheckIcon className="h-[18px] w-[18px] text-[#ededed]" />}
                   </span>
                 </button>
               </li>
@@ -734,7 +669,7 @@ function FilterSheet({ onClose }: { onClose: () => void }) {
                         {count.toLocaleString()}
                       </span>
                       <span className="w-[18px] shrink-0">
-                        {on && <Check />}
+                        {on && <SmallCheckIcon className="h-[18px] w-[18px] text-[#ededed]" />}
                       </span>
                     </button>
                   </li>

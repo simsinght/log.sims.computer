@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { CheckIcon, PlusIcon } from "@/components/ui/icons";
 
 // After "Sign in again": which profile's Follow to finish once back here.
 // Session storage, never the URL (a link must not be able to make anyone
@@ -122,18 +123,11 @@ export default function FollowButton({
           aria-label={following ? `Unfollow ${name}` : `Follow ${name}`}
           className={compact ? small(following ? filled : outlined) : following ? filled : outlined}
         >
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2.2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            className="h-3.5 w-3.5"
-            aria-hidden="true"
-          >
-            {following ? <path d="M20 6 9 17l-5-5" /> : <path d="M12 5v14M5 12h14" />}
-          </svg>
+          {following ? (
+          <CheckIcon strokeWidth={2.2} className="h-3.5 w-3.5" />
+        ) : (
+          <PlusIcon className="h-3.5 w-3.5" />
+        )}
           {label}
         </button>
         {followsYou && !following && !compact && <span className="text-sm text-gray-400">Follows you</span>}

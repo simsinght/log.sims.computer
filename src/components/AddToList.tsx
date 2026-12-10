@@ -7,34 +7,7 @@ import { useScrollLock } from "@/lib/useScrollLock";
 import { showToast } from "@/components/Toaster";
 import { NameField } from "@/components/ListViews";
 import type { ListMembership } from "@/lib/lists";
-
-// The control: a list glyph with a small plus, outline only, the same quiet
-// weight and size as the heart beside it.
-function ListIcon({ size = 22 }: { size?: number }) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.6}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M4 6.5h12M4 11.5h12M4 16.5h7M17.5 14v6M14.5 17h6" />
-    </svg>
-  );
-}
-
-function Tick() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className="h-5 w-5" aria-hidden="true">
-      <path d="M20 6 9 17l-5-5" />
-    </svg>
-  );
-}
+import { CheckIcon, ListAddIcon } from "@/components/ui/icons";
 
 async function errorOf(res: Response, fallback: string): Promise<string> {
   const body = (await res.json().catch(() => ({}))) as { error?: string };
@@ -58,7 +31,7 @@ export default function AddToList({ tmdbId, title }: { tmdbId: number; title: st
         aria-haspopup="dialog"
         className="-m-[11px] p-[11px] text-gray-300 transition-colors hover:text-white"
       >
-        <ListIcon />
+        <ListAddIcon size={22} />
       </button>
       {open && createPortal(<ListSheet tmdbId={tmdbId} title={title} onClose={() => setOpen(false)} />, document.body)}
     </>
@@ -213,7 +186,7 @@ function ListSheet({ tmdbId, title, onClose }: { tmdbId: number; title: string; 
                       </span>
                     </span>
                     <span className={`shrink-0 ${l.has ? "text-white" : "text-transparent"}`}>
-                      <Tick />
+                      <CheckIcon strokeWidth={2.2} className="h-5 w-5" />
                     </span>
                   </button>
                 </li>

@@ -19,6 +19,7 @@ import {
   type WatchPrecision,
   type WatchWhen,
 } from "@/lib/watchDate";
+import { ChevronDownIcon } from "@/components/ui/icons";
 
 export interface LogTarget {
   tmdbId: number;
@@ -1168,20 +1169,11 @@ export default function LogDialog({
             className="flex min-h-[44px] w-full items-center justify-between gap-2 text-sm text-gray-400 transition-colors hover:text-gray-200"
           >
             <span>Add tags or a note</span>
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
+            <ChevronDownIcon
               className={`h-4 w-4 shrink-0 transition-transform ${
                 detailsOpen ? "rotate-180" : ""
               }`}
-              aria-hidden="true"
-            >
-              <path d="m6 9 6 6 6-6" />
-            </svg>
+            />
           </button>
           {detailsOpen && tagsAndNote}
         </div>

@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { WatchlistShow } from "@/lib/atproto/records";
+import { CloseIcon } from "@/components/ui/icons";
 
 function Card({
   show,
@@ -70,18 +71,7 @@ function Card({
         aria-label={`Remove ${show.title} from watchlist`}
         className="absolute right-1.5 top-1.5 flex h-7 w-7 items-center justify-center rounded-full bg-black/70 text-gray-200 backdrop-blur-sm transition-colors hover:bg-black hover:text-white disabled:opacity-50"
       >
-        <svg
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          className="h-4 w-4"
-          aria-hidden="true"
-        >
-          <path d="M18 6 6 18M6 6l12 12" />
-        </svg>
+        <CloseIcon className="h-4 w-4" />
       </button>
     </div>
   );

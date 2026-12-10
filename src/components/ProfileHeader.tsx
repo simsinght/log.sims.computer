@@ -1,7 +1,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import ShareButton from "@/components/ShareButton";
-import { SettingsIcon } from "@/components/FloatingNav";
+import { SettingsIcon } from "@/components/ui/icons";
 
 function initial(name: string): string {
   return (name.replace(/^@/, "").trim()[0] ?? "?").toUpperCase();

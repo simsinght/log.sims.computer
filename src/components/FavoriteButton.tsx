@@ -4,37 +4,11 @@ import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { showToast } from "@/components/Toaster";
 import type { FavoriteSubject } from "@/lib/favorites";
+import { HeartIcon } from "@/components/ui/icons";
 
-// The heart: an outline when not a favorite, filled (muted rose) when it is.
-// No box, no label; the same quiet weight as the episode page's Share icon.
-export function HeartIcon({
-  filled,
-  className = "",
-  size,
-}: {
-  filled: boolean;
-  className?: string;
-  // Pixel width/height; omit to size with className.
-  size?: number;
-}) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill={filled ? "currentColor" : "none"}
-      stroke="currentColor"
-      strokeWidth={filled ? 1.2 : 1.6}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      className={className}
-    >
-      <path d="M12 20.25c-.3 0-.6-.1-.84-.3C7.3 16.83 2.75 13.1 2.75 8.9 2.75 6.02 5 3.75 7.8 3.75c1.7 0 3.2.83 4.2 2.15 1-1.32 2.5-2.15 4.2-2.15 2.8 0 5.05 2.27 5.05 5.15 0 4.2-4.55 7.93-8.41 11.05-.24.2-.54.3-.84.3Z" />
-    </svg>
-  );
-}
-
+// The heart (ui/icons HeartIcon): an outline when not a favorite, filled
+// (muted rose, HEART_ON) when it is. No box, no label; the same quiet weight
+// as the episode page's Share icon.
 export const HEART_ON = "text-rose-400";
 
 /**

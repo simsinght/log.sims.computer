@@ -8,6 +8,7 @@ import { firstWatchedAt, type EpisodeWatch } from "@/lib/watchIndex";
 import { initials } from "@/lib/format";
 import { showHref } from "@/lib/routes";
 import { rowFallbackArt, seasonEpisodeCounts } from "@/lib/showPages";
+import { CloseIcon } from "@/components/ui/icons";
 
 // Same thumbnail size as a season page's rows (showPages' episodeRows).
 const ROW_STILL_SIZE = "w300";
@@ -125,17 +126,7 @@ export default function PersonEpisodes({
           aria-label="Show all episodes"
           className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-gray-400 transition-colors hover:text-white active:bg-white/10"
         >
-          <svg
-            viewBox="0 0 24 24"
-            aria-hidden
-            className="h-5 w-5"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={2}
-            strokeLinecap="round"
-          >
-            <path d="M6 6l12 12M18 6L6 18" />
-          </svg>
+          <CloseIcon className="h-5 w-5" />
         </Link>
       </div>
 

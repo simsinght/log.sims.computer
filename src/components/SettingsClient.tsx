@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import SpacesSection from "@/components/SpacesSection";
 import { forgetNoteChoice } from "@/components/NoteVisibility";
 import { aboutDuration } from "@/lib/atproto/writeBudget";
+import { ChevronRightIcon } from "@/components/ui/icons";
 
 interface Summary {
   eventsFound: number;
@@ -493,9 +494,7 @@ function FriendsSection() {
         className="-my-3 flex min-h-11 items-center justify-between text-sm font-medium text-gray-200 transition-colors hover:text-white"
       >
         Find friends
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4 text-gray-500" aria-hidden="true">
-          <path d="m9 6 6 6-6 6" />
-        </svg>
+        <ChevronRightIcon className="h-4 w-4 text-gray-500" />
       </Link>
     </section>
   );

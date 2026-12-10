@@ -9,6 +9,7 @@ import { LIST_NAME_MAX } from "@/lib/lists";
 import { listsHref, showHref } from "@/lib/routes";
 import { showToast } from "@/components/Toaster";
 import { countLabel } from "@/components/ListTile";
+import { CloseIcon } from "@/components/ui/icons";
 
 // House style (Settings): plain text controls at least 44px tall.
 const buttonBase = "inline-flex min-h-11 items-center text-sm transition-colors disabled:opacity-50";
@@ -152,17 +153,10 @@ function Card({
           aria-label={`Remove ${show.title} from this list`}
           className="absolute right-0 top-0 flex h-11 w-11 items-start justify-end p-1.5 text-white"
         >
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2.2"
-            strokeLinecap="round"
-            className="h-5 w-5 drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]"
-            aria-hidden="true"
-          >
-            <path d="M18 6 6 18M6 6l12 12" />
-          </svg>
+          <CloseIcon
+              strokeWidth={2.2}
+              className="h-5 w-5 drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]"
+            />
         </button>
       )}
     </div>

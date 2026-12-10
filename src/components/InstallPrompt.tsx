@@ -3,6 +3,7 @@
 import { useEffect, useState, type MouseEvent } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { IosShareIcon } from "@/components/ui/icons";
 
 const DISMISS_KEY = "tvlog.installPromptDismissed";
 
@@ -42,25 +43,6 @@ function rememberDismissal() {
     // Storage can be unavailable (private mode); the banner still hides for
     // this page view.
   }
-}
-
-function ShareIcon() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className="inline-block h-3.5 w-3.5 align-[-2px]"
-      aria-hidden="true"
-    >
-      <path d="M12 15V3" />
-      <path d="m8 7 4-4 4 4" />
-      <path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7" />
-    </svg>
-  );
 }
 
 export default function InstallPrompt({
@@ -147,7 +129,7 @@ export default function InstallPrompt({
               Add it to your home screen for one-tap logging.
             </p>
             <p className="mt-1.5 text-xs text-gray-300">
-              Tap <ShareIcon /> Share, then &quot;Add to Home Screen&quot;
+              Tap <IosShareIcon className="inline-block h-3.5 w-3.5 align-[-2px]" /> Share, then &quot;Add to Home Screen&quot;
               <span className="ml-2 font-semibold text-white">How &rarr;</span>
             </p>
           </Link>

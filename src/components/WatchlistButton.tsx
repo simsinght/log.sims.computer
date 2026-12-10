@@ -3,6 +3,7 @@
 import { useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import type { ShowListState } from "@/lib/atproto/records";
+import { CheckIcon, PlusIcon } from "@/components/ui/icons";
 
 export default function WatchlistButton({
   tmdbId,
@@ -92,18 +93,11 @@ export default function WatchlistButton({
             : "inline-flex items-center gap-1.5 rounded-full border border-gray-700 px-4 py-1.5 text-sm font-semibold text-gray-200 transition-colors hover:border-gray-500 hover:text-white disabled:opacity-50"
         }
       >
-        <svg
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2.2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          className="h-3.5 w-3.5"
-          aria-hidden="true"
-        >
-          {onWatchlist ? <path d="M20 6 9 17l-5-5" /> : <path d="M12 5v14M5 12h14" />}
-        </svg>
+        {onWatchlist ? (
+          <CheckIcon strokeWidth={2.2} className="h-3.5 w-3.5" />
+        ) : (
+          <PlusIcon className="h-3.5 w-3.5" />
+        )}
         {onWatchlist ? "On Watchlist" : "Watchlist"}
       </button>
       {extra}

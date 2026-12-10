@@ -17,6 +17,7 @@ import {
 } from "@/components/PosterRow";
 import { emptyKind, emptyLine, type EmptyPart } from "@/lib/homeEmpty";
 import type { WatchingShow } from "@/lib/watching";
+import { CheckIcon } from "@/components/ui/icons";
 
 function WatchingCard({
   show,
@@ -71,18 +72,7 @@ function WatchingCard({
           aria-label={`Log ${label}`}
           className="absolute bottom-2 right-2 z-10 flex h-10 w-10 items-center justify-center rounded-full glass-on-image text-white transition-transform active:scale-95"
         >
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            className="h-5 w-5"
-            aria-hidden="true"
-          >
-            <path d="M20 6 9 17l-5-5" />
-          </svg>
+          <CheckIcon strokeWidth={2.5} className="h-5 w-5" />
         </button>
       </div>
       <Link

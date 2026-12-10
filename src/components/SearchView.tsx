@@ -24,6 +24,7 @@ import {
   searchHref,
   type SearchScope,
 } from "@/lib/searchScope";
+import { CloseIcon, MenuCheckIcon, ScopeIcon, SearchIcon } from "@/components/ui/icons";
 
 interface SearchResult {
   tmdbId: number;
@@ -209,76 +210,6 @@ function restoreTriggerFocus(root: HTMLElement | null) {
     if (++frames < 90) requestAnimationFrame(attempt);
   }
   requestAnimationFrame(attempt);
-}
-
-function SearchIcon({ className }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2.2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-      aria-hidden="true"
-    >
-      <circle cx="11" cy="11" r="7" />
-      <path d="m21 21-4.3-4.3" />
-    </svg>
-  );
-}
-
-function CloseIcon({ className }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2.2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-      aria-hidden="true"
-    >
-      <path d="M18 6 6 18M6 6l12 12" />
-    </svg>
-  );
-}
-
-// Three horizontal lines, shortening (History's Filters icon before it became
-// a funnel): the scope switch. 24 grid, 2px stroke like the bar's icons.
-function ScopeIcon({ className }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2}
-      strokeLinecap="round"
-      className={className}
-      aria-hidden="true"
-    >
-      <path d="M4 7h16M7 12h10M10 17h4" />
-    </svg>
-  );
-}
-
-function CheckIcon({ className }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2.4"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-      aria-hidden="true"
-    >
-      <path d="m5 12.5 4.5 4.5L19 7.5" />
-    </svg>
-  );
 }
 
 const rowLink =
@@ -698,7 +629,7 @@ export default function SearchView({
 
           {!query && !error && !showSuggestions && (
             <div className="flex flex-1 flex-col items-center justify-center pb-16 text-center">
-              <SearchIcon className="h-9 w-9 text-gray-700" />
+              <SearchIcon strokeWidth={2.2} className="h-9 w-9 text-gray-700" />
               <p className="mt-3 text-sm text-gray-500">{idleLabel}</p>
             </div>
           )}
@@ -806,7 +737,7 @@ export default function SearchView({
                   className="flex h-11 w-full items-center justify-between px-4 text-left text-[15px] text-gray-100 outline-none active:bg-white/[0.12] focus-visible:bg-white/[0.08]"
                 >
                   {SCOPE_LABEL[s]}
-                  {s === scope && <CheckIcon className="h-4 w-4 text-gray-200" />}
+                  {s === scope && <MenuCheckIcon className="h-4 w-4 text-gray-200" />}
                 </button>
               ))}
             </div>
@@ -816,7 +747,7 @@ export default function SearchView({
             onSubmit={onSubmit}
             className="glass flex h-[52px] min-w-0 flex-1 items-center rounded-full pl-4 pr-1 transition-shadow focus-within:ring-2 focus-within:ring-white/25"
           >
-            <SearchIcon className="h-5 w-5 shrink-0 text-gray-400" />
+            <SearchIcon strokeWidth={2.2} className="h-5 w-5 shrink-0 text-gray-400" />
             <input
               ref={inputRef}
               type="search"
@@ -841,7 +772,7 @@ export default function SearchView({
                 className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-white/70"
               >
                 <span className="flex h-[22px] w-[22px] items-center justify-center rounded-full bg-white/25 text-[#0a0a0a]">
-                  <CloseIcon className="h-3.5 w-3.5" />
+                  <CloseIcon strokeWidth={2.2} className="h-3.5 w-3.5" />
                 </span>
               </button>
             )}
@@ -873,7 +804,7 @@ export default function SearchView({
             aria-label="Close search"
             className="glass flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-full text-gray-200 outline-none transition-colors hover:text-white focus-visible:ring-2 focus-visible:ring-white/70"
           >
-            <CloseIcon className="h-5 w-5" />
+            <CloseIcon strokeWidth={2.2} className="h-5 w-5" />
           </button>
         </div>
       </div>
