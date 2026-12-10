@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
-import { useScrollLock } from "@/lib/useScrollLock";
+import { Sheet, SheetClose, SheetHandle } from "@/components/ui/Sheet";
 import { showToast } from "@/components/Toaster";
 import { NameField } from "@/components/ListViews";
 import type { ListMembership } from "@/lib/lists";
@@ -42,7 +42,6 @@ function ListSheet({ tmdbId, title, onClose }: { tmdbId: number; title: string; 
   const router = useRouter();
   const headingId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
-  useScrollLock(true, panelRef);
   const [lists, setLists] = useState<ListMembership[] | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [pending, setPending] = useState<Set<string>>(new Set());
@@ -70,14 +69,6 @@ function ListSheet({ tmdbId, title, onClose }: { tmdbId: number; title: string; 
     if (changed.current) router.refresh();
     onClose();
   }, [onClose, router]);
-
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape" && !e.defaultPrevented) close();
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [close]);
 
   async function toggle(list: ListMembership) {
     if (pending.has(list.rkey)) return;
@@ -136,99 +127,62 @@ function ListSheet({ tmdbId, title, onClose }: { tmdbId: number; title: string; 
   }
 
   return (
-    <div
-      className="tvlog-backdrop fixed inset-0 z-[100] flex items-end justify-center bg-black/60 sm:items-center sm:p-4"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) close();
-      }}
-    >
-      <style>{sheetStyles}</style>
-      <div
-        ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={headingId}
-        className="tvlog-panel flex max-h-[80dvh] w-full flex-col overflow-hidden rounded-t-[30px] bg-sheet text-foreground [-webkit-tap-highlight-color:transparent] sm:max-w-md sm:rounded-[28px]"
-      >
-        <div className="shrink-0">
-          <div className="mx-auto mt-2 h-[5px] w-9 rounded-full bg-white/20 sm:hidden" />
-          <div className="flex items-start justify-between gap-3 px-5 pb-2 pt-4 sm:pt-6">
-            <div id={headingId} className="min-w-0">
-              <h2 className="text-lg font-semibold leading-tight">Add to list</h2>
-              <p className="mt-1 truncate text-sm text-gray-400">{title}</p>
-            </div>
-            <button
-              onClick={close}
-              className="-mr-2 -mt-2 flex h-11 w-11 shrink-0 items-center justify-center text-2xl leading-none text-gray-500 transition-colors hover:text-gray-300"
-              aria-label="Close"
-            >
-              &times;
-            </button>
+    <Sheet onClose={close} panelRef={panelRef} maxHeight="max-h-[80dvh]" labelledBy={headingId}>
+      <div className="shrink-0">
+        <SheetHandle />
+        <div className="flex items-start justify-between gap-3 px-5 pb-2 pt-4 sm:pt-6">
+          <div id={headingId} className="min-w-0">
+            <h2 className="text-lg font-semibold leading-tight">Add to list</h2>
+            <p className="mt-1 truncate text-sm text-gray-400">{title}</p>
           </div>
-        </div>
-
-        <div className="sheet-footer min-h-0 flex-1 overflow-y-auto overscroll-contain px-5">
-          {lists === null && !loadError && <p className="py-3 text-sm text-gray-500">Loading…</p>}
-          {loadError && <p className="py-3 text-sm text-red-300">Couldn&apos;t load your lists.</p>}
-          {lists && lists.length > 0 && (
-            <ul className="divide-y divide-white/5">
-              {lists.map((l) => (
-                <li key={l.rkey}>
-                  <button
-                    onClick={() => void toggle(l)}
-                    aria-pressed={l.has}
-                    className="flex min-h-12 w-full items-center gap-3 py-2 text-left"
-                  >
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[15px] text-gray-100">{l.name}</span>
-                      <span className="block text-xs text-gray-500">
-                        {l.count} {l.count === 1 ? "show" : "shows"}
-                      </span>
-                    </span>
-                    <span className={`shrink-0 ${l.has ? "text-white" : "text-transparent"}`}>
-                      <CheckIcon strokeWidth={2.2} className="h-5 w-5" />
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          {lists && (
-            <div className={lists.length > 0 ? "border-t border-white/5 pt-2" : "pt-1"}>
-              {creating ? (
-                <div className="py-1">
-                  <NameField action="Create" busy={busy} onSubmit={create} onCancel={() => setCreating(false)} />
-                  {error && <p className="mt-1 text-xs text-red-300">{error}</p>}
-                </div>
-              ) : (
-                <button
-                  onClick={() => setCreating(true)}
-                  className="flex min-h-12 w-full items-center text-left text-[15px] text-gray-300 transition-colors hover:text-white"
-                >
-                  New list
-                </button>
-              )}
-            </div>
-          )}
+          <SheetClose onClick={close} />
         </div>
       </div>
-    </div>
+
+      <div className="sheet-pad-bottom min-h-0 flex-1 overflow-y-auto overscroll-contain px-5">
+        {lists === null && !loadError && <p className="py-3 text-sm text-gray-500">Loading…</p>}
+        {loadError && <p className="py-3 text-sm text-red-300">Couldn&apos;t load your lists.</p>}
+        {lists && lists.length > 0 && (
+          <ul className="divide-y divide-white/5">
+            {lists.map((l) => (
+              <li key={l.rkey}>
+                <button
+                  onClick={() => void toggle(l)}
+                  aria-pressed={l.has}
+                  className="flex min-h-12 w-full items-center gap-3 py-2 text-left"
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[15px] text-gray-100">{l.name}</span>
+                    <span className="block text-xs text-gray-500">
+                      {l.count} {l.count === 1 ? "show" : "shows"}
+                    </span>
+                  </span>
+                  <span className={`shrink-0 ${l.has ? "text-white" : "text-transparent"}`}>
+                    <CheckIcon strokeWidth={2.2} className="h-5 w-5" />
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {lists && (
+          <div className={lists.length > 0 ? "border-t border-white/5 pt-2" : "pt-1"}>
+            {creating ? (
+              <div className="py-1">
+                <NameField action="Create" busy={busy} onSubmit={create} onCancel={() => setCreating(false)} />
+                {error && <p className="mt-1 text-xs text-red-300">{error}</p>}
+              </div>
+            ) : (
+              <button
+                onClick={() => setCreating(true)}
+                className="flex min-h-12 w-full items-center text-left text-[15px] text-gray-300 transition-colors hover:text-white"
+              >
+                New list
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    </Sheet>
   );
 }
-
-// LogDialog's sheet motion and safe-area footer, for this smaller sheet.
-const sheetStyles = `
-@keyframes tvlogBackdrop { from { opacity: 0 } to { opacity: 1 } }
-@keyframes tvlogSheet { from { transform: translateY(100%) } to { transform: translateY(0) } }
-@keyframes tvlogDialog { from { opacity: 0; transform: translateY(8px) scale(.98) } to { opacity: 1; transform: none } }
-.tvlog-backdrop { animation: tvlogBackdrop .2s ease-out; }
-.tvlog-panel { animation: tvlogSheet .32s cubic-bezier(.32,.72,0,1); }
-.sheet-footer { padding-bottom: calc(env(safe-area-inset-bottom) + 16px); }
-@media (min-width: 640px) {
-  .tvlog-panel { animation: tvlogDialog .18s ease-out; }
-  .sheet-footer { padding-bottom: 20px; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .tvlog-backdrop, .tvlog-panel { animation: none; }
-}
-`;

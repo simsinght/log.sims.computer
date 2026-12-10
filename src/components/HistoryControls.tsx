@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import BingeBadge from "@/components/BingeBadge";
 import { useHistoryView } from "@/components/HistoryView";
-import { useScrollLock } from "@/lib/useScrollLock";
+import { Sheet, SheetHandle } from "@/components/ui/Sheet";
 import {
   bingeFilterLabel,
   Q_MAX,
@@ -437,7 +437,6 @@ function FilterSheet({ onClose }: { onClose: () => void }) {
   const [info, setInfo] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
   const drag = useRef<{ id: number; y: number; dy: number } | null>(null);
-  useScrollLock(true, panelRef);
 
   useEffect(() => {
     let live = true;
@@ -456,14 +455,6 @@ function FilterSheet({ onClose }: { onClose: () => void }) {
       live = false;
     };
   }, []);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
 
   function toggleTag(t: string) {
     const tags = filter.tags.includes(t)
@@ -500,205 +491,175 @@ function FilterSheet({ onClose }: { onClose: () => void }) {
   const row = "flex min-h-12 w-full items-center gap-3 text-left text-[15px]";
 
   return createPortal(
-    <div
-      className="hf-backdrop fixed inset-0 z-[100] flex items-end justify-center bg-black/60 sm:items-center sm:p-4"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <style>{sheetStyles}</style>
+    <Sheet onClose={onClose} panelRef={panelRef} maxHeight="max-h-[85dvh]" label="Filter history">
       <div
-        ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label="Filter history"
-        className="hf-panel flex max-h-[85dvh] w-full flex-col overflow-hidden rounded-t-[30px] bg-sheet text-foreground [-webkit-tap-highlight-color:transparent] sm:max-w-md sm:rounded-[28px]"
+        className="shrink-0 touch-none"
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerEnd}
+        onPointerCancel={onPointerEnd}
       >
-        <div
-          className="shrink-0 touch-none"
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={onPointerEnd}
-          onPointerCancel={onPointerEnd}
-        >
-          <div className="mx-auto mt-2 h-[5px] w-9 rounded-full bg-white/20 sm:hidden" />
-          <div className="flex items-center justify-between px-5 pb-1 pt-3 sm:pt-5">
-            <h2 className="text-lg font-semibold">Filter</h2>
-            <div className="-mr-3 flex items-center">
-              {(filter.tags.length > 0 || filter.binge !== null) && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setFilter({ ...filter, tags: [], binge: null })
-                  }
-                  className={`${quietButton} px-3 text-gray-500 hover:text-gray-300`}
-                >
-                  Clear
-                </button>
-              )}
+        <SheetHandle />
+        <div className="flex items-center justify-between px-5 pb-1 pt-3 sm:pt-5">
+          <h2 className="text-lg font-semibold">Filter</h2>
+          <div className="-mr-3 flex items-center">
+            {(filter.tags.length > 0 || filter.binge !== null) && (
               <button
                 type="button"
-                onClick={onClose}
-                className={`${quietButton} px-3 font-medium text-gray-300 hover:text-white`}
+                onClick={() =>
+                  setFilter({ ...filter, tags: [], binge: null })
+                }
+                className={`${quietButton} px-3 text-gray-500 hover:text-gray-300`}
               >
-                Done
+                Clear
               </button>
-            </div>
-          </div>
-        </div>
-
-        <div className="hf-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-2">
-          <div className="mt-2 flex items-center gap-1">
-            <h3 className={heading}>Binge</h3>
+            )}
             <button
               type="button"
-              onClick={() => setInfo((v) => !v)}
-              aria-expanded={info}
-              aria-controls="binge-info"
-              aria-label="What the binge levels mean"
-              className={`-my-3 flex h-11 w-9 items-center justify-center transition-colors ${
-                info ? "text-gray-300" : "text-gray-500 hover:text-gray-300"
-              }`}
+              onClick={onClose}
+              className={`${quietButton} px-3 font-medium text-gray-300 hover:text-white`}
             >
-              <InfoIcon className="h-4 w-4" />
+              Done
             </button>
           </div>
-          {info && (
-            // The stages' thresholds, each beside its artwork (whose smoke
-            // and flames rise into the line above: rows are tall enough).
-            <ul
-              id="binge-info"
-              className="mb-1 mt-1 space-y-1 text-[13px] text-gray-400"
-            >
-              {STAGE_RULES.map(({ level, text }) => (
-                <li key={level} className="flex h-7 items-end gap-3 pb-1">
-                  <span
-                    aria-hidden
-                    className="w-14 shrink-0 whitespace-nowrap text-xs"
-                  >
-                    <BingeBadge level={level} />
-                  </span>
-                  <span>{text}</span>
-                </li>
-              ))}
-              <li className="pt-0.5 text-xs text-gray-500">{STAGE_UNIT}</li>
-            </ul>
-          )}
-          {/* One segmented control (the episode page's Guest stars / Cast /
-              Crew track): "Any" (no binge filter, selected by default), then
-              the four stages as their own artwork, level 1-2-3-4. Tapping the
-              selected stage goes back to "Any". The selected
-              segment is a lighter fill, not the white one there: the badges
-              are drawn for a dark ground. A compact track: the smoke and flames
-              draw above the word and overflow it. */}
-          <div
-            role="radiogroup"
-            aria-label="Binge"
-            className="mt-2.5 flex gap-0.5 rounded-[10px] bg-white/[0.06] p-0.5"
-          >
-            {STAGES.map(({ b, label, level }) => {
-              const on = filter.binge === b;
-              return (
-                <button
-                  key={b ?? "none"}
-                  type="button"
-                  role="radio"
-                  aria-checked={on}
-                  aria-label={label}
-                  title={label}
-                  onClick={() => setFilter({ ...filter, binge: on ? null : b })}
-                  // 32px segments in a 36px track; the smoke and flame tips
-                  // rise out of it (nothing here clips), and the press area
-                  // reaches past it to 44px (the ::before).
-                  className={`relative flex h-8 min-w-0 flex-1 basis-0 items-center justify-center rounded-lg transition-colors before:absolute before:inset-x-0 before:-inset-y-1.5 before:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${
-                    level === null ? "text-[13px] font-medium" : "text-xs"
-                  } ${on ? "bg-white/[0.16] text-foreground" : "text-gray-400 hover:bg-white/[0.05] hover:text-gray-200"}`}
-                >
-                  {level === null ? "Any" : <BingeBadge level={level} />}
-                </button>
-              );
-            })}
-          </div>
+        </div>
+      </div>
 
-          <h3 className={`${heading} mt-5`}>Tags</h3>
-          {tags === null ? (
-            <p className="mt-3 pb-4 text-sm text-gray-600">
-              {failed ? "Couldn’t load your tags." : "Loading…"}
-            </p>
-          ) : tags.length === 0 ? (
-            <p className="mt-3 pb-4 text-sm text-gray-600">
-              No tags on your logs yet.
-            </p>
-          ) : (
-            <ul className="mt-1 divide-y divide-white/[0.06]">
-              {/* No tag filter, the default: drawn chosen, as "Any" above. */}
-              <li>
-                <button
-                  type="button"
-                  role="checkbox"
-                  aria-checked={filter.tags.length === 0}
-                  onClick={() => setFilter({ ...filter, tags: [] })}
-                  className={row}
+      <div className="hf-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-2">
+        <div className="mt-2 flex items-center gap-1">
+          <h3 className={heading}>Binge</h3>
+          <button
+            type="button"
+            onClick={() => setInfo((v) => !v)}
+            aria-expanded={info}
+            aria-controls="binge-info"
+            aria-label="What the binge levels mean"
+            className={`-my-3 flex h-11 w-9 items-center justify-center transition-colors ${
+              info ? "text-gray-300" : "text-gray-500 hover:text-gray-300"
+            }`}
+          >
+            <InfoIcon className="h-4 w-4" />
+          </button>
+        </div>
+        {info && (
+          // The stages' thresholds, each beside its artwork (whose smoke
+          // and flames rise into the line above: rows are tall enough).
+          <ul
+            id="binge-info"
+            className="mb-1 mt-1 space-y-1 text-[13px] text-gray-400"
+          >
+            {STAGE_RULES.map(({ level, text }) => (
+              <li key={level} className="flex h-7 items-end gap-3 pb-1">
+                <span
+                  aria-hidden
+                  className="w-14 shrink-0 whitespace-nowrap text-xs"
                 >
-                  <span
-                    className={`min-w-0 flex-1 truncate ${filter.tags.length === 0 ? "text-foreground" : "text-gray-300"}`}
-                  >
-                    All
-                  </span>
-                  <span className="w-[18px] shrink-0">
-                    {filter.tags.length === 0 && <SmallCheckIcon className="h-[18px] w-[18px] text-foreground" />}
-                  </span>
-                </button>
+                  <BingeBadge level={level} />
+                </span>
+                <span>{text}</span>
               </li>
-              {tags.map(({ tag, count }) => {
-                const on = filter.tags.includes(tag);
-                return (
-                  <li key={tag}>
-                    <button
-                      type="button"
-                      role="checkbox"
-                      aria-checked={on}
-                      onClick={() => toggleTag(tag)}
-                      className={row}
-                    >
-                      <span
-                        className={`min-w-0 flex-1 truncate ${on ? "text-foreground" : "text-gray-300"}`}
-                      >
-                        {tag}
-                      </span>
-                      <span className="shrink-0 text-xs tabular-nums text-gray-600">
-                        {count.toLocaleString()}
-                      </span>
-                      <span className="w-[18px] shrink-0">
-                        {on && <SmallCheckIcon className="h-[18px] w-[18px] text-foreground" />}
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
+            ))}
+            <li className="pt-0.5 text-xs text-gray-500">{STAGE_UNIT}</li>
+          </ul>
+        )}
+        {/* One segmented control (the episode page's Guest stars / Cast /
+            Crew track): "Any" (no binge filter, selected by default), then
+            the four stages as their own artwork, level 1-2-3-4. Tapping the
+            selected stage goes back to "Any". The selected
+            segment is a lighter fill, not the white one there: the badges
+            are drawn for a dark ground. A compact track: the smoke and flames
+            draw above the word and overflow it. */}
+        <div
+          role="radiogroup"
+          aria-label="Binge"
+          className="mt-2.5 flex gap-0.5 rounded-[10px] bg-white/[0.06] p-0.5"
+        >
+          {STAGES.map(({ b, label, level }) => {
+            const on = filter.binge === b;
+            return (
+              <button
+                key={b ?? "none"}
+                type="button"
+                role="radio"
+                aria-checked={on}
+                aria-label={label}
+                title={label}
+                onClick={() => setFilter({ ...filter, binge: on ? null : b })}
+                // 32px segments in a 36px track; the smoke and flame tips
+                // rise out of it (nothing here clips), and the press area
+                // reaches past it to 44px (the ::before).
+                className={`relative flex h-8 min-w-0 flex-1 basis-0 items-center justify-center rounded-lg transition-colors before:absolute before:inset-x-0 before:-inset-y-1.5 before:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${
+                  level === null ? "text-[13px] font-medium" : "text-xs"
+                } ${on ? "bg-white/[0.16] text-foreground" : "text-gray-400 hover:bg-white/[0.05] hover:text-gray-200"}`}
+              >
+                {level === null ? "Any" : <BingeBadge level={level} />}
+              </button>
+            );
+          })}
         </div>
 
-        <div className="hf-footer shrink-0" />
+        <h3 className={`${heading} mt-5`}>Tags</h3>
+        {tags === null ? (
+          <p className="mt-3 pb-4 text-sm text-gray-600">
+            {failed ? "Couldn’t load your tags." : "Loading…"}
+          </p>
+        ) : tags.length === 0 ? (
+          <p className="mt-3 pb-4 text-sm text-gray-600">
+            No tags on your logs yet.
+          </p>
+        ) : (
+          <ul className="mt-1 divide-y divide-white/[0.06]">
+            {/* No tag filter, the default: drawn chosen, as "Any" above. */}
+            <li>
+              <button
+                type="button"
+                role="checkbox"
+                aria-checked={filter.tags.length === 0}
+                onClick={() => setFilter({ ...filter, tags: [] })}
+                className={row}
+              >
+                <span
+                  className={`min-w-0 flex-1 truncate ${filter.tags.length === 0 ? "text-foreground" : "text-gray-300"}`}
+                >
+                  All
+                </span>
+                <span className="w-[18px] shrink-0">
+                  {filter.tags.length === 0 && <SmallCheckIcon className="h-[18px] w-[18px] text-foreground" />}
+                </span>
+              </button>
+            </li>
+            {tags.map(({ tag, count }) => {
+              const on = filter.tags.includes(tag);
+              return (
+                <li key={tag}>
+                  <button
+                    type="button"
+                    role="checkbox"
+                    aria-checked={on}
+                    onClick={() => toggleTag(tag)}
+                    className={row}
+                  >
+                    <span
+                      className={`min-w-0 flex-1 truncate ${on ? "text-foreground" : "text-gray-300"}`}
+                    >
+                      {tag}
+                    </span>
+                    <span className="shrink-0 text-xs tabular-nums text-gray-600">
+                      {count.toLocaleString()}
+                    </span>
+                    <span className="w-[18px] shrink-0">
+                      {on && <SmallCheckIcon className="h-[18px] w-[18px] text-foreground" />}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
       </div>
-    </div>,
+
+      <div className="sheet-spacer shrink-0" />
+    </Sheet>,
     document.body
   );
 }
-
-const sheetStyles = `
-@keyframes hfBackdrop { from { opacity: 0 } to { opacity: 1 } }
-@keyframes hfSheet { from { transform: translateY(100%) } to { transform: translateY(0) } }
-@keyframes hfDialog { from { opacity: 0; transform: translateY(8px) scale(.98) } to { opacity: 1; transform: none } }
-.hf-backdrop { animation: hfBackdrop .2s ease-out; }
-.hf-panel { animation: hfSheet .32s cubic-bezier(.32,.72,0,1); }
-.hf-footer { height: calc(env(safe-area-inset-bottom) + 8px); }
-@media (min-width: 640px) {
-  .hf-panel { animation: hfDialog .18s ease-out; }
-  .hf-footer { height: 12px; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .hf-backdrop, .hf-panel { animation: none; }
-}
-`;

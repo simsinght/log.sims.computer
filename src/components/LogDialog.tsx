@@ -11,7 +11,7 @@ import {
   type NoteVisibility,
 } from "@/components/NoteVisibility";
 import { hasEarlierUnwatched, type EpisodeRef } from "@/lib/nextEpisode";
-import { useScrollLock } from "@/lib/useScrollLock";
+import { Sheet, SheetClose, SheetHandle } from "@/components/ui/Sheet";
 import {
   formatWatchWhen,
   periodStart,
@@ -554,18 +554,6 @@ export default function LogDialog({
     };
   }, [detailsOpen]);
 
-  useEffect(() => {
-    // On window, not document: React's root container is `document`, so a
-    // document listener would sit beside React's delegated one and run even
-    // when a field (the tag input) stops propagation. Window is always after
-    // document on the bubble path; `defaultPrevented` marks a consumed key.
-    function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape" && !e.defaultPrevented) onClose();
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
   const airDate = useMemo(() => airDateNoon(target.airDate), [target.airDate]);
   const airDateLabel = useMemo(
     () =>
@@ -579,8 +567,8 @@ export default function LogDialog({
     [airDate],
   );
 
+  // The Sheet locks page scroll (touches may scroll inside this panel).
   const panelRef = useRef<HTMLDivElement>(null);
-  useScrollLock(true, panelRef);
   const headerRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const drag = useRef<SheetDrag | null>(null);
@@ -1357,81 +1345,51 @@ export default function LogDialog({
   }
 
   return (
-    <div
-      className="tvlog-backdrop fixed inset-0 z-[100] flex items-end justify-center bg-black/60 sm:items-center sm:p-4"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+    <Sheet
+      onClose={onClose}
+      panelRef={panelRef}
+      maxHeight="max-h-[92dvh]"
+      labelledBy={headingId}
+      panelProps={{
+        onPointerDown,
+        onPointerMove,
+        onPointerUp: onPointerEnd,
+        onPointerCancel: onPointerEnd,
       }}
     >
-      <style>{tvlogStyles}</style>
-      <div
-        ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={headingId}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerEnd}
-        onPointerCancel={onPointerEnd}
-        className="tvlog-panel flex [-webkit-tap-highlight-color:transparent] max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-[30px] bg-sheet text-foreground sm:max-w-md sm:rounded-[28px]"
-      >
-        <div ref={headerRef} className="shrink-0 touch-none">
-          <div className="mx-auto mt-2 h-[5px] w-9 rounded-full bg-white/20 sm:hidden" />
+      <div ref={headerRef} className="shrink-0 touch-none">
+        <SheetHandle />
 
-          <div className="flex items-start justify-between gap-3 px-5 pb-4 pt-4 sm:pt-6">
-            <div id={headingId} className="min-w-0">
-              <h2 className="text-lg font-semibold leading-tight">
-                {target.title}
-                {target.year && (
-                  <span className="ml-2 text-sm font-normal text-gray-500">
-                    {target.year}
-                  </span>
-                )}
-              </h2>
-              <p className="mt-1 text-sm text-gray-400">
-                {episodeLabel}
-                {target.episodeName ? ` · ${target.episodeName}` : ""}
-              </p>
-            </div>
-            <button
-              onClick={onClose}
-              className="-mr-2 -mt-2 flex h-11 w-11 shrink-0 items-center justify-center text-2xl leading-none text-gray-500 transition-colors hover:text-gray-300"
-              aria-label="Close"
-            >
-              &times;
-            </button>
+        <div className="flex items-start justify-between gap-3 px-5 pb-4 pt-4 sm:pt-6">
+          <div id={headingId} className="min-w-0">
+            <h2 className="text-lg font-semibold leading-tight">
+              {target.title}
+              {target.year && (
+                <span className="ml-2 text-sm font-normal text-gray-500">
+                  {target.year}
+                </span>
+              )}
+            </h2>
+            <p className="mt-1 text-sm text-gray-400">
+              {episodeLabel}
+              {target.episodeName ? ` · ${target.episodeName}` : ""}
+            </p>
           </div>
-        </div>
-
-        <div className="flex min-h-0 flex-1 flex-col">
-          <div
-            ref={scrollRef}
-            className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-5"
-          >
-            {body}
-          </div>
-
-          <div className="tvlog-footer px-5 pt-4">{footer}</div>
+          <SheetClose onClick={onClose} />
         </div>
       </div>
-    </div>
+
+      <div className="flex min-h-0 flex-1 flex-col">
+        <div
+          ref={scrollRef}
+          className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-5"
+        >
+          {body}
+        </div>
+
+        <div className="sheet-pad-bottom px-5 pt-4">{footer}</div>
+      </div>
+    </Sheet>
   );
 }
 
-const tvlogStyles = `
-@keyframes tvlogBackdrop { from { opacity: 0 } to { opacity: 1 } }
-@keyframes tvlogSheet { from { transform: translateY(100%) } to { transform: translateY(0) } }
-@keyframes tvlogDialog { from { opacity: 0; transform: translateY(8px) scale(.98) } to { opacity: 1; transform: none } }
-.tvlog-backdrop { animation: tvlogBackdrop .2s ease-out; }
-.tvlog-panel { animation: tvlogSheet .32s cubic-bezier(.32,.72,0,1); }
-.tvlog-footer { padding-bottom: calc(env(safe-area-inset-bottom) + 16px); }
-@media (min-width: 640px) {
-  .tvlog-panel { animation: tvlogDialog .18s ease-out; }
-  .tvlog-footer { padding-bottom: 20px; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .tvlog-backdrop, .tvlog-panel { animation: none; }
-}
-.wheel-col { scrollbar-width: none; -ms-overflow-style: none; }
-.wheel-col::-webkit-scrollbar { display: none; }
-`;

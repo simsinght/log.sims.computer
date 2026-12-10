@@ -422,3 +422,31 @@ body:has(.hero-under-header) .top-edge-strip {
     padding-bottom: calc(5.75rem + env(safe-area-inset-bottom));
   }
 }
+
+/*
+ * Bottom sheets (components/ui/Sheet.tsx: the log sheet, "Add to list", the
+ * history filter): the backdrop fades in; the panel slides up on phones and
+ * is a small centred dialog from 640px up. A drag sets the panel's inline
+ * animation/transition/transform, which win over these.
+ */
+@keyframes sheetBackdrop { from { opacity: 0 } to { opacity: 1 } }
+@keyframes sheetUp { from { transform: translateY(100%) } to { transform: translateY(0) } }
+@keyframes sheetDialog { from { opacity: 0; transform: translateY(8px) scale(.98) } to { opacity: 1; transform: none } }
+.sheet-backdrop { animation: sheetBackdrop .2s ease-out; }
+.sheet-panel { animation: sheetUp .32s cubic-bezier(.32,.72,0,1); }
+/* A sheet's last block clears the home indicator: padding on a footer or
+   scroll area (.sheet-pad-bottom), or an empty spacer (.sheet-spacer). */
+.sheet-pad-bottom { padding-bottom: calc(env(safe-area-inset-bottom) + 16px); }
+.sheet-spacer { height: calc(env(safe-area-inset-bottom) + 8px); }
+@media (min-width: 640px) {
+  .sheet-panel { animation: sheetDialog .18s ease-out; }
+  .sheet-pad-bottom { padding-bottom: 20px; }
+  .sheet-spacer { height: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sheet-backdrop, .sheet-panel { animation: none; }
+}
+
+/* The log sheet's date wheels (WheelDatePicker) scroll without a scrollbar. */
+.wheel-col { scrollbar-width: none; -ms-overflow-style: none; }
+.wheel-col::-webkit-scrollbar { display: none; }
