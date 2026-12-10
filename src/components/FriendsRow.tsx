@@ -71,13 +71,10 @@ function captionFor(p: Suggestion): string {
 export default function FriendsRow({
   items,
   people = [],
-  prompt,
   first = false,
 }: {
   items: FriendsRowEntry[];
   people?: Suggestion[];
-  // The one-line Bluesky question under the heading (FollowAllLine).
-  prompt?: React.ReactNode;
   // The top of the page (no Discover row above it): no top gap.
   first?: boolean;
 }) {
@@ -166,7 +163,6 @@ export default function FriendsRow({
       id="activity"
       heading="Activity"
       action={items.length > 0 ? <SeeAll href="/activity" /> : undefined}
-      below={prompt}
       shape="still"
       eager={3}
       className={first ? "" : POSTER_ROW_SECTION_GAP}

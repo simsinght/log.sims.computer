@@ -67,7 +67,6 @@ export function PosterRowSection({
   id,
   heading,
   action,
-  below,
   items,
   eager = 5,
   className = "",
@@ -79,9 +78,6 @@ export function PosterRowSection({
   heading: ReactNode;
   // Right of the heading (a "See all" link).
   action?: ReactNode;
-  // Between the heading and the row (Activity's one-line question); with
-  // it, the section renders even without items.
-  below?: ReactNode;
   items: PosterRowItem[];
   // How many posters load eagerly (the first screenful).
   eager?: number;
@@ -90,7 +86,7 @@ export function PosterRowSection({
   // data-* attributes for the section (e.g. data-discover).
   [data: `data-${string}`]: string | boolean | undefined;
 }) {
-  if (items.length === 0 && !below) return null;
+  if (items.length === 0) return null;
   const headingId = `${id}-heading`;
   return (
     <section aria-labelledby={headingId} className={className} {...rest}>
@@ -106,8 +102,7 @@ export function PosterRowSection({
           {heading}
         </h2>
       )}
-      {below && <div className={items.length > 0 ? POSTER_ROW_HEADING_GAP : ""}>{below}</div>}
-      {items.length > 0 && <PosterRow items={items} labelledBy={headingId} eager={eager} shape={shape} />}
+      <PosterRow items={items} labelledBy={headingId} eager={eager} shape={shape} />
     </section>
   );
 }
