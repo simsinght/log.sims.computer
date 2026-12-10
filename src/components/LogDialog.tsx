@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { showToast } from "@/components/Toaster";
 import WheelDatePicker, { type PickPrecision } from "@/components/WheelDatePicker";
 import {
-  FriendsGrantLine,
+  NoteGrantLine,
   NoteVisibilityPicker,
   useNoteChoice,
   type NoteVisibility,
@@ -1055,7 +1055,7 @@ export default function LogDialog({
           placeholder="Optional"
           className="block w-full resize-none rounded-xl bg-white/[0.06] px-3 py-2 text-sm placeholder-gray-600 outline-none"
         />
-        <FriendsGrantLine visibility={shownVisibility} />
+        <NoteGrantLine visibility={shownVisibility} />
       </div>
     </div>
   );

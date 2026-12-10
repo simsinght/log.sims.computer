@@ -53,7 +53,7 @@ export class PrivateNoteError extends Error {
   // Set when signing in again (the spaces client, the newer grant) would let
   // this write through: the route says so in its body, WITHOUT the global
   // reauth header, and the editor offers the sign-in at the point of use.
-  reauth?: "friends";
+  reauth?: "friends" | "private";
   constructor(message: string, status = 503) {
     super(message);
     this.name = "PrivateNoteError";
@@ -92,6 +92,7 @@ export function repoNotesRoute(
   },
   space: string,
   friends?: FriendsRoute,
+  pdsSupport: SpacesSupportAnswer = "unknown",
 ): NotesRoute | null {
   if (!mode.verified && session.oauthClient === "spaces") return null;
   // Whether this session's token reaches the diary space (for reading notes
@@ -101,7 +102,10 @@ export function repoNotesRoute(
     session.spacesCapable === true &&
     !session.spacesUnauthorized;
   const choice = canChooseNoteVisibility(mode, session);
-  const f = friends ? { friends } : {};
+  const f = {
+    ...(friends ? { friends } : {}),
+    private: privateNotesAccess(mode, session, pdsSupport),
+  };
   if (mode.noteVisibility === "private") {
     // The spaces beta refuses app passwords on every space route.
     if (session.method === "app_password") {
@@ -153,7 +157,51 @@ export type NotesRoute = (
   // The account's friends space and this session's access to it
   // (src/lib/friendsNotes/access.ts). Absent for a whole diary in a space.
   friends?: FriendsRoute;
+  // Whether this session can keep a note Private (privateNotesAccess).
+  // Absent for a whole diary in a space.
+  private?: PrivateAccess;
 };
+
+/** "Does this PDS do spaces at all?" (./spaces-support.ts), as routing hands it over. */
+export type SpacesSupportAnswer = "supported" | "unsupported" | "unknown";
+
+/**
+ * Whether this session can keep a note Private (in the diary space), the
+ * same three answers as Friends (FriendsRoute.access):
+ *  "ok"          it can now (canChooseNoteVisibility, or Private is the
+ *                default and this sign-in reaches the space);
+ *  "reauth"      an OAuth sign-in on a PDS that does (or may do) spaces,
+ *                whose token doesn't reach the diary space yet: offered,
+ *                and choosing it asks to sign in again, at that point only
+ *                (the same "grant" sign-in as Friends: the spaces client's
+ *                token carries both spaces);
+ *  "unavailable" not from this sign-in: the account's mode couldn't be
+ *                read, an app password (the spaces beta refuses them), a
+ *                PDS that plainly lacks spaces, or a spaces-client token
+ *                the PDS already refused or found not capable (a new
+ *                sign-in would get the same answer).
+ * Never offered for a whole diary in a space (the caller doesn't ask).
+ */
+export type PrivateAccess = "ok" | "reauth" | "unavailable";
+
+export function privateNotesAccess(
+  mode: { verified: boolean },
+  session: {
+    method?: string;
+    oauthClient?: string;
+    spacesCapable?: boolean;
+    spacesUnauthorized?: boolean;
+  },
+  pdsSupport: SpacesSupportAnswer,
+): PrivateAccess {
+  if (canChooseNoteVisibility(mode, session)) return "ok";
+  if (!mode.verified || session.method !== "oauth") return "unavailable";
+  if (pdsSupport === "unsupported") return "unavailable";
+  if (session.oauthClient === "spaces" && (session.spacesCapable === false || session.spacesUnauthorized)) {
+    return "unavailable";
+  }
+  return "reauth";
+}
 
 /**
  * The friends space as routing sees it for this session (src/lib/friendsNotes):
@@ -233,8 +281,29 @@ export function friendsRefusal(notes: NotesRoute): PrivateNoteError {
 
 export const PRIVATE_NOT_AVAILABLE =
   "Couldn't keep this note private: tvlog can't reach your private space " +
-  "with this sign-in, so nothing was saved. Turn private notes on in " +
-  "Settings, or save the note as public.";
+  "with this sign-in, so nothing was saved. Sign in again to allow it, or " +
+  "choose Public or Friends.";
+
+export const PRIVATE_UNAVAILABLE_HERE =
+  "Private notes aren't available with this sign-in, so nothing was " +
+  "saved. Choose Public or Friends.";
+
+export const PRIVATE_DIARY_HAS_MEMBERS =
+  "Your diary space has members, who could read a private note there. " +
+  "Nothing was saved. Choose Public or Friends.";
+
+/**
+ * The refusal for a private choice this session can't write (409; `reauth`
+ * when signing in again would help: the same grant sign-in as Friends).
+ * Never a fallback to another home.
+ */
+export function privateRefusal(notes: NotesRoute): PrivateNoteError {
+  const reauth = notes.private === "reauth";
+  // Absent (an older route shape, the checks): as before, the sign-in line.
+  const e = new PrivateNoteError(reauth || notes.private === undefined ? PRIVATE_NOT_AVAILABLE : PRIVATE_UNAVAILABLE_HERE, 409);
+  if (reauth) e.reauth = "private";
+  return e;
+}
 
 export const MOVE_TO_PUBLIC_FAILED =
   "Couldn't take your note out of your private space, so nothing changed. " +
@@ -272,7 +341,7 @@ export function newNoteSpace(
   }
   if (notes.write === "private") return notes.spaceUri;
   if (notes.choice && notes.spaceUri) return notes.spaceUri;
-  throw new PrivateNoteError(PRIVATE_NOT_AVAILABLE, 409);
+  throw privateRefusal(notes);
 }
 
 // --- TIDs -----------------------------------------------------------------------
@@ -676,7 +745,7 @@ export async function editLog(opts: {
     }
     const want = repoDiary ? edit.visibility : undefined;
     if (want === "private" && !(notes.write === "private" || (notes.choice && privSpace))) {
-      throw new PrivateNoteError(PRIVATE_NOT_AVAILABLE, 409);
+      throw privateRefusal(notes);
     }
     if (want === "friends" && !friendsSpace) throw friendsRefusal(notes);
 
@@ -702,7 +771,7 @@ export async function editLog(opts: {
       target = !friendsSpace && typeof record.note === "string" && record.note ? "public" : "friends";
     } else target = "public";
     if (target === "friends" && !friendsSpace) throw friendsRefusal(notes);
-    if (target === "private" && !privSpace) throw new PrivateNoteError(PRIVATE_NOT_AVAILABLE, 409);
+    if (target === "private" && !privSpace) throw privateRefusal(notes);
 
     const homes = [
       { home: "private" as const, spaceUri: privSpace, prior: privPrior },

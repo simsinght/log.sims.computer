@@ -10,6 +10,7 @@ import {
 } from "@/lib/atproto/privateNotes";
 import { recordPrivateNoteWrite } from "@/lib/privateNotesIndex";
 import { friendsActivity, prepareFriendsEdit, recordFriendsNoteWrite } from "@/lib/friendsNotes/server";
+import { preparePrivateNote } from "@/lib/privateNotesSpace";
 
 export const runtime = "nodejs";
 
@@ -28,15 +29,16 @@ function graphemeCount(s: string): number {
 /**
  * What the note editors offer: GET /api/log/note answers
  * { choice: boolean, default: "public" | "friends" | "private",
- *   friends: "ok" | "reauth" | "unavailable" }.
- * `choice` is true when this session can keep a note in the diary space too
- * (routing.notes.choice: a public-repo diary whose mode was read, with a
- * spaces-client token the PDS authorized): the editors then offer Private.
- * `friends` says whether Friends is offered: "ok" (this sign-in can write
- * friends-only notes), "reauth" (offered; choosing it asks to sign in again,
- * at that point only), "unavailable" (not offered). The editors show the
- * control when either applies, preselecting `default` (the Settings choice)
- * for a new note. A whole diary in a space, or routing failing: no control,
+ *   friends: "ok" | "reauth" | "unavailable",
+ *   private: "ok" | "reauth" | "unavailable" }.
+ * `friends` and `private` say whether each is offered: "ok" (this sign-in
+ * can write there), "reauth" (offered; choosing it shows one quiet line
+ * with the sign-in, the same "grant" sign-in for both, at that point only),
+ * "unavailable" (not offered: app passwords, a PDS without spaces, the
+ * account's mode unread; FriendsRoute / privateNotesAccess). `choice` is
+ * private === "ok" (kept for older pages). The editors show the control
+ * when either is offered, preselecting `default` (the Settings choice) for
+ * a new note. A whole diary in a space, or routing failing: no control,
  * and notes go where the account's default says.
  */
 export const GET = withAuth(async (agent) => {
@@ -46,17 +48,19 @@ export const GET = withAuth(async (agent) => {
     const notes = routing.notes;
     const repo = routing.diary.kind === "publicRepo";
     const friends = repo ? (notes.friends?.access ?? "unavailable") : "unavailable";
+    const priv = repo ? (notes.private ?? "unavailable") : "unavailable";
     if (friends === "ok") friendsActivity(agent, agent.did);
     return NextResponse.json(
       {
         choice: repo && notes.choice === true,
         default: notes.write === "private" ? "private" : notes.write === "friends" ? "friends" : "public",
         friends,
+        private: priv,
       },
       { headers },
     );
   } catch {
-    return NextResponse.json({ choice: false, default: "public", friends: "unavailable" }, { headers });
+    return NextResponse.json({ choice: false, default: "public", friends: "unavailable", private: "unavailable" }, { headers });
   }
 });
 
@@ -95,6 +99,7 @@ export const PUT = withAuth(async (agent, request) => {
     // see editLog in @/lib/atproto/privateNotes.
     const space = routing.notes.spaceUri;
     await prepareFriendsEdit(agent, did, routing.notes, visibility.value);
+    await preparePrivateNote(agent, did, routing.notes, routing.diary, visibility.value, note);
     const result = await editLog({
       agent,
       did,

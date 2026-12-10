@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import { initials } from "@/lib/format";
 import { formatWatchWhen, type WatchPrecision } from "@/lib/watchDate";
 import {
-  FriendsGrantLine,
+  NoteGrantLine,
   NoteVisibilityPicker,
   startFriendsGrant,
   useNoteChoice,
@@ -68,14 +68,14 @@ function formatDate(iso: string, precision?: WatchPrecision, timeZone?: string):
 // it, so the first (hydrated) render is UTC and swaps after mount; the two only
 // differ for a watch logged late in the evening. A coarse date ("Mar 2019",
 // "2019") shows only what is known.
-function WatchDate({ iso, precision }: { iso: string; precision?: WatchPrecision }) {
+export function WatchDate({ iso, precision }: { iso: string; precision?: WatchPrecision }) {
   const [text, setText] = useState(() => formatDate(iso, precision, "UTC"));
   useEffect(() => setText(formatDate(iso, precision)), [iso, precision]);
   if (!text) return null;
   return <time dateTime={iso}>{text}</time>;
 }
 
-interface SavedNote {
+export interface SavedNote {
   note: string | null;
   notePrivate: boolean;
   noteFriends: boolean;
@@ -114,7 +114,7 @@ async function saveNote(
  * Private line under the field: the note's own home for an existing note,
  * the Settings default for a new one; saving with the other moves it.
  */
-function NoteEditor({
+export function NoteEditor({
   rkey,
   initial,
   initialPrivate,
@@ -201,7 +201,7 @@ function NoteEditor({
           </span>
         </div>
       )}
-      <FriendsGrantLine visibility={visibility} />
+      <NoteGrantLine visibility={visibility} />
       <div className="flex items-center gap-1">
         {initial && (
           <button

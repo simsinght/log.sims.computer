@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { revalidateRows, sameJson, type ListPart, type SnapshotView } from "@/lib/historySnapshot";
+import { revalidateRows, sameJson, type ListPart, type SnapshotStore, type SnapshotView } from "@/lib/historySnapshot";
 import { swapKeepingPlace, useKeepList, useRevalidateRestored } from "@/lib/useHistorySnapshot";
 
 // What /history's views (Episodes: HistoryList; Shows and Seasons:
@@ -81,6 +81,7 @@ export function useKeptPages<Row>({
   combine,
   started,
   apply,
+  store,
 }: {
   view: SnapshotView;
   endpoint: string;
@@ -91,8 +92,10 @@ export function useKeptPages<Row>({
   combine: (have: Row[], rows: Row[]) => Row[];
   started: RefObject<number>;
   apply: (fresh: { rows: Row[]; cursor?: string }) => void;
+  // Another page's snapshot store (/profile/notes); History's by default.
+  store?: SnapshotStore;
 }): void {
-  useKeepList(view, part);
+  useKeepList(view, part, store);
   useRevalidateRestored(
     view,
     restored !== null,

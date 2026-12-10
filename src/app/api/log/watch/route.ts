@@ -13,6 +13,7 @@ import {
 } from "@/lib/atproto/privateNotes";
 import { recordPrivateNoteWrite } from "@/lib/privateNotesIndex";
 import { prepareFriendsEdit, recordFriendsNoteWrite } from "@/lib/friendsNotes/server";
+import { preparePrivateNote } from "@/lib/privateNotesSpace";
 import { unwatchEpisode } from "@/lib/atproto/unwatchEpisode";
 import { ensureOwnLists } from "@/lib/atproto/listCopy";
 import { showDiaryWatches } from "@/lib/appview/readers";
@@ -117,7 +118,10 @@ export const PUT = withAuth(async (agent, request) => {
     // public log without one); see editLog in @/lib/atproto/privateNotes.
     const space = routing.notes.spaceUri;
     const changesOther = watchedAt !== undefined || tags !== undefined;
-    if (note !== undefined) await prepareFriendsEdit(agent, did, routing.notes, visibility);
+    if (note !== undefined) {
+      await prepareFriendsEdit(agent, did, routing.notes, visibility);
+      await preparePrivateNote(agent, did, routing.notes, routing.diary, visibility, note);
+    }
     const { record, note: shownNote, notePrivate, noteFriends } = await editLog({
       agent,
       did,

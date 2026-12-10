@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import Link from "next/link";
 import type { Agent } from "@atproto/api";
 import { requireAgent } from "@/lib/requireAuth";
 import { getSession, type AppSession } from "@/lib/session";
@@ -21,6 +22,8 @@ import {
   WatchlistRow,
 } from "@/components/ProfileRows";
 import { ownDisplayName } from "@/lib/displayNameServer";
+import { ownNotesSummary } from "@/lib/ownNotes";
+import { noteHomeLabel } from "@/lib/ownNotesCore";
 import ProfileHeader, { profilePageClass } from "@/components/ProfileHeader";
 import FollowCounts from "@/components/FollowCounts";
 import { followersOf, ownFollowing } from "@/lib/social/follow";
@@ -117,6 +120,41 @@ async function Lists({ agent }: { agent: Agent & { did: string } }) {
   );
 }
 
+// Notes: the newest note under the heading, "See all" to every note
+// (/profile/notes). Nothing at all without a note, and nothing while it
+// loads (like Favorites and Lists).
+async function Notes({ agent, session }: { agent: Agent & { did: string }; session: AppSession }) {
+  let summary: Awaited<ReturnType<typeof ownNotesSummary>> = null;
+  try {
+    summary = await ownNotesSummary(agent, await resolveRouting(agent, session));
+  } catch (err) {
+    console.error("[profile] notes failed; rendering none", errFields(err));
+  }
+  if (!summary) return null;
+  const latest = summary.latest;
+  const label = latest ? noteHomeLabel(latest.home) : null;
+  return (
+    <section aria-labelledby="notes-heading" className="mt-8">
+      <div className="mb-2 flex items-center justify-between">
+        <h2 id="notes-heading" className={sectionHeading}>
+          Notes
+        </h2>
+        <SeeAll href="/profile/notes" />
+      </div>
+      {latest?.note && (
+        <Link href="/profile/notes" prefetch={false} className="block transition-opacity active:opacity-60">
+          <p className="truncate text-xs text-gray-500">
+            {[latest.title, latest.episodeLine.split(" · ")[0], label].filter(Boolean).join(" · ")}
+          </p>
+          <p className="mt-0.5 line-clamp-2 whitespace-pre-wrap break-words text-sm leading-relaxed text-gray-300">
+            {latest.note}
+          </p>
+        </Link>
+      )}
+    </section>
+  );
+}
+
 // "Following 3 · Followers 2" right under the handle (the header's counts
 // line), each only when above zero (nothing at all when both are zero),
 // linking to the list (/profile/following: Following, Followers).
@@ -177,6 +215,10 @@ export default async function ProfilePage() {
 
         <Suspense fallback={null}>
           <Lists agent={agent} />
+        </Suspense>
+
+        <Suspense fallback={null}>
+          <Notes agent={agent} session={session} />
         </Suspense>
 
         <section aria-labelledby="watchlist-heading" className="mt-8">
