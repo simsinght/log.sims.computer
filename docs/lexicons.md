@@ -19,13 +19,15 @@ This is the single reference for every record and space type tvlog touches: the 
 | `at.stim.tv.note` | ours | record | `text*` (≤ 3000 graphemes / 30000 bytes), `createdAt*` / `log` (at-uri of the public log), `tmdbId`, `mediaType` (open: `movie`, `tv`; written as `tv`), `season`, `episode`, `updatedAt` | `any` (code uses the log's rkey) | **a space only**: the **diary space** for a private note on a public-repo log (§8), the **friends space** for a friends-only note (§13) |
 | `at.stim.tv.settings` | ours | record | *(all optional)* `diaryLocation` (open: `repo`, `space`), `noteVisibility` (open: `public`, `friends`, `private`), `displayName` (≤64 graphemes / 640 bytes) | `literal:self` | **public repo, always** — says where the diary and notes live, never their content (see §8), and the name tvlog shows for the account (§14) |
 | `at.stim.tv.watchlistItem` | ours | record | `tmdbId*`, `mediaType*` (open: `movie`, `tv`; written as `tv`), `title*`, `addedAt*` / `posterUrl`, `year` | `any` (code uses `tmdb-<id>`) | **shared watchlist space only** — never written to the public repo (see §2) |
-| `at.stim.tv.favorite` | ours | record | `tmdbId*`, `createdAt*` / `season` (≥0), `episode` (≥0, needs `season`), `title`, `posterUrl` | `any` (code uses `<tmdbId>`, `<tmdbId>-s<season>`, `<tmdbId>-s<season>e<episode>`) | **public repo, always** — also for a space-diary account (see §9) |
+| `at.stim.tv.favorite` | ours | record | `tmdbId*`, `createdAt*` / `title`, `posterUrl`, `position` (order key, ≤64) | `any` (code uses `<tmdbId>`; legacy season/episode records use the keys below) | **public repo, always** — also for a space-diary account (see §9, §16) |
+| `at.stim.tv.favoriteSeason` | ours | record | `tmdbId*`, `season*` (≥0), `createdAt*` / `title`, `posterUrl`, `position` | `any` (code uses `<tmdbId>-s<season>`) | **public repo, always** (§16) |
+| `at.stim.tv.favoriteEpisode` | ours | record | `tmdbId*`, `season*`, `episode*` (≥0), `createdAt*` / `title`, `posterUrl`, `position` | `any` (code uses `<tmdbId>-s<season>e<episode>`) | **public repo, always** (§16) |
 | `at.stim.tv.follow` | ours | record | `subject*` (did), `createdAt*` | `any` (code uses the subject's DID with `%` → `~`) | **public repo, always** (see §12) |
 | `at.stim.tv.diary` | ours | space type | `collections: [at.stim.tv.log, at.stim.tv.note, at.stim.tv.list, at.stim.tv.listItem]`, `key: literal:diary` | skey `diary` (one per owner) | space definition; published as a schema record on the authority repo |
 | `at.stim.tv.friends` | ours | space type | `collections: [at.stim.tv.note, at.stim.tv.list, at.stim.tv.listItem]`, `key: literal:friends` | skey `friends` (one per owner) | space definition; published as a schema record on the authority repo. Friends-only notes (§13) and lists (§15); members are the owner's tvlog mutuals, kept in step by tvlog |
 | `at.stim.tv.watchlist` | ours | space type | `collections: [at.stim.tv.watchlistItem]`, `key: literal:watchlist` | skey `watchlist` (one per owner) | space definition; published as a schema record on the authority repo |
 | `at.stim.tv.permissions` | ours | permission-set | 3 `space` permissions (diary: `log` + `note` + `list` + `listItem`; friends: `note` + `list` + `listItem`; watchlist: `watchlistItem`) | rkey = the NSID when published | authority repo, collection `com.atproto.lexicon.schema` (see §3) |
-| `at.stim.tv.authApp` | ours | permission-set | 1 `repo` permission: the six public-repo collections (`follow` since §12) | rkey = the NSID when published | authority repo; requested only with `TVLOG_OAUTH_INCLUDE=on` (§11, §12) |
+| `at.stim.tv.authApp` | ours | permission-set | 1 `repo` permission: the eight public-repo collections (`follow` since §12, `favoriteSeason` / `favoriteEpisode` since §16) | rkey = the NSID when published | authority repo; requested only with `TVLOG_OAUTH_INCLUDE=on` (§11, §12) |
 | `at.stim.tv.party` | ours | space type | *(planned — not yet in `lexicons/`)* | skey = per-party `tid` | **planned**, see §3 and [watch-parties-v1](./plans/watch-parties-v1.md) |
 
 ### How routing decides "where it lives"
@@ -35,7 +37,7 @@ The public-repo vs space decision is made in exactly one place — `src/lib/atpr
 - **Shelf** (`at.stim.tv.list` + `listItem`) → **always the public repo.** The shelf write helpers hardcode `PUBLIC_REPO`; there is no space route for the shelf. A **custom list** (§10, the same two collections) lives where its owner put it: the public repo, the friends space or the diary space (§15); its writes go to that home (`src/lib/ownLists.ts` `homeDest`), decided per list, not by routing.
 - **Diary** (`at.stim.tv.log`) → the **diary space** iff the mode's `diaryLocation` is `space` (today: accounts on `pds.sims.computer`, by the host-list fallback), failing closed (`SpacesUnavailableError`) when spaces can't be confirmed; otherwise the public repo. A space-diary account's diary space is auto-ensured at sign-in (`initSpacesForSession` → `ensureDiarySpace`).
 - **Notes** (`routing.notes`) → inside the log (`inline`), or, with `noteVisibility: private` on a public-repo diary, an `at.stim.tv.note` in the diary space (`private`); `unavailable` (note writes refused) when the mode couldn't be read and nothing was known before. See §8.
-- **Favorites** (`at.stim.tv.favorite`) → **always the public repo**, whatever the diary mode (`src/lib/atproto/favorites.ts` hardcodes `PUBLIC_REPO`, like the shelf).
+- **Favorites** (`at.stim.tv.favorite`, `.favoriteSeason`, `.favoriteEpisode`) → **always the public repo**, whatever the diary mode (`src/lib/atproto/favorites.ts` hardcodes `PUBLIC_REPO`, like the shelf).
 - **Follows** (`at.stim.tv.follow`) → **always the public repo** too (`src/lib/atproto/follows.ts`; §12).
 - **Watchlist** → the **shared watchlist space** iff `spacesCapable === true` **and** the watchlist space exists (`watchlistSpaceExists` probe). The watchlist space is opt-in — the owner creates it — so its existence gates routing. A probe failure falls back to public rather than breaking the request.
 
@@ -106,7 +108,7 @@ Both clients' scope strings live in `src/lib/atproto/scopes.ts` and are checked 
 
 | Client | Scope |
 |---|---|
-| default (`client-metadata.json`) | `atproto repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:at.stim.tv.list repo:at.stim.tv.listItem repo:at.stim.tv.follow` |
+| default (`client-metadata.json`) | `atproto repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:at.stim.tv.list repo:at.stim.tv.listItem repo:at.stim.tv.follow repo:at.stim.tv.favoriteSeason repo:at.stim.tv.favoriteEpisode` |
 | spaces (`spaces-client-metadata.json`) | the same plus `include:at.stim.tv.permissions` |
 | default, `TVLOG_OAUTH_INCLUDE=on` | asks for `atproto include:at.stim.tv.authApp` (metadata declares both forms; falls back to the explicit string on `invalid_scope`) |
 | spaces, `TVLOG_OAUTH_INCLUDE=on` | asks for `atproto include:at.stim.tv.permissions include:at.stim.tv.authApp` (same fallback) |
@@ -208,6 +210,8 @@ Logs are public by default on every PDS. An account whose PDS supports spaces ca
 
 
 ## 9. Favorites (December 2026)
+
+> **Since §16** a favorite season or episode has its own collection (`at.stim.tv.favoriteSeason` / `.favoriteEpisode`), `at.stim.tv.favorite` holds shows only (no `season`/`episode` in its schema), and every favorite may carry a `position`. What follows is the original design; legacy season/episode records in `at.stim.tv.favorite` are still read and are moved once per account.
 
 `at.stim.tv.favorite` marks a show, a season or an episode with the heart. It is a **separate record type, not a field on the log**, so a reader can list someone's favorites by reading only those few records, never their (thousands of) logs.
 
@@ -472,3 +476,30 @@ Mutuality is checked against the follow index before a Friends list is fetched a
 1. **Publish the lexicons** (`scripts/publish-lexicons.mjs`): `at.stim.tv.permissions` (the list collections in two entries), `at.stim.tv.friends` and `at.stim.tv.diary` (their collections and descriptions). Publishing **before** the deploy is harmless: older builds ignore the extra grants. Publishing **after** works too: until then Friends/Private for a list leads to a consent that comes back without the grant, then "unavailable" for a day; nothing is written anywhere.
 2. **Deploy.** No appview schema change (nothing about a Friends or Private list is stored in SQLite). Existing lists stay public.
 3. Users who want a Friends or Private list sign in once more when they first pick it.
+
+## 16. Favorites by kind, and user order (December 2026)
+
+**Why.** Favorites include episodes, so a heavy user can keep thousands of them while their favorite *shows* are a handful. One collection meant reading everything to find the shows (for a profile row) and paging an order across kinds. Split while there were almost no season/episode records.
+
+**Collections.**
+
+- `at.stim.tv.favorite`: a favorite **show** (record key `<tmdbId>`), unchanged shape; `season` / `episode` are no longer in its schema. Existing show favorites need no migration.
+- `at.stim.tv.favoriteSeason` (key `<tmdbId>-s<n>`, `season` required) and `at.stim.tv.favoriteEpisode` (key `<tmdbId>-s<n>e<m>`, `season` and `episode` required): the same fields as before. A record in one of these whose fields name another kind is ignored.
+- All three may carry **`position`**: a fractional order key (`src/lib/fractionalIndex.ts`): base-62 digits `0-9A-Za-z`, compared as plain strings, 1 to 64 characters, never ending in `0` when tvlog writes it. Absent until the user reorders. `at.stim.tv.listItem` gains the same optional `position` (used on items of a list the user made; shelves have no manual order).
+
+**Legacy records.** Season/episode favorites written before the split sit in `at.stim.tv.favorite` with `season`/`episode` set. Readers take them as their kind (the key decides); where a legacy record and its moved copy both exist, the new collection's wins. Un-favoriting deletes both locations. A **one-time background move** per account (`src/lib/favoritesSplit.ts` → `migrateLegacyFavorites`; `account_migrations` name `favorites-split-2026-12`) copies each legacy record to its new collection (same key, same fields, new `$type`) and deletes the old one, a record's create and delete in the same `applyWrites` (batches of 50, at most 1,000 per run; idempotent: a copy already there is not rewritten). It starts when the owner's own favorites are read, needs the new grant (silently skipped until the session has it, retried at most every 10 minutes per process) and is marked done at once when the index shows nothing to move. Counted 2026-12-10 (unauthenticated `listRecords`): the owner's repo has 5 favorites, all shows; the test account had none.
+
+**Scopes and consent.** Both new collections are in the explicit `repo:` scopes and in `at.stim.tv.authApp`. Sessions granted before keep favoriting **shows**; hearting a season or episode answers `403 { reauth: true, did }` *without* the `X-Tvlog-Reauth` header (no global card), and the heart's toast offers **Sign in**, which goes through authorization for the same account and back, where the favorite is finished once (session storage). `PREVIOUS_*_OAUTH_SCOPE` is now the release-before string (with `follow`), so a sign-in right after the deploy against cached old client metadata still succeeds, without the two new grants (handled as above).
+
+**Order.** Each kind has its own order (the favorites page has Shows / Seasons / Episodes sections; the profile row shows favorite shows only). The rule everywhere: items **with** a position first, ascending (ties: newest first, then key); then items **without** one in the usual order (newest first; list items newest add first). Nothing changes for anyone until they reorder; a new favorite lands at the top of the unordered tail. A `position` that isn't 1-64 base-62 digits (someone else's garbage) counts as none.
+
+**Moving one item** (`src/lib/ordering.ts` `planMove`; `POST /api/favorite/order` and `POST /api/lists/<rkey>/order` with `{ key, after?, before? }`; the server re-reads the current order and computes every key, a client never sends one). Positioned items always sort first, so the order is a positioned prefix (length P) then the unpositioned tail. For a drop at index t of the order without the moved item:
+
+1. t ≤ P (the top, inside the prefix, or right after it): **one write**, a key between the new neighbours' keys.
+2. t > P (among unordered items): the tail items above the drop point and the moved item get keys after the prefix's last, in their current order, in **one** `applyWrites` (t − P + 1 records). Bounded: at most **50** records, so t ≤ P + 49; clients clamp a drag there and the server refuses beyond (409). "Move to top" is always one write.
+3. When the new key would pass 64 characters (one gap split dozens of times) or the neighbours' keys are unusable (equal keys from another client), the smallest window around the drop (≤ 50 records) whose outer neighbours leave room is **re-spread** in one batch.
+
+Neighbours are re-anchored, not trusted: the item lands right after `after` in the current order (absent: the top); if `after` is gone, right before `before`; both gone: 409. The answer carries the resulting order and how many items now lead with a position.
+
+**Deploy order.** (1) Publish the lexicons (`scripts/publish-lexicons.mjs`: two new records, `favorite` and `listItem` changed, the `authApp` set). (2) Deploy. Either order works for sign-in: before the set is republished, an include sign-in that resolves the old set gets a token without the new grants (the heart asks for a sign-in later); the explicit-scope client declares the new strings at once, and the previous-string fallback covers authorization servers holding the old metadata. Existing sessions are untouched until someone hearts a season or episode.
+
