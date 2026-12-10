@@ -66,6 +66,7 @@ account.
 | `at.stim.tv.listItem` | record | one show on a list (with watched episodes on a shelf), wherever its list lives |
 | `at.stim.tv.favorite` | record | public repo: a favorite show, season or episode |
 | `at.stim.tv.follow` | record | public repo: following someone on tvlog |
+| `at.stim.tv.like` | record | liking a note: public repo for a public note, the liker's friends space for a friends-only one |
 | `at.stim.tv.settings` | record | public repo: where your diary and notes live, and your tvlog display name |
 | `at.stim.tv.note` | record | a space only: a private note (diary space) or a friends-only note (friends space) |
 | `at.stim.tv.watchlistItem` | record | a space only: one show on a shared watchlist |
