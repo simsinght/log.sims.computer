@@ -13,7 +13,7 @@ import { apiFetch, apiError } from "@/lib/client/apiFetch";
 import { favoritesQuery, kindsOf } from "@/lib/favoritesPaging";
 import type { FavoriteGroupData, FavoritesPageData } from "@/lib/favoritesPage";
 import EpisodeArt from "@/components/EpisodeArt";
-import { Poster, THUMB_POSTER_BOX } from "@/components/ui/Poster";
+import { Poster } from "@/components/ui/Poster";
 import { episodeHref, seasonHref, showHref } from "@/lib/routes";
 
 // /history's switch labels, in its order.
@@ -29,44 +29,70 @@ function toItem(f: Favorite): ReorderItem {
 
 const quiet = "text-gray-400 hover:text-white";
 
-/** A show's group (Seasons / Episodes views): the show as a quiet heading, its rows, "Show all N". */
+/**
+ * A show's group (Seasons / Episodes views): the show as a quiet heading,
+ * then its favorites as compact cells: episodes two to a row as the home
+ * Activity cards (the 16:9 still, one caption line "S1E7 · Title"),
+ * seasons three to a row as the Shows grid (the season poster, "Season 2").
+ * Past PER_GROUP, "Show all N".
+ */
 function Group({ g, kind, allHref }: { g: FavoriteGroupData; kind: "season" | "episode"; allHref: string }) {
   const title = g.title ?? "Untitled";
   return (
-    <section className="mt-6 first:mt-0">
-      <h2 className="truncate text-sm font-semibold text-gray-300">
+    <section className="mt-5 first:mt-0">
+      <h2 className="mb-2 truncate text-sm font-semibold text-gray-300">
         <Link href={showHref(g.tmdbId)} prefetch={false} className="hover:text-white">
           {title}
         </Link>
       </h2>
-      <ul className="mt-1">
-        {g.rows.map(({ favorite: f, name, stillUrl }) =>
-          kind === "episode" ? (
-            <li key={f.rkey}>
-              <Link
-                href={episodeHref(f.tmdbId, f.season ?? 0, f.episode ?? 0)}
-                prefetch={false}
-                className="flex min-h-14 items-center gap-3 py-2"
-              >
-                <div className="w-24 shrink-0">
-                  <EpisodeArt stillUrl={stillUrl ?? null} backdropUrl={null} posterUrl={f.posterUrl} sizes="96px" className="rounded" />
-                </div>
-                <p className="min-w-0 flex-1 truncate text-sm">
-                  {`S${f.season}E${f.episode}`}
-                  {name ? <span className="text-gray-400">{` · ${name}`}</span> : null}
-                </p>
-              </Link>
-            </li>
-          ) : (
-            <li key={f.rkey}>
-              <Link href={seasonHref(f.tmdbId, f.season ?? 0)} prefetch={false} className="flex min-h-14 items-center gap-3 py-2">
-                <Poster url={f.posterUrl} box={THUMB_POSTER_BOX} sizes="40px" fallback={null} />
-                <p className="min-w-0 flex-1 truncate text-sm">{f.season === 0 ? "Specials" : `Season ${f.season}`}</p>
-              </Link>
-            </li>
-          ),
-        )}
-      </ul>
+      {kind === "episode" ? (
+        <ul className="grid grid-cols-2 gap-x-2 gap-y-3 sm:grid-cols-3">
+          {g.rows.map(({ favorite: f, name, stillUrl }) => {
+            const se = `S${f.season}E${f.episode}`;
+            return (
+              <li key={f.rkey} className="min-w-0">
+                <Link
+                  href={episodeHref(f.tmdbId, f.season ?? 0, f.episode ?? 0)}
+                  prefetch={false}
+                  aria-label={`${title} ${se}${name ? ` ${name}` : ""}`}
+                  className="block"
+                >
+                  <EpisodeArt
+                    stillUrl={stillUrl ?? null}
+                    backdropUrl={null}
+                    posterUrl={f.posterUrl}
+                    sizes="(max-width: 640px) 50vw, 240px"
+                    className="rounded-md"
+                  />
+                  <p className="mt-1 h-4 truncate text-xs leading-4 text-gray-200">
+                    <span className="text-gray-500">{se}</span>
+                    {name ? ` · ${name}` : ""}
+                  </p>
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <ul className="grid grid-cols-3 gap-x-3 gap-y-3 sm:grid-cols-4 md:grid-cols-5">
+          {g.rows.map(({ favorite: f }) => {
+            const label = f.season === 0 ? "Specials" : `Season ${f.season}`;
+            return (
+              <li key={f.rkey} className="min-w-0">
+                <Link
+                  href={seasonHref(f.tmdbId, f.season ?? 0)}
+                  prefetch={false}
+                  aria-label={`${title} ${label}`}
+                  className="block"
+                >
+                  <Poster url={f.posterUrl} sizes="(max-width: 640px) 33vw, 160px" />
+                  <p className="mt-1 h-4 truncate text-xs leading-4 text-gray-200">{label}</p>
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      )}
       {g.total > g.rows.length && (
         <Link href={allHref} scroll={false} prefetch={false} className={`${buttonBase} ${quiet}`}>
           Show all {g.total}
@@ -181,7 +207,7 @@ export function FavoritesView({
             </button>
           ))}
       </div>
-      <div className="mt-4">
+      <div className={kind === "show" ? "mt-4" : "mt-1"}>
         {empty ? (
           <p className="text-sm text-gray-500">{data.totals[kind] > 0 ? "" : emptyText}</p>
         ) : grouped ? (
