@@ -1373,7 +1373,7 @@ export default function LogDialog({
         onPointerMove={onPointerMove}
         onPointerUp={onPointerEnd}
         onPointerCancel={onPointerEnd}
-        className="tvlog-panel flex [-webkit-tap-highlight-color:transparent] max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-[30px] bg-[#161616] text-[#ededed] sm:max-w-md sm:rounded-[28px]"
+        className="tvlog-panel flex [-webkit-tap-highlight-color:transparent] max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-[30px] bg-sheet text-foreground sm:max-w-md sm:rounded-[28px]"
       >
         <div ref={headerRef} className="shrink-0 touch-none">
           <div className="mx-auto mt-2 h-[5px] w-9 rounded-full bg-white/20 sm:hidden" />

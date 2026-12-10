@@ -6,9 +6,7 @@ import type { WatchlistShow } from "@/lib/atproto/records";
 import { byNewest, type Favorite } from "@/lib/favorites";
 import { seasonHref, showHref } from "@/lib/routes";
 import { favoriteLink } from "@/components/favoriteItem";
-
-export const sectionHeading =
-  "text-sm font-semibold uppercase tracking-wide text-gray-500";
+import { sectionHeading } from "@/components/ui/Page";
 
 // The horizontal scroller PeopleRow uses: bleeds out of the page's 16px side
 // padding and puts it back as padding + scroll padding, so the first card
@@ -39,7 +37,7 @@ export function Poster({
   priority?: boolean;
 }) {
   return (
-    <div className="relative aspect-[2/3] w-full overflow-hidden rounded-md bg-[#1c1c1c]">
+    <div className="relative aspect-[2/3] w-full overflow-hidden rounded-md bg-raised">
       {url ? (
         <Image
           src={url}
@@ -209,18 +207,18 @@ export function RowSkeleton({ kind }: { kind: "recent" | "watchlist" }) {
     <ul aria-hidden className={`${rowClass} animate-pulse overflow-hidden`}>
       {Array.from({ length: 4 }).map((_, i) => (
         <li key={i} className={`${WATCHLIST_CARD_WIDTH} shrink-0`}>
-          <div className="aspect-[2/3] w-full rounded-md bg-[#1c1c1c]" />
+          <div className="aspect-[2/3] w-full rounded-md bg-raised" />
           {kind === "recent" ? (
             // Same height as a season card's three text lines (20 + 16 + 16).
             <div className="mt-2 flex h-[3.25rem] flex-col justify-center gap-1.5">
-              <div className="h-3.5 w-4/5 rounded bg-[#1c1c1c]" />
-              <div className="h-3 w-1/2 rounded bg-[#1c1c1c]" />
-              <div className="h-3 w-1/3 rounded bg-[#1c1c1c]" />
+              <div className="h-3.5 w-4/5 rounded bg-raised" />
+              <div className="h-3 w-1/2 rounded bg-raised" />
+              <div className="h-3 w-1/3 rounded bg-raised" />
             </div>
           ) : (
             <>
-              <div className="mt-2 h-3.5 w-4/5 rounded bg-[#1c1c1c]" />
-              <div className="mt-1.5 h-3 w-1/2 rounded bg-[#1c1c1c]" />
+              <div className="mt-2 h-3.5 w-4/5 rounded bg-raised" />
+              <div className="mt-1.5 h-3 w-1/2 rounded bg-raised" />
             </>
           )}
         </li>

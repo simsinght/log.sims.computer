@@ -35,6 +35,7 @@ import {
   todayIso,
 } from "@/lib/showPages";
 import { requireAgent } from "@/lib/requireAuth";
+import { Page } from "@/components/ui/Page";
 
 export const dynamic = "force-dynamic";
 
@@ -122,7 +123,7 @@ export default async function SeasonPage({
     seasonNumber >= 1 && !/^season\s+\d+$/i.test(season.name.trim());
 
   return (
-    <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
+    <Page>
       {show.backdropUrl && (
         <div className="hero-under-header relative h-48 w-full sm:h-64">
           <Image
@@ -133,7 +134,7 @@ export default async function SeasonPage({
             className="object-cover object-top opacity-40"
             priority
           />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#0a0a0a] to-transparent" />
+          <div className="absolute inset-0 bg-gradient-to-t from-background to-transparent" />
         </div>
       )}
 
@@ -276,7 +277,7 @@ export default async function SeasonPage({
           </nav>
         )}
       </div>
-    </div>
+    </Page>
   );
 }
 

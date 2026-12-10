@@ -7,9 +7,7 @@ import type { HistoryEntry, HistoryPage } from "@/lib/history";
 import { episodeHref } from "@/lib/routes";
 import { UNDATED_LABEL, groupByTimeBucket } from "@/lib/timeBuckets";
 import { useHistoryView } from "@/components/HistoryView";
-
-const dayHeading =
-  "text-xs font-semibold uppercase tracking-wide text-gray-500";
+import { smallSectionHeading } from "@/components/ui/Page";
 
 // Newest watchedAt first; undated logs ("" — date unknown) sort last. PDS pages arrive in rkey (creation-time) order, so a
 // backdated log or an imported watch on a later page can belong above rows
@@ -106,15 +104,15 @@ export function HistorySkeleton({ rows = 8 }: { rows?: number }) {
   return (
     <div aria-hidden className={`${listTop} animate-pulse`}>
       <div className="flex h-4 items-center">
-        <div className="h-3 w-20 rounded bg-[#1c1c1c]" />
+        <div className="h-3 w-20 rounded bg-raised" />
       </div>
       <ul className="mt-1">
         {Array.from({ length: rows }).map((_, i) => (
           <li key={i} className={rowClass}>
-            <div className="aspect-video w-24 shrink-0 rounded bg-[#1c1c1c]" />
+            <div className="aspect-video w-24 shrink-0 rounded bg-raised" />
             <div className="flex-1">
-              <div className="h-3.5 w-3/5 rounded bg-[#1c1c1c]" />
-              <div className="mt-1.5 h-3 w-2/5 rounded bg-[#1c1c1c]" />
+              <div className="h-3.5 w-3/5 rounded bg-raised" />
+              <div className="mt-1.5 h-3 w-2/5 rounded bg-raised" />
             </div>
           </li>
         ))}
@@ -213,7 +211,7 @@ export default function HistoryList({
         {groups.map(({ bucket, rows }) => (
           <section key={bucket.key} className="mt-6 first:mt-0">
             <div className="flex items-center justify-between">
-              <h2 className={dayHeading}>{bucket.label}</h2>
+              <h2 className={smallSectionHeading}>{bucket.label}</h2>
             </div>
             <ul className="mt-1 divide-y divide-gray-900">
               {rows.map(({ item: entry, stamp: time }) => (
@@ -238,7 +236,7 @@ export default function HistoryList({
                 type="button"
                 onClick={loadMore}
                 disabled={loading || stale}
-                className="flex min-h-11 w-full items-center justify-center rounded-full border border-gray-800 bg-[#141414] text-sm font-medium text-gray-200 transition-colors hover:bg-gray-800 disabled:opacity-60"
+                className="flex min-h-11 w-full items-center justify-center rounded-full border border-gray-800 bg-surface text-sm font-medium text-gray-200 transition-colors hover:bg-gray-800 disabled:opacity-60"
               >
                 {loading ? "Loading…" : "Load more"}
               </button>

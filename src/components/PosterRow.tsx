@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { Poster, sectionHeading } from "@/components/ProfileRows";
+import { Poster } from "@/components/ProfileRows";
 import EpisodeArt from "@/components/EpisodeArt";
+import { sectionHeading } from "@/components/ui/Page";
 
 /**
  * The home's compact poster rows (Discover, and Friends under it): a heading,
@@ -152,16 +153,16 @@ export function PosterRowSkeleton({
 }) {
   return (
     <div aria-hidden className={`animate-pulse ${className}`}>
-      <div className={`${POSTER_ROW_HEADING_GAP} h-5 w-20 rounded bg-[#1c1c1c]`} />
+      <div className={`${POSTER_ROW_HEADING_GAP} h-5 w-20 rounded bg-raised`} />
       <ul className={`${posterRowClass} overflow-hidden`}>
         {Array.from({ length: 5 }).map((_, i) => (
           <li key={i} className={`${POSTER_ROW_CARD_WIDTH} shrink-0`}>
-            <div className="aspect-[2/3] w-full rounded-md bg-[#1c1c1c]" />
+            <div className="aspect-[2/3] w-full rounded-md bg-raised" />
             {captionLines > 0 && (
               <div className="mt-1 flex flex-col">
                 {Array.from({ length: captionLines }).map((_, j) => (
                   <div key={j} className="flex h-4 items-center">
-                    <div className="h-2.5 w-4/5 rounded bg-[#1c1c1c]" />
+                    <div className="h-2.5 w-4/5 rounded bg-raised" />
                   </div>
                 ))}
               </div>

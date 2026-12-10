@@ -8,9 +8,15 @@ export default {
   ],
   theme: {
     extend: {
+      // The dark UI's greys, as hex (not CSS variables) so opacity modifiers
+      // (`bg-surface/90`) work. `background`/`foreground` match --background
+      // and --foreground in globals.css (the body's own colours).
       colors: {
-        background: "var(--background)",
-        foreground: "var(--foreground)",
+        background: "#0a0a0a", // page
+        foreground: "#ededed", // primary text
+        surface: "#141414", // cards, fields, popovers
+        raised: "#1c1c1c", // artwork placeholders, skeleton bars, avatars
+        sheet: "#161616", // bottom sheets / dialogs
       },
     },
   },

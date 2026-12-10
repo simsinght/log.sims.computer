@@ -47,7 +47,7 @@ export function ListStack({
         {posters.length > 0 ? (
           <Poster url={front ?? null} sizes={sizes} priority={priority} />
         ) : (
-          <div className="aspect-[2/3] w-full rounded-md bg-[#141414]" />
+          <div className="aspect-[2/3] w-full rounded-md bg-surface" />
         )}
       </div>
     </div>

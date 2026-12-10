@@ -10,7 +10,6 @@ import {
   WATCHING_IMAGE_SIZES,
 } from "@/components/watchingGrid";
 import { episodeHref } from "@/lib/routes";
-import { sectionHeading } from "@/components/ProfileRows";
 import {
   POSTER_ROW_HEADING_GAP,
   POSTER_ROW_SECTION_GAP,
@@ -18,6 +17,7 @@ import {
 import { emptyKind, emptyLine, type EmptyPart } from "@/lib/homeEmpty";
 import type { WatchingShow } from "@/lib/watching";
 import { CheckIcon } from "@/components/ui/icons";
+import { Page, sectionHeading } from "@/components/ui/Page";
 
 function WatchingCard({
   show,
@@ -37,7 +37,7 @@ function WatchingCard({
     show.next.episodeNumber,
   );
   return (
-    <div className="flex flex-col overflow-hidden rounded-lg border border-gray-800 bg-[#141414]">
+    <div className="flex flex-col overflow-hidden rounded-lg border border-gray-800 bg-surface">
       <div className="relative">
         <Link
           href={href}
@@ -142,7 +142,7 @@ export default function Watching({
   const headed = !!discover || !!friends;
 
   return (
-    <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
+    <Page>
       {/* Phones: room at the bottom so the last cards scroll clear of the
           floating profile + search buttons (AppChrome). */}
       <div className="container mx-auto max-w-3xl px-4 pb-36 pt-3 sm:pb-12">
@@ -188,6 +188,6 @@ export default function Watching({
           onLogged={() => router.refresh()}
         />
       )}
-    </div>
+    </Page>
   );
 }

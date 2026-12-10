@@ -1,12 +1,13 @@
-import { RowSkeleton, sectionHeading } from "@/components/ProfileRows";
+import { RowSkeleton } from "@/components/ProfileRows";
 import {
   ProfileHeaderSkeleton,
   profilePageClass,
 } from "@/components/ProfileHeader";
+import { Page, sectionHeading } from "@/components/ui/Page";
 
 export default function Loading() {
   return (
-    <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
+    <Page>
       <div className={profilePageClass}>
         <ProfileHeaderSkeleton />
         <section className="mt-6 sm:mt-8">
@@ -22,6 +23,6 @@ export default function Loading() {
           <RowSkeleton kind="watchlist" />
         </section>
       </div>
-    </div>
+    </Page>
   );
 }

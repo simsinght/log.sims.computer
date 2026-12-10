@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { installSteps } from "@/components/InstallSteps";
 import { requestOrigin } from "@/lib/requestOrigin";
+import { Page, PageTitle } from "@/components/ui/Page";
 
 export const metadata: Metadata = {
   title: "Install tvlog",
@@ -9,9 +10,9 @@ export const metadata: Metadata = {
 export default async function InstallPage() {
   const origin = await requestOrigin();
   return (
-    <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
+    <Page>
       <main className="mx-auto w-full max-w-md px-4 pb-24 pt-6 lg:max-w-lg">
-        <h1 className="text-3xl font-bold tracking-tight">Install tvlog</h1>
+        <PageTitle>Install tvlog</PageTitle>
         <p className="mt-2 text-gray-400">
           Add it to your home screen: full-screen, one tap from your phone, and
           it stays signed in.
@@ -38,7 +39,7 @@ export default async function InstallPage() {
           ))}
         </ol>
 
-        <section className="mt-12 rounded-xl border border-gray-800 bg-[#141414] p-4">
+        <section className="mt-12 rounded-xl border border-gray-800 bg-surface p-4">
           <h2 className="text-sm font-semibold">On Android</h2>
           <p className="mt-1 text-sm text-gray-400">
             Chrome shows an <span className="text-gray-200">Install</span>{" "}
@@ -49,6 +50,6 @@ export default async function InstallPage() {
           </p>
         </section>
       </main>
-    </div>
+    </Page>
   );
 }

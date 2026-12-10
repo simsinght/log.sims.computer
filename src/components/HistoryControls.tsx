@@ -17,6 +17,7 @@ import {
   type BingeLevel,
 } from "@/lib/showStats";
 import { FilterIcon, InfoIcon, SmallCheckIcon, SmallSearchIcon } from "@/components/ui/icons";
+import { smallSectionHeading } from "@/components/ui/Page";
 
 // Typing settles this long before the views ask the server.
 const DEBOUNCE_MS = 300;
@@ -194,7 +195,7 @@ export default function HistoryControls() {
               autoCapitalize="none"
               spellCheck={false}
               // 16px: iOS zooms the page into any smaller field.
-              className="h-9 min-w-0 flex-1 bg-transparent pl-2 text-base text-[#ededed] placeholder-gray-600 outline-none [&::-webkit-search-cancel-button]:hidden"
+              className="h-9 min-w-0 flex-1 bg-transparent pl-2 text-base text-foreground placeholder-gray-600 outline-none [&::-webkit-search-cancel-button]:hidden"
             />
             {text && (
               <button
@@ -225,14 +226,14 @@ export default function HistoryControls() {
           aria-label={sheetActive ? "Filters (on)" : "Filters"}
           title="Filters"
           className={`${quietButton} relative w-11 shrink-0 justify-center ${
-            sheetActive ? "text-[#ededed]" : "text-gray-400 hover:text-gray-200"
+            sheetActive ? "text-foreground" : "text-gray-400 hover:text-gray-200"
           }`}
         >
           <FilterIcon className="h-[18px] w-[18px]" />
           {sheetActive && (
             <span
               aria-hidden
-              className="absolute right-2 top-[11px] h-1.5 w-1.5 rounded-full bg-[#ededed]"
+              className="absolute right-2 top-[11px] h-1.5 w-1.5 rounded-full bg-foreground"
             />
           )}
         </button>
@@ -495,7 +496,7 @@ function FilterSheet({ onClose }: { onClose: () => void }) {
     panel.style.transform = "translateY(0)";
   }
 
-  const heading = "text-xs font-semibold uppercase tracking-wide text-gray-500";
+  const heading = smallSectionHeading;
   const row = "flex min-h-12 w-full items-center gap-3 text-left text-[15px]";
 
   return createPortal(
@@ -511,7 +512,7 @@ function FilterSheet({ onClose }: { onClose: () => void }) {
         role="dialog"
         aria-modal="true"
         aria-label="Filter history"
-        className="hf-panel flex max-h-[85dvh] w-full flex-col overflow-hidden rounded-t-[30px] bg-[#161616] text-[#ededed] [-webkit-tap-highlight-color:transparent] sm:max-w-md sm:rounded-[28px]"
+        className="hf-panel flex max-h-[85dvh] w-full flex-col overflow-hidden rounded-t-[30px] bg-sheet text-foreground [-webkit-tap-highlight-color:transparent] sm:max-w-md sm:rounded-[28px]"
       >
         <div
           className="shrink-0 touch-none"
@@ -611,7 +612,7 @@ function FilterSheet({ onClose }: { onClose: () => void }) {
                   // reaches past it to 44px (the ::before).
                   className={`relative flex h-8 min-w-0 flex-1 basis-0 items-center justify-center rounded-lg transition-colors before:absolute before:inset-x-0 before:-inset-y-1.5 before:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${
                     level === null ? "text-[13px] font-medium" : "text-xs"
-                  } ${on ? "bg-white/[0.16] text-[#ededed]" : "text-gray-400 hover:bg-white/[0.05] hover:text-gray-200"}`}
+                  } ${on ? "bg-white/[0.16] text-foreground" : "text-gray-400 hover:bg-white/[0.05] hover:text-gray-200"}`}
                 >
                   {level === null ? "Any" : <BingeBadge level={level} />}
                 </button>
@@ -640,12 +641,12 @@ function FilterSheet({ onClose }: { onClose: () => void }) {
                   className={row}
                 >
                   <span
-                    className={`min-w-0 flex-1 truncate ${filter.tags.length === 0 ? "text-[#ededed]" : "text-gray-300"}`}
+                    className={`min-w-0 flex-1 truncate ${filter.tags.length === 0 ? "text-foreground" : "text-gray-300"}`}
                   >
                     All
                   </span>
                   <span className="w-[18px] shrink-0">
-                    {filter.tags.length === 0 && <SmallCheckIcon className="h-[18px] w-[18px] text-[#ededed]" />}
+                    {filter.tags.length === 0 && <SmallCheckIcon className="h-[18px] w-[18px] text-foreground" />}
                   </span>
                 </button>
               </li>
@@ -661,7 +662,7 @@ function FilterSheet({ onClose }: { onClose: () => void }) {
                       className={row}
                     >
                       <span
-                        className={`min-w-0 flex-1 truncate ${on ? "text-[#ededed]" : "text-gray-300"}`}
+                        className={`min-w-0 flex-1 truncate ${on ? "text-foreground" : "text-gray-300"}`}
                       >
                         {tag}
                       </span>
@@ -669,7 +670,7 @@ function FilterSheet({ onClose }: { onClose: () => void }) {
                         {count.toLocaleString()}
                       </span>
                       <span className="w-[18px] shrink-0">
-                        {on && <SmallCheckIcon className="h-[18px] w-[18px] text-[#ededed]" />}
+                        {on && <SmallCheckIcon className="h-[18px] w-[18px] text-foreground" />}
                       </span>
                     </button>
                   </li>

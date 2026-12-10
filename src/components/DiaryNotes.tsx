@@ -5,7 +5,6 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { initials } from "@/lib/format";
-import { sectionHeading } from "@/components/ProfileRows";
 import { formatWatchWhen, type WatchPrecision } from "@/lib/watchDate";
 import {
   FriendsGrantLine,
@@ -15,6 +14,7 @@ import {
   type NoteVisibility,
 } from "@/components/NoteVisibility";
 import { PencilIcon } from "@/components/ui/icons";
+import { sectionHeading } from "@/components/ui/Page";
 
 // The lexicon's limit on at.stim.tv.log#note (also enforced by
 // PUT /api/log/note).

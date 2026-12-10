@@ -43,7 +43,7 @@ export function LogPlus({
   variant?: LogPlusVariant;
 }) {
   if (variant === "plain") {
-    return <LogPlusIcon className="block h-5 w-5 shrink-0 text-[#ededed]" />;
+    return <LogPlusIcon className="block h-5 w-5 shrink-0 text-foreground" />;
   }
   return (
     <span
@@ -51,7 +51,7 @@ export function LogPlus({
       className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${
         variant === "disc"
           ? "bg-white text-black"
-          : "text-[#ededed] shadow-[inset_0_0_0_1.5px_rgb(75_85_99)]"
+          : "text-foreground shadow-[inset_0_0_0_1.5px_rgb(75_85_99)]"
       }`}
     >
       <LogPlusIcon className="block h-4 w-4" />

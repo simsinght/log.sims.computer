@@ -17,6 +17,7 @@ import {
   parseHistoryFilter,
   type HistoryFilter,
 } from "@/lib/historyFilter";
+import { Page } from "@/components/ui/Page";
 
 export const dynamic = "force-dynamic";
 
@@ -65,7 +66,7 @@ export default async function HistoryPage({
   const filter = parseHistoryFilter(paramsFromRecord(await searchParams));
 
   return (
-    <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
+    <Page>
       <div className="container mx-auto max-w-3xl px-4 pb-12 pt-0 sm:pt-8">
         <HistoryViewProvider initialFilter={filter}>
           <HistoryTitle />
@@ -79,6 +80,6 @@ export default async function HistoryPage({
           />
         </HistoryViewProvider>
       </div>
-    </div>
+    </Page>
   );
 }

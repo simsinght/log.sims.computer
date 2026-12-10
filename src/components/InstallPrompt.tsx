@@ -110,7 +110,7 @@ export default function InstallPrompt({
     <div
       role="region"
       aria-label="Install tvlog"
-      className="fixed left-4 right-4 z-[90] rounded-xl border border-gray-800 bg-[#141414] p-3 shadow-xl"
+      className="fixed left-4 right-4 z-[90] rounded-xl border border-gray-800 bg-surface p-3 shadow-xl"
       style={{
         // Above the floating corner (FloatingNav) with a 1rem gap.
         bottom: clearance
@@ -124,7 +124,7 @@ export default function InstallPrompt({
             href="/install"
             className="min-w-0 flex-1 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-white"
           >
-            <p className="text-sm font-medium text-[#ededed]">Install tvlog</p>
+            <p className="text-sm font-medium text-foreground">Install tvlog</p>
             <p className="mt-0.5 text-xs text-gray-400">
               Add it to your home screen for one-tap logging.
             </p>
@@ -135,7 +135,7 @@ export default function InstallPrompt({
           </Link>
         ) : (
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-medium text-[#ededed]">Install tvlog</p>
+            <p className="text-sm font-medium text-foreground">Install tvlog</p>
             <p className="mt-0.5 text-xs text-gray-400">
               Add it to your home screen for one-tap logging.
             </p>

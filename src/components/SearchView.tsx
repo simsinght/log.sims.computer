@@ -42,7 +42,7 @@ function PosterCard({ result }: { result: SearchResult }) {
     <Link
       href={`/show/${result.tmdbId}`}
       prefetch={false}
-      className="group block rounded-md outline-none focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0a0a0a]"
+      className="group block rounded-md outline-none focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-offset-2 focus-visible:ring-offset-background"
     >
       <div className="relative aspect-[2/3] w-full overflow-hidden rounded-md bg-gray-800">
         {result.posterPath ? (
@@ -71,7 +71,7 @@ function PosterCard({ result }: { result: SearchResult }) {
 
 function SignInPrompt() {
   return (
-    <div className="flex flex-1 flex-col items-center justify-center bg-[#0a0a0a] px-6 text-center text-[#ededed]">
+    <div className="flex flex-1 flex-col items-center justify-center bg-background px-6 text-center text-foreground">
       <h1 className="text-2xl font-semibold tracking-tight">Sign in to search</h1>
       <p className="mt-2 text-gray-400">Search is available once you sign in.</p>
       <Link
@@ -215,7 +215,7 @@ function restoreTriggerFocus(root: HTMLElement | null) {
 const rowLink =
   "flex min-h-14 items-center gap-3 rounded-lg py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-white/70";
 const avatarBox =
-  "relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#1c1c1c] text-sm font-semibold uppercase text-gray-400";
+  "relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-raised text-sm font-semibold uppercase text-gray-400";
 
 /** A Cast & crew row: photo, name, the TV titles they're known for. */
 function PersonRow({ person }: { person: TmdbPersonSearchResult }) {
@@ -596,7 +596,7 @@ export default function SearchView({
       role="dialog"
       aria-modal="true"
       aria-label="Search"
-      className="search-view z-50 bg-[#0a0a0a] text-[#ededed]"
+      className="search-view z-50 bg-background text-foreground"
     >
       <div
         className="search-results absolute inset-0 overflow-y-auto overscroll-contain px-4"
@@ -761,7 +761,7 @@ export default function SearchView({
               onChange={(e) => setInput(e.target.value)}
               aria-label={SCOPE_PLACEHOLDER[scope]}
               placeholder={SCOPE_PLACEHOLDER[scope]}
-              className="search-input h-full min-w-0 flex-1 bg-transparent pl-2.5 pr-1 text-base text-[#ededed] placeholder-gray-500 outline-none"
+              className="search-input h-full min-w-0 flex-1 bg-transparent pl-2.5 pr-1 text-base text-foreground placeholder-gray-500 outline-none"
             />
             {input && (
               <button
@@ -771,7 +771,7 @@ export default function SearchView({
                 aria-label="Clear search"
                 className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-white/70"
               >
-                <span className="flex h-[22px] w-[22px] items-center justify-center rounded-full bg-white/25 text-[#0a0a0a]">
+                <span className="flex h-[22px] w-[22px] items-center justify-center rounded-full bg-white/25 text-background">
                   <CloseIcon strokeWidth={2.2} className="h-3.5 w-3.5" />
                 </span>
               </button>

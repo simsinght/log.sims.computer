@@ -1,11 +1,12 @@
-import { RowSkeleton, sectionHeading } from "@/components/ProfileRows";
+import { RowSkeleton } from "@/components/ProfileRows";
 import { ProfileHeaderSkeleton, profilePageClass } from "@/components/ProfileHeader";
+import { Page, sectionHeading } from "@/components/ui/Page";
 
 // Someone else's profile: the header and the recent row (the own profile's
 // skeleton, one level up, would draw a Watchlist row they don't have).
 export default function Loading() {
   return (
-    <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
+    <Page>
       <div className={profilePageClass}>
         <ProfileHeaderSkeleton />
         <section className="mt-6 sm:mt-8">
@@ -13,6 +14,6 @@ export default function Loading() {
           <RowSkeleton kind="recent" />
         </section>
       </div>
-    </div>
+    </Page>
   );
 }

@@ -22,7 +22,7 @@ function initial(name: string): string {
 const profileHeaderClass =
   "title-in-header relative flex min-h-[calc(3.5rem_+_128px/3)] flex-col items-center px-[76px] text-center sm:min-h-16 sm:justify-center";
 const profileAvatarClass =
-  "absolute right-0 top-[calc(3.5rem_-_64px/3)] z-50 h-16 w-16 overflow-hidden rounded-full bg-[#1c1c1c] sm:top-0";
+  "absolute right-0 top-[calc(3.5rem_-_64px/3)] z-50 h-16 w-16 overflow-hidden rounded-full bg-raised sm:top-0";
 export const profilePageClass =
   "container mx-auto max-w-3xl px-4 pb-12 pt-0 sm:pt-6";
 
@@ -95,9 +95,9 @@ export function ProfileHeaderSkeleton() {
     <div className={`${profileHeaderClass} animate-pulse`} aria-hidden="true">
       <div className={profileAvatarClass} />
       <div className="flex h-14 items-end pb-1 sm:h-8 sm:items-center sm:pb-0">
-        <div className="h-6 w-40 max-w-full rounded bg-[#1c1c1c]" />
+        <div className="h-6 w-40 max-w-full rounded bg-raised" />
       </div>
-      <div className="mt-1 h-3.5 w-28 max-w-full rounded bg-[#1c1c1c]" />
+      <div className="mt-1 h-3.5 w-28 max-w-full rounded bg-raised" />
     </div>
   );
 }

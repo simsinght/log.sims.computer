@@ -4,7 +4,7 @@ import { followersOf, ownFollowing } from "@/lib/social/follow";
 import { mutuals } from "@/lib/follows";
 import { peopleFor } from "@/lib/social/people";
 import PeopleList from "@/components/PeopleList";
-import { sectionHeading } from "@/components/ProfileRows";
+import { Page, PageTitle, sectionHeading } from "@/components/ui/Page";
 
 export const dynamic = "force-dynamic";
 
@@ -26,9 +26,9 @@ export default async function FollowingPage() {
   ]);
 
   return (
-    <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
+    <Page>
       <div className="container mx-auto max-w-2xl px-4 pb-12 pt-8">
-        <h1 className="text-3xl font-bold tracking-tight">Following</h1>
+        <PageTitle>Following</PageTitle>
         {mine.length === 0 ? (
           <p className="mt-6 text-sm text-gray-500">
             You don&apos;t follow anyone on tvlog yet.{" "}
@@ -59,6 +59,6 @@ export default async function FollowingPage() {
           </>
         )}
       </div>
-    </div>
+    </Page>
   );
 }

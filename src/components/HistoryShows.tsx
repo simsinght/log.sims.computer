@@ -13,6 +13,7 @@ import { watchRangeLines } from "@/lib/watchRange";
 import type { WatchPrecision } from "@/lib/watchDate";
 import { useHistoryView } from "@/components/HistoryView";
 import { FilterStatus } from "@/components/HistoryList";
+import { smallSectionHeading } from "@/components/ui/Page";
 
 // After this long without a first page, say why (a cold watch index reads the
 // whole diary once).
@@ -24,7 +25,6 @@ const rowClass = "relative flex items-center gap-3 py-2";
 // Where the text column starts (poster + gap): the progress line runs from here.
 const textInset = "left-[52px]";
 // Same headings and top air as the Episodes view (HistoryList).
-const bucketHeading = "text-xs font-semibold uppercase tracking-wide text-gray-500";
 const listTop = "pt-3 sm:pt-0";
 
 // One row of the Shows or Seasons view.
@@ -62,7 +62,7 @@ function RollupItem({
   return (
     <li>
       <Link href={row.href} prefetch={false} className={rowClass}>
-        <div className="relative aspect-[2/3] w-10 shrink-0 overflow-hidden rounded bg-[#1c1c1c]">
+        <div className="relative aspect-[2/3] w-10 shrink-0 overflow-hidden rounded bg-raised">
           {row.posterUrl && (
             <Image src={row.posterUrl} alt="" fill sizes="40px" className="object-cover" />
           )}
@@ -171,16 +171,16 @@ export function HistoryShowsSkeleton({ rows = 8 }: { rows?: number }) {
   return (
     <div aria-hidden className="animate-pulse">
       <div className="flex h-4 items-center">
-        <div className="h-3 w-20 rounded bg-[#1c1c1c]" />
+        <div className="h-3 w-20 rounded bg-raised" />
       </div>
       <ul className="mt-1">
         {Array.from({ length: rows }).map((_, i) => (
           <li key={i} className={rowClass}>
-            <div className="aspect-[2/3] w-10 shrink-0 rounded bg-[#1c1c1c]" />
+            <div className="aspect-[2/3] w-10 shrink-0 rounded bg-raised" />
             <div className="flex-1">
-              <div className="h-3.5 w-3/5 rounded bg-[#1c1c1c]" />
-              <div className="mt-1.5 h-3 w-2/5 rounded bg-[#1c1c1c]" />
-              <div className="mt-1.5 h-3 w-1/4 rounded bg-[#1c1c1c]" />
+              <div className="h-3.5 w-3/5 rounded bg-raised" />
+              <div className="mt-1.5 h-3 w-2/5 rounded bg-raised" />
+              <div className="mt-1.5 h-3 w-1/4 rounded bg-raised" />
             </div>
           </li>
         ))}
@@ -322,7 +322,7 @@ function HistoryRollup({ kind, active }: { kind: keyof typeof KINDS; active: boo
       <div className={`transition-opacity ${stale ? "opacity-50" : ""}`} aria-busy={stale}>
         {groups.map(({ bucket, rows }) => (
           <section key={bucket.key} className="mt-6 first:mt-0">
-            <h2 className={bucketHeading}>{bucket.label}</h2>
+            <h2 className={smallSectionHeading}>{bucket.label}</h2>
             <ul className="mt-1">
               {rows.map(({ item: row, stamp }) => (
                 <RollupItem
@@ -352,7 +352,7 @@ function HistoryRollup({ kind, active }: { kind: keyof typeof KINDS; active: boo
                 type="button"
                 onClick={() => load(query, cursor)}
                 disabled={loading || stale}
-                className="flex min-h-11 w-full items-center justify-center rounded-full border border-gray-800 bg-[#141414] text-sm font-medium text-gray-200 transition-colors hover:bg-gray-800 disabled:opacity-60"
+                className="flex min-h-11 w-full items-center justify-center rounded-full border border-gray-800 bg-surface text-sm font-medium text-gray-200 transition-colors hover:bg-gray-800 disabled:opacity-60"
               >
                 {loading ? "Loading…" : "Load more"}
               </button>

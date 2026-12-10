@@ -58,7 +58,7 @@ export default function AppHeader() {
   if (onSearchPage) return null;
 
   return (
-    <header className="app-header relative z-40 bg-[#0a0a0a]">
+    <header className="app-header relative z-40 bg-background">
       <div className="container mx-auto flex h-14 max-w-3xl items-center gap-3 px-4">
         <div className="flex shrink-0 items-center">
           <Link
@@ -83,7 +83,7 @@ export default function AppHeader() {
                 onChange={(e) => setQuery(e.target.value)}
                 aria-label="Search"
                 placeholder="Search shows"
-                className="h-9 w-full min-w-0 rounded-full border border-gray-800 bg-[#141414] px-4 text-base placeholder-gray-600 outline-none transition-colors focus:border-gray-600 sm:w-56 sm:text-sm"
+                className="h-9 w-full min-w-0 rounded-full border border-gray-800 bg-surface px-4 text-base placeholder-gray-600 outline-none transition-colors focus:border-gray-600 sm:w-56 sm:text-sm"
               />
             </form>
           )}

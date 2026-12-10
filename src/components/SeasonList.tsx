@@ -36,7 +36,7 @@ export default function SeasonList({
             prefetch={false}
             className="group flex items-center gap-3 py-2.5"
           >
-            <div className="relative aspect-[2/3] w-10 shrink-0 overflow-hidden rounded bg-[#1c1c1c]">
+            <div className="relative aspect-[2/3] w-10 shrink-0 overflow-hidden rounded bg-raised">
               {season.posterUrl && (
                 <Image
                   src={season.posterUrl}

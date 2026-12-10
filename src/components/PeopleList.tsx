@@ -16,7 +16,7 @@ export default function PeopleList({ people, viewer }: { people: Person[]; viewe
       {people.map((p) => (
         <li key={p.did} className="flex min-h-14 items-center gap-3 py-1.5">
           <Link href={profileHref(p.handle ?? p.did)} prefetch={false} className="flex min-w-0 flex-1 items-center gap-3">
-            <span className="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#1c1c1c] text-sm font-semibold text-gray-400">
+            <span className="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-raised text-sm font-semibold text-gray-400">
               {p.avatar ? (
                 <Image src={p.avatar} alt="" fill sizes="40px" loading="lazy" className="object-cover" />
               ) : (

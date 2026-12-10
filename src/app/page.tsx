@@ -23,7 +23,7 @@ export const dynamic = "force-dynamic";
 
 function Landing() {
   return (
-    <div className="flex flex-1 flex-col items-center justify-center bg-[#0a0a0a] px-6 text-center text-[#ededed]">
+    <div className="flex flex-1 flex-col items-center justify-center bg-background px-6 text-center text-foreground">
       <h1 className="text-6xl font-bold tracking-tight">tvlog</h1>
       <p className="mt-4 text-lg text-gray-400">{TAGLINE}</p>
       <Link

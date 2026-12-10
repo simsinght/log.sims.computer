@@ -1,9 +1,11 @@
+import { Page, PageTitle } from "@/components/ui/Page";
+
 export default function Loading() {
   return (
-    <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
+    <Page>
       <div className="container mx-auto max-w-6xl px-4 pb-12 pt-8">
         <div className="mb-8">
-          <h1 className="text-3xl font-bold tracking-tight">Watchlist</h1>
+          <PageTitle>Watchlist</PageTitle>
           <p className="mt-1 text-gray-400">Shows to watch next.</p>
         </div>
 
@@ -11,11 +13,11 @@ export default function Loading() {
           {Array.from({ length: 12 }).map((_, i) => (
             <div
               key={i}
-              className="aspect-[2/3] w-full rounded-md bg-[#141414]"
+              className="aspect-[2/3] w-full rounded-md bg-surface"
             />
           ))}
         </div>
       </div>
-    </div>
+    </Page>
   );
 }

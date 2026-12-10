@@ -16,7 +16,7 @@ const buttonBase = "inline-flex min-h-11 items-center text-sm transition-colors 
 const textButton = `${buttonBase} text-gray-400 hover:text-white`;
 const strongButton = `${buttonBase} font-semibold text-white disabled:text-gray-600`;
 const fieldClass =
-  "min-w-0 flex-1 rounded-md bg-[#161616] px-3 py-2 text-base text-white outline-none ring-1 ring-gray-800 placeholder:text-gray-600 focus:ring-gray-500";
+  "min-w-0 flex-1 rounded-md bg-sheet px-3 py-2 text-base text-white outline-none ring-1 ring-gray-800 placeholder:text-gray-600 focus:ring-gray-500";
 
 async function errorOf(res: Response, fallback: string): Promise<string> {
   const body = (await res.json().catch(() => ({}))) as { error?: string };
@@ -126,7 +126,7 @@ function Card({
   return (
     <div className="relative">
       <Link href={showHref(show.tmdbId)} prefetch={false} className="block">
-        <div className="relative aspect-[2/3] w-full overflow-hidden rounded-md bg-[#1c1c1c]">
+        <div className="relative aspect-[2/3] w-full overflow-hidden rounded-md bg-raised">
           {show.posterUrl ? (
             <Image
               src={show.posterUrl}

@@ -28,7 +28,7 @@ export default function EpisodeArt({
   const wide = stillUrl ?? backdropUrl;
   return (
     <div
-      className={`relative aspect-video w-full overflow-hidden bg-[#1c1c1c] ${className}`}
+      className={`relative aspect-video w-full overflow-hidden bg-raised ${className}`}
     >
       {wide ? (
         <Image

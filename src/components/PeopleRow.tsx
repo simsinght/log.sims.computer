@@ -6,15 +6,13 @@ import { personHref } from "@/lib/routes";
 import { initials } from "@/lib/format";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { TmdbPerson } from "@/lib/tmdb";
+import { sectionHeading } from "@/components/ui/Page";
 
 export interface PeopleGroup {
   id: string;
   label: string;
   people: TmdbPerson[];
 }
-
-const sectionHeading =
-  "text-sm font-semibold uppercase tracking-wide text-gray-500";
 
 function PersonCard({
   person,
@@ -26,7 +24,7 @@ function PersonCard({
   return (
     <li className="w-24 shrink-0 snap-start">
       <Link href={personHref(person.id)} prefetch={false} className="block">
-        <div className="relative aspect-[2/3] w-full overflow-hidden rounded-md bg-[#1c1c1c]">
+        <div className="relative aspect-[2/3] w-full overflow-hidden rounded-md bg-raised">
           {person.profileUrl ? (
             <Image
               src={person.profileUrl}

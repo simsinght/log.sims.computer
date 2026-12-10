@@ -46,7 +46,7 @@ function AccountAvatar({ account }: { account: RememberedAccount }) {
   return (
     <span
       aria-hidden="true"
-      className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full border border-gray-700 bg-[#1c1c1c] text-2xl font-semibold uppercase text-gray-300"
+      className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full border border-gray-700 bg-raised text-2xl font-semibold uppercase text-gray-300"
     >
       {initial || "?"}
     </span>
@@ -168,7 +168,7 @@ function useVisibleHeight(): number | null {
 const COMPACT_BELOW_PX = 620;
 
 const fieldClass =
-  "w-full rounded-xl border border-gray-800 bg-[#141414] px-4 py-3.5 text-base text-[#ededed] placeholder-gray-600 outline-none transition-colors focus:border-gray-600";
+  "w-full rounded-xl border border-gray-800 bg-surface px-4 py-3.5 text-base text-foreground placeholder-gray-600 outline-none transition-colors focus:border-gray-600";
 
 function Spinner() {
   return (
@@ -291,7 +291,7 @@ function LoginForm() {
 
   return (
     <div
-      className="flex min-h-[100dvh] flex-1 flex-col bg-[#0a0a0a] text-[#ededed]"
+      className="flex min-h-[100dvh] flex-1 flex-col bg-background text-foreground"
       style={visibleHeight ? { minHeight: visibleHeight } : undefined}
     >
       <main className="mx-auto flex w-full max-w-sm flex-1 flex-col px-6 pb-[max(env(safe-area-inset-bottom),1.25rem)] pt-[max(env(safe-area-inset-top),1.25rem)]">
@@ -299,7 +299,7 @@ function LoginForm() {
           <>
             <div className="min-h-8 flex-[5]" />
             <div className="flex flex-col items-center">
-              <TvlogMark className="h-[76px] w-[76px] text-[#ededed]" />
+              <TvlogMark className="h-[76px] w-[76px] text-foreground" />
               <h1 className="mt-3 text-[28px] font-bold leading-none tracking-tight">
                 tvlog
               </h1>

@@ -106,7 +106,7 @@ export default function OfflineIndicator() {
       className="pointer-events-none fixed inset-x-0 z-[110] flex justify-end px-4"
       style={{ top: "calc(env(safe-area-inset-top) + 10px)" }}
     >
-      <span className="rounded-full border border-gray-800 bg-[#141414]/90 px-2.5 py-1 text-[11px] leading-4 text-gray-400 backdrop-blur-md">
+      <span className="rounded-full border border-gray-800 bg-surface/90 px-2.5 py-1 text-[11px] leading-4 text-gray-400 backdrop-blur-md">
         Offline · saved copy from {savedLabel(savedAt)}
       </span>
     </div>

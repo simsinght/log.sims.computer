@@ -7,7 +7,7 @@ import { initials } from "@/lib/format";
 import { requireAgent } from "@/lib/requireAuth";
 import ClampedText from "@/components/ClampedText";
 import CreditRow from "@/components/CreditRow";
-import { sectionHeading } from "@/components/ProfileRows";
+import { Page, sectionHeading } from "@/components/ui/Page";
 
 export const dynamic = "force-dynamic";
 
@@ -69,10 +69,10 @@ export default async function PersonPage({
   ].filter((r) => r.credits.length > 0);
 
   return (
-    <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
+    <Page>
       <div className="container mx-auto max-w-3xl px-4 pb-12 pt-6">
         <div className="flex gap-4">
-          <div className="relative aspect-[2/3] w-24 shrink-0 overflow-hidden rounded-md bg-[#1c1c1c]">
+          <div className="relative aspect-[2/3] w-24 shrink-0 overflow-hidden rounded-md bg-raised">
             {person.profileUrl ? (
               <Image
                 src={person.profileUrl}
@@ -129,6 +129,6 @@ export default async function PersonPage({
           ))
         )}
       </div>
-    </div>
+    </Page>
   );
 }

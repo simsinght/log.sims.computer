@@ -37,11 +37,11 @@ import {
   todayIso,
 } from "@/lib/showPages";
 import { requireAgent } from "@/lib/requireAuth";
+import { Page, sectionHeading } from "@/components/ui/Page";
 
 export const dynamic = "force-dynamic";
 
-const sectionHeading =
-  "mb-2 text-sm font-semibold uppercase tracking-wide text-gray-500";
+const showSectionHeading = `mb-2 ${sectionHeading}`;
 
 export default async function ShowPage({
   params,
@@ -163,7 +163,7 @@ export default async function ShowPage({
   );
 
   return (
-    <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
+    <Page>
       {show.backdropUrl && (
         <div className="hero-under-header relative h-48 w-full sm:h-64">
           <Image
@@ -174,7 +174,7 @@ export default async function ShowPage({
             className="object-cover object-top opacity-40"
             priority
           />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#0a0a0a] to-transparent" />
+          <div className="absolute inset-0 bg-gradient-to-t from-background to-transparent" />
         </div>
       )}
 
@@ -252,7 +252,7 @@ export default async function ShowPage({
 
         {!personGroups && onlySeason && inlineEpisodes && (
           <section className="mt-8">
-            <h2 className={sectionHeading}>Episodes</h2>
+            <h2 className={showSectionHeading}>Episodes</h2>
             <EpisodeList
               tmdbId={show.tmdbId}
               title={show.title}
@@ -272,7 +272,7 @@ export default async function ShowPage({
 
         {!personGroups && (listedSeasons.length > 0 || !onlySeason) && (
           <section className="mt-8">
-            <h2 className={sectionHeading}>
+            <h2 className={showSectionHeading}>
               {onlySeason && inlineEpisodes ? "More" : "Seasons"}
             </h2>
             {listedSeasons.length === 0 ? (
@@ -298,6 +298,6 @@ export default async function ShowPage({
           <FriendNotes tmdbId={show.tmdbId} />
         </Suspense>
       </div>
-    </div>
+    </Page>
   );
 }

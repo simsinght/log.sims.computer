@@ -53,7 +53,7 @@ export default function CreditRow({
             prefetch={false}
             className="block"
           >
-            <div className="relative aspect-[2/3] w-full overflow-hidden rounded-md bg-[#1c1c1c]">
+            <div className="relative aspect-[2/3] w-full overflow-hidden rounded-md bg-raised">
               {c.posterUrl ? (
                 <Image
                   src={c.posterUrl}

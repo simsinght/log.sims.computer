@@ -34,6 +34,7 @@ import { airDateLabel, formatRuntime } from "@/lib/format";
 import type { EpisodeRef } from "@/lib/nextEpisode";
 import { requireAgent } from "@/lib/requireAuth";
 import { LOG_PILL_WIDTH, iconsFootprint } from "@/components/WatchedMarkers";
+import { Page } from "@/components/ui/Page";
 
 export const dynamic = "force-dynamic";
 
@@ -205,7 +206,7 @@ export default async function EpisodePage({
       : null;
 
   return (
-    <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
+    <Page>
       <div className="container mx-auto max-w-3xl pb-16 sm:px-4 sm:pt-6">
         <EpisodeArt
           stillUrl={tmdbImageUrl(episode.stillPath, HEADER_IMAGE_SIZE)}
@@ -359,6 +360,6 @@ export default async function EpisodePage({
           )}
         </div>
       </div>
-    </div>
+    </Page>
   );
 }

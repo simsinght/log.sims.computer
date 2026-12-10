@@ -148,7 +148,7 @@ function ListSheet({ tmdbId, title, onClose }: { tmdbId: number; title: string; 
         role="dialog"
         aria-modal="true"
         aria-labelledby={headingId}
-        className="tvlog-panel flex max-h-[80dvh] w-full flex-col overflow-hidden rounded-t-[30px] bg-[#161616] text-[#ededed] [-webkit-tap-highlight-color:transparent] sm:max-w-md sm:rounded-[28px]"
+        className="tvlog-panel flex max-h-[80dvh] w-full flex-col overflow-hidden rounded-t-[30px] bg-sheet text-foreground [-webkit-tap-highlight-color:transparent] sm:max-w-md sm:rounded-[28px]"
       >
         <div className="shrink-0">
           <div className="mx-auto mt-2 h-[5px] w-9 rounded-full bg-white/20 sm:hidden" />

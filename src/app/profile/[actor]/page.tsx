@@ -16,9 +16,9 @@ import {
   RowSkeleton,
   WATCHLIST_CARD_WIDTH,
   rowClass,
-  sectionHeading,
 } from "@/components/ProfileRows";
 import ProfileHeader, { profilePageClass } from "@/components/ProfileHeader";
+import { Page, sectionHeading } from "@/components/ui/Page";
 
 export const dynamic = "force-dynamic";
 
@@ -32,9 +32,9 @@ const LISTS_LIMIT = 12;
 
 function Shell({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
+    <Page>
       <div className={profilePageClass}>{children}</div>
-    </div>
+    </Page>
   );
 }
 

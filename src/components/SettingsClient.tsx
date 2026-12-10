@@ -7,6 +7,7 @@ import SpacesSection from "@/components/SpacesSection";
 import { forgetNoteChoice } from "@/components/NoteVisibility";
 import { aboutDuration } from "@/lib/atproto/writeBudget";
 import { ChevronRightIcon } from "@/components/ui/icons";
+import { sectionHeading } from "@/components/ui/Page";
 
 interface Summary {
   eventsFound: number;
@@ -79,8 +80,7 @@ interface Status {
 
 // House style (History, show pages): small grey caps headings, sections
 // separated by space and a hairline, plain text controls.
-const headingClass =
-  "text-sm font-semibold uppercase tracking-wide text-gray-500";
+const headingClass = sectionHeading;
 const sectionClass = "py-6 first:pt-0";
 // Plain text button, at least 44px tall.
 const textButtonClass =
@@ -436,7 +436,7 @@ function DisplayNameField({
         }}
         onBlur={() => void save()}
         readOnly={state === "saving"}
-        className="mt-1 w-full rounded-xl border border-gray-800 bg-[#141414] px-4 py-3 text-base text-[#ededed] placeholder-gray-600 outline-none transition-colors read-only:opacity-60 focus:border-gray-600"
+        className="mt-1 w-full rounded-xl border border-gray-800 bg-surface px-4 py-3 text-base text-foreground placeholder-gray-600 outline-none transition-colors read-only:opacity-60 focus:border-gray-600"
       />
       {error && <p className={`mt-2 ${errorClass}`}>{error}</p>}
     </form>

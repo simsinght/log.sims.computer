@@ -21,12 +21,12 @@ import {
   WATCHLIST_CARD_WIDTH,
   WatchlistRow,
   rowClass,
-  sectionHeading,
 } from "@/components/ProfileRows";
 import { ownDisplayName } from "@/lib/displayNameServer";
 import ProfileHeader, { profilePageClass } from "@/components/ProfileHeader";
 import { followersOf, ownFollowing } from "@/lib/social/follow";
 import { mutuals } from "@/lib/follows";
+import { Page, sectionHeading } from "@/components/ui/Page";
 
 export const dynamic = "force-dynamic";
 
@@ -157,7 +157,7 @@ export default async function ProfilePage() {
   const tvName = await ownDisplayName(agent);
 
   return (
-    <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
+    <Page>
       <div className={profilePageClass}>
         <ProfileHeader
           handle={handle}
@@ -200,6 +200,6 @@ export default async function ProfilePage() {
           </Suspense>
         </section>
       </div>
-    </div>
+    </Page>
   );
 }

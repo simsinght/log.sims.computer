@@ -9,6 +9,7 @@ import { initials } from "@/lib/format";
 import { showHref } from "@/lib/routes";
 import { rowFallbackArt, seasonEpisodeCounts } from "@/lib/showPages";
 import { CloseIcon } from "@/components/ui/icons";
+import { smallSectionHeading } from "@/components/ui/Page";
 
 // Same thumbnail size as a season page's rows (showPages' episodeRows).
 const ROW_STILL_SIZE = "w300";
@@ -84,8 +85,8 @@ export default function PersonEpisodes({
 
   return (
     <section className="mt-6" aria-labelledby="person-episodes-heading">
-      <div className="flex items-center gap-3 rounded-lg bg-[#141414] py-1.5 pl-2 pr-1">
-        <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-full bg-[#1c1c1c]">
+      <div className="flex items-center gap-3 rounded-lg bg-surface py-1.5 pl-2 pr-1">
+        <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-full bg-raised">
           {filter.profileUrl ? (
             <Image
               src={filter.profileUrl}
@@ -133,7 +134,7 @@ export default function PersonEpisodes({
       {groups.map((g) => (
         <div key={g.seasonNumber} className="mt-2">
           {groups.length > 1 && (
-            <h3 className="mb-1 mt-4 text-xs font-semibold uppercase tracking-wide text-gray-500">
+            <h3 className={`mb-1 mt-4 ${smallSectionHeading}`}>
               {g.name}
             </h3>
           )}
