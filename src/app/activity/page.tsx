@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { requireAgent } from "@/lib/requireAuth";
 import { activityFor } from "@/lib/friends/server";
+import { activityFriendNotes } from "@/lib/activityNotes";
 import ActivityFeed from "@/components/ActivityFeed";
 import { Page, PageTitle } from "@/components/ui/Page";
 
@@ -12,7 +13,7 @@ export const dynamic = "force-dynamic";
 // account. The home's "just joined" circles are not here (home-only).
 export default async function ActivityPage() {
   const agent = await requireAgent();
-  const first = await activityFor(agent.did, null);
+  const first = await activityFor(agent.did, null, { friendNotes: await activityFriendNotes(agent) });
 
   return (
     <Page>

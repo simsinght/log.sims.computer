@@ -695,6 +695,49 @@ export async function friendNotesForPage(opts: {
   }
 }
 
+/**
+ * Friends-only notes on these logs (friends notes share their log's rkey)
+ * for `viewer` (/activity): only by current mutuals (the query, and again
+ * after the fetch), read with the viewer's own credential, at most
+ * LIMITS.fetchAuthorsPerRender authors fetched per call (the rest from the
+ * in-memory cache, or left out), within the render budget. `did/rkey` →
+ * text. Never rejects; nothing on failure.
+ */
+export async function friendNoteTextsFor(opts: {
+  agent: Agent;
+  viewer: string;
+  access: "ok" | "reauth" | "unavailable" | undefined;
+  keys: { did: string; rkey: string }[];
+  budgetMs?: number;
+}): Promise<Map<string, string>> {
+  const none = new Map<string, string>();
+  if (opts.access !== "ok" || opts.keys.length === 0) return none;
+  const work = (async (): Promise<Map<string, string>> => {
+    const st = store();
+    if (!st) return none;
+    pruneTexts();
+    const rows = st.friendNotesForLogs(opts.viewer, opts.keys);
+    if (rows.length === 0) return none;
+    const isMutual = (did: string) => st.tvMutual(opts.viewer, did);
+    const pick = selectForRender(rows, {
+      viewer: opts.viewer,
+      isMutual,
+      cached: (did) => cachedText(opts.viewer, did) !== null,
+      perPage: rows.length,
+    });
+    await Promise.all(pick.fetch.map((did) => S.gate.run(() => fetchAuthor(opts.agent, opts.viewer, did))));
+    const out = new Map<string, string>();
+    for (const r of pick.rows) {
+      if (!isMutual(r.did)) continue;
+      const text = cachedText(opts.viewer, r.did)?.texts.get(r.rkey);
+      if (text) out.set(`${r.did}/${r.rkey}`, text);
+    }
+    count("friendsNotes.shown", out.size);
+    return out;
+  })();
+  return within(work, opts.budgetMs ?? LIMITS.renderBudgetMs, none, () => count("friendsNotes.renderTimeouts"));
+}
+
 /** /api/healthz: counts only. */
 export function friendsNotesHealth(): { spaces: number; pending: number; notes: number; textEntries: number } | null {
   try {

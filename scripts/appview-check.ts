@@ -649,7 +649,7 @@ console.log("store: v6 -> v7 drops the Popfeed list rows, keeps the rest");
   raw.prepare("INSERT INTO lists (did, rkey, list_type, name) VALUES (?, '3l1', 'watched_tv_shows', 'Watched Shows')").run(M);
   raw.prepare("UPDATE accounts SET last_reconcile_at = 123 WHERE did = ?").run(M);
   raw.exec("ALTER TABLE network_profiles DROP COLUMN tv_display_name; ALTER TABLE network_profiles DROP COLUMN tv_checked_at; ALTER TABLE network_profiles DROP COLUMN name_lc; ALTER TABLE network_profiles DROP COLUMN tv_name_lc; ALTER TABLE network_accounts DROP COLUMN logs_seen; ALTER TABLE accounts DROP COLUMN settings_indexed_at;");
-  raw.exec("DROP TABLE tv_follows; ALTER TABLE accounts DROP COLUMN follows_indexed_at; ALTER TABLE follows DROP COLUMN via; DROP TABLE friend_notes; DROP TABLE friend_spaces; DROP TABLE bsky_follows; DROP TABLE suggest_prefs; DROP TABLE suggest_dismissed;");
+  raw.exec("DROP TABLE tv_follows; ALTER TABLE accounts DROP COLUMN follows_indexed_at; ALTER TABLE follows DROP COLUMN via; DROP TABLE friend_notes; DROP TABLE friend_spaces; DROP TABLE bsky_follows; DROP TABLE suggest_prefs; DROP TABLE suggest_dismissed; ALTER TABLE network_logs DROP COLUMN note;");
   raw.exec("PRAGMA user_version = 6;");
   raw.close();
   const mig = openStore(mfile);

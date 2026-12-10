@@ -7,7 +7,8 @@ import EpisodeArt from "@/components/EpisodeArt";
 import { smallSectionHeading } from "@/components/ui/headings";
 import { initials } from "@/lib/format";
 import { episodeHref, profileHref, seasonHref } from "@/lib/routes";
-import type { ActivityItem } from "@/lib/friends/server";
+import ClampedText from "@/components/ClampedText";
+import type { ActivityItem, ActivityNote } from "@/lib/friends/server";
 
 /**
  * /activity: what the people you follow on tvlog have logged, as a feed of
@@ -63,7 +64,12 @@ export default function ActivityFeed({ initial, initialCursor }: { initial: Acti
               <ul className="mt-1">
                 {run.items.map((it, i) => (
                   <li key={`${it.kind}-${it.tmdbId}-${it.createdMs}-${i}`}>
-                    {it.kind === "log" ? <LogRow it={it} ago={day.today ? ago(it.createdMs, now) : null} /> : null}
+                    {it.kind === "log" ? (
+                      <>
+                        <LogRow it={it} ago={day.today ? ago(it.createdMs, now) : null} />
+                        {it.notes.length > 0 && <Notes it={it} />}
+                      </>
+                    ) : null}
                   </li>
                 ))}
               </ul>
@@ -190,6 +196,62 @@ function LogRow({ it, ago }: { it: ActivityItem; ago: string | null }) {
       </div>
       {ago && <span className="shrink-0 self-start pt-0.5 text-xs tabular-nums text-gray-500">{ago}</span>}
     </Link>
+  );
+}
+
+// --- notes ----------------------------------------------------------------------
+
+// Under the row's text column (the still is 96px + a 12px gap).
+const notesIndent = "ml-[108px]";
+
+/**
+ * An item's notes: public ones, and friends-only ones by mutuals (a quiet
+ * "Friends"). No spoilers: a note on an episode the viewer hasn't logged
+ * stays behind a quiet "Note" until tapped. A run ("3 eps") shows "2 notes",
+ * which opens them, each labelled with its episode, by the same rule.
+ */
+function Notes({ it }: { it: ActivityItem }) {
+  const [open, setOpen] = useState(false);
+  if (it.episodes <= 1) return <NoteBody note={it.notes[0]} label={null} />;
+  if (!open) {
+    return (
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className={`${notesIndent} -mt-1 mb-1 py-1 text-xs font-medium text-gray-400 hover:text-gray-200`}
+      >
+        {it.notes.length === 1 ? "1 note" : `${it.notes.length} notes`}
+      </button>
+    );
+  }
+  return (
+    <div className="mb-1">
+      {[...it.notes].sort((a, b) => a.season - b.season || a.episode - b.episode).map((n) => (
+        <NoteBody key={`${n.season}-${n.episode}`} note={n} label={`S${n.season}E${n.episode}`} />
+      ))}
+    </div>
+  );
+}
+
+function NoteBody({ note, label }: { note: ActivityNote; label: string | null }) {
+  const [shown, setShown] = useState(note.watched);
+  const meta = [label, note.friends ? "Friends" : null].filter(Boolean).join(" · ");
+  return (
+    <div className={`${notesIndent} -mt-1 mb-2`}>
+      {meta && <p className="text-xs text-gray-600">{meta}</p>}
+      {shown ? (
+        <ClampedText text={note.text} />
+      ) : (
+        <button
+          type="button"
+          onClick={() => setShown(true)}
+          className="py-1 text-xs font-medium text-gray-400 hover:text-gray-200"
+          aria-label="Show note (you haven't logged this episode)"
+        >
+          Note
+        </button>
+      )}
+    </div>
   );
 }
 

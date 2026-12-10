@@ -4,8 +4,9 @@
  * accounts a viewer follows become at most ten row items (collapseFriendsItems).
  *
  * These are other people's records, read off the public firehose: every field
- * is checked, strings are capped, and nothing but identifiers, numbers and
- * dates is kept — never a note, tags or any other free text.
+ * is checked, strings are capped, and nothing but identifiers, numbers,
+ * dates and the public note (capped, plain text; /activity shows it) is
+ * kept — never tags or any other free text.
  *
  * Erasable TS with no imports, so scripts/friends-check.ts loads it under
  * Node's strip-types.
@@ -43,11 +44,29 @@ export const COLLAPSE_SPAN_MS = DAY;
 const FUTURE_SLACK_MS = 5 * 60 * 1000;
 
 const MAX_RKEY = 64;
+/** A stored public note's ceiling (characters; the lexicon allows 30,000 bytes). */
+export const NOTE_MAX = 30_000;
+
+/** A public note as the index keeps it (see NetworkLog.note). */
+export function cleanNote(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  // eslint-disable-next-line no-control-regex
+  const t = v.replace(/[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, "").trim();
+  if (!t) return null;
+  return t.length > NOTE_MAX ? t.slice(0, NOTE_MAX) : t;
+}
 const MAX_TMDB_ID = 12;
 const MAX_DATE = 40;
 
 export interface NetworkLog {
   rkey: string;
+  /**
+   * The log's public note (followed accounts only; the lexicon caps it at
+   * 3,000 graphemes / 30,000 bytes): control characters stripped, trimmed,
+   * cut at NOTE_MAX characters; null when there is none. Plain text only:
+   * rendered as text, never logged or counted.
+   */
+  note: string | null;
   tmdbId: number;
   season: number;
   episode: number;
@@ -135,6 +154,7 @@ export function deriveNetworkLog(rkey: unknown, value: unknown, seenMs: number):
       watchedMs,
       watchedAtPrecision: precision === "day" ? "day" : null,
       createdMs,
+      note: cleanNote(value.note),
     },
   };
 }
@@ -163,6 +183,8 @@ export interface FriendsItem {
   createdMs: number;
   /** Stable key for React. */
   key: string;
+  /** The logs the item stands for, newest first (/activity's notes). */
+  members?: { rkey: string; season: number; episode: number }[];
 }
 
 /**
@@ -186,6 +208,7 @@ export function collapseFriendsItems(
     if (cur && !cur.closed && cur.item.tmdbId === l.tmdbId && cur.item.createdMs - l.createdMs <= span) {
       cur.eps.add(`${l.season}:${l.episode}`);
       cur.item.episodes = cur.eps.size;
+      cur.item.members?.push({ rkey: l.rkey, season: l.season, episode: l.episode });
       continue;
     }
     if (items.length >= max) {
@@ -201,6 +224,7 @@ export function collapseFriendsItems(
       episodes: 1,
       createdMs: l.createdMs,
       key: `${l.did}/${l.rkey}`,
+      members: [{ rkey: l.rkey, season: l.season, episode: l.episode }],
     };
     items.push(item);
     open.set(l.did, { item, eps: new Set([`${l.season}:${l.episode}`]), closed: false });

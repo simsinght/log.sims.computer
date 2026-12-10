@@ -86,6 +86,7 @@ export default async function Home() {
       friends={await friends}
       people={await people}
       askBluesky={bluesky === null}
+      viewer={session.handle ?? session.did}
     />
   );
 }
@@ -96,12 +97,14 @@ function HomeView({
   friends,
   people,
   askBluesky,
+  viewer,
 }: {
   watching: WatchingResult;
   trending: TrendingShow[];
   friends: FriendsRowItem[];
   people: Suggestion[];
   askBluesky: boolean;
+  viewer: string;
 }) {
   const known = watching.knownTmdbIds ?? [];
   const discover = pickDiscover(trending, known);
@@ -112,7 +115,7 @@ function HomeView({
   const social =
     !askBluesky && !row ? null : (
       <>
-        {askBluesky && <BlueskyPrompt first={discover.length === 0} />}
+        {askBluesky && <BlueskyPrompt first={discover.length === 0} viewer={viewer} />}
         {row && (
           <FriendsRow
             items={friends}

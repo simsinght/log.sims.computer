@@ -192,7 +192,7 @@ console.log("migration v7 -> v8");
   const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite");
   const raw = new DatabaseSync(file);
   raw.exec("ALTER TABLE network_profiles DROP COLUMN tv_display_name; ALTER TABLE network_profiles DROP COLUMN tv_checked_at; ALTER TABLE network_profiles DROP COLUMN name_lc; ALTER TABLE network_profiles DROP COLUMN tv_name_lc; ALTER TABLE network_accounts DROP COLUMN logs_seen; ALTER TABLE accounts DROP COLUMN settings_indexed_at;");
-  raw.exec("DROP TABLE tv_follows; ALTER TABLE accounts DROP COLUMN follows_indexed_at; ALTER TABLE follows DROP COLUMN via; DROP TABLE friend_notes; DROP TABLE friend_spaces; DROP TABLE bsky_follows; DROP TABLE suggest_prefs; DROP TABLE suggest_dismissed; PRAGMA user_version = 7;");
+  raw.exec("DROP TABLE tv_follows; ALTER TABLE accounts DROP COLUMN follows_indexed_at; ALTER TABLE follows DROP COLUMN via; DROP TABLE friend_notes; DROP TABLE friend_spaces; DROP TABLE bsky_follows; DROP TABLE suggest_prefs; DROP TABLE suggest_dismissed; ALTER TABLE network_logs DROP COLUMN note; PRAGMA user_version = 7;");
   raw.prepare("INSERT INTO follows (viewer, did) VALUES (?, ?)").run(A, B);
   raw.prepare("INSERT INTO follow_lists (viewer, fetched_at, follows, truncated) VALUES (?, 1, 1, 0)").run(A);
   check("set up: a v7 file with a reconciled account and a Bluesky follow", (raw.prepare("SELECT last_reconcile_at AS t FROM accounts").get() as { t: number }).t === 99);
@@ -204,6 +204,31 @@ console.log("migration v7 -> v8");
   check("tv_follows usable", m.tvFollowTotal() === 0);
   m.close();
   fs.rmSync(dir, { recursive: true, force: true });
+}
+
+console.log("Follow all (the home's question): members only, skips followed and self, idempotent, capped");
+{
+  const { followAllTargets, FOLLOW_ALL_MAX } = await import("../src/lib/follows.ts");
+  const s = openStore(":memory:");
+  const V = "did:plc:viewerzzzzzzzzzzzzzzzzzz";
+  const [M1, M2, NM, F] = [A, B, C, D];
+  // M1, M2, F are members (signed in here); NM is not on tvlog.
+  for (const d of [M1, M2, F]) s.upsertAccount({ did: d, handle: null, pds: null, routing: "public", diarySpace: null, watchlistSpace: null });
+  check("before a tap nothing is stored or read (no list, not opted in)", s.followList(V) === null && s.bskySuggest(V) === null);
+  s.setBskySuggest(V, true, 1);
+  s.replaceFollows(V, [M1, M2, NM, F, V], false, 1);
+  const members = s.blueskyFollowsOnTvlog(V, 500);
+  check("candidates are members only (not NM), never the viewer", members.length === 3 && !members.includes(NM) && !members.includes(V), members);
+  const first = followAllTargets(members, new Set([F]), V);
+  check("skips the already-followed (F)", first.dids.length === 2 && !first.dids.includes(F) && !first.capped, first);
+  const again = followAllTargets(members, new Set([F, ...first.dids]), V);
+  check("idempotent: a second tap follows no one", again.dids.length === 0);
+  const many = Array.from({ length: 150 }, (_, i) => `did:plc:${String(i).padStart(24, "a")}`);
+  const capped = followAllTargets([...many, ...many], new Set(), V);
+  check("capped per tap (and says so), de-duplicated", capped.dids.length === FOLLOW_ALL_MAX && capped.capped && new Set(capped.dids).size === capped.dids.length);
+  const src = fs.readFileSync(new URL("../src/lib/followAll.ts", import.meta.url), "utf8");
+  check("writes go through putFollow (write seam, budget) and stop at the first refusal", /await putFollow\(agent, viewer, did\)/.test(src) && /stopped = true;\s*break;/.test(src) && /isReauthError\(err\) && done\.length === 0/.test(src));
+  s.close();
 }
 
 console.log("never written: app.bsky.*, social.popfeed.*, movies");

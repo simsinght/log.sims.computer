@@ -294,7 +294,11 @@ export async function friendsRowFor(viewer: string, waitMs: number = FRIENDS_WAI
     const out: FriendsRowItem[] = [];
     for (const p of decorate(items, deadline)) {
       const it = await p;
-      if (it) out.push(it);
+      if (!it) continue;
+      // The row needs no per-log members (only /activity's notes do).
+      const { members: _members, ...rest } = it;
+      void _members;
+      out.push(rest);
     }
     return out;
   } catch (err) {
@@ -318,8 +322,21 @@ export async function suggestionsFor(viewer: string, waitMs: number = FRIENDS_WA
   }
 }
 
+/**
+ * A note on an /activity item: the episode it is about, the text, whether
+ * it is friends-only, and whether the viewer has logged that episode (if
+ * not, the page hides it behind a tap: no spoilers).
+ */
+export interface ActivityNote {
+  season: number;
+  episode: number;
+  text: string;
+  friends: boolean;
+  watched: boolean;
+}
+
 /** One /activity item. `kind` leaves room for other events later (none yet but logs). */
-export type ActivityItem = { kind: "log" } & FriendsRowItem;
+export type ActivityItem = { kind: "log"; notes: ActivityNote[] } & FriendsRowItem;
 
 /** /activity's page size. */
 export const ACTIVITY_PAGE = 30;
@@ -334,15 +351,20 @@ export const ACTIVITY_PAGE = 30;
 export async function activityFor(
   viewer: string,
   cursor: string | null,
-  waitMs = 2_500,
+  opts: {
+    /** Friends-only note texts for these logs (friendsNotes/server.ts friendNoteTextsFor, wired by the caller). */
+    friendNotes?: (keys: { did: string; rkey: string }[]) => Promise<Map<string, string>>;
+    waitMs?: number;
+  } = {},
 ): Promise<{ items: ActivityItem[]; next: string | null }> {
+  const waitMs = opts.waitMs ?? 2_500;
   const f = friends();
   const store = getStore();
   if (!f || !store) return { items: [], next: null };
   const deadline = Date.now() + waitMs;
   try {
     const page = f.activityPage(viewer, cursor, ACTIVITY_PAGE);
-    if (page.items.length === 0) return page as { items: ActivityItem[]; next: string | null };
+    if (page.items.length === 0) return { items: [], next: page.next };
     const dids = [...new Set(page.items.map((i) => i.did))];
     const profiles = await by(f.profilesWithin(dids, Math.max(0, waitMs - 800)), deadline - 600, new Map<string, FriendProfile>());
     const named: RowItem[] = [];
@@ -352,10 +374,37 @@ export async function activityFor(
       const name = friendName(p) || handle;
       if (name) named.push({ ...it, name, handle, avatar: p?.avatar ?? null });
     }
+    // Notes: public ones from the index (followed accounts' logs keep their
+    // note), friends-only ones through the viewer's own credential, in
+    // parallel with the art. Never private notes (not in either place).
+    const keys = named.flatMap((it) => (it.members ?? []).map((m) => ({ did: it.did, rkey: m.rkey })));
+    const friendsP = opts.friendNotes
+      ? by(opts.friendNotes(keys), deadline, new Map<string, string>())
+      : Promise.resolve(new Map<string, string>());
+    const pub = store.networkNotes(keys);
+    const arts = decorate(named, deadline);
+    const friendsTexts = await friendsP;
     const items: ActivityItem[] = [];
-    for (const p of decorate(named, deadline)) {
-      const it = await p;
-      if (it) items.push({ kind: "log", ...it });
+    for (let i = 0; i < named.length; i++) {
+      const it = await arts[i];
+      if (!it) continue;
+      const notes: ActivityNote[] = [];
+      for (const m of it.members ?? []) {
+        const k = `${it.did}/${m.rkey}`;
+        const fr = friendsTexts.get(k);
+        const text = fr ?? pub.get(k);
+        if (!text) continue;
+        notes.push({
+          season: m.season,
+          episode: m.episode,
+          text,
+          friends: fr !== undefined,
+          watched: store.hasWatchedEpisode(viewer, it.tmdbId, m.season, m.episode),
+        });
+      }
+      const { members: _members, ...rest } = it;
+      void _members;
+      items.push({ kind: "log", notes, ...rest });
     }
     return { items, next: page.next };
   } catch (err) {

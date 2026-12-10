@@ -449,6 +449,9 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (viewer, did)
   ) WITHOUT ROWID;
   CREATE INDEX bsky_follows_by_did ON bsky_follows (did);
+  -- /activity shows followed people's public notes: the note of each kept
+  -- log (plain text, capped; same retention as the row).
+  ALTER TABLE network_logs ADD COLUMN note TEXT;
   CREATE TABLE suggest_prefs (
     viewer TEXT PRIMARY KEY,
     bluesky TEXT NOT NULL,
@@ -2000,7 +2003,7 @@ function makeStore(db: DatabaseSync, file: string) {
     networkUpsert(did: string, row: NetworkLog, now: number, cap: number, slack = 20): "inserted" | "updated" | "unchanged" {
       return tx(() => {
         const prev = q(
-          `SELECT tmdb_id, season, episode, watched_ms, watched_precision, created_ms
+          `SELECT tmdb_id, season, episode, watched_ms, watched_precision, created_ms, note
            FROM network_logs WHERE did = ? AND rkey = ?`,
         ).get(did, row.rkey) as Record<string, unknown> | undefined;
         if (
@@ -2010,7 +2013,8 @@ function makeStore(db: DatabaseSync, file: string) {
           prev.episode === row.episode &&
           prev.watched_ms === row.watchedMs &&
           (prev.watched_precision ?? null) === row.watchedAtPrecision &&
-          prev.created_ms === row.createdMs
+          prev.created_ms === row.createdMs &&
+          (prev.note ?? null) === (row.note ?? null)
         ) {
           return "unchanged";
         }
@@ -2362,6 +2366,53 @@ function makeStore(db: DatabaseSync, file: string) {
       return true;
     },
 
+    /** Public notes of these kept logs (`did/rkey` → text), those that have one. */
+    networkNotes(keys: { did: string; rkey: string }[]): Map<string, string> {
+      const out = new Map<string, string>();
+      const st = q("SELECT note FROM network_logs WHERE did = ? AND rkey = ? AND note IS NOT NULL");
+      for (const k of keys) {
+        const r = st.get(k.did, k.rkey) as { note: string } | undefined;
+        if (r?.note) out.set(`${k.did}/${k.rkey}`, r.note);
+      }
+      return out;
+    },
+
+    /**
+     * Friends-only note metadata for these logs (friends notes share their
+     * log's rkey), only by `viewer`'s CURRENT mutuals (checked in the query).
+     */
+    friendNotesForLogs(
+      viewer: string,
+      keys: { did: string; rkey: string }[],
+    ): { did: string; rkey: string; season: number | null; episode: number | null; updatedMs: number }[] {
+      const st = q(
+        `SELECT did, rkey, season, episode, updated_ms FROM friend_notes
+         WHERE did = ?1 AND rkey = ?2 AND did != ?3
+           AND EXISTS (SELECT 1 FROM tv_follows a JOIN tv_follows b ON b.did = a.subject AND b.subject = a.did
+                       WHERE a.did = ?3 AND a.subject = ?1)`,
+      );
+      const out: { did: string; rkey: string; season: number | null; episode: number | null; updatedMs: number }[] = [];
+      for (const k of keys) {
+        const r = st.get(k.did, k.rkey, viewer) as
+          | { did: string; rkey: string; season: number | null; episode: number | null; updated_ms: number }
+          | undefined;
+        if (r) out.push({ did: r.did, rkey: r.rkey, season: r.season, episode: r.episode, updatedMs: r.updated_ms });
+      }
+      return out;
+    },
+
+    /** Has `did` logged this episode (their own diary in the index)? */
+    hasWatchedEpisode(did: string, tmdbId: number, season: number, episode: number): boolean {
+      return (
+        q("SELECT 1 FROM watches WHERE did = ? AND tmdb_id = ? AND season = ? AND episode = ? LIMIT 1").get(
+          did,
+          String(tmdbId),
+          season,
+          episode,
+        ) !== undefined
+      );
+    },
+
     /** Mutual follows of `did`: accounts it follows that follow it back (both indexed). */
     tvMutuals(did: string, limit: number): string[] {
       return didsOf(
@@ -2616,13 +2667,13 @@ function makeStore(db: DatabaseSync, file: string) {
 
   function upsertNetworkRow(did: string, row: NetworkLog, now: number): void {
     q(
-      `INSERT INTO network_logs (did, rkey, tmdb_id, season, episode, watched_ms, watched_precision, created_ms, indexed_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO network_logs (did, rkey, tmdb_id, season, episode, watched_ms, watched_precision, created_ms, indexed_at, note)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (did, rkey) DO UPDATE SET tmdb_id = excluded.tmdb_id, season = excluded.season,
          episode = excluded.episode, watched_ms = excluded.watched_ms,
          watched_precision = excluded.watched_precision, created_ms = excluded.created_ms,
-         indexed_at = excluded.indexed_at`,
-    ).run(did, row.rkey, row.tmdbId, row.season, row.episode, row.watchedMs, row.watchedAtPrecision, row.createdMs, now);
+         indexed_at = excluded.indexed_at, note = excluded.note`,
+    ).run(did, row.rkey, row.tmdbId, row.season, row.episode, row.watchedMs, row.watchedAtPrecision, row.createdMs, now, row.note ?? null);
   }
 
   // Keeps the account's newest `cap` rows once it is more than `slack` over.

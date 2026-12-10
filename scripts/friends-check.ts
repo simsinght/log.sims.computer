@@ -222,9 +222,18 @@ console.log("deriveNetworkLog: TV only, malformed, dates, oversize");
   check("older than the 30-day window -> too-old", (r({ created: T0 - 31 * DAY }) as { reason: string }).reason === "too-old");
   check("retention is 30 days, cap 30 per account", RETENTION_MS === 30 * DAY && PER_ACCOUNT_CAP === 30);
   check("catch-up reads one page of 20", LIMITS.catchupRecords === 20);
-  check("note and tags never reach the row", (() => {
-    const v = deriveNetworkLog(rk(1), rec({ note: "my secret note" }), T0);
-    return v.ok && !JSON.stringify(v.row).includes("secret");
+  check("tags never reach the row; the public note does, cleaned and capped", (() => {
+    const v = deriveNetworkLog(rk(1), rec({ note: "  my\u0007 public note  " }), T0);
+    const big = deriveNetworkLog(rk(1), { ...rec(), note: "x".repeat(40_000) }, T0);
+    const none = deriveNetworkLog(rk(1), rec(), T0);
+    return (
+      v.ok && v.row.note === "my public note" && !JSON.stringify(v.row).includes("secret-tag") &&
+      big.ok && big.row.note?.length === 30_000 && none.ok && none.row.note === null
+    );
+  })());
+  check("a non-string note is dropped", (() => {
+    const v = deriveNetworkLog(rk(1), { ...rec(), note: { evil: true } }, T0);
+    return v.ok && v.row.note === null;
   })());
 }
 
@@ -892,6 +901,50 @@ console.log("/activity: paging over the collapsed window (no run split or repeat
   check("a cursor whose item is gone resumes after its time", stale.items.every((i) => i.createdMs < T0 - DAY) && stale.items.length === 4);
 }
 
+console.log("/activity notes: who sees which, spoilers, retention, no text in logs/metrics");
+{
+  const h = harness();
+  const V = did(7900); // viewer
+  const M = did(7901); // mutual
+  const F = did(7902); // V follows F, F doesn't follow V
+  const S = did(7903); // stranger (V doesn't follow)
+  tvFollow(h, V, [M, F]);
+  tvFollow(h, M, [V]);
+  await h.f.settle();
+  const before = JSON.stringify(counterTotals());
+  emit(h, commit(M, rk(1), "create", rec({ tmdbId: "500", episode: 1, note: "public secret-ish note by M" })));
+  emit(h, commit(F, rk(2), "create", rec({ tmdbId: "501", episode: 1, note: "public note by F" })));
+  emit(h, commit(S, rk(3), "create", rec({ tmdbId: "502", episode: 1, note: "public note by S" })));
+  emit(h, commit(F, rk(4), "create", rec({ tmdbId: "501", episode: 2 }))); // no note
+  const pub = h.store.networkNotes([{ did: M, rkey: rk(1) }, { did: F, rkey: rk(2) }, { did: S, rkey: rk(3) }, { did: F, rkey: rk(4) }]);
+  check("public notes: kept for followed accounts (M, F); a stranger's log isn't stored at all", pub.get(`${M}/${rk(1)}`)?.startsWith("public") === true && pub.has(`${F}/${rk(2)}`) && !pub.has(`${S}/${rk(3)}`) && !pub.has(`${F}/${rk(4)}`));
+  // Friends-only notes (metadata; their text comes from the author's space with the viewer's credential).
+  for (const [who, rkey] of [[M, rk(1)], [F, rk(2)]] as const) h.store.setFriendNote(who, rkey, { tmdbId: "500", season: 1, episode: 1, updatedMs: T0 });
+  const fr = h.store.friendNotesForLogs(V, [{ did: M, rkey: rk(1) }, { did: F, rkey: rk(2) }, { did: S, rkey: rk(3) }]);
+  check("friends-only notes: only a current mutual's (M), not a one-way follow (F) or a stranger", fr.length === 1 && fr[0].did === M, fr.map((r) => r.did));
+  h.store.applyDelete(M, "at.stim.tv.follow", V);
+  check("...and not once the mutual unfollows", h.store.friendNotesForLogs(V, [{ did: M, rkey: rk(1) }]).length === 0);
+  // Spoilers: the viewer's own diary decides.
+  check("viewer hasn't logged S1E1 of 500: hidden", !h.store.hasWatchedEpisode(V, 500, 1, 1));
+  h.store.applyUpsert(V, "at.stim.tv.log", rk(50), "bafyv", "repo", { tmdbId: "500", mediaType: "tv", season: 1, episode: 1, watchedAt: iso(T0) });
+  check("viewer logged S1E1 of 500: shown inline", h.store.hasWatchedEpisode(V, 500, 1, 1) && !h.store.hasWatchedEpisode(V, 500, 1, 2));
+  // The activity page carries the run's member logs, so notes attach per episode.
+  const page = h.f.activityPage(V, null, 30);
+  const fItem = page.items.find((i) => i.did === F);
+  check("a run's item lists its logs (for per-episode notes)", fItem?.episodes === 2 && fItem.members?.length === 2, fItem);
+  // Retention: the note goes with its row.
+  h.store.applyDelete(V, "at.stim.tv.follow", F);
+  h.f.syncTvlogFollows(V, true);
+  h.clock.t += 2 * HOUR;
+  h.f.prune();
+  check("unfollowed: F's rows and their note text are deleted", h.store.networkNotes([{ did: F, rkey: rk(2) }]).size === 0);
+  h.clock.t = T0 + 31 * DAY;
+  h.f.prune();
+  check("older than 30 days: M's note text is deleted with the row", h.store.networkNotes([{ did: M, rkey: rk(1) }]).size === 0);
+  const text = JSON.stringify(h.logs) + JSON.stringify(counterTotals()) + JSON.stringify(h.f.health());
+  check("no note text in logs, counters or health", !/public note|secret-ish/.test(text) && before.length > 0);
+}
+
 console.log("network follows (socket #2): edges touching a tvlog member, from accounts not indexed here");
 {
   const h = harness();
@@ -925,7 +978,7 @@ console.log("migration v10 -> v11: Bluesky-derived rows wiped, tvlog follows kep
   const raw = new DatabaseSync(file);
   // Back to v10 as deployed: a viewer with a Bluesky list (via 1), a tvlog
   // follow (via 2), and one both (via 3); logs of all three.
-  raw.exec("DROP TABLE bsky_follows; DROP TABLE suggest_prefs; DROP TABLE suggest_dismissed; PRAGMA user_version = 10;");
+  raw.exec("DROP TABLE bsky_follows; DROP TABLE suggest_prefs; DROP TABLE suggest_dismissed; ALTER TABLE network_logs DROP COLUMN note; PRAGMA user_version = 10;");
   const V = did(1);
   const [Bs, Tv, Both] = [did(2), did(3), did(4)];
   raw.prepare("INSERT INTO follow_lists (viewer, fetched_at, follows, truncated) VALUES (?, ?, 2, 0)").run(V, T0);

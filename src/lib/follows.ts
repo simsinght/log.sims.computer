@@ -94,3 +94,21 @@ export function parseFollowSubject(
   if (did === self) return { ok: false, error: "You can't follow yourself" };
   return { ok: true, did };
 }
+
+/** Follow all (the home's question) follows at most this many per tap. */
+export const FOLLOW_ALL_MAX = 100;
+
+/**
+ * Who Follow all would follow: `candidates` (the viewer's Bluesky follows
+ * who are tvlog members), minus those already followed and the viewer,
+ * de-duplicated, at most `max`; `capped` when more were left.
+ */
+export function followAllTargets(
+  candidates: readonly string[],
+  following: ReadonlySet<string>,
+  viewer: string,
+  max: number = FOLLOW_ALL_MAX,
+): { dids: string[]; capped: boolean } {
+  const todo = [...new Set(candidates)].filter((d) => d !== viewer && !following.has(d));
+  return { dids: todo.slice(0, max), capped: todo.length > max };
+}
