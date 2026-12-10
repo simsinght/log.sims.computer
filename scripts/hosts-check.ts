@@ -142,5 +142,12 @@ if (sdkStore) {
   console.log("  skip SDK session-getter store not reachable in this SDK version");
 }
 
+// Link previews: crawlers fetch the card and icons without cookies, so the
+// sign-in gate must let them through (a 307 to /login would lose the image).
+const { isPublicPath } = await import("../src/lib/authGate.ts");
+for (const p of ["/og/tvlog-card.png", "/favicon.ico", "/icon.svg", "/apple-icon.png", "/icons/icon-32.png", "/icons/icon-192.png"]) {
+  check(`link-preview asset ${p} is public`, isPublicPath(p));
+}
+
 console.log(`\n${failures === 0 ? "all checks passed" : `${failures} check(s) failed`}`);
 process.exit(failures ? 1 : 0);

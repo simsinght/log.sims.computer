@@ -1,10 +1,11 @@
 import type { MetadataRoute } from "next";
+import { TAGLINE } from "@/lib/siteCopy";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
     name: "tvlog",
     short_name: "tvlog",
-    description: "a personal TV log",
+    description: TAGLINE,
     // All relative: the app answers on several origins (TVLOG_HOSTS) and each
     // installs as its own app, with its own id/scope on that origin.
     id: "/",

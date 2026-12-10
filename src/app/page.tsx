@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getAuthedAgent } from "@/lib/atproto/agent";
 import { getSession } from "@/lib/session";
+import { TAGLINE } from "@/lib/siteCopy";
 import { resolveRouting } from "@/lib/atproto/routing";
 import { errFields } from "@/lib/atproto/spaces";
 import type { WatchingResult } from "@/lib/watching";
@@ -24,7 +25,7 @@ function Landing() {
   return (
     <div className="flex flex-1 flex-col items-center justify-center bg-[#0a0a0a] px-6 text-center text-[#ededed]">
       <h1 className="text-6xl font-bold tracking-tight">tvlog</h1>
-      <p className="mt-4 text-lg text-gray-400">a personal TV log</p>
+      <p className="mt-4 text-lg text-gray-400">{TAGLINE}</p>
       <Link
         href="/login"
         className="mt-10 rounded-full bg-white px-8 py-3 text-base font-semibold text-black transition-colors hover:bg-gray-200"

@@ -9,11 +9,59 @@ import ReauthPrompt from "@/components/ReauthPrompt";
 import Toaster from "@/components/Toaster";
 import OfflineIndicator from "@/components/OfflineIndicator";
 import { accountKey } from "@/lib/offlineHeaders";
+import { requestOrigin } from "@/lib/requestOrigin";
+import { DESCRIPTION, TAGLINE } from "@/lib/siteCopy";
 
-export const metadata: Metadata = {
+// The link-preview card: static, generic, and the same for every page (the
+// app's pages are signed-in only, so a crawler only ever sees this one).
+const CARD = {
+  url: "/og/tvlog-card.png",
+  width: 1200,
+  height: 630,
+  alt: `tvlog: a line drawing of a little TV on a log, and the line “${TAGLINE}”`,
+  type: "image/png",
+};
+
+// Per request, so a card's absolute URLs are on whichever configured origin
+// was asked (TVLOG_HOSTS; the primary for an unknown host, never a raw Host).
+export async function generateMetadata(): Promise<Metadata> {
+  const origin = await requestOrigin();
+  return {
+    ...metadata,
+    metadataBase: new URL(origin),
+  };
+}
+
+const metadata: Metadata = {
   title: "tvlog",
-  description: "a personal TV log",
+  description: DESCRIPTION,
   applicationName: "tvlog",
+  openGraph: {
+    type: "website",
+    siteName: "tvlog",
+    title: "tvlog",
+    description: DESCRIPTION,
+    url: "/",
+    images: [CARD],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "tvlog",
+    description: DESCRIPTION,
+    images: [{ url: CARD.url, alt: CARD.alt }],
+  },
+  // Listed here because setting `icons` replaces Next's links for the file
+  // icons (app/icon.svg, app/apple-icon.png); app/favicon.ico is still added
+  // on its own. SVG first, PNG fallbacks for clients that skip SVG. All built
+  // by scripts/build-icons.mjs except icon.svg (hand-kept).
+  icons: {
+    icon: [
+      { url: "/icon.svg", type: "image/svg+xml", sizes: "any" },
+      { url: "/icons/icon-32.png", sizes: "32x32", type: "image/png" },
+      { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
+    ],
+    apple: [{ url: "/apple-icon.png", sizes: "180x180", type: "image/png" }],
+  },
   appleWebApp: {
     capable: true,
     title: "tvlog",

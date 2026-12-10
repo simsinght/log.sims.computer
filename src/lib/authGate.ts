@@ -55,6 +55,7 @@ const PUBLIC_PREFIXES = [
   // cookies; gating them would break sign-in for everyone.
   "/api/auth/",
   "/icons/", // manifest icons
+  "/og/", // link-preview card: fetched by crawlers without cookies
   "/install/", // install-page screenshots
   "/_next/static/", // build assets (the login page needs them)
   "/_next/webpack-hmr", // dev only
