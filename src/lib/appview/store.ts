@@ -45,7 +45,9 @@ import type { FriendLog, NetworkEvent, NetworkLog } from "../friends/feed.ts";
 import { SOCIAL_MIGRATION, socialStore } from "./socialStore.ts";
 import { accountsStore } from "./accountsStore.ts";
 import { membersStore, setTvName } from "./membersStore.ts";
+import { privateNotesStore } from "./privateNotesStore.ts";
 import { favoritesStore } from "./favoritesStore.ts";
+import { friendNotesStore } from "./friendNotesStore.ts";
 import { listsStore } from "./listsStore.ts";
 import { watchesStore } from "./watchesStore.ts";
 import { countOf, didsOf } from "./storeRows.ts";
@@ -858,6 +860,8 @@ function makeStore(db: DatabaseSync, file: string) {
     ...watchesStore(q),
     ...listsStore(q),
     ...favoritesStore(q),
+    ...privateNotesStore(q, tx),
+    ...friendNotesStore(q, tx),
 
     schemaVersion(): number {
       return userVersion(db);
@@ -979,156 +983,6 @@ function makeStore(db: DatabaseSync, file: string) {
       });
     },
 
-    // --- private notes (owner-only; see migration 3) -----------------------
-
-    /** The account's private notes by rkey. Owner's own pages only. */
-    privateNotes(did: string): Map<string, string> {
-      const rows = q("SELECT rkey, text FROM private_notes WHERE did = ?").all(did) as {
-        rkey: string;
-        text: string;
-      }[];
-      return new Map(rows.map((r) => [r.rkey, r.text]));
-    },
-
-    /** When the notes were last read in full from `space`, or null. */
-    privateNoteSyncedAt(did: string, space: string): number | null {
-      const r = q("SELECT space, synced_at FROM private_note_sync WHERE did = ?").get(did) as
-        | { space: string; synced_at: number }
-        | undefined;
-      return r && r.space === space ? r.synced_at : null;
-    },
-
-    /**
-     * Replaces the account's private notes with a full read of `space`,
-     * except rkeys in `skip` (written by the app while the read ran).
-     */
-    replacePrivateNotes(
-      did: string,
-      space: string,
-      notes: ReadonlyMap<string, string>,
-      skip: ReadonlySet<string>,
-      at: number,
-    ): void {
-      tx(() => {
-        const existing = q("SELECT rkey FROM private_notes WHERE did = ?").all(did) as {
-          rkey: string;
-        }[];
-        for (const { rkey } of existing) {
-          if (!notes.has(rkey) && !skip.has(rkey)) {
-            q("DELETE FROM private_notes WHERE did = ? AND rkey = ?").run(did, rkey);
-          }
-        }
-        const put = q(
-          `INSERT INTO private_notes (did, rkey, text, indexed_at) VALUES (?, ?, ?, ?)
-           ON CONFLICT (did, rkey) DO UPDATE SET text = excluded.text, indexed_at = excluded.indexed_at`,
-        );
-        for (const [rkey, text] of notes) if (!skip.has(rkey)) put.run(did, rkey, text, at);
-        q(
-          `INSERT INTO private_note_sync (did, space, synced_at) VALUES (?, ?, ?)
-           ON CONFLICT (did) DO UPDATE SET space = excluded.space, synced_at = excluded.synced_at`,
-        ).run(did, space, at);
-      });
-    },
-
-    /** Write-through for one private note (null text = deleted). */
-    setPrivateNote(did: string, rkey: string, text: string | null, at: number): void {
-      if (text === null) {
-        q("DELETE FROM private_notes WHERE did = ? AND rkey = ?").run(did, rkey);
-      } else {
-        q(
-          `INSERT INTO private_notes (did, rkey, text, indexed_at) VALUES (?, ?, ?, ?)
-           ON CONFLICT (did, rkey) DO UPDATE SET text = excluded.text, indexed_at = excluded.indexed_at`,
-        ).run(did, rkey, text, at);
-      }
-    },
-
-    // --- friends-only notes (metadata only; migration 9) -------------------
-
-    /** Write-through for one friends note's metadata (null = deleted). */
-    setFriendNote(
-      did: string,
-      rkey: string,
-      meta: { tmdbId: string; season: number | null; episode: number | null; updatedMs: number } | null,
-    ): void {
-      if (!meta) {
-        q("DELETE FROM friend_notes WHERE did = ? AND rkey = ?").run(did, rkey);
-        return;
-      }
-      q(
-        `INSERT INTO friend_notes (did, rkey, tmdb_id, season, episode, updated_ms) VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT (did, rkey) DO UPDATE SET tmdb_id = excluded.tmdb_id, season = excluded.season,
-           episode = excluded.episode, updated_ms = excluded.updated_ms`,
-      ).run(did, rkey, meta.tmdbId, meta.season, meta.episode, meta.updatedMs);
-    },
-
-    /**
-     * Replaces the author's friends-note metadata with a full re-list of
-     * their space, except rkeys in `skip` (written while the re-list ran).
-     */
-    replaceFriendNotes(
-      did: string,
-      rows: { rkey: string; tmdbId: string; season: number | null; episode: number | null; updatedMs: number }[],
-      skip: ReadonlySet<string>,
-      at: number,
-    ): void {
-      tx(() => {
-        const keep = new Set(rows.map((r) => r.rkey));
-        for (const { rkey } of q("SELECT rkey FROM friend_notes WHERE did = ?").all(did) as { rkey: string }[]) {
-          if (!keep.has(rkey) && !skip.has(rkey)) q("DELETE FROM friend_notes WHERE did = ? AND rkey = ?").run(did, rkey);
-        }
-        const put = q(
-          `INSERT INTO friend_notes (did, rkey, tmdb_id, season, episode, updated_ms) VALUES (?, ?, ?, ?, ?, ?)
-           ON CONFLICT (did, rkey) DO UPDATE SET tmdb_id = excluded.tmdb_id, season = excluded.season,
-             episode = excluded.episode, updated_ms = excluded.updated_ms`,
-        );
-        for (const r of rows) if (!skip.has(r.rkey)) put.run(did, r.rkey, r.tmdbId, r.season, r.episode, r.updatedMs);
-        q(
-          `INSERT INTO friend_spaces (did, notes_listed_at) VALUES (?, ?)
-           ON CONFLICT (did) DO UPDATE SET notes_listed_at = excluded.notes_listed_at`,
-        ).run(did, at);
-      });
-    },
-
-    /**
-     * Friends-note metadata on one show (one season / one episode with
-     * them) written by `viewer`'s CURRENT tvlog mutuals, newest first. The
-     * mutual check is part of the query, so an unfollow (on either side)
-     * hides an author's notes from the next render on.
-     */
-    friendNotesForViewer(
-      viewer: string,
-      where: { tmdbId: string; season?: number; episode?: number },
-      limit: number,
-    ): { did: string; rkey: string; season: number | null; episode: number | null; updatedMs: number }[] {
-      const mutuals = `SELECT a.subject FROM tv_follows a
-           JOIN tv_follows b ON b.did = a.subject AND b.subject = a.did WHERE a.did = ?`;
-      const rows = (
-        where.episode !== undefined && where.season !== undefined
-          ? q(
-              `SELECT did, rkey, season, episode, updated_ms FROM friend_notes
-               WHERE tmdb_id = ? AND season = ? AND episode = ? AND did != ? AND did IN (${mutuals})
-               ORDER BY updated_ms DESC, did, rkey LIMIT ?`,
-            ).all(where.tmdbId, where.season, where.episode, viewer, viewer, limit)
-          : where.season !== undefined
-            ? q(
-                `SELECT did, rkey, season, episode, updated_ms FROM friend_notes
-                 WHERE tmdb_id = ? AND season = ? AND did != ? AND did IN (${mutuals})
-                 ORDER BY updated_ms DESC, did, rkey LIMIT ?`,
-              ).all(where.tmdbId, where.season, viewer, viewer, limit)
-            : q(
-                `SELECT did, rkey, season, episode, updated_ms FROM friend_notes
-                 WHERE tmdb_id = ? AND did != ? AND did IN (${mutuals})
-                 ORDER BY updated_ms DESC, did, rkey LIMIT ?`,
-              ).all(where.tmdbId, viewer, viewer, limit)
-      ) as { did: string; rkey: string; season: number | null; episode: number | null; updated_ms: number }[];
-      return rows.map((r) => ({ did: r.did, rkey: r.rkey, season: r.season, episode: r.episode, updatedMs: r.updated_ms }));
-    },
-
-    /** The rkeys of `did`'s own friends-only notes (metadata only; /profile/notes). */
-    friendNoteKeys(did: string): string[] {
-      return (q("SELECT rkey FROM friend_notes WHERE did = ?").all(did) as { rkey: string }[]).map((r) => r.rkey);
-    },
-
     /** Whether `a` and `b` follow each other on tvlog (by the index). */
     tvMutual(a: string, b: string): boolean {
       return (
@@ -1148,51 +1002,6 @@ function makeStore(db: DatabaseSync, file: string) {
            WHERE a.did = ? AND a.subject != ? ORDER BY a.subject LIMIT ?`,
         ).all(did, did, limit),
       );
-    },
-
-    /** The author's friends-space sync state, or null. */
-    friendSpace(did: string): {
-      createdAt: number | null;
-      members: number;
-      syncedAt: number | null;
-      pendingSince: number | null;
-      notesListedAt: number | null;
-    } | null {
-      const r = q("SELECT * FROM friend_spaces WHERE did = ?").get(did) as Record<string, number | null> | undefined;
-      if (!r) return null;
-      return {
-        createdAt: r.created_at ?? null,
-        members: Number(r.members ?? 0),
-        syncedAt: r.synced_at ?? null,
-        pendingSince: r.pending_since ?? null,
-        notesListedAt: r.notes_listed_at ?? null,
-      };
-    },
-
-    /** Updates parts of an author's friends-space sync state. */
-    setFriendSpace(
-      did: string,
-      patch: { createdAt?: number; members?: number; syncedAt?: number; pendingSince?: number | null },
-    ): void {
-      q("INSERT OR IGNORE INTO friend_spaces (did) VALUES (?)").run(did);
-      if (patch.createdAt !== undefined) {
-        q("UPDATE friend_spaces SET created_at = COALESCE(created_at, ?) WHERE did = ?").run(patch.createdAt, did);
-      }
-      if (patch.members !== undefined) q("UPDATE friend_spaces SET members = ? WHERE did = ?").run(patch.members, did);
-      if (patch.syncedAt !== undefined) q("UPDATE friend_spaces SET synced_at = ? WHERE did = ?").run(patch.syncedAt, did);
-      if (patch.pendingSince !== undefined) {
-        q("UPDATE friend_spaces SET pending_since = ? WHERE did = ?").run(patch.pendingSince, did);
-      }
-    },
-
-    /** Authors with a friends space (healthz: counts). */
-    friendSpaceCounts(): { spaces: number; pending: number; notes: number } {
-      const n = (sql: string) => countOf(q(sql).get());
-      return {
-        spaces: n("SELECT COUNT(*) AS n FROM friend_spaces WHERE created_at IS NOT NULL"),
-        pending: n("SELECT COUNT(*) AS n FROM friend_spaces WHERE pending_since IS NOT NULL"),
-        notes: n("SELECT COUNT(*) AS n FROM friend_notes"),
-      };
     },
 
     // --- diagnostics -------------------------------------------------------
@@ -1822,30 +1631,6 @@ function makeStore(db: DatabaseSync, file: string) {
       for (const k of keys) {
         const r = st.get(k.did, k.rkey) as { note: string } | undefined;
         if (r?.note) out.set(`${k.did}/${k.rkey}`, r.note);
-      }
-      return out;
-    },
-
-    /**
-     * Friends-only note metadata for these logs (friends notes share their
-     * log's rkey), only by `viewer`'s CURRENT mutuals (checked in the query).
-     */
-    friendNotesForLogs(
-      viewer: string,
-      keys: { did: string; rkey: string }[],
-    ): { did: string; rkey: string; season: number | null; episode: number | null; updatedMs: number }[] {
-      const st = q(
-        `SELECT did, rkey, season, episode, updated_ms FROM friend_notes
-         WHERE did = ?1 AND rkey = ?2 AND did != ?3
-           AND EXISTS (SELECT 1 FROM tv_follows a JOIN tv_follows b ON b.did = a.subject AND b.subject = a.did
-                       WHERE a.did = ?3 AND a.subject = ?1)`,
-      );
-      const out: { did: string; rkey: string; season: number | null; episode: number | null; updatedMs: number }[] = [];
-      for (const k of keys) {
-        const r = st.get(k.did, k.rkey, viewer) as
-          | { did: string; rkey: string; season: number | null; episode: number | null; updated_ms: number }
-          | undefined;
-        if (r) out.push({ did: r.did, rkey: r.rkey, season: r.season, episode: r.episode, updatedMs: r.updated_ms });
       }
       return out;
     },
