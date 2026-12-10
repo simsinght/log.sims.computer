@@ -41,6 +41,7 @@ but new accounts are capped, and things change often.
 - **Log a watch** of an episode, a season or a whole show, now or earlier (a day, a month, a year,
   or "date unknown"), with tags and a note. Rewatches are their own entries.
 - **Shelves and lists**: Watching, Watched, Watchlist, Favorites, and lists you make yourself.
+  Each list you make can be public, friends-only (your tvlog mutuals) or private.
 - **History, stats and badges** (binges, pace) worked out from your logs.
 - **People**: profiles, follow on tvlog, find friends among your Bluesky follows, and a Friends row
   showing what the people you follow are watching.
@@ -61,15 +62,15 @@ account.
 | NSID | Kind | Where it lives |
 | --- | --- | --- |
 | `at.stim.tv.log` | record | public repo: one diary entry (a watch, with date, tags, note) |
-| `at.stim.tv.list` | record | public repo: a shelf (Watching, Watched, Watchlist) or a list you made |
-| `at.stim.tv.listItem` | record | public repo: one show on a list, with watched episodes |
+| `at.stim.tv.list` | record | public repo: a shelf (Watching, Watched, Watchlist) or a public list you made; a friends-only list in the friends space, a private one in the diary space |
+| `at.stim.tv.listItem` | record | one show on a list (with watched episodes on a shelf), wherever its list lives |
 | `at.stim.tv.favorite` | record | public repo: a favorite show, season or episode |
 | `at.stim.tv.follow` | record | public repo: following someone on tvlog |
 | `at.stim.tv.settings` | record | public repo: where your diary and notes live, and your tvlog display name |
 | `at.stim.tv.note` | record | a space only: a private note (diary space) or a friends-only note (friends space) |
 | `at.stim.tv.watchlistItem` | record | a space only: one show on a shared watchlist |
-| `at.stim.tv.diary` | space type | your private space: private notes, or the whole diary |
-| `at.stim.tv.friends` | space type | your friends-only notes; members are your tvlog mutuals |
+| `at.stim.tv.diary` | space type | your private space: private notes and lists, or the whole diary |
+| `at.stim.tv.friends` | space type | your friends-only notes and lists; members are your tvlog mutuals |
 | `at.stim.tv.watchlist` | space type | a shared watchlist any member can add to |
 | `at.stim.tv.permissions` | permission set | the space permissions the sign-in asks for |
 | `at.stim.tv.authApp` | permission set | the public-repo collections above, as one consent entry |

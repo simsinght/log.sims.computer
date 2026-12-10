@@ -12,8 +12,8 @@ This is the single reference for every record and space type tvlog touches: the 
 
 | NSID | Origin | Lexicon type | Shape (required\* / optional) | Record key | Where it lives |
 |---|---|---|---|---|---|
-| `at.stim.tv.list` | ours | record | `name*`, `listType*` (open: `currently_watching_tv_shows`, `watched_tv_shows`, `tv_show_watchlist`, `default`), `createdAt*` / `description` | `any` (code: a shelf's key is its `listType`; a custom list's a TID) | **public repo, always** |
-| `at.stim.tv.listItem` | ours | record | `identifiers*` (`tmdbId*`, `imdbId`), `creativeWorkType*` (open: `tv_show`), `listUri*`, `addedAt*` / `listType`, `title`, `posterUrl`, `backdropUrl`, `releaseDate`, `genres`, `mainCredit`, `mainCreditRole`, `watchedEpisodes` | `any` (code: `<tmdbId>` for a shelf item, `<listRkey>-<tmdbId>` on a custom list) | **public repo, always** |
+| `at.stim.tv.list` | ours | record | `name*`, `listType*` (open: `currently_watching_tv_shows`, `watched_tv_shows`, `tv_show_watchlist`, `default`), `createdAt*` / `description` | `any` (code: a shelf's key is its `listType`; a custom list's a TID) | shelves: **public repo, always**; a custom list: the **public repo**, the **friends space** (Friends) or the **diary space** (Private), one home at a time (§15) |
+| `at.stim.tv.listItem` | ours | record | `identifiers*` (`tmdbId*`, `imdbId`), `creativeWorkType*` (open: `tv_show`), `listUri*`, `addedAt*` / `listType`, `title`, `posterUrl`, `backdropUrl`, `releaseDate`, `genres`, `mainCredit`, `mainCreditRole`, `watchedEpisodes` | `any` (code: `<tmdbId>` for a shelf item, `<listRkey>-<tmdbId>` on a custom list) | a shelf item: **public repo, always**; a custom-list item: its list's home (§15) |
 | `social.popfeed.feed.list` / `.listItem` | read only | record | Popfeed's ([§11](#11-own-lists-december-2026)) | `tid` | never written since December 2026; read for the one-time copy |
 | `at.stim.tv.log` | ours | record | `tmdbId*`, `mediaType*` (open: `movie`, `tv`; tvlog is TV-only and writes `tv`), `createdAt*` / `watchedAt` (absent = date unknown), `watchedAtPrecision` (open: `year`, `month`, `day`; absent = exact), `subject` (strongRef), `rewatch`, `season`, `episode`, `tags`, `note` (≤3000 graphemes) | `tid` | **public repo** by default; **diary space** for an account whose diary mode is `space` (§8) |
 | `at.stim.tv.note` | ours | record | `text*` (≤ 3000 graphemes / 30000 bytes), `createdAt*` / `log` (at-uri of the public log), `tmdbId`, `mediaType` (open: `movie`, `tv`; written as `tv`), `season`, `episode`, `updatedAt` | `any` (code uses the log's rkey) | **a space only**: the **diary space** for a private note on a public-repo log (§8), the **friends space** for a friends-only note (§13) |
@@ -21,10 +21,10 @@ This is the single reference for every record and space type tvlog touches: the 
 | `at.stim.tv.watchlistItem` | ours | record | `tmdbId*`, `mediaType*` (open: `movie`, `tv`; written as `tv`), `title*`, `addedAt*` / `posterUrl`, `year` | `any` (code uses `tmdb-<id>`) | **shared watchlist space only** — never written to the public repo (see §2) |
 | `at.stim.tv.favorite` | ours | record | `tmdbId*`, `createdAt*` / `season` (≥0), `episode` (≥0, needs `season`), `title`, `posterUrl` | `any` (code uses `<tmdbId>`, `<tmdbId>-s<season>`, `<tmdbId>-s<season>e<episode>`) | **public repo, always** — also for a space-diary account (see §9) |
 | `at.stim.tv.follow` | ours | record | `subject*` (did), `createdAt*` | `any` (code uses the subject's DID with `%` → `~`) | **public repo, always** (see §12) |
-| `at.stim.tv.diary` | ours | space type | `collections: [at.stim.tv.log, at.stim.tv.note]`, `key: literal:diary` | skey `diary` (one per owner) | space definition; published as a schema record on the authority repo |
-| `at.stim.tv.friends` | ours | space type | `collections: [at.stim.tv.note]`, `key: literal:friends` | skey `friends` (one per owner) | space definition; published as a schema record on the authority repo. Friends-only notes; members are the owner's tvlog mutuals, kept in step by tvlog (§13) |
+| `at.stim.tv.diary` | ours | space type | `collections: [at.stim.tv.log, at.stim.tv.note, at.stim.tv.list, at.stim.tv.listItem]`, `key: literal:diary` | skey `diary` (one per owner) | space definition; published as a schema record on the authority repo |
+| `at.stim.tv.friends` | ours | space type | `collections: [at.stim.tv.note, at.stim.tv.list, at.stim.tv.listItem]`, `key: literal:friends` | skey `friends` (one per owner) | space definition; published as a schema record on the authority repo. Friends-only notes (§13) and lists (§15); members are the owner's tvlog mutuals, kept in step by tvlog |
 | `at.stim.tv.watchlist` | ours | space type | `collections: [at.stim.tv.watchlistItem]`, `key: literal:watchlist` | skey `watchlist` (one per owner) | space definition; published as a schema record on the authority repo |
-| `at.stim.tv.permissions` | ours | permission-set | 3 `space` permissions (diary: `log` + `note`; friends: `note`; watchlist: `watchlistItem`) | rkey = the NSID when published | authority repo, collection `com.atproto.lexicon.schema` (see §3) |
+| `at.stim.tv.permissions` | ours | permission-set | 3 `space` permissions (diary: `log` + `note` + `list` + `listItem`; friends: `note` + `list` + `listItem`; watchlist: `watchlistItem`) | rkey = the NSID when published | authority repo, collection `com.atproto.lexicon.schema` (see §3) |
 | `at.stim.tv.authApp` | ours | permission-set | 1 `repo` permission: the six public-repo collections (`follow` since §12) | rkey = the NSID when published | authority repo; requested only with `TVLOG_OAUTH_INCLUDE=on` (§11, §12) |
 | `at.stim.tv.party` | ours | space type | *(planned — not yet in `lexicons/`)* | skey = per-party `tid` | **planned**, see §3 and [watch-parties-v1](./plans/watch-parties-v1.md) |
 
@@ -32,7 +32,7 @@ This is the single reference for every record and space type tvlog touches: the 
 
 The public-repo vs space decision is made in exactly one place — `src/lib/atproto/routing.ts` — and the record helpers take the resolved routing without re-deriving it. Since the private-notes change (§8) it keys off the account's **diary mode** (`src/lib/atproto/diaryMode.ts`): its public `at.stim.tv.settings/self` record, read without auth and cached in the session for 5 minutes, or with no record the host list in `spaces-hosts.ts`. A capable PDS alone routes nothing into a space.
 
-- **Shelf** (`at.stim.tv.list` + `listItem`) → **always the public repo.** The write helpers hardcode `PUBLIC_REPO` for these collections; there is no space route for the shelf. The same goes for custom lists (§10), which are the same two collections.
+- **Shelf** (`at.stim.tv.list` + `listItem`) → **always the public repo.** The shelf write helpers hardcode `PUBLIC_REPO`; there is no space route for the shelf. A **custom list** (§10, the same two collections) lives where its owner put it: the public repo, the friends space or the diary space (§15); its writes go to that home (`src/lib/ownLists.ts` `homeDest`), decided per list, not by routing.
 - **Diary** (`at.stim.tv.log`) → the **diary space** iff the mode's `diaryLocation` is `space` (today: accounts on `pds.sims.computer`, by the host-list fallback), failing closed (`SpacesUnavailableError`) when spaces can't be confirmed; otherwise the public repo. A space-diary account's diary space is auto-ensured at sign-in (`initSpacesForSession` → `ensureDiarySpace`).
 - **Notes** (`routing.notes`) → inside the log (`inline`), or, with `noteVisibility: private` on a public-repo diary, an `at.stim.tv.note` in the diary space (`private`); `unavailable` (note writes refused) when the mode couldn't be read and nothing was known before. See §8.
 - **Favorites** (`at.stim.tv.favorite`) → **always the public repo**, whatever the diary mode (`src/lib/atproto/favorites.ts` hardcodes `PUBLIC_REPO`, like the shelf).
@@ -262,7 +262,7 @@ Users group shows into their own named lists ("Comfort rewatch", a separate TV w
 - **Posters** are TMDB URLs (`posterUrl`, w500), not uploaded blobs.
 - **No order field.** tvlog orders a list newest-added first by `addedAt` (the import keeps Trakt's `listed_at`). Nothing rewrites the list record when items change, so adding/removing a show is one write.
 - **Names**: whitespace collapsed, 1–100 characters (the lexicon's `maxLength`), unique per account ignoring case (so the import can match by name). **Limits**: 50 custom lists per account, 500 shows per list (`MAX_CUSTOM_LISTS`, `MAX_LIST_ITEMS`).
-- **Always public**, like the shelves: there is no space route for lists. A list that was private on Trakt becomes public here; the import preview says so.
+- **Public by default.** Since §15 a custom list can be made Friends or Private; until then they were always public, like the shelves. A list that was private on Trakt becomes a public list here (the import preview says so), unless an existing Friends or Private list has its name: then its new shows go into that list, in its home.
 
 ## 11. Own lists (December 2026)
 
@@ -430,3 +430,45 @@ An account can have a name on tvlog that differs from its Bluesky display name: 
 
 1. **Deploy.** The appview migrates to schema v10 (the members directory) and re-reads every signed-in account, now including its settings record. The field works before the lexicon is published: writes use `validate: false` like the other settings writes, and readers don't consult the published schema.
 2. **Publish the lexicon** (`scripts/publish-lexicons.mjs`: `at.stim.tv.settings`) for documentation and third-party validators. Before or after the deploy is harmless; nothing resolves it at sign-in.
+
+## 15. Per-list visibility (December 2026)
+
+Each custom list (§10; not the shelves, which stay public with no choice) is **Public**, **Friends** or **Private**. Private is a location, not a shape: the list's `at.stim.tv.list` record and all its `at.stim.tv.listItem`s, the same shapes under the same keys, live in exactly one home:
+
+| Choice | Home | Who can read it |
+|---|---|---|
+| Public (default) | the public repo | anyone |
+| Friends | the author's friends space (`at.stim.tv.friends`/`friends`, §13) | the author's tvlog mutuals (its members), read with their own space credential |
+| Private | the author's diary space (`at.stim.tv.diary`/`diary`) | the author only |
+
+- **`listUri` doesn't change with the home.** An item's `listUri` is always `at://<did>/at.stim.tv.list/<rkey>`, the list's repo-style URI, so moving a list is a byte-for-byte copy and readers match items to their list by that string within the home they read. In a space it names the list's key, not a public record.
+- **Private needs an owner-only diary space.** A public-repo diary's diary space has no members (there is no UI for them); a whole diary in a space can have members (Settings → Spaces). So Private is refused while the diary space has members (`409`, "Your diary space has members…"), and adding a diary member is refused while there are private lists (`/api/spaces` addMember, 409). Nothing is ever made readable to someone the owner didn't choose.
+- **Moving** (`src/lib/atproto/listMove.ts`, `POST /api/lists/<rkey>/visibility`): items are copied to the new home first (`applyWrites` creates, ≤ 100 a call; items already there from a cut-short attempt are skipped), then the list record; the new copy is verified (the list record and every item); only then is the old list record deleted, then its items. A failure before the old list record goes undoes the new copy and keeps the old. The move checks the account's write budget for all of it first (4 points per record) and is refused with 429 before writing anything when it can't fit. While a list is moving its other writes answer 409.
+- **Cut short anyway** (a crash, a failed undo): readers show such a list **once**, in the **narrower** home (Private over Friends over Public), with every show from every home (one per show), and the owner's next visit repairs it in the background (`repairList`): items only another home has are copied into the list's home first, then the other copies are deleted. So an interrupted move to a narrower home is finished, one to a wider home is rolled back; a list is never left wider than its owner last had it, never shown twice, and no show is lost.
+- **Limits** count across every home: 50 lists, 500 shows a list; names are unique across homes.
+- **The Trakt import** still creates public lists. A Trakt list named like an existing Friends or Private list adds its new shows to that list, in its home (never the public repo). The one-time copy from Popfeed (§11) is unaffected: it only ever writes public records, before any list write.
+
+### Who sees what
+
+| Viewer \ list | Public | Friends | Private |
+|---|---|---|---|
+| the owner | yes | yes (label "Friends") | yes (label "Private") |
+| a tvlog mutual | yes | yes, read with **their** credential | no |
+| follows them, not back / a stranger | yes | no | no |
+| signed out | (profiles need a sign-in) | no | no |
+
+Mutuality is checked against the follow index before a Friends list is fetched and again after; the author's PDS enforces membership independently (the member list is the author's mutuals, kept by the friends-notes reconcile).
+
+### Permissions and sign-in
+
+- **Permission set**: `at.stim.tv.list` and `at.stim.tv.listItem` join the `collection` lists of both the diary and the friends entries of `at.stim.tv.permissions` (the space types' `collections` too, for the consent screen). This changes granted scope: tokens consented before the republish lack them.
+- **No client scope string changes** (the grants ride in `include:at.stim.tv.permissions`), so sign-in is the same before and after the set is republished; `PREVIOUS_*` are untouched.
+- **Detection without a network call**: `scopeCanKeepListsIn(scope, did, "friends" | "private")` (`src/lib/atproto/scopes.ts`): create/update/delete on both list collections in the account's own space, reading it and creating it (Friends also needs `scopeHasFriendsGrant`). App-password sessions are probed instead (the spaces beta refuses them anyway; full-password sessions pass).
+- **At the point of use only**: picking Friends or Private for a list on a sign-in without the grant shows "Friends lists need a new sign-in." (or "Private …") with **Sign in** (`POST /api/auth/upgrade` `for=lists`, back to the same page); a write anyway answers **409** `{ error, reauth: "lists" }` without the global reauth header, and nothing is written (never public instead). If the sign-in made for it comes back still without the grant (the set not yet republished), Friends/Private read as unavailable for a day (`session.listsGrantMissingAt`) instead of offering the same sign-in again.
+- **Reading a friend's Friends lists** needs only `read` on their friends space, which every token with the friends-notes grant already has: viewers don't need to re-consent.
+
+### Deploy order
+
+1. **Publish the lexicons** (`scripts/publish-lexicons.mjs`): `at.stim.tv.permissions` (the list collections in two entries), `at.stim.tv.friends` and `at.stim.tv.diary` (their collections and descriptions). Publishing **before** the deploy is harmless: older builds ignore the extra grants. Publishing **after** works too: until then Friends/Private for a list leads to a consent that comes back without the grant, then "unavailable" for a day; nothing is written anywhere.
+2. **Deploy.** No appview schema change (nothing about a Friends or Private list is stored in SQLite). Existing lists stay public.
+3. Users who want a Friends or Private list sign in once more when they first pick it.
