@@ -1,0 +1,40 @@
+import { NextResponse } from "next/server";
+import { authedAgent, errorJson, notAuthenticated } from "@/lib/route";
+import { debugRoutesEnabled } from "@/lib/debugRoutes";
+import { getSession } from "@/lib/session";
+import { resolveRouting } from "@/lib/atproto/routing";
+import { watching } from "@/lib/appview/readers";
+import { getTrendingTv } from "@/lib/tmdb";
+import { trendingWithin } from "@/lib/discover";
+import { discoverRowDetailed, forgetDiscoverRow } from "@/lib/discoverServer";
+
+export const runtime = "nodejs";
+
+/**
+ * GET (debug routes only): the signed-in viewer's Discover row with each
+ * item's source and reason, how it was made (mode, ms, lookups asked and
+ * past the budget). ?fresh=1 recomposes instead of reading the cached row.
+ */
+export async function GET(request: Request) {
+  if (!debugRoutesEnabled()) return errorJson("Not found", 404);
+  const agent = await authedAgent();
+  if (!agent) return notAuthenticated();
+  const session = await getSession();
+  if (new URL(request.url).searchParams.get("fresh") === "1") forgetDiscoverRow(agent.did);
+  const routing = await resolveRouting(agent, session);
+  const w = await watching(agent, routing);
+  const r = await discoverRowDetailed({
+    did: agent.did,
+    handle: session.handle,
+    routing,
+    known: w.knownTmdbIds ?? [],
+    onGrid: w.shows.map((s) => s.tmdbId),
+    trending: trendingWithin(getTrendingTv()),
+  });
+  return NextResponse.json({
+    mode: r.mode,
+    ms: Math.round(r.ms),
+    lookups: r.lookups,
+    items: r.items.map((i) => ({ tmdbId: i.tmdbId, title: i.title, source: i.source, reason: i.reason })),
+  });
+}
