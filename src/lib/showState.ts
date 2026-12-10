@@ -4,6 +4,7 @@ import { favorites, showListItem } from "@/lib/appview/readers";
 import { showFavoriteKeys } from "@/lib/favorites";
 import { errFields } from "@/lib/errors";
 import type { EpisodeRef } from "@/lib/nextEpisode";
+import { hasDid } from "@/lib/authedAgent";
 
 export interface ShowWatchState {
   // Whether a session exists — gates the Log controls, which can only work
@@ -33,10 +34,9 @@ export async function getShowWatchState(
 ): Promise<ShowWatchState> {
   let did: string | undefined;
   try {
-    const agent = await getAuthedAgent();
-    did = agent?.did;
-    if (!agent || !did) return { signedIn: false, listState: null, watched: [], favorites: [] };
-    const caller = agent as typeof agent & { did: string };
+    const caller = await getAuthedAgent();
+    did = caller?.did;
+    if (!hasDid(caller)) return { signedIn: false, listState: null, watched: [], favorites: [] };
     // Read beside the listItem; a failure here costs only the hearts.
     const favs = favorites(caller).then(
       (all) => showFavoriteKeys(all, tmdbId),

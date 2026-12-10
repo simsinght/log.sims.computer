@@ -141,7 +141,7 @@ type FetchLike = (
 export async function readSettingsRecord(
   pdsUrl: string,
   did: string,
-  fetchImpl: FetchLike = guardedFetch as unknown as FetchLike,
+  fetchImpl: FetchLike = guardedFetch,
   timeoutMs = READ_TIMEOUT_MS,
 ): Promise<SettingsRead> {
   try {

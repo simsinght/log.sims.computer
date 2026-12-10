@@ -50,7 +50,7 @@ type FetchLike = (
 
 export async function probeSpacesSupport(
   pdsUrl: string,
-  fetchImpl: FetchLike = guardedFetch as unknown as FetchLike,
+  fetchImpl: FetchLike = guardedFetch,
   timeoutMs = 5000,
 ): Promise<SpacesSupport> {
   try {

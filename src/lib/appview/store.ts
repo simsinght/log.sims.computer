@@ -777,12 +777,12 @@ function makeStore(db: DatabaseSync, file: string) {
     },
 
     countAccounts(): number {
-      return (q("SELECT COUNT(*) AS n FROM accounts").get() as { n: number }).n;
+      return countOf(q("SELECT COUNT(*) AS n FROM accounts").get());
     },
 
     /** Row counts of the main tables, for the resource metrics (src/lib/metrics). */
     tableCounts(): Record<"accounts" | "records" | "watches" | "listItems" | "lists" | "privateNotes" | "favorites" | "follows", number> {
-      const n = (sql: string) => (q(sql).get() as { n: number }).n;
+      const n = (sql: string) => countOf(q(sql).get());
       return {
         accounts: n("SELECT COUNT(*) AS n FROM accounts"),
         records: n("SELECT COUNT(*) AS n FROM records"),
@@ -1100,13 +1100,13 @@ function makeStore(db: DatabaseSync, file: string) {
 
     /** Every current tvlog mutual of `did` (the friends space's desired members), up to `limit`. */
     tvMutualsAll(did: string, limit: number): string[] {
-      return (
+      return didsOf(
         q(
           `SELECT a.subject AS did FROM tv_follows a
            JOIN tv_follows b ON b.did = a.subject AND b.subject = a.did
            WHERE a.did = ? AND a.subject != ? ORDER BY a.subject LIMIT ?`,
-        ).all(did, did, limit) as { did: string }[]
-      ).map((r) => r.did);
+        ).all(did, did, limit),
+      );
     },
 
     /** The author's friends-space sync state, or null. */
@@ -1146,7 +1146,7 @@ function makeStore(db: DatabaseSync, file: string) {
 
     /** Authors with a friends space (healthz: counts). */
     friendSpaceCounts(): { spaces: number; pending: number; notes: number } {
-      const n = (sql: string) => (q(sql).get() as { n: number }).n;
+      const n = (sql: string) => countOf(q(sql).get());
       return {
         spaces: n("SELECT COUNT(*) AS n FROM friend_spaces WHERE created_at IS NOT NULL"),
         pending: n("SELECT COUNT(*) AS n FROM friend_spaces WHERE pending_since IS NOT NULL"),
@@ -1164,7 +1164,7 @@ function makeStore(db: DatabaseSync, file: string) {
     },
 
     derivedCounts(did: string): { watches: number; tvEpisodeWatches: number; notes: number; listItems: number; lists: number } {
-      const one = (sql: string) => (q(sql).get(did) as { n: number }).n;
+      const one = (sql: string) => countOf(q(sql).get(did));
       return {
         watches: one("SELECT COUNT(*) AS n FROM watches WHERE did = ?"),
         tvEpisodeWatches: one(
@@ -1514,7 +1514,7 @@ function makeStore(db: DatabaseSync, file: string) {
         q(
           `SELECT rkey, cid, json FROM records WHERE did = ? AND collection = '${WATCH}'
            ORDER BY rkey DESC LIMIT ?`,
-        ).all(did, limit) as { rkey: string; cid: string; json: string }[]
+        ).all(did, limit)
       ).map(toRaw);
     },
 
@@ -1554,10 +1554,10 @@ function makeStore(db: DatabaseSync, file: string) {
            FROM list_items li CROSS JOIN records r
              ON r.did = li.did AND r.collection = li.collection AND r.rkey = li.rkey
            WHERE ${where}`,
-        ).all(...args) as { rkey: string; cid: string; json: string }[]
+        ).all(...args)
       )
-        .sort(byRkeyDesc)
-        .map(toRaw);
+        .map(toRaw)
+        .sort(byRkeyDesc);
     },
 
     /**
@@ -1581,10 +1581,10 @@ function makeStore(db: DatabaseSync, file: string) {
            FROM list_items li CROSS JOIN records r
              ON r.did = li.did AND r.collection = li.collection AND r.rkey = li.rkey
            WHERE ${where}`,
-        ).all(...args) as { rkey: string; cid: string; json: string }[]
+        ).all(...args)
       )
-        .sort(byRkeyDesc)
-        .map(toRaw);
+        .map(toRaw)
+        .sort(byRkeyDesc);
     },
 
     /**
@@ -1602,7 +1602,7 @@ function makeStore(db: DatabaseSync, file: string) {
         q(
           `SELECT rkey, cid, json FROM records WHERE did = ? AND collection = '${LIST}'
            ORDER BY rkey DESC`,
-        ).all(did) as { rkey: string; cid: string; json: string }[]
+        ).all(did)
       ).map(toRaw);
     },
 
@@ -1873,14 +1873,14 @@ function makeStore(db: DatabaseSync, file: string) {
 
     /** Accounts whose catch-up is due: pending, or failed and past the retry delay. */
     networkCatchupsDue(now: number, retryMs: number, maxAttempts: number, limit: number): string[] {
-      return (
+      return didsOf(
         q(
           `SELECT did FROM network_accounts
            WHERE catchup_state = 'pending'
               OR (catchup_state = 'failed' AND catchup_attempts < ? AND COALESCE(catchup_at, 0) <= ?)
            ORDER BY first_seen_at LIMIT ?`,
-        ).all(maxAttempts, now - retryMs, limit) as { did: string }[]
-      ).map((r) => r.did);
+        ).all(maxAttempts, now - retryMs, limit),
+      );
     },
 
     markNetworkCatchup(did: string, ok: boolean, now: number): void {
@@ -2068,7 +2068,7 @@ function makeStore(db: DatabaseSync, file: string) {
     },
 
     networkCounts(): { accounts: number; rows: number; profiles: number; followLists: number; catchupsPending: number } {
-      const n = (sql: string) => (q(sql).get() as { n: number }).n;
+      const n = (sql: string) => countOf(q(sql).get());
       return {
         accounts: n("SELECT COUNT(*) AS n FROM network_accounts"),
         rows: n("SELECT COUNT(*) AS n FROM network_logs"),
@@ -2123,8 +2123,8 @@ function makeStore(db: DatabaseSync, file: string) {
       return tx(() => {
         const want = new Set(dids);
         let n = 0;
-        const have = q("SELECT did FROM follows WHERE viewer = ? AND (via & 2) != 0").all(viewer) as { did: string }[];
-        for (const { did } of have) {
+        const have = didsOf(q("SELECT did FROM follows WHERE viewer = ? AND (via & 2) != 0").all(viewer));
+        for (const did of have) {
           if (want.has(did)) {
             want.delete(did);
             continue;
@@ -2157,15 +2157,15 @@ function makeStore(db: DatabaseSync, file: string) {
      * crawl: only what the server already knows. Up to `limit`.
      */
     blueskyFollowsOnTvlog(viewer: string, limit: number): string[] {
-      return (
+      return didsOf(
         q(
           `SELECT f.did FROM follows f
            WHERE f.viewer = ? AND (f.via & 1) != 0 AND f.did != ?
              AND (EXISTS (SELECT 1 FROM accounts a WHERE a.did = f.did)
                OR EXISTS (SELECT 1 FROM network_accounts n WHERE n.did = f.did AND n.logs_seen = 1))
            LIMIT ?`,
-        ).all(viewer, viewer, limit) as { did: string }[]
-      ).map((r) => r.did);
+        ).all(viewer, viewer, limit),
+      );
     },
 
     // --- follows on tvlog (at.stim.tv.follow; schema v8) ----------------------------
@@ -2197,18 +2197,18 @@ function makeStore(db: DatabaseSync, file: string) {
 
     /** Mutual follows of `did`: accounts it follows that follow it back (both indexed). */
     tvMutuals(did: string, limit: number): string[] {
-      return (
+      return didsOf(
         q(
           `SELECT a.subject AS did FROM tv_follows a
            JOIN tv_follows b ON b.did = a.subject AND b.subject = a.did
            WHERE a.did = ? ORDER BY a.created_ms DESC LIMIT ?`,
-        ).all(did, limit) as { did: string }[]
-      ).map((r) => r.did);
+        ).all(did, limit),
+      );
     },
 
     /** Counts of `did`'s follows, followers and mutuals on tvlog (index). */
     tvFollowCounts(did: string): { following: number; followers: number; mutuals: number } {
-      const n = (sql: string, ...a: string[]) => (q(sql).get(...a) as { n: number }).n;
+      const n = (sql: string, ...a: string[]) => countOf(q(sql).get(...a));
       return {
         following: n("SELECT COUNT(*) AS n FROM tv_follows WHERE did = ?", did),
         followers: n("SELECT COUNT(*) AS n FROM tv_follows WHERE subject = ? AND did != ?", did, did),
@@ -2222,7 +2222,7 @@ function makeStore(db: DatabaseSync, file: string) {
 
     /** All indexed follow rows (healthz/metrics: a count). */
     tvFollowTotal(): number {
-      return (q("SELECT COUNT(*) AS n FROM tv_follows").get() as { n: number }).n;
+      return countOf(q("SELECT COUNT(*) AS n FROM tv_follows").get());
     },
 
     /**
@@ -2342,7 +2342,7 @@ function makeStore(db: DatabaseSync, file: string) {
            ORDER BY (i_follow OR follows_me) DESC, prefix DESC,
                     COALESCE(p.tv_name_lc, p.name_lc, lower(COALESCE(p.handle, a.handle))), m.did
            LIMIT ?5`,
-        ).all(viewer, `${q}%`, `% ${q}%`, `%${q}%`, limit) as unknown as RawMemberRow[]
+        ).all(viewer, `${q}%`, `% ${q}%`, `%${q}%`, limit)
       ).map(toMemberRow);
     },
 
@@ -2372,7 +2372,7 @@ function makeStore(db: DatabaseSync, file: string) {
            ORDER BY (i_follow AND follows_me) DESC, i_follow DESC,
                     COALESCE(p.tv_name_lc, p.name_lc, lower(COALESCE(p.handle, a.handle))), x.did
            LIMIT ?2`,
-        ).all(viewer, limit) as unknown as RawMemberRow[]
+        ).all(viewer, limit)
       ).map(toMemberRow);
     },
 
@@ -2386,24 +2386,24 @@ function makeStore(db: DatabaseSync, file: string) {
 
     /** Members whose Bluesky profile is missing or fetched before `staleBefore`: missing first, then oldest. */
     directoryProfilesDue(staleBefore: number, limit: number): string[] {
-      return (
+      return didsOf(
         q_(
           `${MEMBERS_CTE}
            SELECT m.did AS did FROM members m LEFT JOIN network_profiles p ON p.did = m.did
            WHERE p.did IS NULL OR p.fetched_at < ?1
            ORDER BY COALESCE(p.fetched_at, -1), m.did LIMIT ?2`,
-        ).all(staleBefore, limit) as { did: string }[]
-      ).map((r) => r.did);
+        ).all(staleBefore, limit),
+      );
     },
 
     /** How many members have no profile row at all yet (the search waits a little for those). */
     directoryMissingCount(): number {
-      return (
+      return countOf(
         q_(
           `${MEMBERS_CTE}
            SELECT COUNT(*) AS n FROM members m WHERE NOT EXISTS (SELECT 1 FROM network_profiles p WHERE p.did = m.did)`,
-        ).get() as { n: number }
-      ).n;
+        ).get(),
+      );
     },
 
     /**
@@ -2412,7 +2412,7 @@ function makeStore(db: DatabaseSync, file: string) {
      * since v10) and was never read, or last read before `staleBefore`.
      */
     directoryTvNamesDue(staleBefore: number, limit: number): string[] {
-      return (
+      return didsOf(
         q_(
           `${MEMBERS_CTE}
            SELECT m.did AS did FROM members m
@@ -2421,8 +2421,8 @@ function makeStore(db: DatabaseSync, file: string) {
            WHERE a.settings_indexed_at IS NULL
              AND (p.tv_checked_at IS NULL OR p.tv_checked_at < ?1)
            ORDER BY COALESCE(p.tv_checked_at, -1), m.did LIMIT ?2`,
-        ).all(staleBefore, limit) as { did: string }[]
-      ).map((r) => r.did);
+        ).all(staleBefore, limit),
+      );
     },
 
     /**
@@ -2460,7 +2460,7 @@ function makeStore(db: DatabaseSync, file: string) {
 
   // Keeps the account's newest `cap` rows once it is more than `slack` over.
   function trimNetworkAccount(did: string, cap: number, slack: number): void {
-    const n = (q("SELECT COUNT(*) AS n FROM network_logs WHERE did = ?").get(did) as { n: number }).n;
+    const n = countOf(q("SELECT COUNT(*) AS n FROM network_logs WHERE did = ?").get(did));
     if (n <= cap + slack) return;
     q(
       `DELETE FROM network_logs WHERE did = ? AND rkey IN (
@@ -2537,8 +2537,24 @@ function byRkeyDesc(a: { rkey: string }, b: { rkey: string }): number {
   return a.rkey < b.rkey ? 1 : a.rkey > b.rkey ? -1 : 0;
 }
 
-function toRaw(r: { rkey: string; cid: string; json: string }): RawRecord {
-  return { rkey: r.rkey, cid: r.cid, value: JSON.parse(r.json) as Record<string, unknown> };
+// node:sqlite types every row as Record<string, SQLOutputValue>. The row
+// mappers below say what a query's columns are, each in one place
+// (scripts/appview-check.ts runs them against a real database).
+type Row = Record<string, unknown>;
+
+/** A `SELECT COUNT(*) AS n` row's count. */
+function countOf(row: Row | undefined): number {
+  return (row as { n: number }).n;
+}
+
+/** Each row's `did` column. */
+function didsOf(rows: Row[]): string[] {
+  return rows.map((r) => r.did as string);
+}
+
+/** A `SELECT rkey, cid, json` row as the record it holds. */
+function toRaw(r: Row): RawRecord {
+  return { rkey: r.rkey as string, cid: r.cid as string, value: JSON.parse(r.json as string) as Record<string, unknown> };
 }
 
 function decodeCursor(c: string | null | undefined): { ms: number; rkey: string } | null {
@@ -2609,23 +2625,13 @@ export interface MemberRow {
   followsYou: boolean;
 }
 
-interface RawMemberRow {
-  did: string;
-  handle: string;
-  display_name: string | null;
-  tv_display_name: string | null;
-  avatar: string | null;
-  i_follow: number;
-  follows_me: number;
-}
-
-function toMemberRow(r: RawMemberRow): MemberRow {
+function toMemberRow(r: Row): MemberRow {
   return {
-    did: r.did,
-    handle: r.handle,
-    displayName: r.display_name,
-    tvDisplayName: r.tv_display_name,
-    avatar: r.avatar,
+    did: r.did as string,
+    handle: r.handle as string,
+    displayName: r.display_name as string | null,
+    tvDisplayName: r.tv_display_name as string | null,
+    avatar: r.avatar as string | null,
     iFollow: r.i_follow === 1,
     followsYou: r.follows_me === 1,
   };

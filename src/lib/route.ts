@@ -4,12 +4,11 @@
  * statuses here are part of the API (the client shows some verbatim).
  */
 import { NextResponse, type NextRequest } from "next/server";
-import type { Agent } from "@atproto/api";
 import { getAuthedAgent } from "@/lib/atproto/agent";
+import { hasDid, type AuthedAgent } from "@/lib/authedAgent";
 import { upstreamError, type UpstreamErrorOptions } from "@/lib/apiErrors";
 
-/** A restored session's agent, with the account's DID. */
-export type AuthedAgent = Agent & { did: string };
+export type { AuthedAgent };
 
 /** The 401 every route answers when no server-side session backs the cookie. */
 export function notAuthenticated(): NextResponse {
@@ -24,7 +23,7 @@ export function errorJson(error: string, status = 400): NextResponse {
 /** The signed-in account's agent, or null (no cookie, or a session the server can't restore). */
 export async function authedAgent(): Promise<AuthedAgent | null> {
   const agent = await getAuthedAgent();
-  return agent?.did ? (agent as AuthedAgent) : null;
+  return hasDid(agent) ? agent : null;
 }
 
 /**

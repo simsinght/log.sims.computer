@@ -18,6 +18,7 @@ import {
   trendingWithin,
   type TrendingShow,
 } from "@/lib/discover";
+import { hasDid } from "@/lib/authedAgent";
 
 export const dynamic = "force-dynamic";
 
@@ -53,12 +54,12 @@ export default async function Home() {
   // A cookie the server can no longer back (OAuth store wiped by a restart):
   // clear it and go to sign-in, rather than a landing page under a stale header.
   const agent = await getAuthedAgent().catch(() => null);
-  if (!agent || !agent.did) redirect("/api/auth/expired");
+  if (!hasDid(agent)) redirect("/api/auth/expired");
 
   let watching: WatchingResult = { shows: [], inProgressCount: 0, recentCount: 0 };
   try {
     const routing = await resolveRouting(agent, session);
-    watching = await readWatching(agent as typeof agent & { did: string }, routing);
+    watching = await readWatching(agent, routing);
   } catch (err) {
     console.error("[home] watching failed; rendering empty", {
       did: agent.did,
