@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAuthedAgent } from "@/lib/atproto/agent";
+import { authedAgent, errorJson, notAuthenticated } from "@/lib/route";
 import { WATCH_COLLECTION, listAllRecords } from "@/lib/atproto/records";
 import { debugRoutesEnabled } from "@/lib/debugRoutes";
 
@@ -15,24 +15,15 @@ function sortKey(value: Record<string, unknown>): string {
 
 export async function GET(request: NextRequest) {
   // Also refused in the middleware, before the sign-in gate.
-  if (!debugRoutesEnabled()) {
-    return NextResponse.json({ error: "Not found" }, { status: 404 });
-  }
-  const agent = await getAuthedAgent();
-  if (!agent || !agent.did) {
-    return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
-  }
+  if (!debugRoutesEnabled()) return errorJson("Not found", 404);
+  const agent = await authedAgent();
+  if (!agent) return notAuthenticated();
   const did = agent.did;
 
   const url = new URL(request.url);
   const collection = url.searchParams.get("collection");
   const tmdbId = url.searchParams.get("tmdbId");
-  if (!collection || !tmdbId) {
-    return NextResponse.json(
-      { error: "collection and tmdbId are required" },
-      { status: 400 },
-    );
-  }
+  if (!collection || !tmdbId) return errorJson("collection and tmdbId are required");
 
   const records = await listAllRecords(agent, did, collection, 200);
   const matches = records.filter((r) => {

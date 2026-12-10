@@ -1,11 +1,12 @@
-import { NextRequest, NextResponse } from "next/server";
-import { getAuthedAgent } from "@/lib/atproto/agent";
-import { isListRkey, moveState, setListHome } from "@/lib/atproto/lists";
-import { listError } from "@/lib/listsApi";
+import { NextResponse } from "next/server";
+import { isListRkey, ListError, moveState, setListHome } from "@/lib/atproto/lists";
+import { errorJson, errorResponse, readJson, withAuth } from "@/lib/route";
 import { parseListHome } from "@/lib/listHomes";
 import { getSession } from "@/lib/session";
 
 export const runtime = "nodejs";
+
+type Params = { params: Promise<{ rkey: string }> };
 
 /**
  * Who can see one custom list (src/lib/listHomes.ts).
@@ -19,33 +20,21 @@ export const runtime = "nodejs";
  *
  * GET: where a move of this list stands ({ state, progress, error, to }).
  */
-export async function POST(request: NextRequest, { params }: { params: Promise<{ rkey: string }> }) {
-  const agent = await getAuthedAgent();
-  if (!agent || !agent.did) {
-    return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
-  }
+export const POST = withAuth<Params>(async (agent, request, { params }) => {
   const { rkey } = await params;
-  let body: { visibility?: unknown };
-  try {
-    body = (await request.json()) as typeof body;
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
-  }
+  const body = await readJson<{ visibility?: unknown }>(request);
+  if (body instanceof Response) return body;
   const home = parseListHome(body.visibility);
-  if (!home.ok || !home.value) return NextResponse.json({ error: "Invalid visibility" }, { status: 400 });
+  if (!home.ok || !home.value) return errorJson("Invalid visibility");
   try {
     return NextResponse.json(await setListHome(agent, agent.did, rkey, home.value, await getSession()));
   } catch (err) {
-    return listError(err);
+    return errorResponse(err, [ListError]);
   }
-}
+});
 
-export async function GET(_request: NextRequest, { params }: { params: Promise<{ rkey: string }> }) {
-  const agent = await getAuthedAgent();
-  if (!agent || !agent.did) {
-    return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
-  }
+export const GET = withAuth<Params>(async (agent, _request, { params }) => {
   const { rkey } = await params;
-  if (!isListRkey(rkey)) return NextResponse.json({ error: "No such list." }, { status: 404 });
+  if (!isListRkey(rkey)) return errorJson("No such list.", 404);
   return NextResponse.json(moveState(agent.did, rkey));
-}
+});

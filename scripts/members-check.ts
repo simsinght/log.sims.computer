@@ -95,7 +95,7 @@ console.log("lexicon");
   const server = fs.readFileSync(new URL("../src/lib/displayNameServer.ts", import.meta.url), "utf8");
   check("write: merge (spread), swapRecord, no new collection", /\.\.\.\(existing\?\.value/.test(server) && /swapRecord/.test(server) && /SETTINGS_COLLECTION/.test(server));
   const route = fs.readFileSync(new URL("../src/app/api/settings/display-name/route.ts", import.meta.url), "utf8");
-  check("route: authed, validated with parseOwnDisplayName", /getAuthedAgent/.test(route) && /parseOwnDisplayName/.test(route));
+  check("route: authed, validated with parseOwnDisplayName", /withAuth\(|getAuthedAgent/.test(route) && /parseOwnDisplayName/.test(route));
 }
 
 console.log("settings in the index");

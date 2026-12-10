@@ -1,5 +1,5 @@
-import { NextRequest, NextResponse } from "next/server";
-import { getAuthedAgent } from "@/lib/atproto/agent";
+import { NextResponse } from "next/server";
+import { errorJson, errorResponse, readJson, withAuth } from "@/lib/route";
 import { getSession } from "@/lib/session";
 import {
   NOTES_MESSAGES,
@@ -10,7 +10,6 @@ import {
 } from "@/lib/privateNotesSettings";
 import { friendsRouteFor } from "@/lib/friendsNotes/access";
 import { errFields } from "@/lib/atproto/spaces";
-import { upstreamError } from "@/lib/apiErrors";
 
 export const runtime = "nodejs";
 
@@ -27,17 +26,9 @@ export const runtime = "nodejs";
  * Answers { noteVisibility, result?, message? } with the setting as it now
  * is; `message` is one plain line for the page.
  */
-export async function POST(request: NextRequest) {
-  const agent = await getAuthedAgent();
-  if (!agent || !agent.did) {
-    return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
-  }
-  let body: { visibility?: unknown };
-  try {
-    body = (await request.json()) as typeof body;
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
-  }
+export const POST = withAuth(async (agent, request) => {
+  const body = await readJson<{ visibility?: unknown }>(request);
+  if (body instanceof Response) return body;
   const session = await getSession();
 
   if (body.visibility === "public") {
@@ -49,11 +40,10 @@ export async function POST(request: NextRequest) {
         message: NOTES_MESSAGES.off,
       });
     } catch (err) {
-      if (err instanceof SettingsError) {
-        return NextResponse.json({ error: err.message }, { status: err.status });
+      if (!(err instanceof SettingsError)) {
+        console.error("[settings/notes] turning private notes off failed", errFields(err));
       }
-      console.error("[settings/notes] turning private notes off failed", errFields(err));
-      return upstreamError(err, {
+      return errorResponse(err, [SettingsError], {
         message: "Couldn't save the setting to your PDS. Try again in a moment.",
       });
     }
@@ -95,5 +85,5 @@ export async function POST(request: NextRequest) {
     });
   }
 
-  return NextResponse.json({ error: "Invalid visibility" }, { status: 400 });
-}
+  return errorJson("Invalid visibility");
+});

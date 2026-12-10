@@ -1,5 +1,5 @@
-import { NextRequest, NextResponse } from "next/server";
-import { getAuthedAgent } from "@/lib/atproto/agent";
+import { NextResponse } from "next/server";
+import { errorJson, withAuth } from "@/lib/route";
 import { cancelPrepared, isActive, startPrepared } from "@/lib/import/job";
 import type { ImportScope } from "@/lib/import/importer";
 import { sessionCanWriteLists } from "@/lib/atproto/listCopy";
@@ -13,17 +13,13 @@ export const runtime = "nodejs";
  * background, "lists" writing only the export's custom lists. DELETE drops
  * the preview without writing anything.
  */
-export async function POST(request: NextRequest) {
-  const agent = await getAuthedAgent();
-  if (!agent || !agent.did) {
-    return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
-  }
+export const POST = withAuth(async (agent, request) => {
   let scope: ImportScope = "all";
   try {
     const body = (await request.json()) as { scope?: unknown };
     if (body?.scope === "lists") scope = "lists";
     else if (body?.scope !== undefined && body.scope !== "all") {
-      return NextResponse.json({ error: "Invalid scope" }, { status: 400 });
+      return errorJson("Invalid scope");
     }
   } catch {
     // no body: everything
@@ -36,25 +32,9 @@ export async function POST(request: NextRequest) {
       { status: 403, headers: { [REAUTH_HEADER]: "1" } },
     );
   }
-  if (isActive(agent.did)) {
-    return NextResponse.json(
-      { error: "An import is already running for this account." },
-      { status: 409 },
-    );
-  }
-  if (!startPrepared(agent, agent.did, scope)) {
-    return NextResponse.json(
-      { error: "Nothing to start. Upload the export again." },
-      { status: 409 },
-    );
-  }
+  if (isActive(agent.did)) return errorJson("An import is already running for this account.", 409);
+  if (!startPrepared(agent, agent.did, scope)) return errorJson("Nothing to start. Upload the export again.", 409);
   return NextResponse.json({ started: true, scope });
-}
+});
 
-export async function DELETE() {
-  const agent = await getAuthedAgent();
-  if (!agent || !agent.did) {
-    return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
-  }
-  return NextResponse.json({ cancelled: cancelPrepared(agent.did) });
-}
+export const DELETE = withAuth(async (agent) => NextResponse.json({ cancelled: cancelPrepared(agent.did) }));

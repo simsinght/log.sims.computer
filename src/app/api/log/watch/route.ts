@@ -1,5 +1,5 @@
-import { NextRequest, NextResponse } from "next/server";
-import { getAuthedAgent } from "@/lib/atproto/agent";
+import { NextResponse } from "next/server";
+import { errorJson, errorResponse, readJsonObject, withAuth, type AuthedAgent } from "@/lib/route";
 import { getSession } from "@/lib/session";
 import { resolveRouting } from "@/lib/atproto/routing";
 import { WATCH_COLLECTION } from "@/lib/atproto/records";
@@ -34,23 +34,6 @@ import { isTvMediaType } from "@/lib/mediaType";
 
 export const runtime = "nodejs";
 
-async function readBody(
-  request: NextRequest,
-): Promise<Record<string, unknown> | null> {
-  try {
-    const body = (await request.json()) as unknown;
-    return body && typeof body === "object" && !Array.isArray(body)
-      ? (body as Record<string, unknown>)
-      : null;
-  } catch {
-    return null;
-  }
-}
-
-function bad(error: string, status = 400) {
-  return NextResponse.json({ error }, { status });
-}
-
 // A whole number >= min sent as a JSON number (show / season / episode).
 function intField(raw: unknown, min: number): number | null {
   return typeof raw === "number" &&
@@ -77,15 +60,13 @@ function intField(raw: unknown, min: number): number | null {
  * ("year" / "month" / "day"), or without one (or null) for an exact time,
  * which removes the field. The shelf (the show's listItem) holds no dates, so it is not touched.
  */
-export async function PUT(request: NextRequest) {
-  const agent = await getAuthedAgent();
-  if (!agent || !agent.did) return bad("Not authenticated", 401);
+export const PUT = withAuth(async (agent, request) => {
   const did = agent.did;
 
-  const body = await readBody(request);
-  if (!body) return bad("Invalid JSON body");
+  const body = await readJsonObject(request);
+  if (body instanceof Response) return body;
   const rkey = parseRkey(body.rkey);
-  if (!rkey) return bad("Invalid rkey");
+  if (!rkey) return errorJson("Invalid rkey");
 
   // null: clear it (watched, date unknown), and any precision with it.
   let watchedAt: string | null | undefined;
@@ -97,37 +78,37 @@ export async function PUT(request: NextRequest) {
   if (body.watchedAt === null) {
     watchedAt = null;
     if (body.watchedAtPrecision !== undefined && body.watchedAtPrecision !== null) {
-      return bad("watchedAtPrecision needs a watchedAt");
+      return errorJson("watchedAtPrecision needs a watchedAt");
     }
   } else if (body.watchedAt !== undefined) {
     const r = checkWatchedAt(body.watchedAt);
-    if (!r.ok) return bad(r.error);
+    if (!r.ok) return errorJson(r.error);
     watchedAt = r.value;
     const p = checkPrecision(body.watchedAtPrecision);
-    if (!p.ok) return bad(p.error);
+    if (!p.ok) return errorJson(p.error);
     precision = p.value;
   } else if (body.watchedAtPrecision !== undefined) {
-    return bad("watchedAtPrecision is sent with watchedAt");
+    return errorJson("watchedAtPrecision is sent with watchedAt");
   }
   if (body.tags !== undefined) {
     const r = checkTags(body.tags);
-    if (!r.ok) return bad(r.error);
+    if (!r.ok) return errorJson(r.error);
     tags = r.value;
   }
   if (body.note !== undefined) {
     const r = checkNote(body.note);
-    if (!r.ok) return bad(r.error);
+    if (!r.ok) return errorJson(r.error);
     note = r.value;
   }
   let visibility: NoteVisibilityChoice | undefined;
   if (body.noteVisibility !== undefined) {
     const v = parseNoteVisibility(body.noteVisibility);
-    if (!v.ok) return bad("Invalid noteVisibility");
-    if (note === undefined) return bad("noteVisibility is sent with note");
+    if (!v.ok) return errorJson("Invalid noteVisibility");
+    if (note === undefined) return errorJson("noteVisibility is sent with note");
     visibility = v.value;
   }
   if (watchedAt === undefined && tags === undefined && note === undefined) {
-    return bad("Nothing to change");
+    return errorJson("Nothing to change");
   }
 
   try {
@@ -177,15 +158,9 @@ export async function PUT(request: NextRequest) {
       },
     });
   } catch (err) {
-    if (err instanceof PrivateNoteError) {
-      return NextResponse.json(
-        { error: err.message, ...(err.reauth ? { reauth: err.reauth } : {}) },
-        { status: err.status },
-      );
-    }
-    return upstreamError(err);
+    return errorResponse(err, [PrivateNoteError]);
   }
-}
+});
 
 /**
  * Two deletes, told apart by the body:
@@ -194,19 +169,14 @@ export async function PUT(request: NextRequest) {
  * - { show, season, episode } (no rkey): mark a shelf-only episode
  *   unwatched (unwatchShelfOnly below).
  */
-export async function DELETE(request: NextRequest) {
-  const agent = await getAuthedAgent();
-  if (!agent || !agent.did) return bad("Not authenticated", 401);
-
-  const body = await readBody(request);
-  if (!body) return bad("Invalid JSON body");
+export const DELETE = withAuth(async (agent, request) => {
+  const body = await readJsonObject(request);
+  if (body instanceof Response) return body;
   if (body.rkey === undefined && body.show !== undefined) {
     return unwatchShelfOnly(agent, agent.did, body);
   }
   return deleteWatch(agent, agent.did, body);
-}
-
-type AuthedAgent = NonNullable<Awaited<ReturnType<typeof getAuthedAgent>>>;
+});
 
 /**
  * Take an episode that is watched on the shelf but has no diary log (older
@@ -227,16 +197,16 @@ async function unwatchShelfOnly(
   const season = intField(body.season, 0);
   const episode = intField(body.episode, 0);
   if (show === null || season === null || episode === null) {
-    return bad("Invalid episode");
+    return errorJson("Invalid episode");
   }
 
   try {
     const routing = await resolveRouting(agent, await getSession());
     const logs = (
-      await showDiaryWatches(agent as AuthedAgent & { did: string }, routing, show)
+      await showDiaryWatches(agent, routing, show)
     ).filter((w) => w.season === season && w.episode === episode);
     if (logs.length > 0) {
-      return bad(
+      return errorJson(
         "This episode has diary logs. Delete those instead.",
         409,
       );
@@ -265,7 +235,7 @@ async function deleteWatch(
   body: Record<string, unknown>,
 ) {
   const rkey = parseRkey(body.rkey);
-  if (!rkey) return bad("Invalid rkey");
+  if (!rkey) return errorJson("Invalid rkey");
 
   let routing;
   let value: Record<string, unknown>;
@@ -279,7 +249,7 @@ async function deleteWatch(
     // A record that isn't a TV log (a movie an earlier import wrote) is not
     // one the app shows, so it isn't one it deletes either.
     if (!existing || !isTvMediaType(existing.value.mediaType)) {
-      return bad("Watch not found", 404);
+      return errorJson("Watch not found", 404);
     }
     value = existing.value;
     // A TV episode's last log takes the episode off the shelf item: make sure

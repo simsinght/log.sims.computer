@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getAuthedAgent } from "@/lib/atproto/agent";
+import { withAuth } from "@/lib/route";
 import { getSession } from "@/lib/session";
 import { resolveRouting } from "@/lib/atproto/routing";
 import { errFields } from "@/lib/atproto/spaces";
@@ -15,17 +15,10 @@ export const dynamic = "force-dynamic";
 // appview index when ready, 0 PDS requests; else the in-memory watch index).
 // Unlike GET /api/tags (the log sheet's suggestions: tags of the newest 100
 // logs), this counts the whole history.
-export async function GET() {
-  const agent = await getAuthedAgent();
-  if (!agent || !agent.did) {
-    return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
-  }
+export const GET = withAuth(async (agent) => {
   try {
     const routing = await resolveRouting(agent, await getSession());
-    const tags = await historyTags(
-      agent as typeof agent & { did: string },
-      routing
-    );
+    const tags = await historyTags(agent, routing);
     return NextResponse.json(
       { tags },
       { headers: { "Cache-Control": "private, no-store" } }
@@ -37,4 +30,4 @@ export async function GET() {
     });
     return upstreamError(err);
   }
-}
+});

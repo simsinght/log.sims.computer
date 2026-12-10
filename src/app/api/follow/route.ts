@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAuthedAgent } from "@/lib/atproto/agent";
+import { authedAgent, errorJson, notAuthenticated, readJson } from "@/lib/route";
 import { deleteFollow, putFollow } from "@/lib/atproto/follows";
 import { followErrorResponse } from "@/lib/followApi";
 import { parseFollowSubject } from "@/lib/follows";
@@ -22,10 +22,10 @@ export const runtime = "nodejs";
  * else keeps working on such a session.
  */
 async function write(did: unknown, op: "put" | "delete"): Promise<Response> {
-  const agent = await getAuthedAgent();
-  if (!agent || !agent.did) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
+  const agent = await authedAgent();
+  if (!agent) return notAuthenticated();
   const parsed = parseFollowSubject(did, agent.did);
-  if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400 });
+  if (!parsed.ok) return errorJson(parsed.error);
   try {
     if (op === "put") await putFollow(agent, agent.did, parsed.did);
     else await deleteFollow(agent, agent.did, parsed.did);
@@ -38,13 +38,11 @@ async function write(did: unknown, op: "put" | "delete"): Promise<Response> {
   return NextResponse.json({ following: op === "put" });
 }
 
+// The body is read before the session is checked (a malformed body is a 400
+// even signed out).
 export async function PUT(request: NextRequest) {
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
-  }
+  const body = await readJson(request);
+  if (body instanceof Response) return body;
   const did = typeof body === "object" && body !== null && !Array.isArray(body) ? (body as { did?: unknown }).did : undefined;
   return write(did, "put");
 }

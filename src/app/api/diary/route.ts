@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getAuthedAgent } from "@/lib/atproto/agent";
+import { withAuth } from "@/lib/route";
 import { getSession } from "@/lib/session";
 import { resolveRouting } from "@/lib/atproto/routing";
 import { buildDiary } from "@/lib/diary";
@@ -9,21 +9,15 @@ import { upstreamError } from "@/lib/apiErrors";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET() {
-  const agent = await getAuthedAgent();
-  if (!agent || !agent.did) {
-    return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
-  }
-
+export const GET = withAuth(async (agent) => {
   try {
     const routing = await resolveRouting(agent, await getSession());
-    const caller = agent as typeof agent & { did: string };
     const days = await Promise.all(
       (await buildDiary(agent, agent.did, 50, routing.diary)).map(async (day) => ({
         ...day,
         // The caller's private notes over their own entries, by rkey.
         entries: await withPrivateNotes(
-          caller,
+          agent,
           routing,
           day.entries.map((e) => ({ ...e, rkey: e.uri.split("/").pop() ?? "" })),
         ),
@@ -33,4 +27,4 @@ export async function GET() {
   } catch (err) {
     return upstreamError(err);
   }
-}
+});

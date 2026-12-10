@@ -507,7 +507,9 @@ console.log("wiring (source)");
   const svc = src("src/lib/appview/service.ts");
   check("follow changes (stream + write-through) reach the member sync", (svc.match(/followChanged\(/g) ?? []).length >= 4);
   check("POST /api/log ensures the friends space before writing", /ensureFriendsSpaceFor\(agent, did\)/.test(src("src/app/api/log/route.ts")));
-  check("routes pass reauth in the body, never the global X-Tvlog-Reauth header", ["src/app/api/log/route.ts", "src/app/api/log/note/route.ts", "src/app/api/log/watch/route.ts"].every((p) => !/X-Tvlog-Reauth/i.test(src(p).replace(/\/\/.*$/gm, "")) && /reauth: err\.reauth/.test(src(p))));
+  // The routes answer a PrivateNoteError through src/lib/route.ts errorResponse.
+  const routeLib = src("src/lib/route.ts").replace(/\/\/.*$/gm, "");
+  check("routes pass reauth in the body, never the global X-Tvlog-Reauth header", !/X-Tvlog-Reauth|REAUTH_HEADER/i.test(routeLib) && /reauth: err\.reauth/.test(routeLib) && ["src/app/api/log/route.ts", "src/app/api/log/note/route.ts", "src/app/api/log/watch/route.ts"].every((p) => !/X-Tvlog-Reauth/i.test(src(p).replace(/\/\/.*$/gm, "")) && /errorResponse\(err, \[PrivateNoteError\]\)/.test(src(p))));
 }
 
 console.error = realError;

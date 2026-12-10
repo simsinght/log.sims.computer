@@ -1,5 +1,5 @@
-import { NextRequest, NextResponse } from "next/server";
-import { getAuthedAgent } from "@/lib/atproto/agent";
+import { NextResponse } from "next/server";
+import { errorJson, errorResponse, readJson, withAuth } from "@/lib/route";
 import { getSession } from "@/lib/session";
 import { resolveRouting } from "@/lib/atproto/routing";
 import { recordWatchWrite } from "@/lib/watchIndex";
@@ -10,7 +10,6 @@ import {
 } from "@/lib/atproto/privateNotes";
 import { recordPrivateNoteWrite } from "@/lib/privateNotesIndex";
 import { friendsActivity, prepareFriendsEdit, recordFriendsNoteWrite } from "@/lib/friendsNotes/server";
-import { upstreamError } from "@/lib/apiErrors";
 
 export const runtime = "nodejs";
 
@@ -40,11 +39,7 @@ function graphemeCount(s: string): number {
  * for a new note. A whole diary in a space, or routing failing: no control,
  * and notes go where the account's default says.
  */
-export async function GET() {
-  const agent = await getAuthedAgent();
-  if (!agent || !agent.did) {
-    return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
-  }
+export const GET = withAuth(async (agent) => {
   const headers = { "Cache-Control": "no-store" };
   try {
     const routing = await resolveRouting(agent, await getSession());
@@ -63,7 +58,7 @@ export async function GET() {
   } catch {
     return NextResponse.json({ choice: false, default: "public", friends: "unavailable" }, { headers });
   }
-}
+});
 
 /**
  * Edit (or clear, or add) the note on one of the caller's own diary records:
@@ -78,37 +73,20 @@ export async function GET() {
  * `noteVisibility` is the owner's choice of home for this note: a different
  * one moves it (editLog). Absent: the account's routing decides, as before.
  */
-export async function PUT(request: NextRequest) {
-  const agent = await getAuthedAgent();
-  if (!agent || !agent.did) {
-    return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
-  }
+export const PUT = withAuth(async (agent, request) => {
   const did = agent.did;
 
-  let body: { rkey?: unknown; note?: unknown; noteVisibility?: unknown };
-  try {
-    body = (await request.json()) as typeof body;
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
-  }
+  const body = await readJson<{ rkey?: unknown; note?: unknown; noteVisibility?: unknown }>(request);
+  if (body instanceof Response) return body;
 
   const rkey = typeof body.rkey === "string" ? body.rkey : "";
-  if (!RKEY_RE.test(rkey) || rkey === "." || rkey === "..") {
-    return NextResponse.json({ error: "Invalid rkey" }, { status: 400 });
-  }
-  if (typeof body.note !== "string") {
-    return NextResponse.json({ error: "Invalid note" }, { status: 400 });
-  }
+  if (!RKEY_RE.test(rkey) || rkey === "." || rkey === "..") return errorJson("Invalid rkey");
+  if (typeof body.note !== "string") return errorJson("Invalid note");
   const visibility = parseNoteVisibility(body.noteVisibility);
-  if (!visibility.ok) {
-    return NextResponse.json({ error: "Invalid noteVisibility" }, { status: 400 });
-  }
+  if (!visibility.ok) return errorJson("Invalid noteVisibility");
   const note = body.note.trim();
   if (graphemeCount(note) > MAX_NOTE_GRAPHEMES) {
-    return NextResponse.json(
-      { error: `Notes can be up to ${MAX_NOTE_GRAPHEMES} characters.` },
-      { status: 400 },
-    );
+    return errorJson(`Notes can be up to ${MAX_NOTE_GRAPHEMES} characters.`);
   }
 
   try {
@@ -137,12 +115,6 @@ export async function PUT(request: NextRequest) {
       noteFriends: result.noteFriends,
     });
   } catch (err) {
-    if (err instanceof PrivateNoteError) {
-      return NextResponse.json(
-        { error: err.message, ...(err.reauth ? { reauth: err.reauth } : {}) },
-        { status: err.status },
-      );
-    }
-    return upstreamError(err);
+    return errorResponse(err, [PrivateNoteError]);
   }
-}
+});

@@ -1,8 +1,7 @@
-import { NextRequest, NextResponse } from "next/server";
-import { getAuthedAgent } from "@/lib/atproto/agent";
+import { NextResponse } from "next/server";
 import { upstreamError } from "@/lib/apiErrors";
-import { addShowToList, createList } from "@/lib/atproto/lists";
-import { listError, parseTmdbId } from "@/lib/listsApi";
+import { addShowToList, createList, ListError } from "@/lib/atproto/lists";
+import { errorJson, errorResponse, parseTmdbId, readJson, trimmedString, withAuth } from "@/lib/route";
 import { customLists, listMemberships } from "@/lib/appview/readers";
 import { getSession } from "@/lib/session";
 import { listHomeAccess } from "@/lib/ownLists";
@@ -23,45 +22,30 @@ export const runtime = "nodejs";
  * written), and puts the show on it when one is given ("New list" from a
  * show page).
  */
-export async function GET(request: NextRequest) {
-  const agent = await getAuthedAgent();
-  if (!agent || !agent.did) {
-    return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
-  }
-  const caller = agent as typeof agent & { did: string };
+export const GET = withAuth(async (agent, request) => {
   const raw = request.nextUrl.searchParams.get("tmdbId");
   try {
     if (raw !== null) {
       const tmdbId = parseTmdbId(raw);
-      if (tmdbId === null) return NextResponse.json({ error: "Invalid tmdbId" }, { status: 400 });
-      const [lists, homes] = await Promise.all([listMemberships(caller, tmdbId), listHomeAccess(caller, await getSession())]);
+      if (tmdbId === null) return errorJson("Invalid tmdbId");
+      const [lists, homes] = await Promise.all([listMemberships(agent, tmdbId), listHomeAccess(agent, await getSession())]);
       return NextResponse.json({ lists, homes });
     }
-    const [lists, homes] = await Promise.all([customLists(caller), listHomeAccess(caller, await getSession())]);
+    const [lists, homes] = await Promise.all([customLists(agent), listHomeAccess(agent, await getSession())]);
     return NextResponse.json({ lists, homes });
   } catch (err) {
     return upstreamError(err);
   }
-}
+});
 
-export async function POST(request: NextRequest) {
-  const agent = await getAuthedAgent();
-  if (!agent || !agent.did) {
-    return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
-  }
-  let body: { name?: unknown; visibility?: unknown; tmdbId?: unknown; title?: unknown };
-  try {
-    body = (await request.json()) as typeof body;
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
-  }
+export const POST = withAuth(async (agent, request) => {
+  const body = await readJson<{ name?: unknown; visibility?: unknown; tmdbId?: unknown; title?: unknown }>(request);
+  if (body instanceof Response) return body;
   const tmdbId = body.tmdbId === undefined ? null : parseTmdbId(body.tmdbId);
-  if (body.tmdbId !== undefined && tmdbId === null) {
-    return NextResponse.json({ error: "Invalid tmdbId" }, { status: 400 });
-  }
-  const title = typeof body.title === "string" ? body.title.trim() : "";
+  if (body.tmdbId !== undefined && tmdbId === null) return errorJson("Invalid tmdbId");
+  const title = trimmedString(body.title);
   const home = parseListHome(body.visibility);
-  if (!home.ok) return NextResponse.json({ error: "Invalid visibility" }, { status: 400 });
+  if (!home.ok) return errorJson("Invalid visibility");
   try {
     const list = await createList(agent, agent.did, body.name, home.value ?? "public", await getSession());
     let added = false;
@@ -70,6 +54,6 @@ export async function POST(request: NextRequest) {
     }
     return NextResponse.json({ list: { rkey: list.rkey, name: list.name, home: list.home }, added });
   } catch (err) {
-    return listError(err);
+    return errorResponse(err, [ListError]);
   }
-}
+});

@@ -1,5 +1,5 @@
-import { NextRequest, NextResponse } from "next/server";
-import { getAuthedAgent } from "@/lib/atproto/agent";
+import { NextResponse } from "next/server";
+import { errorJson, readJsonObject, withAuth } from "@/lib/route";
 import { deleteFavorite, putFavorite } from "@/lib/atproto/favorites";
 import { upstreamError } from "@/lib/apiErrors";
 import { parseSubject, type FavoriteSubject } from "@/lib/favorites";
@@ -36,23 +36,12 @@ async function displayCopies(
   }
 }
 
-export async function PUT(request: NextRequest) {
-  const agent = await getAuthedAgent();
-  if (!agent || !agent.did) {
-    return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
-  }
-
-  let body: Record<string, unknown>;
-  try {
-    const raw = (await request.json()) as unknown;
-    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new Error();
-    body = raw as Record<string, unknown>;
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
-  }
+export const PUT = withAuth(async (agent, request) => {
+  const body = await readJsonObject(request);
+  if (body instanceof Response) return body;
 
   const parsed = parseSubject(body);
-  if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400 });
+  if (!parsed.ok) return errorJson(parsed.error);
   const title = typeof body.title === "string" && body.title.trim() ? body.title.trim() : null;
 
   try {
@@ -62,14 +51,9 @@ export async function PUT(request: NextRequest) {
   } catch (err) {
     return upstreamError(err);
   }
-}
+});
 
-export async function DELETE(request: NextRequest) {
-  const agent = await getAuthedAgent();
-  if (!agent || !agent.did) {
-    return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
-  }
-
+export const DELETE = withAuth(async (agent, request) => {
   const q = request.nextUrl.searchParams;
   const parsed = parseSubject({
     tmdbId: q.get("tmdbId") ?? undefined,
@@ -77,7 +61,7 @@ export async function DELETE(request: NextRequest) {
     episode: q.get("episode") ?? undefined,
     mediaType: q.get("mediaType") ?? undefined,
   });
-  if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400 });
+  if (!parsed.ok) return errorJson(parsed.error);
 
   try {
     const { rkey } = await deleteFavorite(agent, agent.did, parsed.subject);
@@ -85,4 +69,4 @@ export async function DELETE(request: NextRequest) {
   } catch (err) {
     return upstreamError(err);
   }
-}
+});

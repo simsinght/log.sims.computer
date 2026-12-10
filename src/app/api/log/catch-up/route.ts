@@ -1,6 +1,6 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { parseNewWhen } from "@/lib/watchEdit";
-import { getAuthedAgent } from "@/lib/atproto/agent";
+import { errorJson, readJson, trimmedString, withAuth } from "@/lib/route";
 import { getSession } from "@/lib/session";
 import { resolveRouting } from "@/lib/atproto/routing";
 import {
@@ -47,46 +47,28 @@ function positionOf(c: Candidate | undefined) {
   return c ? { season: c.season, episode: c.episode } : null;
 }
 
-export async function POST(request: NextRequest) {
-  const agent = await getAuthedAgent();
-  if (!agent || !agent.did) {
-    return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
-  }
+export const POST = withAuth(async (agent, request) => {
   const did = agent.did;
 
-  let body: CatchUpBody;
-  try {
-    body = (await request.json()) as CatchUpBody;
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
-  }
+  const body = await readJson<CatchUpBody>(request);
+  if (body instanceof Response) return body;
 
   const tmdbId = requiredInt(body.tmdbId, 1);
-  if (tmdbId === null) {
-    return NextResponse.json({ error: "Invalid tmdbId" }, { status: 400 });
-  }
+  if (tmdbId === null) return errorJson("Invalid tmdbId");
 
-  const title = typeof body.title === "string" ? body.title.trim() : "";
-  if (!title) {
-    return NextResponse.json({ error: "Missing title" }, { status: 400 });
-  }
+  const title = trimmedString(body.title);
+  if (!title) return errorJson("Missing title");
 
   const season = requiredInt(body.season, 0);
-  if (season === null) {
-    return NextResponse.json({ error: "Invalid season" }, { status: 400 });
-  }
+  if (season === null) return errorJson("Invalid season");
 
   const episode = requiredInt(body.episode, 1);
-  if (episode === null) {
-    return NextResponse.json({ error: "Invalid episode" }, { status: 400 });
-  }
+  if (episode === null) return errorJson("Invalid episode");
 
   // Absent (or null / ""): watched, date unknown — written without the field.
   // With watchedAtPrecision: a coarse date (src/lib/watchDate.ts).
   const when = parseNewWhen(body.watchedAt, body.watchedAtPrecision);
-  if (!when.ok) {
-    return NextResponse.json({ error: when.error }, { status: 400 });
-  }
+  if (!when.ok) return errorJson(when.error);
   const { watchedAt, watchedAtPrecision } = when.value;
 
   const dryRun = body.dryRun === true;
@@ -130,11 +112,8 @@ export async function POST(request: NextRequest) {
     );
 
     if (candidates.length > MAX_CATCH_UP) {
-      return NextResponse.json(
-        {
-          error: `Catching up would log ${candidates.length} episodes, over the ${MAX_CATCH_UP} limit. Log a later episode first, then catch up in smaller steps.`,
-        },
-        { status: 400 },
+      return errorJson(
+        `Catching up would log ${candidates.length} episodes, over the ${MAX_CATCH_UP} limit. Log a later episode first, then catch up in smaller steps.`,
       );
     }
 
@@ -203,4 +182,4 @@ export async function POST(request: NextRequest) {
   } catch (err) {
     return upstreamError(err);
   }
-}
+});

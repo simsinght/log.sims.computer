@@ -1,15 +1,10 @@
 import { NextResponse } from "next/server";
-import { getAuthedAgent } from "@/lib/atproto/agent";
+import { withAuth } from "@/lib/route";
 import { getJob, interruptedImport, queuePosition, summaryFields } from "@/lib/import/job";
 
 export const runtime = "nodejs";
 
-export async function GET() {
-  const agent = await getAuthedAgent();
-  if (!agent || !agent.did) {
-    return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
-  }
-
+export const GET = withAuth(async (agent) => {
   const job = getJob(agent.did);
   if (!job) {
     // An import that was running when tvlog restarted (only counts survive;
@@ -60,4 +55,4 @@ export async function GET() {
       : null,
     error: job.error,
   });
-}
+});

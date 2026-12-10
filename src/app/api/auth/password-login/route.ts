@@ -1,23 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { establishPasswordSession } from "@/lib/atproto/passwordSession";
+import { errorJson, readJson } from "@/lib/route";
 
 export const runtime = "nodejs";
 
 export async function POST(request: NextRequest) {
-  let body: { handle?: unknown; password?: unknown };
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
-  }
+  const body = await readJson<{ handle?: unknown; password?: unknown }>(request);
+  if (body instanceof Response) return body;
 
   const handle = typeof body.handle === "string" ? body.handle.trim() : "";
   const password = typeof body.password === "string" ? body.password : "";
   if (!handle || !password) {
-    return NextResponse.json(
-      { error: "handle and password are required" },
-      { status: 400 },
-    );
+    return errorJson("handle and password are required");
   }
 
   try {
@@ -25,6 +19,6 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(result);
   } catch (err) {
     const message = err instanceof Error ? err.message : "Invalid credentials";
-    return NextResponse.json({ error: message }, { status: 401 });
+    return errorJson(message, 401);
   }
 }

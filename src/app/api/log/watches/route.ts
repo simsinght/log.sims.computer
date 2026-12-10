@@ -1,5 +1,5 @@
-import { NextRequest, NextResponse } from "next/server";
-import { getAuthedAgent } from "@/lib/atproto/agent";
+import { NextResponse } from "next/server";
+import { errorJson, withAuth } from "@/lib/route";
 import { getSession } from "@/lib/session";
 import { resolveRouting } from "@/lib/atproto/routing";
 import { showDiaryWatches } from "@/lib/appview/readers";
@@ -19,27 +19,17 @@ function intParam(raw: string | null, min: number): number | null {
  * Read through the same reader the show, season and episode pages use: the
  * appview index when it is ready, the in-memory diary index otherwise.
  */
-export async function GET(request: NextRequest) {
-  const agent = await getAuthedAgent();
-  if (!agent || !agent.did) {
-    return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
-  }
+export const GET = withAuth(async (agent, request) => {
   const params = request.nextUrl.searchParams;
   const show = intParam(params.get("show"), 1);
   const season = intParam(params.get("season"), 0);
   const episode = intParam(params.get("episode"), 0);
-  if (show === null || season === null || episode === null) {
-    return NextResponse.json({ error: "Invalid episode" }, { status: 400 });
-  }
+  if (show === null || season === null || episode === null) return errorJson("Invalid episode");
 
   try {
     const routing = await resolveRouting(agent, await getSession());
     const watches = (
-      await showDiaryWatches(
-        agent as typeof agent & { did: string },
-        routing,
-        show,
-      )
+      await showDiaryWatches(agent, routing, show)
     )
       .filter((w) => w.season === season && w.episode === episode)
       .sort((a, b) =>
@@ -61,4 +51,4 @@ export async function GET(request: NextRequest) {
   } catch (err) {
     return upstreamError(err);
   }
-}
+});
