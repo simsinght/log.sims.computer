@@ -5,7 +5,7 @@
     "main": {
       "type": "permission-set",
       "title": "tvlog",
-      "detail": "Log what you watch, and keep your watchlist, lists, favorites, follows, likes and settings",
+      "detail": "Log what you watch, and keep your watchlist, lists, favorites, follows, likes, replies and settings",
       "permissions": [
         {
           "type": "permission",
@@ -19,7 +19,8 @@
             "at.stim.tv.list",
             "at.stim.tv.listItem",
             "at.stim.tv.follow",
-            "at.stim.tv.like"
+            "at.stim.tv.like",
+            "at.stim.tv.reply"
           ]
         }
       ]

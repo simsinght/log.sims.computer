@@ -40,6 +40,8 @@ import { includeEnabled } from "../config.ts";
 //   at.stim.tv.follow    who the user follows on tvlog (December 2026)
 //   at.stim.tv.like      likes on public notes (December 2026; a like on a
 //                        friends-only note goes to the friends space instead)
+//   at.stim.tv.reply     replies on public notes (December 2026; likewise, a
+//                        reply on a friends-only note goes to the friends space)
 // putRecord needs create AND update on its collection, delete removes logs
 // and items, so each gets every action (a bare repo:<nsid>).
 export const PUBLIC_REPO_COLLECTIONS = [
@@ -52,6 +54,7 @@ export const PUBLIC_REPO_COLLECTIONS = [
   "at.stim.tv.favoriteSeason",
   "at.stim.tv.favoriteEpisode",
   "at.stim.tv.like",
+  "at.stim.tv.reply",
 ] as const;
 
 // Season and episode favorites (src/lib/favorites.ts), split out of
@@ -73,6 +76,12 @@ export const FOLLOW_SCOPE_COLLECTION = "at.stim.tv.follow";
 // header). A like on a friends-only note is a space write instead
 // (scopeCanLikeInFriends).
 export const LIKE_SCOPE_COLLECTION = "at.stim.tv.like";
+
+// Replies on notes (src/lib/replies.ts). Added after likes, the same way:
+// sessions granted before it are asked to sign in again only when they send
+// a reply (/api/replies answers 403 { reauth } without the global header).
+// A reply on a friends-only note is a space write (scopeCanReplyInFriends).
+export const REPLY_SCOPE_COLLECTION = "at.stim.tv.reply";
 
 // The collections a session must be able to write before tvlog touches its
 // lists (src/lib/atproto/listGate.ts). A session from before the move was
@@ -116,22 +125,20 @@ export const INCLUDE_OAUTH_SCOPE = ["atproto", APP_INCLUDE_SCOPE].join(" ");
 export const INCLUDE_SPACES_OAUTH_SCOPE = ["atproto", PERMISSION_SET_SCOPE, APP_INCLUDE_SCOPE].join(" ");
 
 // What each client's metadata declared in the release before this one (the
-// six collections, before at.stim.tv.favoriteSeason / .favoriteEpisode and
-// at.stim.tv.like). Only used to retry an
-// authorization the server refused with invalid_scope
-// (oauth.ts authorizeWithFallback): an authorization server caches client
-// metadata (the reference provider for 10 minutes), so right after a deploy
-// it may still hold the old metadata and refuse a token it doesn't declare.
-// The old metadata declared exactly these strings, so the retry succeeds
-// there, and the new metadata declares neither, so the retry can't succeed
-// anywhere else. A token from that retry lacks the season/episode favorite
-// grants and the like grant; that user is asked to sign in again only if
-// they heart a season or an episode, or tap a note's heart. Update them to the live
-// strings whenever a scope changes; nothing else uses them.
+// nine collections production asked for with likes, before
+// at.stim.tv.reply). Only used to retry an authorization the server refused
+// with invalid_scope (oauth.ts authorizeWithFallback): an authorization
+// server caches client metadata (the reference provider for 10 minutes), so
+// right after a deploy it may still hold the old metadata and refuse a token
+// it doesn't declare. The old metadata declared exactly these strings, so the
+// retry succeeds there, and the new metadata declares neither, so the retry
+// can't succeed anywhere else. A token from that retry lacks the reply grant;
+// that user is asked to sign in again only if they send a reply. Update them
+// to the live strings whenever a scope changes; nothing else uses them.
 export const PREVIOUS_OAUTH_SCOPE =
-  "atproto repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:at.stim.tv.list repo:at.stim.tv.listItem repo:at.stim.tv.follow";
+  "atproto repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:at.stim.tv.list repo:at.stim.tv.listItem repo:at.stim.tv.follow repo:at.stim.tv.favoriteSeason repo:at.stim.tv.favoriteEpisode repo:at.stim.tv.like";
 export const PREVIOUS_SPACES_OAUTH_SCOPE =
-  "atproto include:at.stim.tv.permissions repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:at.stim.tv.list repo:at.stim.tv.listItem repo:at.stim.tv.follow";
+  "atproto include:at.stim.tv.permissions repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:at.stim.tv.list repo:at.stim.tv.listItem repo:at.stim.tv.follow repo:at.stim.tv.favoriteSeason repo:at.stim.tv.favoriteEpisode repo:at.stim.tv.like";
 
 export type ClientTag = "default" | "spaces";
 
@@ -409,6 +416,33 @@ export function scopeCanLikeInFriends(scope: string | undefined | null, did: str
     scopeHasFriendsGrant(scope, did) &&
     (["create", "update", "delete"] as const).every((a) =>
       scopeAllowsSpace(scope, { ...own, action: a, collection: LIKE_SCOPE_COLLECTION }),
+    )
+  );
+}
+
+/**
+ * Whether a granted scope lets tvlog write and delete replies on PUBLIC
+ * notes: create and delete in at.stim.tv.reply (replies are never edited).
+ * False for every token issued before replies existed; true for
+ * transition:generic.
+ */
+export function scopeCanReply(scope: string | undefined | null): boolean {
+  return (["create", "delete"] as const).every((a) => scopeAllowsRepo(scope, REPLY_SCOPE_COLLECTION, a));
+}
+
+/**
+ * Whether a granted scope lets tvlog reply on FRIENDS-ONLY notes:
+ * at.stim.tv.reply created and deleted in the account's own friends space,
+ * plus what keeping that space needs (scopeHasFriendsGrant). False for a
+ * token consented before the permission set's friends entry gained
+ * at.stim.tv.reply; true for transition:generic.
+ */
+export function scopeCanReplyInFriends(scope: string | undefined | null, did: string): boolean {
+  const own = { spaceType: FRIENDS_SPACE_TYPE, authority: did, skey: FRIENDS_SPACE_KEY };
+  return (
+    scopeHasFriendsGrant(scope, did) &&
+    (["create", "delete"] as const).every((a) =>
+      scopeAllowsSpace(scope, { ...own, action: a, collection: REPLY_SCOPE_COLLECTION }),
     )
   );
 }
