@@ -14,6 +14,7 @@ import {
 import { recordPrivateNoteWrite } from "@/lib/privateNotesIndex";
 import { prepareFriendsEdit, recordFriendsNoteWrite } from "@/lib/friendsNotes/server";
 import { preparePrivateNote } from "@/lib/privateNotesSpace";
+import { forgetNoteLikes } from "@/lib/likesServer";
 import { unwatchEpisode } from "@/lib/atproto/unwatchEpisode";
 import { ensureOwnLists } from "@/lib/atproto/listCopy";
 import { showDiaryWatches } from "@/lib/appview/readers";
@@ -149,6 +150,8 @@ export const PUT = withAuth(async (agent, request) => {
       onFriendsNote: (k, value) => recordFriendsNoteWrite(did, k, value),
     });
     recordWatchWrite(did, routing.diary, rkey, record);
+    // The note was removed: its likes (and their notifications) go too.
+    if (note !== undefined && !shownNote) forgetNoteLikes(did, rkey);
 
     return NextResponse.json({
       watch: {

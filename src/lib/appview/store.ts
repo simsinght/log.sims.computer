@@ -45,6 +45,7 @@ import {
 } from "../favorites.ts";
 import type { FriendLog, FriendProfile, NetworkEvent, NetworkLog } from "../friends/feed.ts";
 import { searchFold } from "../displayName.ts";
+import { SOCIAL_MIGRATION, socialStore } from "./socialStore.ts";
 
 export const DRIVER = "node:sqlite";
 
@@ -552,6 +553,10 @@ const MIGRATIONS: string[] = [
     OR position GLOB '*[^0-9A-Za-z]*');
   CREATE INDEX list_items_by_position ON list_items (did, list_uri, position);
   `,
+  // 14: likes on notes and in-app notifications (./socialStore.ts):
+  // note_likes (DIDs, keys and times; no text, whatever the visibility),
+  // notifications (+ notifications_seen) for accounts signed in here.
+  SOCIAL_MIGRATION,
 ];
 
 /**
@@ -886,6 +891,9 @@ function makeStore(db: DatabaseSync, file: string) {
 
   return {
     file,
+
+    // Likes on notes and notifications (schema v13).
+    ...socialStore(q, tx),
 
     schemaVersion(): number {
       return userVersion(db);

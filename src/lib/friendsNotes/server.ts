@@ -58,6 +58,7 @@ import {
   reconcileDue,
   selectForRender,
 } from "./core";
+import { LIKE_COLLECTION, toLike } from "@/lib/likes";
 import { inRoot } from "@/lib/rootContext";
 import { singleton } from "@/lib/singleton";
 import { errName } from "@/lib/errors";
@@ -414,6 +415,10 @@ function relistOwn(agent: Agent, did: string): Promise<void> {
       else texts.delete(k);
     }
     S.own.set(did, { texts, expiresAt: now + LIMITS.ownTextTtlMs });
+    // This account's own likes of friends-only notes live here too: the
+    // index's copy is brought in step (a like made by another client, or an
+    // index rebuilt from scratch). No notifications: this is a re-read.
+    await relistOwnLikes(agent, did, dest).catch((err) => warn("own friends likes re-list failed", err));
     // Only notes whose log still exists are offered to friends: a note left
     // behind by a log deleted from a sign-in that couldn't reach the space
     // stays out of the index (and so off every page).
@@ -438,6 +443,26 @@ function relistOwn(agent: Agent, did: string): Promise<void> {
     });
   S.ownRunning.set(did, tracked);
   return tracked;
+}
+
+/** The account's likes in its own friends space → the index's friends-visibility rows for it (src/lib/likes.ts). */
+async function relistOwnLikes(agent: Agent, did: string, dest: WriteDestination): Promise<void> {
+  const st = store();
+  if (!st) return;
+  const now = Date.now();
+  const rows: { author: string; rkey: string; likeRkey: string; createdMs: number }[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < LIMITS.maxPages; page++) {
+    const res = await listRecords(agent, dest, { repo: did, collection: LIKE_COLLECTION, limit: 100, cursor });
+    for (const r of res.records) {
+      const likeRkey = r.uri.split("/").pop() ?? "";
+      const like = toLike(likeRkey, r.value, now);
+      if (like && like.author !== did) rows.push({ author: like.author, rkey: like.rkey, likeRkey, createdMs: like.createdMs });
+    }
+    cursor = res.cursor;
+    if (!cursor || res.records.length === 0) break;
+  }
+  st.replaceFriendsLikes(did, rows, now);
 }
 
 /**
@@ -816,6 +841,28 @@ export async function friendNoteTextsFor(opts: {
     return out;
   })();
   return within(work, opts.budgetMs ?? LIMITS.renderBudgetMs, none, () => count("friendsNotes.renderTimeouts"));
+}
+
+/**
+ * Whether `viewer` can read `author`'s friends-only note at `rkey` right now:
+ * a current mutual, the index knows the note, and the viewer's own
+ * credential read it (the in-memory copy, or one fresh read). What a like
+ * on it requires (src/lib/likes/server.ts): nobody likes a friends-only note
+ * they couldn't read. Never throws.
+ */
+export async function friendNoteReadable(viewerAgent: Agent, viewer: string, author: string, rkey: string): Promise<boolean> {
+  try {
+    const st = store();
+    if (!st || viewer === author || !st.tvMutual(viewer, author) || !st.hasFriendsNote(author, rkey)) return false;
+    let hit = cachedText(viewer, author);
+    if (!hit || !hit.texts.has(rkey)) {
+      await S.gate.run(() => fetchAuthor(viewerAgent, viewer, author));
+      hit = cachedText(viewer, author);
+    }
+    return !!hit?.texts.has(rkey) && st.tvMutual(viewer, author);
+  } catch {
+    return false;
+  }
 }
 
 /** /api/healthz: counts only. */

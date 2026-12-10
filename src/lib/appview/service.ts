@@ -27,6 +27,8 @@ import { FOLLOW, LIST, LIST_ITEM, PUBLIC_COLLECTIONS, WATCH, isIndexedCollection
 import { runBackfill } from "./backfill";
 import { createJetstream, jetstreamHealth, type JetEvent, type Jetstream } from "./jetstream";
 import { count } from "@/lib/metrics/counters";
+import { didFromFollowRkey } from "@/lib/follows";
+import { notifyFollow, retractFollow } from "@/lib/notifications/record";
 import {
   LIST_COPY_MIGRATION,
   copyListsFromPopfeed,
@@ -236,11 +238,13 @@ function onEvent(e: JetEvent): void {
       const removed = store.applyDelete(c.did, c.collection, c.rkey);
       count(removed ? "jetstream.applied" : "jetstream.duplicate");
       if (removed && c.collection === FOLLOW) followChanged(c.did, c.rkey);
+      liveSocial(store, c.did, c.collection, c.rkey, removed ? "deleted" : null);
     } else {
       if (!c.cid || !c.record) return void count("jetstream.ignored");
       const r = store.applyUpsert(c.did, c.collection, c.rkey, c.cid, "repo", c.record);
       count(r === "inserted" || r === "updated" ? "jetstream.applied" : r === "unchanged" ? "jetstream.duplicate" : "jetstream.ignored");
       if ((r === "inserted" || r === "updated") && c.collection === FOLLOW) followChanged(c.did, c.rkey);
+      liveSocial(store, c.did, c.collection, c.rkey, r === "inserted" ? "inserted" : null);
     }
   } catch (err) {
     // The index now misses this commit: readers fall back until a re-read.
@@ -264,6 +268,30 @@ export function observeFollowChanges(fn: (did: string, subject: string) => void)
 function followChanged(did: string, subject: string): void {
   try {
     followObserver.fn?.(did, subject);
+  } catch {
+    // never in the way of indexing
+  }
+}
+
+/**
+ * Notifications and like cascades from a LIVE change (write-through or the
+ * stream; never a backfill, which would replay old follows): a new follow
+ * notifies its subject, a deleted one retracts that; a deleted log takes its
+ * note's likes (and their notifications) with it. Never throws.
+ */
+function liveSocial(store: Store, did: string, collection: string, rkey: string, change: "inserted" | "deleted" | null): void {
+  if (!change) return;
+  try {
+    if (collection === FOLLOW) {
+      const subject = didFromFollowRkey(rkey);
+      if (!subject || subject === did) return;
+      if (change === "inserted") {
+        // Only when the record derived into a follow edge (a valid one).
+        if (store.tvFollows(did, subject)) notifyFollow(store, did, subject);
+      } else retractFollow(store, did, subject);
+    } else if (collection === WATCH && change === "deleted") {
+      store.likesDeleteSubject(did, rkey);
+    }
   } catch {
     // never in the way of indexing
   }
@@ -314,8 +342,13 @@ function onWrite(e: WriteEvent): void {
       const routing = S.routingByDid.get(e.did);
       if ((routing === "space") !== (source === "space")) return;
     }
-    if (e.op === "delete") store.applyDelete(e.did, e.collection, e.rkey);
-    else store.applyUpsert(e.did, e.collection, e.rkey, e.cid, source, e.record);
+    if (e.op === "delete") {
+      const removed = store.applyDelete(e.did, e.collection, e.rkey);
+      liveSocial(store, e.did, e.collection, e.rkey, removed ? "deleted" : null);
+    } else {
+      const r = store.applyUpsert(e.did, e.collection, e.rkey, e.cid, source, e.record);
+      liveSocial(store, e.did, e.collection, e.rkey, r === "inserted" ? "inserted" : null);
+    }
     count("appview.writeThrough");
     if (e.collection === FOLLOW) followChanged(e.did, e.rkey);
     markTouched(e.did, e.collection, e.rkey);

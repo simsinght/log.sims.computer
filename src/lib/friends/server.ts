@@ -33,6 +33,7 @@ import {
   type FriendProfile,
 } from "./feed";
 import { FOLLOW_COLLECTION } from "@/lib/follows";
+import { LIKE_COLLECTION, likeView, type LikeView } from "@/lib/likes";
 import { guardedGetJson, vetUrl } from "@/lib/net/safeFetch";
 import { getPublicRecord } from "@/lib/social/remote";
 import { SETTINGS_COLLECTION, SETTINGS_RKEY } from "@/lib/atproto/diaryMode";
@@ -195,7 +196,7 @@ export function startFriends(): void {
     const hosts = jetstreamHosts();
     S.jet = createJetstream({
       hosts,
-      collections: [NETWORK_COLLECTION, FOLLOW_COLLECTION, ...EVENT_COLLECTION_NSIDS],
+      collections: [NETWORK_COLLECTION, FOLLOW_COLLECTION, ...EVENT_COLLECTION_NSIDS, LIKE_COLLECTION],
       dids: null,
       kinds: ["commit"],
       counters: {
@@ -439,6 +440,10 @@ export interface ActivityNote {
   text: string;
   friends: boolean;
   watched: boolean;
+  /** The note's log (for its heart: likes on notes). */
+  rkey: string;
+  /** What this viewer sees of its likes (src/lib/likes.ts likeView). */
+  like: LikeView;
 }
 
 /** One /activity item, through a kind switch: a log (with its notes and glyphs), or a favorite / Watchlist add. */
@@ -508,6 +513,8 @@ export async function activityFor(
     const eventArts = new Map<string, Promise<SubjectArt[]>>();
     for (const it of page.items) if (it.kind !== "log") eventArts.set(it.key, subjectsArt(it.subjects.slice(0, 6), deadline));
     const friendsTexts = await friendsP;
+    // Every like of these notes, from the index (no text; who sees what is likeView's rule).
+    const likeRows = store.likesFor(keys.map((k) => ({ author: k.did, rkey: k.rkey })));
     const logs = new Map<string, ActivityItem>();
     for (let i = 0; i < named.length; i++) {
       const it = await arts[i];
@@ -518,12 +525,15 @@ export async function activityFor(
         const fr = friendsTexts.get(k);
         const text = fr ?? pub.get(k);
         if (!text) continue;
+        const audience = fr !== undefined ? "friends" : "public";
         notes.push({
           season: m.season,
           episode: m.episode,
           text,
           friends: fr !== undefined,
           watched: store.hasWatchedEpisode(viewer, it.tmdbId, m.season, m.episode),
+          rkey: m.rkey,
+          like: likeView(viewer, it.did, audience, likeRows.get(k) ?? []),
         });
       }
       const flags = glyphsFor(viewer, it);

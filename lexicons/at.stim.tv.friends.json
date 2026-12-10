@@ -6,8 +6,8 @@
       "type": "space",
       "key": "literal:friends",
       "title": "tvlog friends",
-      "description": "Notes and lists only your tvlog friends (people you follow who follow you back) can read. tvlog keeps the member list in step with your mutual follows.",
-      "collections": ["at.stim.tv.note", "at.stim.tv.list", "at.stim.tv.listItem"]
+      "description": "Notes, lists and likes of friends-only notes that only your tvlog friends (people you follow who follow you back) can read. tvlog keeps the member list in step with your mutual follows.",
+      "collections": ["at.stim.tv.note", "at.stim.tv.list", "at.stim.tv.listItem", "at.stim.tv.like"]
     }
   }
 }

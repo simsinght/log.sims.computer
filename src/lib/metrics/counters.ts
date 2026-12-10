@@ -107,6 +107,25 @@ export const COUNTERS = [
   "members.results",
   "members.nameReads",
   "members.nameReadFailures",
+  // Likes on notes (src/lib/likes): likes and unlikes made here, refusals,
+  // likes seen on the network feed (applied / ignored / invalid). Counts only.
+  "likes.likes",
+  "likes.unlikes",
+  "likes.refused",
+  "likes.network",
+  "likes.networkIgnored",
+  "likes.networkInvalid",
+  // Notifications (src/lib/notifications): outcomes of each attempt to
+  // record one, retractions, reads and failures. Counts only.
+  "notifications.added",
+  "notifications.revived",
+  "notifications.exists",
+  "notifications.notLocal",
+  "notifications.self",
+  "notifications.rateLimited",
+  "notifications.retracted",
+  "notifications.failures",
+  "notifications.reads",
   // Appview store (src/lib/appview/store.ts, service.ts)
   "appview.writeTx",
   "appview.writeTxMs",

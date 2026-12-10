@@ -38,6 +38,8 @@ import { includeEnabled } from "../config.ts";
 //   at.stim.tv.list / .listItem  the shelves (watchlist, watching, watched)
 //                        and the user's own lists
 //   at.stim.tv.follow    who the user follows on tvlog (December 2026)
+//   at.stim.tv.like      likes on public notes (December 2026; a like on a
+//                        friends-only note goes to the friends space instead)
 // putRecord needs create AND update on its collection, delete removes logs
 // and items, so each gets every action (a bare repo:<nsid>).
 export const PUBLIC_REPO_COLLECTIONS = [
@@ -49,6 +51,7 @@ export const PUBLIC_REPO_COLLECTIONS = [
   "at.stim.tv.follow",
   "at.stim.tv.favoriteSeason",
   "at.stim.tv.favoriteEpisode",
+  "at.stim.tv.like",
 ] as const;
 
 // Season and episode favorites (src/lib/favorites.ts), split out of
@@ -63,6 +66,13 @@ export const FAVORITE_KIND_SCOPE_COLLECTIONS = ["at.stim.tv.favoriteSeason", "at
 // Follow (no global card; /api/follow answers 403 { reauth } without the
 // X-Tvlog-Reauth header, and the button offers the sign-in itself).
 export const FOLLOW_SCOPE_COLLECTION = "at.stim.tv.follow";
+
+// Likes on notes (src/lib/likes.ts). Added after follows, the same way:
+// sessions granted before it are asked to sign in again only when they tap
+// a heart (/api/likes answers 403 { reauth: true } without the global
+// header). A like on a friends-only note is a space write instead
+// (scopeCanLikeInFriends).
+export const LIKE_SCOPE_COLLECTION = "at.stim.tv.like";
 
 // The collections a session must be able to write before tvlog touches its
 // lists (src/lib/atproto/listGate.ts). A session from before the move was
@@ -106,7 +116,8 @@ export const INCLUDE_OAUTH_SCOPE = ["atproto", APP_INCLUDE_SCOPE].join(" ");
 export const INCLUDE_SPACES_OAUTH_SCOPE = ["atproto", PERMISSION_SET_SCOPE, APP_INCLUDE_SCOPE].join(" ");
 
 // What each client's metadata declared in the release before this one (the
-// six collections, before at.stim.tv.favoriteSeason / .favoriteEpisode). Only used to retry an
+// six collections, before at.stim.tv.favoriteSeason / .favoriteEpisode and
+// at.stim.tv.like). Only used to retry an
 // authorization the server refused with invalid_scope
 // (oauth.ts authorizeWithFallback): an authorization server caches client
 // metadata (the reference provider for 10 minutes), so right after a deploy
@@ -114,8 +125,8 @@ export const INCLUDE_SPACES_OAUTH_SCOPE = ["atproto", PERMISSION_SET_SCOPE, APP_
 // The old metadata declared exactly these strings, so the retry succeeds
 // there, and the new metadata declares neither, so the retry can't succeed
 // anywhere else. A token from that retry lacks the season/episode favorite
-// grants; that user is asked to sign in again only if they heart a season or
-// an episode. Update them to the live
+// grants and the like grant; that user is asked to sign in again only if
+// they heart a season or an episode, or tap a note's heart. Update them to the live
 // strings whenever a scope changes; nothing else uses them.
 export const PREVIOUS_OAUTH_SCOPE =
   "atproto repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:at.stim.tv.list repo:at.stim.tv.listItem repo:at.stim.tv.follow";
@@ -218,6 +229,15 @@ export function scopeCanFavoriteKinds(scope: string | undefined | null): boolean
   return FAVORITE_KIND_SCOPE_COLLECTIONS.every((c) =>
     (["create", "update", "delete"] as const).every((a) => scopeAllowsRepo(scope, c, a)),
   );
+}
+
+/**
+ * Whether a granted scope lets tvlog like and unlike PUBLIC notes: create,
+ * update (putRecord) and delete in at.stim.tv.like. False for every token
+ * issued before likes existed; true for transition:generic.
+ */
+export function scopeCanLike(scope: string | undefined | null): boolean {
+  return (["create", "update", "delete"] as const).every((a) => scopeAllowsRepo(scope, LIKE_SCOPE_COLLECTION, a));
 }
 
 // --- friends-only notes (December 2026) ---------------------------------------
@@ -374,4 +394,21 @@ export function isReauthError(err: unknown): boolean {
   if (e.reauth === true || e.name === "ReauthRequiredError") return true;
   if (e.error === "ScopeMissingError" || e.name === "ScopeMissingError") return true;
   return typeof e.message === "string" && /Missing required scope/i.test(e.message);
+}
+
+/**
+ * Whether a granted scope lets tvlog like FRIENDS-ONLY notes: at.stim.tv.like
+ * written and deleted in the account's own friends space, plus what keeping
+ * that space needs (scopeHasFriendsGrant: creating it and its member list).
+ * False for a token consented before the permission set's friends entry
+ * gained at.stim.tv.like; true for transition:generic.
+ */
+export function scopeCanLikeInFriends(scope: string | undefined | null, did: string): boolean {
+  const own = { spaceType: FRIENDS_SPACE_TYPE, authority: did, skey: FRIENDS_SPACE_KEY };
+  return (
+    scopeHasFriendsGrant(scope, did) &&
+    (["create", "update", "delete"] as const).every((a) =>
+      scopeAllowsSpace(scope, { ...own, action: a, collection: LIKE_SCOPE_COLLECTION }),
+    )
+  );
 }

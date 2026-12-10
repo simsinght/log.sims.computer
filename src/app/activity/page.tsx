@@ -28,7 +28,7 @@ export default async function ActivityPage() {
               </Link>
             </p>
           ) : (
-            <ActivityFeed initial={first.items} initialCursor={first.next} />
+            <ActivityFeed initial={first.items} initialCursor={first.next} viewer={agent.did} />
           )}
         </div>
       </div>

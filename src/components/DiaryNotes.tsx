@@ -16,6 +16,7 @@ import {
 import { PencilIcon } from "@/components/ui/icons/PencilIcon";
 import { sectionHeading } from "@/components/ui/headings";
 import { apiFetch, readJson } from "@/lib/client/apiFetch";
+import NoteLike, { type NoteLikeProps } from "@/components/NoteLike";
 
 // The lexicon's limit on at.stim.tv.log#note (also enforced by
 // PUT /api/log/note).
@@ -32,6 +33,9 @@ export interface NoteWatch {
   notePrivate?: boolean;
   // The note is kept in the account's friends space (friends-only).
   noteFriends?: boolean;
+  // Its heart (likes on notes): on your own note, the count of likes and
+  // who; absent for a private note or without the index.
+  like?: NoteLikeProps;
 }
 
 export interface NoteListItem extends NoteWatch {
@@ -255,12 +259,15 @@ function NoteRow({
   editLabel,
   editable,
   onChange,
+  aside,
 }: {
   rkey: string;
   note: string;
   notePrivate?: boolean;
   noteFriends?: boolean;
   meta: React.ReactNode;
+  // Right of the meta line (the note's heart); a sibling, never inside a link.
+  aside?: React.ReactNode;
   editLabel: string;
   editable: boolean;
   onChange: (saved: SavedNote) => void;
@@ -277,7 +284,14 @@ function NoteRow({
   );
   return (
     <li className="pb-3">
-      {meta}
+      {aside ? (
+        <div className="flex items-start gap-2">
+          <div className="min-w-0 flex-1">{meta}</div>
+          <div className="flex pt-2.5">{aside}</div>
+        </div>
+      ) : (
+        meta
+      )}
       {editing ? (
         <NoteEditor
           rkey={rkey}
@@ -332,7 +346,7 @@ function NotesList({
 }) {
   const headingId = useId();
   return (
-    <section aria-labelledby={headingId} className={className}>
+    <section id="notes" aria-labelledby={headingId} className={`scroll-mt-20 ${className}`}>
       <h2 id={headingId} className={`mb-1 ${sectionHeading}`}>
         Notes
       </h2>
@@ -412,6 +426,7 @@ export function EpisodeNotes({
           noteFriends={w.noteFriends}
           editable
           editLabel={`Edit note for ${label}`}
+          aside={w.like && !w.notePrivate ? <NoteLike {...w.like} /> : null}
           meta={
             <div className={metaLine}>
               {w.watchedAt ? (
@@ -452,6 +467,7 @@ export function NotesSection({ items: initial }: { items: NoteListItem[] }) {
           noteFriends={item.noteFriends}
           editable
           editLabel={`Edit note for ${item.label}`}
+          aside={item.like && !item.notePrivate ? <NoteLike {...item.like} /> : null}
           meta={
             // Label and date together are the link.
             <Link
@@ -503,6 +519,8 @@ export interface FriendNoteEntry {
   // On show and season pages: "S2 · E4 — Title" and its link.
   label?: string;
   href?: string;
+  // The heart: like it (and, on a friends-only note, only your own state).
+  like?: NoteLikeProps;
 }
 
 function Avatar({ url, name }: { url: string | null; name: string }) {
@@ -541,6 +559,7 @@ export function FriendNotesSection({ items, more }: { items: FriendNoteEntry[]; 
             editable={false}
             editLabel=""
             onChange={() => {}}
+            aside={it.like ? <NoteLike {...it.like} /> : null}
             meta={
               <div className={`${metaLine} flex items-center gap-1.5`}>
                 <Link

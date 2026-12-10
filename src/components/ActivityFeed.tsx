@@ -13,6 +13,7 @@ import ActivityGlyphs from "@/components/ActivityGlyphs";
 import { HeartIcon } from "@/components/ui/icons/HeartIcon";
 import { Poster } from "@/components/ui/Poster";
 import type { ActivityItem, ActivityNote } from "@/lib/friends/server";
+import NoteLike from "@/components/NoteLike";
 
 /**
  * /activity: what the people you follow on tvlog have logged, as a feed of
@@ -27,7 +28,16 @@ import type { ActivityItem, ActivityNote } from "@/lib/friends/server";
  * line. Items render through a kind switch (only "log" today) so other
  * events can join later.
  */
-export default function ActivityFeed({ initial, initialCursor }: { initial: ActivityItem[]; initialCursor: string | null }) {
+export default function ActivityFeed({
+  initial,
+  initialCursor,
+  viewer,
+}: {
+  initial: ActivityItem[];
+  initialCursor: string | null;
+  // The signed-in viewer (the notes' hearts).
+  viewer: string;
+}) {
   const [items, setItems] = useState(initial);
   const [cursor, setCursor] = useState(initialCursor);
   const [loading, setLoading] = useState(false);
@@ -93,7 +103,7 @@ export default function ActivityFeed({ initial, initialCursor }: { initial: Acti
                     {it.kind === "log" ? (
                       <>
                         <LogRow it={it} ago={day.today ? ago(it.createdMs, now) : null} />
-                        {it.notes.length > 0 && <Notes it={it} />}
+                        {it.notes.length > 0 && <Notes it={it} viewer={viewer} />}
                       </>
                     ) : (
                       <EventRow it={it} ago={day.today ? ago(it.createdMs, now) : null} />
@@ -306,9 +316,9 @@ function EventRow({ it, ago }: { it: EventItem; ago: string | null }) {
  * which opens them, each labelled with its episode, by the same rule.
  */
 // Notes sit full width under their entry row, from the still's left edge.
-function Notes({ it }: { it: LogItem }) {
+function Notes({ it, viewer }: { it: LogItem; viewer: string }) {
   const [open, setOpen] = useState(false);
-  if (it.episodes <= 1) return <NoteBody note={it.notes[0]} label={null} />;
+  if (it.episodes <= 1) return <NoteBody note={it.notes[0]} label={null} author={it.did} viewer={viewer} />;
   if (!open) {
     return (
       <button
@@ -323,20 +333,38 @@ function Notes({ it }: { it: LogItem }) {
   return (
     <div className="mb-1">
       {[...it.notes].sort((a, b) => a.season - b.season || a.episode - b.episode).map((n) => (
-        <NoteBody key={`${n.season}-${n.episode}`} note={n} label={`S${n.season}E${n.episode}`} />
+        <NoteBody key={`${n.season}-${n.episode}`} note={n} label={`S${n.season}E${n.episode}`} author={it.did} viewer={viewer} />
       ))}
     </div>
   );
 }
 
-function NoteBody({ note, label }: { note: ActivityNote; label: string | null }) {
+function NoteBody({ note, label, author, viewer }: { note: ActivityNote; label: string | null; author: string; viewer: string }) {
   const [shown, setShown] = useState(note.watched);
   const meta = [label, note.friends ? "Friends" : null].filter(Boolean).join(" · ");
   return (
     <div className="mb-2">
       {meta && <p className="text-xs text-gray-600">{meta}</p>}
       {shown ? (
-        <ClampedText text={note.text} />
+        // The heart sits right of the text, level with its first line; only
+        // once the note is shown (a hidden note can't be liked unread).
+        <div className="flex items-start gap-2">
+          <div className="min-w-0 flex-1">
+            <ClampedText text={note.text} />
+          </div>
+          {viewer && (
+            <div className="flex">
+              <NoteLike
+                author={author}
+                rkey={note.rkey}
+                audience={note.friends ? "friends" : "public"}
+                view={note.like}
+                viewer={viewer}
+                label={`S${note.season}E${note.episode}`}
+              />
+            </div>
+          )}
+        </div>
       ) : (
         <button
           type="button"

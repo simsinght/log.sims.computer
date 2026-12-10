@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import ProfileLink from "@/components/ProfileLink";
+import NotificationsBell from "@/components/NotificationsBell";
 
 function searchHref(query: string): string {
   return query ? `/search?q=${encodeURIComponent(query)}` : "/search";
@@ -88,6 +89,11 @@ export default function AppHeader() {
             </form>
           )}
         </div>
+
+        {/* The notifications bell: on a phone on the home screen only (the
+            other pages keep the row to the wordmark); at desktop widths on
+            every page, beside the profile icon. */}
+        <NotificationsBell className={`-mr-2 shrink-0 sm:mr-0 ${pathname === "/" ? "flex" : "hidden sm:flex"}`} />
 
         {/* Desktop only: on a phone the profile icon sits in the floating
             corner on the home screen instead (FloatingNav). */}

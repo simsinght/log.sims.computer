@@ -45,6 +45,10 @@ A favorite is a record in the user's public repo (always, even when the diary li
 
 Following someone on tvlog is an `at.stim.tv.follow` record in the follower's public repo: `subject` (their DID) and `createdAt`, at the record key = the subject's DID with `%` written as `~` (reversible: a DID never contains `~`). One record per followed account; following again rewrites the same key, unfollowing deletes it, "do I follow X" is one `getRecord`. "Friends" are two follows, one each way; there is no mutual record. Never `app.bsky.graph.follow`: following a diary isn't following someone's posts. Details: [lexicons §12](./lexicons.md#12-follows-december-2026).
 
+## Likes
+
+Liking someone's note is an `at.stim.tv.like` record: `subject` (a strong ref to the liked note's public `at.stim.tv.log`: a log has at most one note) and `createdAt`, at a record key derived from the subject (base32 of SHA-256 of its at-uri, 26 characters), so liking is a put and unliking a delete. A public note's like is in the liker's public repo; a friends-only note's like is in the liker's own friends space, never public. Details: [lexicons §17](./lexicons.md#17-likes-on-notes-december-2026).
+
 ## Display name
 
 `displayName` in the public `at.stim.tv.settings/self` record is the name tvlog shows for the account (≤64 graphemes), in place of the Bluesky display name; absent, the Bluesky name (else the handle) is shown. It is the only person-describing field tvlog writes; avatars stay Bluesky's. See [Lexicons §14](./lexicons.md#14-tvlog-display-name-december-2026).

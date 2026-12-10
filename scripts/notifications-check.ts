@@ -1,0 +1,208 @@
+/**
+ * Standalone checks for in-app notifications (src/lib/notifications): one
+ * per (recipient, kind, actor, subject), undo retracts and redo revives the
+ * same row (no spam), seen / unread, retention and caps, recipients must be
+ * signed in here, the per-actor rate cap, paging, the network socket's
+ * follows, and the wiring in the source. No network, no accounts. Run with
+ * `node scripts/notifications-check.ts` (Node >= 22.18).
+ */
+import fs from "node:fs";
+import path from "node:path";
+import { openStore, type Store } from "../src/lib/appview/store.ts";
+import { NOTIFY_LIMITS, decodeCursor, encodeCursor, isUnread, subjectFor } from "../src/lib/notifications/core.ts";
+import { notifyFollow, notifyLike, retractFollow, retractLike } from "../src/lib/notifications/record.ts";
+import { createFriends } from "../src/lib/friends/core.ts";
+import { buildFollowRecord, followRkey } from "../src/lib/follows.ts";
+import type { JetEvent } from "../src/lib/appview/jetstream.ts";
+
+let failures = 0;
+function check(name: string, cond: boolean, detail?: unknown): void {
+  if (cond) console.log(`  ok   ${name}`);
+  else {
+    failures++;
+    console.log(`  FAIL ${name}${detail === undefined ? "" : ` :: ${JSON.stringify(detail)}`}`);
+  }
+}
+
+const root = new URL("../", import.meta.url).pathname;
+const src = (p: string) => fs.readFileSync(path.join(root, p), "utf8");
+
+const A = "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa"; // recipient, signed in here
+const B = "did:plc:bbbbbbbbbbbbbbbbbbbbbbbb";
+const C = "did:plc:cccccccccccccccccccccccc";
+const X = "did:plc:xxxxxxxxxxxxxxxxxxxxxxxx"; // not signed in here
+const LOG = "3lzaaaaaaaaa2";
+const T0 = Date.parse("2026-12-10T12:00:00Z");
+const DAY = 86_400_000;
+
+function fresh(): Store {
+  const s = openStore(":memory:");
+  s.upsertAccount({ did: A, handle: "a.test", pds: null, routing: "public", diarySpace: null, watchlistSpace: null });
+  return s;
+}
+const live = (s: Store, r = A) => s.notificationsPage(r, null, 1000);
+const line = (s: Store, r = A) => live(s, r).map((n) => `${n.kind}:${n.actor}:${n.subject}`).join(",");
+
+console.log("dedupe: one per (recipient, kind, actor, subject)");
+{
+  const s = fresh();
+  notifyFollow(s, B, A, T0);
+  notifyFollow(s, B, A, T0 + 1);
+  check("follow twice: one notification", line(s) === `follow:${B}:`);
+  notifyLike(s, B, A, LOG, T0 + 2);
+  notifyLike(s, B, A, LOG, T0 + 3);
+  notifyLike(s, B, A, "3lzaaaaaaaaa3", T0 + 4);
+  check("a like per note, each once", live(s).length === 3);
+  check("subjects: '' for a follow, the log rkey for a like", subjectFor("follow", "x") === "" && subjectFor("like", LOG) === LOG);
+}
+
+console.log("undo retracts; redo revives the same row (follow → unfollow → follow can't spam)");
+{
+  const s = fresh();
+  notifyFollow(s, B, A, T0);
+  s.markNotificationsSeen(A, T0 + 10);
+  retractFollow(s, B, A, T0 + 20);
+  check("unfollow: hidden at once", live(s).length === 0);
+  notifyFollow(s, B, A, T0 + 30);
+  const rows = live(s);
+  check("follow again: the same row, its first date", rows.length === 1 && rows[0].createdMs === T0, rows);
+  check("...and still seen (no new dot)", !s.hasUnreadNotifications(A));
+  for (let i = 0; i < 50; i++) {
+    retractFollow(s, B, A, T0 + 100 + i);
+    notifyFollow(s, B, A, T0 + 100 + i);
+  }
+  check("fifty more toggles: still one row, still seen", live(s).length === 1 && !s.hasUnreadNotifications(A));
+  notifyLike(s, C, A, LOG, T0 + 200);
+  retractLike(s, C, A, LOG, T0 + 201);
+  check("unlike retracts the like notification", line(s) === `follow:${B}:`);
+  // A tombstone lasts a week; after it, a redo is a new notification.
+  s.pruneNotifications(T0 + 201 + NOTIFY_LIMITS.tombstoneMs + 1);
+  notifyLike(s, C, A, LOG, T0 + 202 + NOTIFY_LIMITS.tombstoneMs);
+  check("after the tombstone's week: a new one", live(s).some((n) => n.kind === "like" && n.createdMs === T0 + 202 + NOTIFY_LIMITS.tombstoneMs));
+}
+
+console.log("seen and unread");
+{
+  const s = fresh();
+  check("nothing: no dot", !s.hasUnreadNotifications(A));
+  notifyFollow(s, B, A, T0);
+  check("a new one: the dot", s.hasUnreadNotifications(A) && isUnread(T0, s.notificationsSeenAt(A)));
+  s.markNotificationsSeen(A, T0 + 5);
+  check("opened You: no dot", !s.hasUnreadNotifications(A) && !isUnread(T0, s.notificationsSeenAt(A)));
+  s.markNotificationsSeen(A, T0 - 100);
+  check("seen never moves back", s.notificationsSeenAt(A) === T0 + 5);
+  notifyLike(s, C, A, LOG, T0 + 10);
+  check("a newer one: the dot again", s.hasUnreadNotifications(A));
+  retractLike(s, C, A, LOG, T0 + 11);
+  check("...and it goes when that one is retracted", !s.hasUnreadNotifications(A));
+  check("never seen: everything unread", isUnread(1, null));
+}
+
+console.log("recipients: signed in here only; never yourself");
+{
+  const s = fresh();
+  notifyFollow(s, B, X, T0);
+  check("a recipient not signed in here gets nothing", live(s, X).length === 0);
+  check("the outcome says so", s.notifyAdd({ recipient: X, kind: "follow", actor: B, subject: "", now: T0 }) === "notLocal");
+  check("never about yourself", s.notifyAdd({ recipient: A, kind: "like", actor: A, subject: LOG, now: T0 }) === "self" && live(s).length === 0);
+  notifyFollow(s, B, A, T0);
+  s.pruneNotifications(T0 + 1);
+  check("pruning keeps a signed-in recipient's", live(s).length === 1);
+}
+
+console.log("rate cap: an actor creates at most perActorPerHour an hour");
+{
+  const s = fresh();
+  const recips = Array.from({ length: NOTIFY_LIMITS.perActorPerHour + 10 }, (_, i) => `did:plc:r${String(i).padStart(23, "0")}`);
+  for (const r of recips) s.upsertAccount({ did: r, handle: null, pds: null, routing: "public", diarySpace: null, watchlistSpace: null });
+  const outcomes = recips.map((r, i) => s.notifyAdd({ recipient: r, kind: "follow", actor: B, subject: "", now: T0 + i }));
+  check(`the first ${NOTIFY_LIMITS.perActorPerHour} go in, the rest are refused`, outcomes.filter((o) => o === "added").length === NOTIFY_LIMITS.perActorPerHour && outcomes.filter((o) => o === "rateLimited").length === 10, outcomes);
+  check("another actor is unaffected", s.notifyAdd({ recipient: A, kind: "follow", actor: C, subject: "", now: T0 }) === "added");
+  check("an hour later the actor may again", s.notifyAdd({ recipient: recips[recips.length - 1], kind: "follow", actor: B, subject: "", now: T0 + 60 * 60_000 + 100 }) === "added");
+  // Reviving a retracted one is not a new one (no cap spent, no spam).
+  check("a revive is not counted against the cap", s.notifyRetract({ recipient: recips[0], kind: "follow", actor: B, subject: "", now: T0 + 50 }) && s.notifyAdd({ recipient: recips[0], kind: "follow", actor: B, subject: "", now: T0 + 51 }) === "revived");
+}
+
+console.log("retention: 90 days, ≤ 500 per recipient");
+{
+  const s = fresh();
+  for (let i = 0; i < NOTIFY_LIMITS.perRecipient + 25; i++) {
+    // Many actors (each under its own rate cap).
+    s.notifyAdd({ recipient: A, kind: "follow", actor: `did:plc:a${String(i).padStart(23, "0")}`, subject: "", now: T0 + i * 1000 });
+  }
+  const rows = live(s);
+  check(`capped at ${NOTIFY_LIMITS.perRecipient}, oldest dropped`, rows.length === NOTIFY_LIMITS.perRecipient && rows[rows.length - 1].createdMs === T0 + 25 * 1000, rows.length);
+  s.notifyAdd({ recipient: A, kind: "like", actor: B, subject: LOG, now: T0 - 91 * DAY });
+  s.pruneNotifications(T0 + 1000 * 600);
+  check("older than 90 days: gone", !live(s).some((n) => n.createdMs < T0 - 90 * DAY));
+  check("retention constants", NOTIFY_LIMITS.retentionMs === 90 * DAY && NOTIFY_LIMITS.perRecipient === 500);
+}
+
+console.log("paging");
+{
+  const s = fresh();
+  for (let i = 0; i < 7; i++) s.notifyAdd({ recipient: A, kind: "like", actor: `did:plc:p${String(i).padStart(23, "0")}`, subject: LOG, now: T0 + (i % 3) });
+  const seen: string[] = [];
+  let cursor: ReturnType<typeof decodeCursor> = null;
+  for (let page = 0; page < 10; page++) {
+    const rows = s.notificationsPage(A, cursor, 3);
+    for (const r of rows) seen.push(`${r.kind}:${r.actor}`);
+    if (rows.length < 3) break;
+    cursor = decodeCursor(encodeCursor(rows[rows.length - 1]));
+  }
+  check("pages cover every row once, ties included", seen.length === 7 && new Set(seen).size === 7, seen);
+  check("a bad cursor is no cursor", decodeCursor("x") === null && decodeCursor(42) === null && decodeCursor("1:".padEnd(1000, "x")) === null);
+}
+
+console.log("the network socket: follows notify, unfollows retract");
+{
+  const s = fresh();
+  const f = createFriends({
+    store: s,
+    now: () => T0,
+    sleep: async () => {},
+    log: () => {},
+    listRecentLogs: async () => ({ records: [], complete: true }),
+    fetchFollowsPage: async () => ({ dids: [] }),
+    fetchProfiles: async () => [],
+  });
+  const ev = (did: string, subject: string, op: "create" | "delete"): JetEvent => ({
+    kind: "commit",
+    commit: { did, seq: 0, timeUs: T0 * 1000, operation: op, collection: "at.stim.tv.follow", rkey: followRkey(subject), cid: "bafyx", record: op === "delete" ? null : buildFollowRecord(subject, new Date(T0)) },
+  });
+  f.onEvent(ev(X, A, "create"));
+  check("someone not signed in here follows A: A is notified", line(s) === `follow:${X}:`);
+  f.onEvent(ev(X, A, "create"));
+  check("the same commit again: still one", live(s).length === 1);
+  f.onEvent(ev(X, A, "delete"));
+  check("their unfollow retracts it", live(s).length === 0);
+  f.onEvent(ev(X, C, "create"));
+  check("a follow of someone not signed in here: nobody to notify", live(s, C).length === 0);
+  f.onEvent({ kind: "commit", commit: { did: X, seq: 0, timeUs: T0 * 1000, operation: "create", collection: "at.stim.tv.follow", rkey: followRkey(A), cid: "bafyx", record: { subject: B } } });
+  check("a follow whose key isn't its subject: no notification", live(s).length === 0);
+}
+
+console.log("wiring (source)");
+{
+  const svc = src("src/lib/appview/service.ts");
+  check("write-through and stream: a new follow notifies (live only)", /liveSocial\(store, e\.did, e\.collection, e\.rkey, r === "inserted"/.test(svc) && /liveSocial\(store, c\.did, c\.collection, c\.rkey, r === "inserted"/.test(svc));
+  check("a deleted follow retracts", /else retractFollow\(store, did, subject\)/.test(svc));
+  check("backfill never notifies (commitStage is not hooked)", !/commitStage[\s\S]{0,200}notify/.test(svc));
+  const store = src("src/lib/appview/store.ts");
+  check("v14 adds the tables", /SOCIAL_MIGRATION,\s*\];/.test(store));
+  const sql = src("src/lib/appview/socialStore.ts");
+  check("notifications hold no text (DIDs, kind, the log rkey, times)", /CREATE TABLE notifications \(\s*recipient TEXT NOT NULL,\s*kind TEXT NOT NULL,\s*actor TEXT NOT NULL,\s*subject TEXT NOT NULL DEFAULT '',\s*created_ms INTEGER NOT NULL,\s*retracted_ms INTEGER,/.test(sql));
+  const page = src("src/app/notifications/page.tsx");
+  check("/notifications lists them (title Notifications)", /<PageTitle>Notifications<\/PageTitle>/.test(page) && /NotificationsList/.test(page));
+  check("Activity is the feed again: no view switch", !/view=you|NotificationsList/.test(src("src/app/activity/page.tsx")));
+  check("opening /notifications marks seen (POST /api/notifications/seen)", /\/api\/notifications\/seen/.test(src("src/components/NotificationsList.tsx")));
+  const header = src("src/components/AppHeader.tsx");
+  check("the bell is in the header: phones on home only, desktop everywhere", /<NotificationsBell className=\{`[^`]*\$\{pathname === "\/" \? "flex" : "hidden sm:flex"\}`\}/.test(header));
+  const bell = src("src/components/NotificationsBell.tsx");
+  check("the bell's dot comes from /api/notifications/unread, no number", /\/api\/notifications\/unread/.test(bell) && /data-unread-dot/.test(bell) && !/\{count\}/.test(bell));
+  check("no dot on the home's Activity row any more", !/data-unread-dot|unread/.test(src("src/components/FriendsRow.tsx")) && !/hasUnreadNotifications/.test(src("src/app/page.tsx")));
+  check("the hidden-suggestions list is not used as a block list", !/dismissedSuggestions|suggest_dismissed/.test(sql + src("src/lib/notifications/server.ts") + src("src/lib/notifications/record.ts")));
+}
+
+console.log(failures === 0 ? "\nall notifications checks passed" : `\n${failures} check(s) FAILED`);
+process.exit(failures === 0 ? 0 : 1);
