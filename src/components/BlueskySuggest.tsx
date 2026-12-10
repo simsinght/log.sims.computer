@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { apiFetch, apiJson, readJson } from "@/lib/client/apiFetch";
 import { profileHref } from "@/lib/routes";
-import { POSTER_ROW_SECTION_GAP } from "@/components/PosterRow";
+import { CloseIcon } from "@/components/ui/icons/CloseIcon";
 import { followChipClass } from "@/components/FollowButton";
 
 const outlined =
@@ -37,7 +37,7 @@ type FollowAllBody = {
 function FollowedLine({ body }: { body: FollowAllBody }) {
   const n = body.followed ?? 0;
   if (n === 0) {
-    return <p className="text-sm text-gray-400">{body.stopped ? "Couldn’t follow anyone just now. Try Find friends." : "No one you follow on Bluesky is here yet."}</p>;
+    return <p className="text-sm leading-6 text-gray-400">{body.stopped ? "Couldn’t follow anyone just now. Try Find friends." : "No one you follow on Bluesky is here yet."}</p>;
   }
   const names = body.names ?? [];
   const link = (p: { did: string; handle: string | null; name: string }) => (
@@ -59,29 +59,31 @@ function FollowedLine({ body }: { body: FollowAllBody }) {
     const joined =
       parts.length === 1 ? parts : parts.length === 2 ? [parts[0], " and ", parts[1]] : [parts[0], ", ", parts[1], " and ", parts[2]];
     return (
-      <p className="text-sm text-gray-400" data-follow-all-result>
+      <p className="text-sm leading-6 text-gray-400" data-follow-all-result>
         Following {joined}.{rest}
       </p>
     );
   }
   return (
-    <p className="text-sm text-gray-400" data-follow-all-result>
+    <p className="text-sm leading-6 text-gray-400" data-follow-all-result>
       Following {n} people.{rest}
     </p>
   );
 }
 
 /**
- * The home's one-time question, where the rows sit, for an account that
- * hasn't answered: "Follow the people you know?" Nothing is read from
- * Bluesky before a tap. Follow all: opts in and follows, on the server,
- * everyone they follow on Bluesky who is on tvlog and not followed yet
- * (src/lib/followAll.ts), then says who in one line (gone on the next
- * visit). Choose: opts in and opens Find friends. Not now: remembered, never
- * asked again (Find friends keeps its button). A sign-in without the follow
- * grant signs in again and finishes Follow all once back.
+ * The one-time question, as one quiet line inside the Activity section (the
+ * home row and the top of /activity; the same state): "Follow everyone you
+ * know from Bluesky?" Follow all · Choose · x. Nothing is read from Bluesky
+ * before a tap. Follow all: opts in and follows, on the server, everyone
+ * they follow on Bluesky who is on tvlog and not followed yet
+ * (src/lib/followAll.ts); the line becomes the result (gone on the next
+ * visit). Choose: opts in and opens Find friends. x: Not now, remembered,
+ * never asked again (Find friends keeps its button). The line keeps its
+ * height until the page is left, so nothing jumps. A sign-in without the
+ * follow grant signs in again and finishes Follow all once back.
  */
-export function BlueskyPrompt({ first = false, viewer }: { first?: boolean; viewer: string }) {
+export function FollowAllLine({ viewer, className = "" }: { viewer: string; className?: string }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<FollowAllBody | null>(null);
@@ -105,7 +107,8 @@ export function BlueskyPrompt({ first = false, viewer }: { first?: boolean; view
         } catch {
           // then it just isn't finished automatically
         }
-        window.location.href = `/api/auth/login?handle=${encodeURIComponent(viewer)}&next=${encodeURIComponent("/")}`;
+        const next = window.location.pathname;
+        window.location.href = `/api/auth/login?handle=${encodeURIComponent(viewer)}&next=${encodeURIComponent(next)}`;
         return;
       }
       if (!res.ok) throw new Error(body.error ?? "Something went wrong");
@@ -145,58 +148,55 @@ export function BlueskyPrompt({ first = false, viewer }: { first?: boolean; view
   }
 
   async function notNow() {
-    setBusy(true);
+    setGone(true);
     try {
       await setBluesky(false);
-      setGone(true);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Something went wrong");
-    } finally {
-      setBusy(false);
+    } catch {
+      // asked again next time
     }
   }
 
-  if (gone) return null;
   return (
-    <section aria-labelledby="bsky-prompt" className={first ? "" : POSTER_ROW_SECTION_GAP} data-bluesky-prompt>
+    <div className={`min-h-6 ${gone ? "invisible" : ""} ${className}`} data-follow-all-line aria-hidden={gone || undefined}>
       {result ? (
         <FollowedLine body={result} />
       ) : (
-        <>
-          <p id="bsky-prompt" className="text-sm font-semibold text-gray-200">
-            Follow the people you know?
+        <div className="flex items-start gap-2">
+          <p className="min-w-0 flex-1 text-sm leading-6 text-gray-500">
+            Follow everyone you know from Bluesky?{" "}
+            <span className="whitespace-nowrap">
+              <button
+                type="button"
+                onClick={() => void followAll()}
+                disabled={busy || gone}
+                className="font-semibold text-white transition-colors hover:text-gray-300 disabled:opacity-50"
+              >
+                {busy ? "Following…" : "Follow all"}
+              </button>
+              <span aria-hidden> · </span>
+              <button
+                type="button"
+                onClick={() => void choose()}
+                disabled={busy || gone}
+                className="text-gray-300 transition-colors hover:text-white disabled:opacity-50"
+              >
+                Choose
+              </button>
+            </span>
           </p>
-          <p className="mt-0.5 text-balance text-sm text-gray-500">Follows everyone you follow on Bluesky who is on tvlog.</p>
-          <div className="mt-1 flex items-center gap-5">
-            <button
-              type="button"
-              onClick={() => void followAll()}
-              disabled={busy}
-              className={`${textButton} -my-2 py-2 font-semibold text-white hover:text-gray-300`}
-            >
-              {busy ? "Following…" : "Follow all"}
-            </button>
-            <button
-              type="button"
-              onClick={() => void choose()}
-              disabled={busy}
-              className={`${textButton} -my-2 py-2 text-gray-300 hover:text-white`}
-            >
-              Choose
-            </button>
-            <button
-              type="button"
-              onClick={() => void notNow()}
-              disabled={busy}
-              className={`${textButton} -my-2 py-2 text-gray-500 hover:text-gray-300`}
-            >
-              Not now
-            </button>
-          </div>
-        </>
+          <button
+            type="button"
+            onClick={() => void notNow()}
+            disabled={busy || gone}
+            aria-label="Not now"
+            className="-mr-2 -mt-1 flex h-8 w-8 shrink-0 items-center justify-center text-gray-500 hover:text-gray-300"
+          >
+            <CloseIcon className="h-3.5 w-3.5" strokeWidth={2.2} />
+          </button>
+        </div>
       )}
       {error && <p className="mt-1 text-xs text-red-300">{error}</p>}
-    </section>
+    </div>
   );
 }
 
