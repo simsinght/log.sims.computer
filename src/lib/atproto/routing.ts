@@ -23,7 +23,7 @@ import type { Agent } from "@atproto/api";
 import type { AppSession } from "@/lib/session";
 import { PUBLIC_REPO, type WriteDestination } from "@/lib/atproto/write";
 import { refreshSessionMode } from "@/lib/atproto/diaryMode";
-import { repoNotesRoute, type FriendsRoute } from "@/lib/atproto/privateNotes";
+import { repoNotesRoute, type NotesRoute } from "@/lib/atproto/privateNotes";
 import { friendsRouteFor } from "@/lib/friendsNotes/access";
 import {
   detectSpacesCapability,
@@ -32,40 +32,14 @@ import {
   watchlistSpaceUri,
 } from "@/lib/atproto/spaces";
 import { errFields } from "@/lib/errors";
-import { noteRouting } from "@/lib/appview/service";
+import { singleton } from "@/lib/singleton";
 
 export type WatchlistRoute =
   | { mode: "public" }
   | { mode: "space"; spaceUri: string };
 
-/**
- * Where note text goes and where private notes are read from.
- *  - write "inline": inside the log record, wherever the diary lives (a
- *    public-notes repo diary, or a whole diary in a space).
- *  - write "private": an at.stim.tv.note in `spaceUri` (the diary space),
- *    rkey = the log's rkey; the public log carries no note. Never the public
- *    record, whatever fails.
- *  - write "unavailable": the account's mode couldn't be read and nothing
- *    was known before; note writes are refused with `message`.
- * `spaceUri` is set whenever private notes can be read for a repo diary
- * (always for "private"; for "inline"/"unavailable" when this session's
- * token reaches the diary space, so notes kept private before the setting was
- * turned off still show). Null for a whole diary in a space.
- * `choice` is set when this session can write a note to either home, so the
- * owner may pick Public / Private per note (canChooseNoteVisibility).
- */
-export type NotesRoute = (
-  | { write: "inline"; spaceUri: string | null; choice?: boolean }
-  | { write: "private"; spaceUri: string; choice?: boolean }
-  // Friends-only by default (Settings: Friends): new notes go to the
-  // friends space, or are refused when this session can't reach it.
-  | { write: "friends"; spaceUri: string | null; choice?: boolean }
-  | { write: "unavailable"; spaceUri: string | null; message: string; choice?: undefined }
-) & {
-  // The account's friends space and this session's access to it
-  // (src/lib/friendsNotes/access.ts). Absent for a whole diary in a space.
-  friends?: FriendsRoute;
-};
+// Where note text goes: defined with the note homes in ./privateNotes.ts.
+export type { NotesRoute } from "@/lib/atproto/privateNotes";
 
 export interface RecordRouting {
   ownerDid: string;
@@ -74,6 +48,23 @@ export interface RecordRouting {
   diary: WriteDestination;
   notes: NotesRoute;
   watchlist: WatchlistRoute;
+}
+
+/**
+ * Told about every resolved routing: the appview (src/lib/appview/service.ts
+ * noteRouting) registers itself here when it loads, at server start, so this
+ * module doesn't import it. Unset (checks, the CLI): nothing is told. The
+ * observer returns at once and never throws.
+ */
+export type RoutingObserver = (
+  agent: Agent,
+  session: { handle?: string; pdsUrl?: string; oauthClient?: string },
+  routing: RecordRouting,
+) => void;
+const routingObserver = singleton<{ fn?: RoutingObserver }>("__tvlogRoutingObserver", () => ({}));
+
+export function observeRouting(fn: RoutingObserver): void {
+  routingObserver.fn = fn;
 }
 
 
@@ -205,7 +196,7 @@ export async function resolveRouting(
   // Appview (shadow mode): register the account / kick a backfill. Returns
   // at once and never throws.
   function indexed(routing: RecordRouting): RecordRouting {
-    noteRouting(agent, session, routing);
+    routingObserver.fn?.(agent, session, routing);
     return routing;
   }
 }

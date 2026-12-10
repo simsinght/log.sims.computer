@@ -20,10 +20,10 @@ import type { Agent } from "@atproto/api";
 import { dataDir } from "@/lib/durableStore";
 import { resolveIdentity } from "@/lib/atproto/identity";
 import { setWriteListener, type WriteEvent } from "@/lib/atproto/writeObserver";
-import type { RecordRouting } from "@/lib/atproto/routing";
+import { observeRouting, type RecordRouting } from "@/lib/atproto/routing";
+import { observeSignIn } from "@/lib/atproto/spaces";
 import { DRIVER, openStore, type AccountRow, type Store } from "./store";
 import { FOLLOW, LIST, LIST_ITEM, PUBLIC_COLLECTIONS, WATCH, isIndexedCollection } from "./derive";
-import { friendsFollowChanged } from "@/lib/friendsNotes/server";
 import { runBackfill } from "./backfill";
 import { createJetstream, jetstreamHealth, type JetEvent, type Jetstream } from "./jetstream";
 import { count } from "@/lib/metrics/counters";
@@ -252,10 +252,18 @@ function onEvent(e: JetEvent): void {
 }
 
 // A follow (the record key IS the subject's DID) changed: friends-only
-// notes keep both sides' member lists in step (src/lib/friendsNotes).
+// notes keep both sides' member lists in step. They register here
+// (src/lib/friendsNotes/server.ts startFriendsNotes, at server start), so the
+// appview doesn't import them.
+const followObserver = singleton<{ fn?: (did: string, subject: string) => void }>("__tvlogFollowObserver", () => ({}));
+
+export function observeFollowChanges(fn: (did: string, subject: string) => void): void {
+  followObserver.fn = fn;
+}
+
 function followChanged(did: string, subject: string): void {
   try {
-    friendsFollowChanged(did, subject);
+    followObserver.fn?.(did, subject);
   } catch {
     // never in the way of indexing
   }
@@ -512,6 +520,12 @@ function migrateLists(agent: Agent, routing: RecordRouting, store: Store | null)
 }
 
 // --- request hooks ----------------------------------------------------------
+
+// Routing and sign-in tell the appview through these (src/lib/atproto/
+// routing.ts, spaces.ts), so those lower layers don't import this module.
+// Registered when this module loads: at server start (instrumentation.ts).
+observeRouting(noteRouting);
+observeSignIn(noteSignIn);
 
 /** Sign-in hook: the next routing call reconciles if the index is a bit old. */
 export function noteSignIn(did: string | undefined): void {

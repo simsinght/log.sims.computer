@@ -40,7 +40,8 @@ const STUBS: Record<string, string> = {
      export function indexReadiness() { return "off"; }
      export function noteSignIn() {}
      export function noteRouting() {}
-     export function appviewRuntime() { return null; }`,
+     export function appviewRuntime() { return null; }
+     export function observeFollowChanges() {}`,
   ),
 };
 const hooks = `

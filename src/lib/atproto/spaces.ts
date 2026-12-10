@@ -20,7 +20,7 @@ import {
 import { resolveIdentity } from "@/lib/atproto/identity";
 import type { AppSession } from "@/lib/session";
 import { spacesExpectedFor } from "@/lib/atproto/spaces-hosts";
-import { noteSignIn } from "@/lib/appview/service";
+import { singleton } from "@/lib/singleton";
 import { errFields } from "@/lib/errors";
 
 // The unauthenticated "does this PDS support spaces" check (Settings).
@@ -515,6 +515,17 @@ export function isOwnedBy(spaceUri: string, ownerDid: string): boolean {
 }
 
 /**
+ * Told about every sign-in (initSpacesForSession): the appview
+ * (src/lib/appview/service.ts noteSignIn) registers itself here when it
+ * loads, at server start, so this module doesn't import it. Never throws.
+ */
+const signInObserver = singleton<{ fn?: (did: string | undefined) => void }>("__tvlogSignInObserver", () => ({}));
+
+export function observeSignIn(fn: (did: string | undefined) => void): void {
+  signInObserver.fn = fn;
+}
+
+/**
  * Best-effort sign-in hook. Probes and caches spaces capability on the
  * session for an account that uses its diary space — the whole diary there
  * (diary mode "space"), private notes, or a token from the spaces client
@@ -531,7 +542,7 @@ export async function initSpacesForSession(
 ): Promise<void> {
   const did = agent.did;
   // Both sign-in paths come through here: tell the appview (never throws).
-  noteSignIn(did);
+  signInObserver.fn?.(did);
   const usesSpace =
     spacesExpectedFor(session) || session.diaryMode?.noteVisibility === "private";
   if (!usesSpace && session.oauthClient !== "spaces") {

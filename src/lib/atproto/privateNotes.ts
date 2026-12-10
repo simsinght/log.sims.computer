@@ -38,7 +38,6 @@ import {
   type WriteDestination,
 } from "./write.ts";
 import { rkeyFromUri } from "./writeObserver.ts";
-import type { NotesRoute } from "./routing.ts";
 import { isRateLimitedError, now as budgetNow, sleep as budgetSleep } from "./writeBudget.ts";
 
 export const NOTE_COLLECTION = "at.stim.tv.note";
@@ -126,6 +125,35 @@ export function repoNotesRoute(
   }
   return { write: "inline", spaceUri: readable ? space : null, choice, ...f };
 }
+
+/**
+ * Where note text goes and where private notes are read from.
+ *  - write "inline": inside the log record, wherever the diary lives (a
+ *    public-notes repo diary, or a whole diary in a space).
+ *  - write "private": an at.stim.tv.note in `spaceUri` (the diary space),
+ *    rkey = the log's rkey; the public log carries no note. Never the public
+ *    record, whatever fails.
+ *  - write "unavailable": the account's mode couldn't be read and nothing
+ *    was known before; note writes are refused with `message`.
+ * `spaceUri` is set whenever private notes can be read for a repo diary
+ * (always for "private"; for "inline"/"unavailable" when this session's
+ * token reaches the diary space, so notes kept private before the setting was
+ * turned off still show). Null for a whole diary in a space.
+ * `choice` is set when this session can write a note to either home, so the
+ * owner may pick Public / Private per note (canChooseNoteVisibility).
+ */
+export type NotesRoute = (
+  | { write: "inline"; spaceUri: string | null; choice?: boolean }
+  | { write: "private"; spaceUri: string; choice?: boolean }
+  // Friends-only by default (Settings: Friends): new notes go to the
+  // friends space, or are refused when this session can't reach it.
+  | { write: "friends"; spaceUri: string | null; choice?: boolean }
+  | { write: "unavailable"; spaceUri: string | null; message: string; choice?: undefined }
+) & {
+  // The account's friends space and this session's access to it
+  // (src/lib/friendsNotes/access.ts). Absent for a whole diary in a space.
+  friends?: FriendsRoute;
+};
 
 /**
  * The friends space as routing sees it for this session (src/lib/friendsNotes):

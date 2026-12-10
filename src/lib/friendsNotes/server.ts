@@ -21,7 +21,7 @@
  *    reached only through src/lib/net/safeFetch.ts.
  */
 import { Agent, AtpAgent } from "@atproto/api";
-import { getStore } from "@/lib/appview/service";
+import { getStore, observeFollowChanges } from "@/lib/appview/service";
 import { getSessionOAuthClient } from "@/lib/atproto/oauth";
 import { latestPasswordSession, savePasswordSession, forgetPasswordSession } from "@/lib/atproto/passwordTokens";
 import { resolveIdentity } from "@/lib/atproto/identity";
@@ -327,6 +327,11 @@ export function friendsActivity(agent: Agent, did: string): void {
   } catch {
     // never in the way of the request
   }
+}
+
+/** Server start (instrumentation.ts): follow changes the appview sees reach friendsFollowChanged. */
+export function startFriendsNotes(): void {
+  observeFollowChanges(friendsFollowChanged);
 }
 
 /**
