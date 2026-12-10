@@ -1,5 +1,6 @@
 "use client";
 
+import { NAV_TUCKED_ATTR } from "@/lib/client/tuckNav";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -64,10 +65,21 @@ function isEditable(el: Element | null): boolean {
  * fixed button floating mid-screen or behind it), and, when `onScroll`, while
  * the page scrolls down (rows' own right-edge controls pass under the corner).
  * Back on any scroll up, and at the very bottom, which the body padding
- * clears.
+ * clears. Also while a page asks (useTuckFloatingNav: an edit mode whose rows
+ * have their own controls at the right edge).
  */
 function useTucked(onScroll: boolean): boolean {
   const [typing, setTyping] = useState(false);
+  const [asked, setAsked] = useState(false);
+
+  useEffect(() => {
+    const el = document.documentElement;
+    const read = () => setAsked(el.hasAttribute(NAV_TUCKED_ATTR));
+    read();
+    const mo = new MutationObserver(read);
+    mo.observe(el, { attributes: true, attributeFilter: [NAV_TUCKED_ATTR] });
+    return () => mo.disconnect();
+  }, []);
   const [scrolledAway, setScrolledAway] = useState(false);
 
   useEffect(() => {
@@ -108,7 +120,7 @@ function useTucked(onScroll: boolean): boolean {
     };
   }, [onScroll]);
 
-  return typing || scrolledAway;
+  return typing || scrolledAway || asked;
 }
 
 const MAIN_POSITION = {

@@ -7,7 +7,7 @@ import { memberDisplayName } from "@/lib/displayNameServer";
 import { profileHref } from "@/lib/routes";
 import { SLOW_DOWN_MESSAGE } from "@/lib/tiers/messages";
 import { FAVORITE_KINDS } from "@/lib/favorites";
-import { favoriteLimits, moreHref } from "@/lib/favoritesPaging";
+import { favoriteLimits, kindParam } from "@/lib/favoritesPaging";
 import { FavoritesView } from "@/components/FavoritesView";
 import { Page } from "@/components/ui/Page";
 
@@ -32,13 +32,13 @@ export default async function PersonFavoritesPage({
     actor = null;
   }
   if (actor?.did === agent.did) redirect("/profile/favorites");
-  const limits = favoriteLimits(await searchParams);
+  const sp = await searchParams;
+  const limits = favoriteLimits(sp);
   const r = actor ? await personFavoriteSections(actor.did, limits) : null;
   const name = actor ? (memberDisplayName(actor.did) ?? actor.displayName ?? actor.handle ?? actor.did) : null;
-  const base = actor ? `${profileHref(actor.handle ?? actor.did)}/favorites` : "";
   const subtitle =
     actor && name ? (
-      <p className="mt-1 truncate text-sm text-gray-400">
+      <p className="min-w-0 truncate text-sm text-gray-400">
         <Link href={profileHref(actor.handle ?? actor.did)} prefetch={false} className="hover:text-gray-200">
           {name}
         </Link>
@@ -49,14 +49,15 @@ export default async function PersonFavoritesPage({
         kind: k,
         items: r.sections[k].items,
         total: r.sections[k].total,
-        moreHref: r.sections[k].total > r.sections[k].items.length ? moreHref(base, limits, k) : null,
       }))
     : [];
   return (
     <Page>
-      <div className="container mx-auto max-w-3xl px-4 pb-12 pt-8">
+      <div className="container mx-auto max-w-3xl px-4 pb-12 pt-0 sm:pt-8">
         <FavoritesView
           sections={sections}
+          initialKind={kindParam(sp)}
+          limits={limits}
           subtitle={subtitle}
           editable={false}
           emptyText={

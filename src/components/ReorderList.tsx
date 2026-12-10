@@ -8,6 +8,7 @@ import { CloseIcon } from "@/components/ui/icons/CloseIcon";
 import { showToast } from "@/components/Toaster";
 import { apiFetch, readJson } from "@/lib/client/apiFetch";
 import { MAX_WRITES_PER_MOVE } from "@/lib/ordering";
+import { useTuckFloatingNav } from "@/lib/client/tuckNav";
 
 /** One row of a ReorderList. */
 export interface ReorderItem {
@@ -81,6 +82,8 @@ export function ReorderList({
   itemsRef.current = items;
 
   const helpId = useId();
+  // The floating Home button would sit over the rows' right-edge controls.
+  useTuckFloatingNav(true);
   // Different rows from the parent (a server refresh, a removal) reset the
   // list; the same rows in another order (our own moves echoed back) don't.
   const sig = initial
