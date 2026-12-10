@@ -1,16 +1,16 @@
 import { requireAgent } from "@/lib/requireAuth";
 import { favoriteSections } from "@/lib/appview/readers";
 import { errFields } from "@/lib/errors";
-import { FAVORITE_KINDS } from "@/lib/favorites";
-import { favoriteLimits, kindParam } from "@/lib/favoritesPaging";
-import { FavoritesView, type FavoritesSectionData } from "@/components/FavoritesView";
+import { expandParam, favoriteLimits, kindParam, kindsOf } from "@/lib/favoritesPaging";
+import { favoritesPageData, type FavoritesPageData } from "@/lib/favoritesPage";
+import { FavoritesView } from "@/components/FavoritesView";
 import { Page } from "@/components/ui/Page";
 
 export const dynamic = "force-dynamic";
 
 // Every favorite (the profile's Favorites "See all"): one kind at a time
-// (the title's switch, ?kind=), each in the user's order, paged per kind;
-// "Edit" reorders.
+// (the title's switch, ?kind=). Shows in the user's order ("Edit"
+// reorders); seasons and episodes grouped by show (src/lib/favoritesPage.ts).
 export default async function OwnFavoritesPage({
   searchParams,
 }: {
@@ -19,15 +19,13 @@ export default async function OwnFavoritesPage({
   const agent = await requireAgent();
   const sp = await searchParams;
   const limits = favoriteLimits(sp);
-  let sections: FavoritesSectionData[] = [];
+  let data: FavoritesPageData = { totals: { show: 0, season: 0, episode: 0 }, shows: [], groups: {} };
   let failed = false;
   try {
-    const got = await favoriteSections(agent, limits);
-    sections = FAVORITE_KINDS.map((k) => ({
-      kind: k,
-      items: got[k].items,
-      total: got[k].total,
-    }));
+    // Seasons and episodes whole: they are grouped (and paged by group) here.
+    const got = await favoriteSections(agent, { show: limits.show, season: Infinity, episode: Infinity });
+    const totals = { show: got.show.total, season: got.season.total, episode: got.episode.total };
+    data = await favoritesPageData(got, kindsOf(totals, kindParam(sp)).shown, limits, expandParam(sp));
   } catch (err) {
     failed = true;
     console.error("[profile/favorites] read failed", { did: agent.did, ...errFields(err) });
@@ -36,7 +34,7 @@ export default async function OwnFavoritesPage({
     <Page>
       <div className="container mx-auto max-w-3xl px-4 pb-12 pt-0 sm:pt-8">
         <FavoritesView
-          sections={sections}
+          data={data}
           initialKind={kindParam(sp)}
           limits={limits}
           editable

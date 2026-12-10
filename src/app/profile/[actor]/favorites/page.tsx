@@ -6,8 +6,8 @@ import { personFavoriteSections } from "@/lib/social/person";
 import { memberDisplayName } from "@/lib/displayNameServer";
 import { profileHref } from "@/lib/routes";
 import { SLOW_DOWN_MESSAGE } from "@/lib/tiers/messages";
-import { FAVORITE_KINDS } from "@/lib/favorites";
-import { favoriteLimits, kindParam } from "@/lib/favoritesPaging";
+import { expandParam, favoriteLimits, kindParam, kindsOf } from "@/lib/favoritesPaging";
+import { favoritesPageData, type FavoritesPageData } from "@/lib/favoritesPage";
 import { FavoritesView } from "@/components/FavoritesView";
 import { Page } from "@/components/ui/Page";
 
@@ -34,7 +34,9 @@ export default async function PersonFavoritesPage({
   if (actor?.did === agent.did) redirect("/profile/favorites");
   const sp = await searchParams;
   const limits = favoriteLimits(sp);
-  const r = actor ? await personFavoriteSections(actor.did, limits) : null;
+  const r = actor
+    ? await personFavoriteSections(actor.did, { show: limits.show, season: Infinity, episode: Infinity })
+    : null;
   const name = actor ? (memberDisplayName(actor.did) ?? actor.displayName ?? actor.handle ?? actor.did) : null;
   const subtitle =
     actor && name ? (
@@ -44,18 +46,16 @@ export default async function PersonFavoritesPage({
         </Link>
       </p>
     ) : null;
-  const sections = r?.ok
-    ? FAVORITE_KINDS.map((k) => ({
-        kind: k,
-        items: r.sections[k].items,
-        total: r.sections[k].total,
-      }))
-    : [];
+  let data: FavoritesPageData = { totals: { show: 0, season: 0, episode: 0 }, shows: [], groups: {} };
+  if (r?.ok) {
+    const totals = { show: r.sections.show.total, season: r.sections.season.total, episode: r.sections.episode.total };
+    data = await favoritesPageData(r.sections, kindsOf(totals, kindParam(sp)).shown, limits, expandParam(sp));
+  }
   return (
     <Page>
       <div className="container mx-auto max-w-3xl px-4 pb-12 pt-0 sm:pt-8">
         <FavoritesView
-          sections={sections}
+          data={data}
           initialKind={kindParam(sp)}
           limits={limits}
           subtitle={subtitle}

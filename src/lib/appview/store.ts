@@ -506,8 +506,9 @@ const MIGRATIONS: string[] = [
   // subject can both exist (readers take the new one). kind: 'show' |
   // 'season' | 'episode' (from the key), so a profile's top shows is one
   // small range of favorites_by_kind however many episodes are favorited.
-  // position (favorites and list_items): the record's `position` order key
-  // when valid (fractionalIndex.ts isOrderKey), else NULL; filled here from
+  // position (favorite SHOWS and list_items; seasons/episodes have no manual
+  // order): the record's `position` order key when valid
+  // (fractionalIndex.ts isOrderKey), else NULL; filled here from
   // the stored JSON. No re-read: the new collections didn't exist before
   // this release, so no account has records there to miss.
   `
@@ -537,7 +538,7 @@ const MIGRATIONS: string[] = [
   DROP TABLE favorites;
   ALTER TABLE favorites_v13 RENAME TO favorites;
   UPDATE favorites SET position = NULL WHERE position IS NOT NULL AND (
-    typeof(position) != 'text' OR length(position) < 1 OR length(position) > 64
+    kind != 'show' OR typeof(position) != 'text' OR length(position) < 1 OR length(position) > 64
     OR position GLOB '*[^0-9A-Za-z]*');
   CREATE INDEX favorites_by_kind ON favorites (did, kind, position, created_ms DESC);
   CREATE INDEX favorites_by_rkey ON favorites (did, rkey);
@@ -1374,7 +1375,7 @@ function makeStore(db: DatabaseSync, file: string) {
     favorites(did: string, opts: { kind?: FavoriteKind; limit?: number } = {}): Favorite[] {
       const where = opts.kind ? "f.did = ? AND f.kind = ?" : "f.did = ?";
       const args: (string | number)[] = opts.kind ? [did, opts.kind] : [did];
-      const limit = opts.limit === undefined ? -1 : Math.max(0, Math.trunc(opts.limit));
+      const limit = opts.limit === undefined || !Number.isFinite(opts.limit) ? -1 : Math.max(0, Math.trunc(opts.limit));
       const rows = q(
         `SELECT f.collection, f.rkey, f.tmdb_id, f.season, f.episode, f.title, f.poster_url, f.created_at,
            f.created_ms, f.position

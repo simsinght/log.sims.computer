@@ -11,12 +11,10 @@ import TitleSwitch, { type SwitchOption } from "@/components/TitleSwitch";
 import { showToast } from "@/components/Toaster";
 import { apiFetch, apiError } from "@/lib/client/apiFetch";
 import { favoritesQuery, kindsOf } from "@/lib/favoritesPaging";
-
-export interface FavoritesSectionData {
-  kind: FavoriteKind;
-  items: Favorite[];
-  total: number;
-}
+import type { FavoriteGroupData, FavoritesPageData } from "@/lib/favoritesPage";
+import EpisodeArt from "@/components/EpisodeArt";
+import { Poster, THUMB_POSTER_BOX } from "@/components/ui/Poster";
+import { episodeHref, seasonHref, showHref } from "@/lib/routes";
 
 // /history's switch labels, in its order.
 const LABELS: Record<FavoriteKind, string> = { episode: "Episodes", season: "Seasons", show: "Shows" };
@@ -29,24 +27,74 @@ function toItem(f: Favorite): ReorderItem {
   return { key: f.rkey, title, caption, posterUrl: f.posterUrl };
 }
 
+const quiet = "text-gray-400 hover:text-white";
+
+/** A show's group (Seasons / Episodes views): the show as a quiet heading, its rows, "Show all N". */
+function Group({ g, kind, allHref }: { g: FavoriteGroupData; kind: "season" | "episode"; allHref: string }) {
+  const title = g.title ?? "Untitled";
+  return (
+    <section className="mt-6 first:mt-0">
+      <h2 className="truncate text-sm font-semibold text-gray-300">
+        <Link href={showHref(g.tmdbId)} prefetch={false} className="hover:text-white">
+          {title}
+        </Link>
+      </h2>
+      <ul className="mt-1">
+        {g.rows.map(({ favorite: f, name, stillUrl }) =>
+          kind === "episode" ? (
+            <li key={f.rkey}>
+              <Link
+                href={episodeHref(f.tmdbId, f.season ?? 0, f.episode ?? 0)}
+                prefetch={false}
+                className="flex min-h-14 items-center gap-3 py-2"
+              >
+                <div className="w-24 shrink-0">
+                  <EpisodeArt stillUrl={stillUrl ?? null} backdropUrl={null} posterUrl={f.posterUrl} sizes="96px" className="rounded" />
+                </div>
+                <p className="min-w-0 flex-1 truncate text-sm">
+                  {`S${f.season}E${f.episode}`}
+                  {name ? <span className="text-gray-400">{` · ${name}`}</span> : null}
+                </p>
+              </Link>
+            </li>
+          ) : (
+            <li key={f.rkey}>
+              <Link href={seasonHref(f.tmdbId, f.season ?? 0)} prefetch={false} className="flex min-h-14 items-center gap-3 py-2">
+                <Poster url={f.posterUrl} box={THUMB_POSTER_BOX} sizes="40px" fallback={null} />
+                <p className="min-w-0 flex-1 truncate text-sm">{f.season === 0 ? "Specials" : `Season ${f.season}`}</p>
+              </Link>
+            </li>
+          ),
+        )}
+      </ul>
+      {g.total > g.rows.length && (
+        <Link href={allHref} scroll={false} prefetch={false} className={`${buttonBase} ${quiet}`}>
+          Show all {g.total}
+        </Link>
+      )}
+    </section>
+  );
+}
+
 /**
  * The favorites page (own and other people's): ONE kind at a time, picked
  * with /history's title switch (TitleSwitch) among the kinds that have
  * favorites (no switch when there is only one kind), kept in `?kind=`.
- * Each kind in its owner's order with its own "Show more" (`?shows=` /
- * `?seasons=` / `?episodes=`). On the own page, "Edit" turns the shown kind
- * into a ReorderList (drag, "Move to top", remove); "Done" goes back to the
- * grid. Switching kinds leaves Edit.
+ * Shows: a poster grid in the owner's order; on the own page "Edit" turns
+ * it into a ReorderList (drag, "Move to top", remove). Seasons and
+ * Episodes: grouped by show (newest group first; seasons with their
+ * posters, episodes with their stills), paged by groups; no manual order
+ * and no Edit there (the heart on the season / episode page removes one).
  */
 export function FavoritesView({
-  sections,
+  data,
   initialKind,
   limits,
   subtitle,
   editable,
   emptyText,
 }: {
-  sections: FavoritesSectionData[];
+  data: FavoritesPageData;
   initialKind: FavoriteKind | null;
   limits: Record<FavoriteKind, number>;
   subtitle?: React.ReactNode;
@@ -54,22 +102,19 @@ export function FavoritesView({
   emptyText: string;
 }) {
   const router = useRouter();
-  const totals = { show: 0, season: 0, episode: 0 } as Record<FavoriteKind, number>;
-  for (const s of sections) totals[s.kind] = s.total;
-  const { offered, shown: fallback } = kindsOf(totals, initialKind);
+  const { offered, shown: fallback } = kindsOf(data.totals, initialKind);
   const [picked, setPicked] = useState<FavoriteKind>(fallback);
   const kind = offered.includes(picked) ? picked : fallback;
   const [editing, setEditing] = useState(false);
-  const section = sections.find((s) => s.kind === kind);
-  const items = section?.items ?? [];
+  const items = kind === "show" ? data.shows : [];
+  const grouped = kind === "show" ? null : data.groups[kind];
 
   function pick(k: FavoriteKind) {
     setPicked(k);
     setEditing(false);
-    // Back and refresh keep the kind (no navigation, no new history entry).
-    try {
-      window.history.replaceState(window.history.state, "", `${window.location.pathname}?${favoritesQuery(k, limits)}`);
-    } catch {}
+    // The server renders each kind's rows (grouping, stills): navigate, in
+    // place (no new history entry), so back and refresh keep the kind.
+    router.replace(`${window.location.pathname}?${favoritesQuery(k, limits)}`, { scroll: false });
   }
 
   // A fresh server render at this kind's URL (router.refresh would bring
@@ -96,7 +141,11 @@ export function FavoritesView({
   }
 
   const options: SwitchOption<FavoriteKind>[] = offered.map((k) => ({ v: k, label: LABELS[k] }));
-  const more = section !== undefined && section.total > section.items.length;
+  const more =
+    kind === "show"
+      ? data.totals.show > data.shows.length
+      : grouped !== undefined && grouped !== null && grouped.totalGroups > grouped.groups.length;
+  const empty = kind === "show" ? items.length === 0 : !grouped || grouped.groups.length === 0;
 
   return (
     <>
@@ -106,6 +155,7 @@ export function FavoritesView({
       <div className="flex min-h-11 items-center gap-4 pr-28 sm:pr-0">
         {subtitle}
         {editable &&
+          kind === "show" &&
           items.length > 0 &&
           (editing ? (
             <button
@@ -132,8 +182,17 @@ export function FavoritesView({
           ))}
       </div>
       <div className="mt-4">
-        {items.length === 0 ? (
-          <p className="text-sm text-gray-500">{emptyText}</p>
+        {empty ? (
+          <p className="text-sm text-gray-500">{data.totals[kind] > 0 ? "" : emptyText}</p>
+        ) : grouped ? (
+          grouped.groups.map((g) => (
+            <Group
+              key={g.tmdbId}
+              g={g}
+              kind={kind as "season" | "episode"}
+              allHref={`?${favoritesQuery(kind, limits, null, g.tmdbId)}`}
+            />
+          ))
         ) : editing ? (
           <ReorderList
             key={kind}
@@ -152,7 +211,7 @@ export function FavoritesView({
             href={`?${favoritesQuery(kind, limits, kind)}`}
             scroll={false}
             prefetch={false}
-            className={`${buttonBase} mt-2 text-gray-400 hover:text-white`}
+            className={`${buttonBase} mt-2 ${quiet}`}
           >
             Show more
           </Link>

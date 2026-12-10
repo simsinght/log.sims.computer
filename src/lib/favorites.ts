@@ -22,11 +22,12 @@
  * by name, so the record has no mediaType; a value other than "tv" written by
  * someone else makes the record unreadable here (tvlog is TV only).
  *
- * Order: the user can reorder their favorites (src/lib/ordering.ts). A
- * record may carry `position`, a fractional order key
- * (src/lib/fractionalIndex.ts); favorites with one come first, ascending,
- * then the rest newest first (byOrder). A position that isn't a valid key
- * (someone else's garbage) counts as none.
+ * Order: the user can reorder their favorite SHOWS (src/lib/ordering.ts).
+ * A show record may carry `position`, a fractional order key
+ * (src/lib/fractionalIndex.ts); shows with one come first, ascending, then
+ * the rest newest first (byOrder). A position that isn't a valid key
+ * (someone else's garbage) counts as none. Seasons and episodes have no
+ * manual order: they are shown grouped by show (groupFavorites).
  *
  * Only relative, import-free-at-runtime modules: the appview's derive step,
  * the API route and scripts/favorites-check.ts all load this, the last under
@@ -210,7 +211,9 @@ export function toFavorite(rkey: string, value: unknown, collection: string = FA
     posterUrl: typeof v.posterUrl === "string" && /^https:\/\//.test(v.posterUrl) ? v.posterUrl : null,
     createdAt,
     createdMs: Number.isNaN(t) ? 0 : t,
-    position: orderKeyOf(v.position),
+    // Only shows have a manual order; seasons and episodes are grouped by
+    // show (groupFavorites), so a position on one is ignored.
+    position: kind === "show" ? orderKeyOf(v.position) : null,
   };
 }
 
@@ -238,6 +241,54 @@ export function dedupeFavorites<T extends { favorite: Favorite } | Favorite>(xs:
     if (!prev || (isLegacyFavorite(fav(prev)) && !isLegacyFavorite(fav(x)))) by.set(fav(x).rkey, x);
   }
   return [...by.values()];
+}
+
+/** One show's favorites of one kind (the favorites page's Seasons / Episodes views). */
+export interface FavoriteGroup {
+  tmdbId: number;
+  title: string | null;
+  // The newest favorite in the group (groups are ordered by it).
+  latestMs: number;
+  total: number;
+  // Season/episode order; the first `perGroup` unless expanded.
+  items: Favorite[];
+}
+
+/**
+ * Season or episode favorites grouped by show (pure): groups newest first
+ * (by their most recently favorited item; ties by show id), each group's
+ * items in season / episode order. Bounded for a page: the first `groups`
+ * groups, each cut to `perGroup` items unless it is `expand` (a show id).
+ */
+export function groupFavorites(
+  all: readonly Favorite[],
+  opts: { groups: number; perGroup: number; expand?: number | null },
+): { groups: FavoriteGroup[]; totalGroups: number } {
+  const by = new Map<number, Favorite[]>();
+  for (const f of all) {
+    let arr = by.get(f.tmdbId);
+    if (!arr) by.set(f.tmdbId, (arr = []));
+    arr.push(f);
+  }
+  const groups = [...by.entries()].map(([tmdbId, items]) => {
+    const sorted = [...items].sort(
+      (a, b) => (a.season ?? -1) - (b.season ?? -1) || (a.episode ?? -1) - (b.episode ?? -1),
+    );
+    return {
+      tmdbId,
+      title: items.find((f) => f.title)?.title ?? null,
+      latestMs: Math.max(...items.map((f) => f.createdMs)),
+      total: items.length,
+      items: sorted,
+    };
+  });
+  groups.sort((a, b) => b.latestMs - a.latestMs || a.tmdbId - b.tmdbId);
+  return {
+    totalGroups: groups.length,
+    groups: groups
+      .slice(0, opts.groups)
+      .map((g) => (g.tmdbId === opts.expand ? g : { ...g, items: g.items.slice(0, opts.perGroup) })),
+  };
 }
 
 /** The favorites of one show, as keys (show, its seasons, its episodes). */

@@ -125,8 +125,8 @@ console.log("lexicon files");
   const read = (id: string) => JSON.parse(fs.readFileSync(new URL(`../lexicons/${id}.json`, import.meta.url), "utf8"));
   for (const [id, required, fields] of [
     [FAVORITE_COLLECTION, ["tmdbId", "createdAt"], ["tmdbId", "title", "posterUrl", "position", "createdAt"]],
-    [FAVORITE_SEASON_COLLECTION, ["tmdbId", "season", "createdAt"], ["tmdbId", "season", "title", "posterUrl", "position", "createdAt"]],
-    [FAVORITE_EPISODE_COLLECTION, ["tmdbId", "season", "episode", "createdAt"], ["tmdbId", "season", "episode", "title", "posterUrl", "position", "createdAt"]],
+    [FAVORITE_SEASON_COLLECTION, ["tmdbId", "season", "createdAt"], ["tmdbId", "season", "title", "posterUrl", "createdAt"]],
+    [FAVORITE_EPISODE_COLLECTION, ["tmdbId", "season", "episode", "createdAt"], ["tmdbId", "season", "episode", "title", "posterUrl", "createdAt"]],
   ] as const) {
     const lex = read(id);
     const main = lex.defs.main;
@@ -135,7 +135,9 @@ console.log("lexicon files");
     check(`${id}: required ${required.join(" + ")}`, JSON.stringify(main.record.required) === JSON.stringify(required), main.record.required);
     check(`${id}: no mediaType property`, !("mediaType" in main.record.properties));
     check(`${id}: exactly the fields the code writes`, Object.keys(main.record.properties).sort().join() === [...fields].sort().join(), Object.keys(main.record.properties));
-    check(`${id}: position is a string of at most 64`, main.record.properties.position.type === "string" && main.record.properties.position.maxLength === 64);
+    if (id === FAVORITE_COLLECTION) {
+      check(`${id}: position is a string of at most 64`, main.record.properties.position.type === "string" && main.record.properties.position.maxLength === 64);
+    }
   }
   check("show lexicon: no season/episode any more", !("season" in read(FAVORITE_COLLECTION).defs.main.record.properties));
 }
@@ -330,7 +332,7 @@ console.log("appview: collection, backfill plan, indexed marker");
   check("live delete removes the row", s.favorites(D).map((f) => f.rkey).join() === "10-s1");
   // Mid-migration: the legacy season and its moved copy both indexed.
   s.applyUpsert(D, FAVORITE_SEASON_COLLECTION, "10-s1", "e", "repo", { tmdbId: "10", season: 1, createdAt: "2026-12-01T00:00:00Z", position: "V" });
-  check("legacy + moved copy: shown once, the new one", JSON.stringify(s.favorites(D).map((f) => [f.collection, f.rkey, f.position])) === JSON.stringify([[FAVORITE_SEASON_COLLECTION, "10-s1", "V"]]), s.favorites(D));
+  check("legacy + moved copy: shown once, the new one (a season's position ignored)", JSON.stringify(s.favorites(D).map((f) => [f.collection, f.rkey, f.position])) === JSON.stringify([[FAVORITE_SEASON_COLLECTION, "10-s1", null]]), s.favorites(D));
   check("…and counted once", s.favoriteCounts(D).season === 1);
   check("hasLegacyFavorites: yes", s.hasLegacyFavorites(D));
   s.applyDelete(D, FAVORITE_COLLECTION, "10-s1");

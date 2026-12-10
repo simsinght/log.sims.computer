@@ -116,7 +116,7 @@ export async function favoriteSource(
   };
 }
 
-/** Moves one favorite within its kind (favorites always live in the public repo). */
+/** Moves one favorite SHOW (the only kind with a manual order; favorites always live in the public repo). */
 export async function moveFavorite(
   agent: Agent,
   did: string,
@@ -126,6 +126,8 @@ export async function moveFavorite(
   const subject = parseFavoriteRkey(req.key);
   if (!subject) throw new OrderError("Invalid key", 400);
   const kind = favoriteKind(subject);
+  // Only shows have a manual order (seasons and episodes are grouped by show).
+  if (kind !== "show") throw new OrderError("Only favorite shows can be reordered.", 400);
   const source = await favoriteSource(agent, did, kind, indexed(kind));
   const r = await writeMove(agent, PUBLIC_REPO, did, favoriteCollection(kind), source, req);
   return { order: r.order, written: r.written, recomputed: r.recomputed, positioned: r.positioned, kind };

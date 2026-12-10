@@ -192,9 +192,6 @@ console.log("writes: one record, a batch, every home, the record's own collectio
     check(`${home}: a first reorder between unpositioned items is ONE applyWrites of updates`, calls.length === 1 && calls[0].includes("batch") && calls[0].split("update").length - 1 === 2 && batch.written === 2, calls);
     check(`${home}: the answer says how many lead with a position`, batch.positioned === 2 && one.positioned === 1);
   }
-  calls.length = 0;
-  await writeMove(agent as never, homes.public, DID, "at.stim.tv.favoriteSeason", source({ a: "at.stim.tv.favorite", b: "at.stim.tv.favoriteSeason", c: "at.stim.tv.favoriteSeason" }), { key: "c", after: "a", before: "b" });
-  check("a legacy favorite is rewritten in its own collection", calls[0]?.includes("at.stim.tv.favorite/a") && calls[0]?.includes("at.stim.tv.favoriteSeason/c"), calls);
   let refused = "";
   try {
     await writeMove(agent as never, homes.public, DID, "x", source(), { key: "c", after: "zz", before: "yy" });
@@ -202,6 +199,39 @@ console.log("writes: one record, a batch, every home, the record's own collectio
     refused = `${(err as { name?: string }).name} ${(err as { status?: number }).status}`;
   }
   check("both neighbours gone: OrderError 409, nothing written", refused === "OrderError 409", refused);
+  const { moveFavorite } = await import("../src/lib/atproto/order.ts");
+  let kindRefused = "";
+  try {
+    await moveFavorite(agent as never, DID, { key: "1-s2e3", after: null }, () => null);
+  } catch (err) {
+    kindRefused = `${(err as { status?: number }).status}`;
+  }
+  check("seasons and episodes have no manual order: the order route refuses them (400)", kindRefused === "400", kindRefused);
+}
+
+console.log("seasons and episodes: grouped by show");
+{
+  const f = (rkey: string, createdAt: string, extra: Record<string, unknown> = {}) => {
+    const s = fav.parseFavoriteRkey(rkey)!;
+    return fav.toFavorite(rkey, { tmdbId: String(s.tmdbId), season: s.season ?? undefined, episode: s.episode ?? undefined, createdAt, title: `T${s.tmdbId}`, ...extra }, "at.stim.tv.favoriteEpisode")!;
+  };
+  check("a position on an episode record is ignored", f("1-s1e1", "2026-12-01T00:00:00Z", { position: "V" }).position === null);
+  const eps = [
+    f("1-s2e1", "2026-12-01T00:00:00Z"),
+    f("1-s1e5", "2026-12-02T00:00:00Z"),
+    f("1-s1e2", "2026-12-03T00:00:00Z"),
+    f("2-s3e9", "2026-12-05T00:00:00Z"),
+    f("3-s1e1", "2026-12-04T00:00:00Z"),
+    ...Array.from({ length: 15 }, (_, i) => f(`4-s1e${i + 1}`, "2026-11-01T00:00:00Z")),
+  ];
+  const all = fav.groupFavorites(eps, { groups: 20, perGroup: 12 });
+  check("groups newest first (by their newest favorite)", all.groups.map((g) => g.tmdbId).join() === "2,3,1,4" && all.totalGroups === 4, all.groups.map((g) => g.tmdbId));
+  check("a group's episodes in season/episode order", all.groups[2].items.map((x) => x.rkey).join() === "1-s1e2,1-s1e5,1-s2e1");
+  check("a big group is cut to perGroup, with its total", all.groups[3].items.length === 12 && all.groups[3].total === 15);
+  const expanded = fav.groupFavorites(eps, { groups: 20, perGroup: 12, expand: 4 });
+  check("…and shown whole when expanded", expanded.groups[3].items.length === 15);
+  const paged = fav.groupFavorites(eps, { groups: 2, perGroup: 12 });
+  check("paged by groups", paged.groups.length === 2 && paged.totalGroups === 4);
 }
 
 const { openStore, SCHEMA_VERSION } = await import("../src/lib/appview/store.ts");
@@ -238,7 +268,7 @@ console.log("appview: migration v13 (positions and kinds from stored JSON)");
   check(`migrates to v${SCHEMA_VERSION} (13)`, m.schemaVersion() === 13 && SCHEMA_VERSION === 13);
   const rows = m.favorites(D);
   check("positions from JSON; an invalid one is NULL", rows.find((r) => r.rkey === "1")?.position === "V" && rows.find((r) => r.rkey === "2")?.position === null);
-  check("kinds from the key's fields", m.favorites(D, { kind: "show" }).length === 2 && m.favorites(D, { kind: "season" }).length === 1 && m.favorites(D, { kind: "episode" })[0]?.position === "a");
+  check("kinds from the key's fields", m.favorites(D, { kind: "show" }).length === 2 && m.favorites(D, { kind: "season" }).length === 1 && m.favorites(D, { kind: "episode" }).length === 1 && m.favorites(D, { kind: "episode" })[0].position === null);
   check("old rows sit in at.stim.tv.favorite (legacy for season/episode)", rows.every((r) => r.collection === "at.stim.tv.favorite") && m.hasLegacyFavorites(D));
   const { DatabaseSync: DB2 } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite");
   m.close();
@@ -277,7 +307,8 @@ console.log("a 1,500-favorite account");
   const page1 = s.favorites(D, { kind: "episode", limit: 60 });
   const page2 = s.favorites(D, { kind: "episode", limit: 120 });
   check("episodes page: 60, then 120, same prefix, newest first", page1.length === 60 && page2.length === 120 && page2.slice(0, 60).map((f) => f.rkey).join() === page1.map((f) => f.rkey).join());
-  // Every move over the whole episode set stays within the bound.
+  // The planner over a 1,350-item order (generic; only shows are reordered
+  // in the app) stays within the bound.
   const entries = s.favorites(D, { kind: "episode" }).map((f) => ({ key: f.rkey, position: f.position }));
   let maxWrites = 0;
   let refusedFar = 0;
