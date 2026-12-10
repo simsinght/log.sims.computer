@@ -24,6 +24,7 @@ import {
   type TrendingShow,
 } from "@/lib/discover";
 import { hasDid } from "@/lib/authedAgent";
+import { hasUnreadNotifications } from "@/lib/notifications/server";
 
 export const dynamic = "force-dynamic";
 
@@ -84,6 +85,7 @@ export default async function Home() {
       trending={await trending}
       friends={await friends}
       people={await people}
+      unread={hasUnreadNotifications(agent.did)}
     />
   );
 }
@@ -93,19 +95,22 @@ function HomeView({
   trending,
   friends,
   people,
+  unread,
 }: {
   watching: WatchingResult;
   trending: TrendingShow[];
   friends: HomeRowItem[];
   people: Suggestion[];
+  // Something new in Activity → You (the dot beside the row's "See all").
+  unread: boolean;
 }) {
   const known = watching.knownTmdbIds ?? [];
   const discover = pickDiscover(trending, known);
   // Under Discover: the one social row (suggested people first, then the
   // activity of people followed); at the top when there is no Discover row.
   const social =
-    friends.length > 0 || people.length > 0 ? (
-      <FriendsRow key="activity" items={friends} people={people} first={discover.length === 0} />
+    friends.length > 0 || people.length > 0 || unread ? (
+      <FriendsRow key="activity" items={friends} people={people} first={discover.length === 0} unread={unread} />
     ) : null;
   return (
     <Watching
