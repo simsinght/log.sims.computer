@@ -10,6 +10,7 @@ import {
   safeNextPath,
 } from "@/lib/authGate";
 import { errFields } from "@/lib/errors";
+import { isProduction } from "@/lib/config";
 
 export const runtime = "nodejs";
 
@@ -60,7 +61,7 @@ export async function POST(request: Request) {
     const cookie = {
       httpOnly: true,
       sameSite: "lax" as const,
-      secure: process.env.NODE_ENV === "production",
+      secure: isProduction(),
       path: "/api/auth/",
       maxAge: 600,
     };

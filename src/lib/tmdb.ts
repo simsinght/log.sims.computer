@@ -8,6 +8,7 @@ import { deriveTrendingTv, type TrendingShow } from "@/lib/discover";
 import { derivePersonSearch, type TmdbPersonSearchResult } from "@/lib/personSearch";
 import { singleton } from "@/lib/singleton";
 import { inRoot } from "@/lib/rootContext";
+import { tmdbApiBaseOverride, tmdbApiKey, tmdbDiskCacheOff, tmdbLogRequests } from "@/lib/config";
 
 export type { TmdbPersonSearchResult };
 
@@ -122,7 +123,7 @@ export function isSlowDown(err: unknown): boolean {
 }
 
 function apiKey(): string | undefined {
-  return process.env.TMDB_API_KEY;
+  return tmdbApiKey();
 }
 
 export function isConfigured(): boolean {
@@ -133,13 +134,13 @@ export function isConfigured(): boolean {
 // (path only — never the query string, which carries the key). This is how
 // the per-surface TMDB counts in docs/access-patterns.md are measured.
 function logRequest(path: string): void {
-  if (process.env.TMDB_LOG_REQUESTS === "1") console.log(`[tmdb] GET ${path}`);
+  if (tmdbLogRequests()) console.log(`[tmdb] GET ${path}`);
 }
 
 // Ops/testing override for the API origin (e.g. an unroutable host to rehearse
 // a TMDB outage). Unset in production.
 function apiBase(): string {
-  return process.env.TMDB_API_BASE_URL?.trim() || TMDB_BASE_URL;
+  return tmdbApiBaseOverride() ?? TMDB_BASE_URL;
 }
 
 /**
@@ -194,12 +195,12 @@ function openTmdbCache(): TmdbCache {
     detached: inRoot,
   };
   let cache: TmdbCache;
-  const dir = process.env.TVLOG_TMDB_CACHE === "off" ? null : dataDir();
+  const dir = tmdbDiskCacheOff() ? null : dataDir();
   if (!dir) {
     cache = createTmdbCache({
       ...common,
       store: null,
-      disabledReason: process.env.TVLOG_TMDB_CACHE === "off" ? "TVLOG_TMDB_CACHE=off" : "no usable TVLOG_DATA_DIR",
+      disabledReason: tmdbDiskCacheOff() ? "TVLOG_TMDB_CACHE=off" : "no usable TVLOG_DATA_DIR",
     });
   } else {
     try {

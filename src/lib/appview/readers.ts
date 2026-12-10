@@ -99,6 +99,7 @@ import {
   watchesOfMatchedShows,
   type FilterView,
 } from "@/lib/historySearch";
+import { readerLog } from "@/lib/config";
 
 type Caller = Agent & { did: string };
 
@@ -131,7 +132,7 @@ function pagingStore(did: string): Store | null {
 
 // TVLOG_READER_LOG=1 logs which path answered each read (reader name and
 // path only — never a DID or record contents). For measuring and checks.
-const LOG_PATHS = process.env.TVLOG_READER_LOG === "1";
+const LOG_PATHS = readerLog();
 function served<T>(reader: string, path: "index" | "pds", value: T): T {
   if (LOG_PATHS) console.info(`[readers] ${reader} ${path}`);
   return value;

@@ -9,6 +9,7 @@
  */
 import type { WorkGroup, Logger } from "./parse.ts";
 import { count } from "../metrics/counters.ts";
+import { tmdbApiKey } from "../config.ts";
 
 const TMDB_BASE = "https://api.themoviedb.org/3";
 const TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p";
@@ -41,7 +42,7 @@ export function getTmdbCallCount(): number {
 }
 
 async function tmdbJson(path: string): Promise<Record<string, unknown>> {
-  const key = process.env.TMDB_API_KEY;
+  const key = tmdbApiKey();
   if (!key) throw new Error("TMDB_API_KEY not configured");
   const url = new URL(`${TMDB_BASE}${path}`);
   url.searchParams.set("api_key", key);

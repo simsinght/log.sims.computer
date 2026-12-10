@@ -35,6 +35,7 @@ import {
 } from "@/lib/atproto/listCopy";
 import { inRoot } from "@/lib/rootContext";
 import { singleton } from "@/lib/singleton";
+import { appviewOff, jetstreamHosts, listCopyOff } from "@/lib/config";
 
 const DB_FILE = "appview.sqlite";
 const CURSOR_KEY = "jetstream.cursor_us";
@@ -138,8 +139,7 @@ export function getStore(): Store | null {
   if (S.init === "ready") return S.store;
   if (S.init === "disabled") return null;
   S.init = "disabled";
-  const off = process.env.TVLOG_APPVIEW?.trim().toLowerCase();
-  if (off === "0" || off === "off" || off === "false") {
+  if (appviewOff()) {
     S.disabledReason = "TVLOG_APPVIEW=off";
     return null;
   }
@@ -177,7 +177,7 @@ export function startAppview(): void {
     if (!store || S.started) return;
     S.started = true;
     // Ops/testing override: comma-separated wss:// hosts.
-    const hosts = process.env.TVLOG_JETSTREAM_HOSTS?.split(",").map((h) => h.trim()).filter(Boolean);
+    const hosts = jetstreamHosts();
     S.jet = createJetstream({
       hosts,
       collections: PUBLIC_COLLECTIONS,
@@ -443,7 +443,7 @@ function migrateLists(agent: Agent, routing: RecordRouting, store: Store | null)
   // Ops switch: TVLOG_LIST_COPY=off holds the background copy (pages keep
   // showing the Popfeed records through the plan; a list write still runs
   // the copy for its own account first, ensureOwnLists).
-  if ((process.env.TVLOG_LIST_COPY ?? "").trim().toLowerCase() === "off") return;
+  if (listCopyOff()) return;
   try {
     if (S.migrating.has(did)) return;
     if (store ? store.migrationCompletedAt(did, LIST_COPY_MIGRATION) !== null : S.migratedNoStore.has(did)) {

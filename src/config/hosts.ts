@@ -12,9 +12,11 @@
  * none of them (a spoofed or unknown Host, a bare IP) gets the primary. So no
  * client_id, redirect URI or absolute link is ever built from a header value.
  *
- * Kept free of `@/` aliases and runtime imports so plain node scripts
- * (scripts/hosts-check.ts) and the middleware can use it directly.
+ * Kept free of `@/` aliases (its one import, ../lib/config.ts, has none of
+ * its own) so plain node scripts (scripts/hosts-check.ts) and the middleware
+ * can use it directly.
  */
+import { hostsEnv } from "../lib/config.ts";
 
 const FALLBACK_ORIGIN = "http://localhost:3000";
 
@@ -119,9 +121,8 @@ export function isConfiguredOrigin(origins: readonly string[], origin: string): 
 }
 
 // The process's configuration, read once from the environment.
-export const APP_ORIGINS: readonly string[] = Object.freeze(
-  parseHosts(process.env.TVLOG_HOSTS, process.env.BASE_URL),
-);
+const HOSTS_ENV = hostsEnv();
+export const APP_ORIGINS: readonly string[] = Object.freeze(parseHosts(HOSTS_ENV.hosts, HOSTS_ENV.baseUrl));
 
 /**
  * The primary origin: what stored sessions and OAuth states that predate

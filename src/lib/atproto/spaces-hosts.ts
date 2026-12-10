@@ -1,4 +1,5 @@
 import type { AppSession } from "@/lib/session";
+import { extraSpacesHosts } from "../config.ts";
 
 // PDS hosts tvlog uses permissioned spaces on. Shared by the login route
 // (which picks the spaces OAuth client for these hosts), sign-in (which only
@@ -22,7 +23,7 @@ const SPACES_HOSTS = new Set(
   [
     "pds.sims.computer",
     "spaces-alpha.host.bsky.network",
-    ...(process.env.SPACES_PDS_HOSTS ?? "").split(","),
+    ...extraSpacesHosts(),
   ]
     .map((h) => h.trim().toLowerCase())
     .filter(Boolean),

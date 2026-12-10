@@ -13,15 +13,6 @@
 
 export const NETWORK_COLLECTION = "at.stim.tv.log";
 
-/**
- * TVLOG_FRIENDS=off (or 0 / false) turns the whole feature off: no network
- * socket, no catch-ups or other fetches, no row. On by default.
- */
-export function friendsEnabled(env: Record<string, string | undefined> = process.env): boolean {
-  const v = env.TVLOG_FRIENDS?.trim().toLowerCase();
-  return !(v === "off" || v === "0" || v === "false");
-}
-
 const DAY = 24 * 3600 * 1000;
 
 /** At most this many items in the row. */

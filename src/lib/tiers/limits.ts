@@ -8,22 +8,12 @@
  * minus `deny`; the owner always. Everyone else is a guest. See
  * docs/architecture.md → Friends and guests.
  *
- * Erasable TS, no imports: scripts/tiers-check.mjs loads it under Node's
- * native type-stripping.
+ * Erasable TS; its one import (../config.ts) has none of its own:
+ * scripts/tiers-check.mjs loads it under Node's native type-stripping.
  */
+import { envInt, envStr } from "../config.ts";
 
 const MINUTE = 60_000;
-
-function envInt(name: string, fallback: number, min: number): number {
-  const raw = process.env[name]?.trim();
-  if (!raw) return fallback;
-  const n = Number(raw);
-  return Number.isFinite(n) && n >= min ? Math.floor(n) : fallback;
-}
-
-function envStr(name: string, fallback: string): string {
-  return process.env[name]?.trim() || fallback;
-}
 
 // --- who is a friend --------------------------------------------------------
 

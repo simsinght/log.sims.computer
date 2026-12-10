@@ -3,6 +3,7 @@ import { getSession } from "@/lib/session";
 import { OWNER_DID } from "@/lib/tiers/limits";
 import { metricsAnswer } from "@/lib/metrics/api";
 import { metricsDisabledReason, metricsHistory, metricsSampler } from "@/lib/metrics/server";
+import { metricsToken } from "@/lib/config";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -25,7 +26,7 @@ export async function GET(request: NextRequest) {
     authorization: request.headers.get("authorization"),
     sessionDid,
     ownerDid: OWNER_DID,
-    token: process.env.TVLOG_METRICS_TOKEN,
+    token: metricsToken(),
     searchParams: request.nextUrl.searchParams,
     sampler: metricsSampler(),
     disabledReason: metricsDisabledReason(),

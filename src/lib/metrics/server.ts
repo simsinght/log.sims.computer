@@ -29,6 +29,7 @@ import { count, httpGroup } from "./counters";
 import { DEFAULT_INTERVAL_MS, createSampler, type Sampler } from "./sampler";
 import { openOrRecreateMetricsStore, type MetricsStore } from "./store";
 import { singleton } from "@/lib/singleton";
+import { metricsIntervalMs, metricsOff } from "@/lib/config";
 
 const MB = 1024 * 1024;
 const DB_FILE = "metrics.sqlite";
@@ -173,8 +174,7 @@ function startHttp(): void {
 // --- start ---------------------------------------------------------------------
 
 function intervalMs(): number {
-  const raw = Number(process.env.TVLOG_METRICS_INTERVAL_S);
-  return Number.isFinite(raw) && raw >= 1 ? Math.round(raw * 1000) : DEFAULT_INTERVAL_MS;
+  return metricsIntervalMs(DEFAULT_INTERVAL_MS);
 }
 
 /** Server start (instrumentation.ts): open the history, start sampling. Idempotent. */
@@ -182,7 +182,7 @@ export function startMetrics(): void {
   if (S.started) return;
   S.started = true;
   try {
-    if (process.env.TVLOG_METRICS?.trim().toLowerCase() === "off") {
+    if (metricsOff()) {
       S.disabledReason = "TVLOG_METRICS=off";
       return;
     }

@@ -23,16 +23,17 @@ import { createJetstream, jetstreamHealth, type Jetstream } from "@/lib/appview/
 import { FOLLOWS_API } from "@/lib/tiers/limits";
 import { getSeasonEpisodesShared, getShowDetailShared, type ShowDetail, type TmdbEpisode } from "@/lib/tmdb";
 import { createFriends, type Friends, type RowItem } from "./core";
-import { NETWORK_COLLECTION, friendsEnabled, isPlausibleDid, type FriendProfile } from "./feed";
+import { NETWORK_COLLECTION, isPlausibleDid, type FriendProfile } from "./feed";
 import { guardedGetJson, vetUrl } from "@/lib/net/safeFetch";
 import { getPublicRecord } from "@/lib/social/remote";
 import { SETTINGS_COLLECTION, SETTINGS_RKEY } from "@/lib/atproto/diaryMode";
 import { inRoot } from "@/lib/rootContext";
 import { singleton } from "@/lib/singleton";
+import { friendsEnabled, jetstreamHosts, relayUrl } from "@/lib/config";
 
 const FETCH_TIMEOUT_MS = 8_000;
 const MAX_BODY_BYTES = 1024 * 1024;
-const RELAY = process.env.TVLOG_RELAY_URL?.trim() || "https://bsky.network";
+const RELAY = relayUrl();
 /** How long the home waits for the row (alongside its other reads), like Discover. */
 export const FRIENDS_WAIT_MS = 1500;
 
@@ -176,7 +177,7 @@ export function startFriends(): void {
     const f = friends();
     if (!f || S.started) return;
     S.started = true;
-    const hosts = process.env.TVLOG_JETSTREAM_HOSTS?.split(",").map((h) => h.trim()).filter(Boolean);
+    const hosts = jetstreamHosts();
     S.jet = createJetstream({
       hosts,
       collections: [NETWORK_COLLECTION],
