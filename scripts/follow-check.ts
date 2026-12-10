@@ -89,7 +89,10 @@ console.log("API subject rule");
 
 console.log("scope handling: an old session is asked only at the button");
 {
-  check("the release before follows can't follow; the current one can", !scopeCanFollow(PREVIOUS_OAUTH_SCOPE) && scopeCanFollow(OAUTH_SCOPE));
+  // PREVIOUS_OAUTH_SCOPE is now the release after follows (it lacks only
+  // the season/episode favorite grants).
+  const beforeFollows = PREVIOUS_OAUTH_SCOPE.replace(" repo:at.stim.tv.follow", "");
+  check("the release before follows can't follow; later ones can", !scopeCanFollow(beforeFollows) && scopeCanFollow(PREVIOUS_OAUTH_SCOPE) && scopeCanFollow(OAUTH_SCOPE));
   for (const [label, err] of [
     ["tvlog's own refusal (ReauthRequiredError)", new ReauthRequiredError()],
     ["the PDS's missing-scope refusal", Object.assign(new Error(`Missing required scope "repo:${FOLLOW_COLLECTION}?action=create"`), { status: 403 })],
@@ -192,13 +195,13 @@ console.log("migration v7 -> v8");
   const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite");
   const raw = new DatabaseSync(file);
   raw.exec("ALTER TABLE network_profiles DROP COLUMN tv_display_name; ALTER TABLE network_profiles DROP COLUMN tv_checked_at; ALTER TABLE network_profiles DROP COLUMN name_lc; ALTER TABLE network_profiles DROP COLUMN tv_name_lc; ALTER TABLE network_accounts DROP COLUMN logs_seen; ALTER TABLE accounts DROP COLUMN settings_indexed_at;");
-  raw.exec("DROP TABLE tv_follows; ALTER TABLE accounts DROP COLUMN follows_indexed_at; ALTER TABLE follows DROP COLUMN via; DROP TABLE friend_notes; DROP TABLE friend_spaces; DROP TABLE bsky_follows; DROP TABLE suggest_prefs; DROP TABLE suggest_dismissed; ALTER TABLE network_logs DROP COLUMN note; ALTER TABLE network_logs DROP COLUMN rewatch; DROP TABLE network_events; PRAGMA user_version = 7;");
+  raw.exec("DROP INDEX list_items_by_position; ALTER TABLE list_items DROP COLUMN position; DROP TABLE favorites; CREATE TABLE favorites (did TEXT NOT NULL, rkey TEXT NOT NULL, tmdb_id INTEGER NOT NULL, season INTEGER, episode INTEGER, title TEXT, poster_url TEXT, created_at TEXT NOT NULL, created_ms INTEGER NOT NULL, PRIMARY KEY (did, rkey)) WITHOUT ROWID; CREATE INDEX favorites_by_time ON favorites (did, created_ms DESC); DROP TABLE tv_follows; ALTER TABLE accounts DROP COLUMN follows_indexed_at; ALTER TABLE follows DROP COLUMN via; DROP TABLE friend_notes; DROP TABLE friend_spaces; DROP TABLE bsky_follows; DROP TABLE suggest_prefs; DROP TABLE suggest_dismissed; ALTER TABLE network_logs DROP COLUMN note; ALTER TABLE network_logs DROP COLUMN rewatch; DROP TABLE network_events; PRAGMA user_version = 7;");
   raw.prepare("INSERT INTO follows (viewer, did) VALUES (?, ?)").run(A, B);
   raw.prepare("INSERT INTO follow_lists (viewer, fetched_at, follows, truncated) VALUES (?, 1, 1, 0)").run(A);
   check("set up: a v7 file with a reconciled account and a Bluesky follow", (raw.prepare("SELECT last_reconcile_at AS t FROM accounts").get() as { t: number }).t === 99);
   raw.close();
   const m = openStore(file);
-  check("opens at v12 (the ladder end)", m.schemaVersion() === 12);
+  check("opens at v13 (the ladder end)", m.schemaVersion() === 13);
   check("v8 made existing follow rows Bluesky follows; v11 deleted them (nobody had opted in)", !m.isFollowed(B) && m.followList(A) === null);
   check("every account re-reads (last_reconcile_at cleared) and has no follows read yet", m.getAccount(A)?.lastReconcileAt === null && m.getAccount(A)?.followsIndexedAt === null);
   check("tv_follows usable", m.tvFollowTotal() === 0);

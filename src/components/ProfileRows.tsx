@@ -3,7 +3,7 @@ import Link from "next/link";
 import WatchedAgo from "@/components/WatchedAgo";
 import type { RecentSeason } from "@/lib/recentWatches";
 import type { WatchlistShow } from "@/lib/atproto/records";
-import { byNewest, type Favorite } from "@/lib/favorites";
+import type { Favorite } from "@/lib/favorites";
 import { seasonHref, showHref } from "@/lib/routes";
 import { favoriteLink } from "@/components/favoriteItem";
 import { sectionHeading } from "@/components/ui/headings";
@@ -154,36 +154,54 @@ export function FavoriteCard({ favorite, sizes = "96px" }: { favorite: Favorite;
 
 /**
  * A profile's Favorites (own and other people's alike), directly under
- * Recently watched: newest first, at most FAVORITES_ROW_LIMIT, then "See
- * all" (`seeAllHref`). Nothing at all when there are none.
+ * Recently watched: favorite SHOWS only, in the owner's order (given
+ * sorted), at most FAVORITES_ROW_LIMIT, then "See all" (`seeAllHref`: the
+ * favorites page, with seasons and episodes too). Someone else's: nothing
+ * when they have no favorite shows. Your own (`own`): "See all" always, so
+ * the page (and its Edit) is always one tap away, and with favorites but no
+ * favorite shows just the heading and "See all".
  */
-export function FavoritesSection({ favorites, seeAllHref }: { favorites: Favorite[]; seeAllHref: string }) {
-  if (favorites.length === 0) return null;
-  const shown = [...favorites].sort(byNewest).slice(0, FAVORITES_ROW_LIMIT);
+export function FavoritesSection({
+  favorites,
+  seeAllHref,
+  own = false,
+  hasAny = favorites.length > 0,
+}: {
+  favorites: Favorite[];
+  seeAllHref: string;
+  own?: boolean;
+  // Own profile: whether there are favorites of any kind.
+  hasAny?: boolean;
+}) {
+  const showsOnly = favorites.filter((f) => f.season === null);
+  if (showsOnly.length === 0 && !(own && hasAny)) return null;
+  const shown = showsOnly.slice(0, FAVORITES_ROW_LIMIT);
   return (
     <section aria-labelledby="favorites-heading" className="mt-8">
-      <div className="mb-3 flex items-center justify-between">
+      <div className={`flex items-center justify-between ${shown.length > 0 ? "mb-3" : ""}`}>
         <h2 id="favorites-heading" className={sectionHeading}>
           Favorites
         </h2>
-        {favorites.length > shown.length && <SeeAll href={seeAllHref} />}
+        {(own || showsOnly.length > shown.length) && <SeeAll href={seeAllHref} />}
       </div>
-      <CardRow>
-        {shown.map((f) => (
-          <CardRowItem key={f.rkey}>
-            <FavoriteCard favorite={f} />
-          </CardRowItem>
-        ))}
-      </CardRow>
+      {shown.length > 0 && (
+        <CardRow>
+          {shown.map((f) => (
+            <CardRowItem key={f.rkey}>
+              <FavoriteCard favorite={f} />
+            </CardRowItem>
+          ))}
+        </CardRow>
+      )}
     </section>
   );
 }
 
-/** Every favorite as a grid (the "See all" page). */
+/** Favorites as a grid, in the order given (the favorites page's sections). */
 export function FavoritesGrid({ favorites }: { favorites: Favorite[] }) {
   return (
     <ul className="grid grid-cols-3 gap-x-3 gap-y-5 sm:grid-cols-4 md:grid-cols-5">
-      {[...favorites].sort(byNewest).map((f) => (
+      {favorites.map((f) => (
         <li key={f.rkey}>
           <FavoriteCard favorite={f} sizes="(max-width: 640px) 33vw, 160px" />
         </li>

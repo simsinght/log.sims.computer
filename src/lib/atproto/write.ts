@@ -177,7 +177,7 @@ export async function applyWritesCreate(
 // public repo that is a single atomic commit, so a create and the delete it
 // pairs with land together or not at all.
 export type BatchWrite =
-  | { op: "create"; collection: string; rkey: string; value: Record<string, unknown> }
+  | { op: "create" | "update"; collection: string; rkey: string; value: Record<string, unknown> }
   | { op: "delete"; collection: string; rkey: string };
 
 export async function applyWrites(
@@ -187,11 +187,11 @@ export async function applyWrites(
 ): Promise<void> {
   const ns = dest.kind === "space" ? "com.atproto.space" : "com.atproto.repo";
   const writes = params.writes.map((w) =>
-    w.op === "create"
-      ? { $type: `${ns}.applyWrites#create`, collection: w.collection, rkey: w.rkey, value: w.value }
-      : { $type: `${ns}.applyWrites#delete`, collection: w.collection, rkey: w.rkey },
+    w.op === "delete"
+      ? { $type: `${ns}.applyWrites#delete`, collection: w.collection, rkey: w.rkey }
+      : { $type: `${ns}.applyWrites#${w.op}`, collection: w.collection, rkey: w.rkey, value: w.value },
   ) as never;
-  const points = params.writes.reduce((n, w) => n + (w.op === "create" ? POINTS.create : POINTS.delete), 0);
+  const points = params.writes.reduce((n, w) => n + POINTS[w.op], 0);
   const res = await budgeted(agent, params.repo, points, async () =>
     dest.kind === "space"
       ? await agent.com.atproto.space.applyWrites({
@@ -211,15 +211,16 @@ export async function applyWrites(
       notifyWrite({ op: "delete", did: params.repo, dest, collection: w.collection, rkey: w.rkey });
     }
   }
-  const creates = params.writes.filter((w) => w.op === "create");
-  if (creates.length === 0) return;
-  // Results come back one per write, in request order; keep the creates'.
+  // Creates and updates are both upserts for the write-through.
+  const upserts = params.writes.filter((w) => w.op !== "delete");
+  if (upserts.length === 0) return;
+  // Results come back one per write, in request order; keep the upserts'.
   const results = res.data.results as readonly object[] | undefined;
   observedBatch(
     dest,
-    { repo: params.repo, creates: creates.map((c) => ({ collection: c.collection, rkey: c.rkey, value: c.value })) },
+    { repo: params.repo, creates: upserts.map((c) => ({ collection: c.collection, rkey: c.rkey, value: c.value })) },
     results && results.length === params.writes.length
-      ? params.writes.flatMap((w, i) => (w.op === "create" ? [results[i]] : []))
+      ? params.writes.flatMap((w, i) => (w.op !== "delete" ? [results[i]] : []))
       : undefined,
   );
 }

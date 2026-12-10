@@ -2,18 +2,27 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireAgent } from "@/lib/requireAuth";
 import { parseActor, resolveActor, type Actor } from "@/lib/social/actor";
-import { personData } from "@/lib/social/person";
+import { personFavoriteSections } from "@/lib/social/person";
 import { memberDisplayName } from "@/lib/displayNameServer";
 import { profileHref } from "@/lib/routes";
 import { SLOW_DOWN_MESSAGE } from "@/lib/tiers/messages";
-import { FavoritesGrid } from "@/components/ProfileRows";
-import { Page, PageTitle } from "@/components/ui/Page";
+import { expandParam, favoriteLimits, kindParam, kindsOf } from "@/lib/favoritesPaging";
+import { favoritesPageData, type FavoritesPageData } from "@/lib/favoritesPage";
+import { FavoritesView } from "@/components/FavoritesView";
+import { Page } from "@/components/ui/Page";
 
 export const dynamic = "force-dynamic";
 
-// Someone else's favorites (their profile's Favorites row "See all"),
-// newest first, from the same read as their profile (src/lib/social/person.ts).
-export default async function PersonFavoritesPage({ params }: { params: Promise<{ actor: string }> }) {
+// Someone else's favorites (their profile's Favorites row "See all"):
+// Shows, Seasons, Episodes in their order (src/lib/social/person.ts
+// personFavoriteSections), paged per section. Read-only.
+export default async function PersonFavoritesPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ actor: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const agent = await requireAgent();
   const input = parseActor((await params).actor);
   let actor: Actor | null = null;
@@ -23,32 +32,44 @@ export default async function PersonFavoritesPage({ params }: { params: Promise<
     actor = null;
   }
   if (actor?.did === agent.did) redirect("/profile/favorites");
-  const r = actor ? await personData(actor.did) : null;
+  const sp = await searchParams;
+  const limits = favoriteLimits(sp);
+  const r = actor
+    ? await personFavoriteSections(actor.did, { show: limits.show, season: Infinity, episode: Infinity })
+    : null;
   const name = actor ? (memberDisplayName(actor.did) ?? actor.displayName ?? actor.handle ?? actor.did) : null;
+  const subtitle =
+    actor && name ? (
+      <p className="min-w-0 truncate text-sm text-gray-400">
+        <Link href={profileHref(actor.handle ?? actor.did)} prefetch={false} className="hover:text-gray-200">
+          {name}
+        </Link>
+      </p>
+    ) : null;
+  let data: FavoritesPageData = { totals: { show: 0, season: 0, episode: 0 }, shows: [], groups: {} };
+  if (r?.ok) {
+    const totals = { show: r.sections.show.total, season: r.sections.season.total, episode: r.sections.episode.total };
+    data = await favoritesPageData(r.sections, kindsOf(totals, kindParam(sp)).shown, limits, expandParam(sp));
+  }
   return (
     <Page>
-      <div className="container mx-auto max-w-3xl px-4 pb-12 pt-8">
-        <PageTitle>Favorites</PageTitle>
-        {actor && name && (
-          <p className="mt-1 truncate text-sm text-gray-400">
-            <Link href={profileHref(actor.handle ?? actor.did)} prefetch={false} className="hover:text-gray-200">
-              {name}
-            </Link>
-          </p>
-        )}
-        <div className="mt-6">
-          {!actor ? (
-            <p className="text-sm text-gray-500">Account not found.</p>
-          ) : !r?.ok ? (
-            <p className="text-sm text-gray-500">
-              {r?.reason === "slow-down" ? SLOW_DOWN_MESSAGE : "Couldn't load this profile. Try again in a moment."}
-            </p>
-          ) : r.data.favorites.length > 0 ? (
-            <FavoritesGrid favorites={r.data.favorites} />
-          ) : (
-            <p className="text-sm text-gray-500">No favorites yet.</p>
-          )}
-        </div>
+      <div className="container mx-auto max-w-3xl px-4 pb-12 pt-0 sm:pt-8">
+        <FavoritesView
+          data={data}
+          initialKind={kindParam(sp)}
+          limits={limits}
+          subtitle={subtitle}
+          editable={false}
+          emptyText={
+            !actor
+              ? "Account not found."
+              : !r?.ok
+                ? r?.reason === "slow-down"
+                  ? SLOW_DOWN_MESSAGE
+                  : "Couldn't load this profile. Try again in a moment."
+                : "No favorites yet."
+          }
+        />
       </div>
     </Page>
   );

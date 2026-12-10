@@ -6,7 +6,7 @@ import { resolveRouting } from "@/lib/atproto/routing";
 import { errFields } from "@/lib/errors";
 import type { WatchlistShow } from "@/lib/atproto/records";
 import { RECENT_ROW_LIMIT, type RecentSeason } from "@/lib/recentWatches";
-import { customLists, favorites, recentSeasons, watchlist } from "@/lib/appview/readers";
+import { customLists, favoriteSections, recentSeasons, watchlist } from "@/lib/appview/readers";
 import type { CustomList } from "@/lib/lists";
 import ListTile from "@/components/ListTile";
 import type { Favorite } from "@/lib/favorites";
@@ -14,6 +14,7 @@ import { listsHref } from "@/lib/routes";
 import {
   CardRow,
   CardRowItem,
+  FAVORITES_ROW_LIMIT,
   FavoritesSection,
   RecentRow,
   RowSkeleton,
@@ -64,21 +65,23 @@ async function Watchlist({ agent, session }: { agent: Agent & { did: string }; s
   return <WatchlistRow shows={shows.slice(0, ROW_LIMIT)} />;
 }
 
-// Favorites, right under Recently watched (FavoritesSection: the same cards,
-// newest first, "See all" past a row). Nothing at all when there are none,
-// and nothing while it loads: most accounts have none, and a placeholder
-// would only flash.
+// Favorites, right under Recently watched (FavoritesSection: favorite shows
+// in the user's order, "See all" always: the favorites page has seasons,
+// episodes and Edit). Nothing while it loads: a placeholder would only flash.
 async function Favorites({ agent }: { agent: Agent & { did: string } }) {
   let items: Favorite[] = [];
+  let hasAny = false;
   try {
-    items = await favorites(agent);
+    const s = await favoriteSections(agent, { show: FAVORITES_ROW_LIMIT + 1 });
+    items = s.show.items;
+    hasAny = s.show.total + s.season.total + s.episode.total > 0;
   } catch (err) {
     console.error("[profile] favorites failed; rendering none", {
       did: agent.did,
       ...errFields(err),
     });
   }
-  return <FavoritesSection favorites={items} seeAllHref="/profile/favorites" />;
+  return <FavoritesSection favorites={items} hasAny={hasAny} own seeAllHref="/profile/favorites" />;
 }
 
 // The Lists row: each custom list as a small poster stack with its name and

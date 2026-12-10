@@ -22,7 +22,7 @@ import {
 } from "@/lib/atproto/write";
 import { rkeyFromUri } from "@/lib/atproto/writeObserver";
 import { guardedFetch } from "@/lib/net/safeFetch";
-import { FAVORITE, FOLLOW, LIST, LIST_ITEM, SETTINGS, WATCH, WATCHLIST_ITEM } from "./derive";
+import { FAVORITE, FAVORITE_EPISODE, FAVORITE_SEASON, FOLLOW, LIST, LIST_ITEM, SETTINGS, WATCH, WATCHLIST_ITEM } from "./derive";
 import type { AccountRow, Source, StagedRecord, Store } from "./store";
 
 // Matches the importer's / watch index's ceiling: 50,000 records.
@@ -40,6 +40,8 @@ export function planFor(account: AccountRow): PlanItem[] {
     { collection: LIST, dest: PUBLIC_REPO, source: "repo" },
     // Favorites are public-repo records for every account, space diary or not.
     { collection: FAVORITE, dest: PUBLIC_REPO, source: "repo" },
+    { collection: FAVORITE_SEASON, dest: PUBLIC_REPO, source: "repo" },
+    { collection: FAVORITE_EPISODE, dest: PUBLIC_REPO, source: "repo" },
     // So are follows on tvlog (src/lib/follows.ts).
     { collection: FOLLOW, dest: PUBLIC_REPO, source: "repo" },
     // And the settings record (one record; its displayName is the account's

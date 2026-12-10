@@ -81,13 +81,15 @@ export interface RemoteRecord {
 export async function listPublicRecords(
   did: string,
   collection: string,
-  opts: { limit: number; maxPages: number },
+  opts: { limit: number; maxPages: number; deadlineMs?: number },
 ): Promise<{ records: RemoteRecord[]; complete: boolean }> {
   const { pds } = await didDocInfo(did);
   const limit = Math.max(1, Math.min(100, opts.limit));
   const records: RemoteRecord[] = [];
   let cursor: string | undefined;
   for (let page = 0; page < opts.maxPages; page++) {
+    // Time-boxed walks (a long collection) stop with what they have.
+    if (page > 0 && opts.deadlineMs !== undefined && Date.now() > opts.deadlineMs) break;
     const url = new URL("/xrpc/com.atproto.repo.listRecords", pds);
     url.searchParams.set("repo", did);
     url.searchParams.set("collection", collection);

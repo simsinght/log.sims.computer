@@ -17,7 +17,7 @@ import {
   type Homes,
   type ListHome,
 } from "@/components/ListVisibility";
-import { CloseIcon } from "@/components/ui/icons/CloseIcon";
+import { ReorderList, type ReorderItem } from "@/components/ReorderList";
 import { apiError, apiFetch } from "@/lib/client/apiFetch";
 import { Poster } from "@/components/ui/Poster";
 
@@ -117,51 +117,27 @@ export function NewList({ homes = NO_HOMES }: { homes?: Homes }) {
   );
 }
 
-function Card({
-  show,
-  editing,
-  onRemove,
-  priority,
-}: {
-  show: ListShow;
-  editing: boolean;
-  onRemove: (show: ListShow) => void;
-  priority: boolean;
-}) {
+function Card({ show, priority }: { show: ListShow; priority: boolean }) {
   return (
-    <div className="relative">
-      <Link href={showHref(show.tmdbId)} prefetch={false} className="block">
-        <Poster
-          url={show.posterUrl}
-          sizes="(max-width: 640px) 33vw, 160px"
-          priority={priority}
-          imageClassName={`object-cover transition-opacity ${editing ? "opacity-60" : ""}`}
-        />
-        <p className="mt-2 truncate text-sm leading-5" title={show.title}>
-          {show.title}
-        </p>
-        {show.year && <p className="text-xs leading-4 text-gray-500">{show.year}</p>}
-      </Link>
-      {editing && (
-        <button
-          onClick={() => onRemove(show)}
-          aria-label={`Remove ${show.title} from this list`}
-          className="absolute right-0 top-0 flex h-11 w-11 items-start justify-end p-1.5 text-white"
-        >
-          <CloseIcon
-              strokeWidth={2.2}
-              className="h-5 w-5 drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]"
-            />
-        </button>
-      )}
-    </div>
+    <Link href={showHref(show.tmdbId)} prefetch={false} className="block">
+      <Poster url={show.posterUrl} sizes="(max-width: 640px) 33vw, 160px" priority={priority} />
+      <p className="mt-2 truncate text-sm leading-5" title={show.title}>
+        {show.title}
+      </p>
+      {show.year && <p className="text-xs leading-4 text-gray-500">{show.year}</p>}
+    </Link>
   );
 }
 
+function toItem(show: ListShow): ReorderItem {
+  return { key: String(show.tmdbId), title: show.title, caption: show.year, posterUrl: show.posterUrl };
+}
+
 /**
- * One custom list: its name and count, the shows as a poster grid. "Edit" (top
- * right, quiet) turns on renaming, a remove mark on each poster, and "Delete
- * list" at the end; "Done" turns them off again.
+ * One custom list: its name and count, the shows as a poster grid in the
+ * owner's order. "Edit" (top right, quiet) turns on renaming, the shows as
+ * a reorder list (drag handle, "Move to top", remove; ReorderList), and
+ * "Delete list" at the end; "Done" turns them off again.
  */
 export function ListView({
   list: initial,
@@ -214,16 +190,17 @@ export function ListView({
     }
   }
 
-  async function remove(show: ListShow) {
+  async function remove(item: ReorderItem): Promise<boolean> {
     const before = shows;
-    setShows((s) => s.filter((x) => x.tmdbId !== show.tmdbId));
+    setShows((s) => s.filter((x) => String(x.tmdbId) !== item.key));
     try {
-      const res = await fetch(`${base}/items?tmdbId=${show.tmdbId}`, { method: "DELETE" });
+      const res = await fetch(`${base}/items?tmdbId=${item.key}`, { method: "DELETE" });
       if (!res.ok) throw await apiError(res, "Couldn't remove it");
-      router.refresh();
+      return true;
     } catch (err) {
       setShows(before);
       showToast(err instanceof Error ? err.message : "Couldn't remove it", "warning");
+      return false;
     }
   }
 
@@ -299,10 +276,27 @@ export function ListView({
 
       {shows.length === 0 ? (
         <p className="text-sm text-gray-500">No shows yet. Add them from a show page.</p>
+      ) : editing ? (
+        <ReorderList
+          items={shows.map(toItem)}
+          positioned={shows.filter((x) => x.position !== null).length}
+          endpoint={`${base}/order`}
+          label={name}
+          onRemove={remove}
+          removeLabel="Remove from this list:"
+          onOrder={(keys) =>
+            setShows((cur) => {
+              const rank = new Map(keys.map((k, n) => [k, n]));
+              return cur
+                .filter((x) => rank.has(String(x.tmdbId)))
+                .sort((a, b) => rank.get(String(a.tmdbId))! - rank.get(String(b.tmdbId))!);
+            })
+          }
+        />
       ) : (
         <div className="grid grid-cols-3 gap-x-4 gap-y-5 sm:grid-cols-4 md:grid-cols-5">
           {shows.map((show, i) => (
-            <Card key={show.tmdbId} show={show} editing={editing} onRemove={remove} priority={i < 6} />
+            <Card key={show.tmdbId} show={show} priority={i < 6} />
           ))}
         </div>
       )}

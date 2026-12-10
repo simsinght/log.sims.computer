@@ -11,7 +11,14 @@
  * behaviour change.
  */
 
-import { FAVORITE_COLLECTION, toFavorite, type Favorite } from "../favorites.ts";
+import { orderKeyOf } from "../fractionalIndex.ts";
+import {
+  FAVORITE_COLLECTION,
+  FAVORITE_EPISODE_COLLECTION,
+  FAVORITE_SEASON_COLLECTION,
+  toFavorite,
+  type Favorite,
+} from "../favorites.ts";
 import { FOLLOW_COLLECTION, toFollow, type Follow } from "../follows.ts";
 import { cleanDisplayName } from "../displayName.ts";
 
@@ -23,7 +30,10 @@ export const LIST_ITEM = "at.stim.tv.listItem";
 export const LIST = "at.stim.tv.list";
 export const WATCHLIST_ITEM = "at.stim.tv.watchlistItem";
 // Favorites: always public-repo records, even for a space-diary account.
+// One collection per kind: shows (and legacy seasons/episodes), seasons, episodes.
 export const FAVORITE = FAVORITE_COLLECTION;
+export const FAVORITE_SEASON = FAVORITE_SEASON_COLLECTION;
+export const FAVORITE_EPISODE = FAVORITE_EPISODE_COLLECTION;
 // Follows on tvlog: always public-repo records too (src/lib/follows.ts).
 export const FOLLOW = FOLLOW_COLLECTION;
 // The account's settings record (at.stim.tv.settings/self, public repo):
@@ -32,12 +42,22 @@ export const FOLLOW = FOLLOW_COLLECTION;
 export const SETTINGS = "at.stim.tv.settings";
 export const SETTINGS_KEY = "self";
 
-export const INDEXED_COLLECTIONS = [WATCH, LIST_ITEM, LIST, WATCHLIST_ITEM, FAVORITE, FOLLOW, SETTINGS] as const;
+export const INDEXED_COLLECTIONS = [
+  WATCH,
+  LIST_ITEM,
+  LIST,
+  WATCHLIST_ITEM,
+  FAVORITE,
+  FAVORITE_SEASON,
+  FAVORITE_EPISODE,
+  FOLLOW,
+  SETTINGS,
+] as const;
 export type IndexedCollection = (typeof INDEXED_COLLECTIONS)[number];
 
 // Collections that can appear on the public firehose (Jetstream). The shared
 // watchlist only ever lives in a space.
-export const PUBLIC_COLLECTIONS = [WATCH, LIST_ITEM, LIST, FAVORITE, FOLLOW, SETTINGS] as const;
+export const PUBLIC_COLLECTIONS = [WATCH, LIST_ITEM, LIST, FAVORITE, FAVORITE_SEASON, FAVORITE_EPISODE, FOLLOW, SETTINGS] as const;
 
 export function isIndexedCollection(c: string): c is IndexedCollection {
   return (INDEXED_COLLECTIONS as readonly string[]).includes(c);
@@ -86,6 +106,8 @@ export interface ListItemRow {
   addedAt: string;
   addedMs: number;
   episodes: ListItemEpisode[];
+  // The user's order key (`position`) when valid (src/lib/ordering.ts), else null.
+  position: string | null;
 }
 
 export interface ListRow {
@@ -193,6 +215,7 @@ export function deriveListItem(rkey: string, value: unknown): ListItemRow | null
     addedAt: str(value.addedAt) ?? "",
     addedMs: ms(value.addedAt),
     episodes: episodesOf(value.watchedEpisodes),
+    position: orderKeyOf(value.position),
   };
 }
 
@@ -218,6 +241,7 @@ export function deriveWatchlistItem(rkey: string, value: unknown): ListItemRow |
     addedAt: str(value.addedAt) ?? "",
     addedMs: ms(value.addedAt),
     episodes: [],
+    position: null,
   };
 }
 
@@ -233,12 +257,13 @@ export function deriveList(rkey: string, value: unknown): ListRow | null {
 }
 
 /**
- * A at.stim.tv.favorite record (src/lib/favorites.ts toFavorite): null for
- * one the app can't use (bad subject, non-TV, a key that doesn't match it).
+ * A favorite record of `collection` (src/lib/favorites.ts toFavorite): null
+ * for one the app can't use (bad subject, non-TV, a key that doesn't match
+ * it, a kind its collection doesn't hold).
  */
-export function deriveFavorite(rkey: string, value: unknown): Favorite | null {
+export function deriveFavorite(rkey: string, value: unknown, collection: string = FAVORITE): Favorite | null {
   if (!rkey) return null;
-  return toFavorite(rkey, value);
+  return toFavorite(rkey, value, collection);
 }
 
 /**

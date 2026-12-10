@@ -304,6 +304,17 @@ export function friendName(p: FriendProfile | null | undefined): string | null {
 // --- favorites and Watchlist adds (Activity kinds) ------------------------------
 
 export const FAVORITE_COLLECTION_NSID = "at.stim.tv.favorite";
+// Seasons and episodes have their own collections since December 2026
+// (src/lib/favorites.ts); at.stim.tv.favorite still carries legacy ones.
+export const FAVORITE_SEASON_COLLECTION_NSID = "at.stim.tv.favoriteSeason";
+export const FAVORITE_EPISODE_COLLECTION_NSID = "at.stim.tv.favoriteEpisode";
+export const FAVORITE_COLLECTION_NSIDS = [
+  FAVORITE_COLLECTION_NSID,
+  FAVORITE_SEASON_COLLECTION_NSID,
+  FAVORITE_EPISODE_COLLECTION_NSID,
+] as const;
+/** Every collection that makes Activity events. */
+export const EVENT_COLLECTION_NSIDS: readonly string[] = [...FAVORITE_COLLECTION_NSIDS, "at.stim.tv.listItem"];
 export const LIST_ITEM_COLLECTION_NSID = "at.stim.tv.listItem";
 /** The public Watchlist shelf's listType (never custom or friends/private lists). */
 export const WATCHLIST_LIST_TYPE = "tv_show_watchlist";
@@ -351,7 +362,7 @@ export function deriveNetworkEvent(
 ): { ok: true; row: NetworkEvent } | { ok: false; reason: "invalid" | "not-shown" | "not-recent" } {
   if (!isPlausibleRkey(rkey) || !isObj(value)) return { ok: false, reason: "invalid" };
   let row: NetworkEvent;
-  if (collection === FAVORITE_COLLECTION_NSID) {
+  if ((FAVORITE_COLLECTION_NSIDS as readonly string[]).includes(collection)) {
     if (value.mediaType !== undefined && value.mediaType !== "tv") return { ok: false, reason: "not-shown" };
     const tmdbId = smallId(value.tmdbId);
     if (tmdbId === null) return { ok: false, reason: "invalid" };
@@ -361,6 +372,12 @@ export function deriveNetworkEvent(
       return { ok: false, reason: "invalid" };
     }
     if (episode !== null && season === null) return { ok: false, reason: "invalid" };
+    // A season / episode collection holds only its own kind (the legacy
+    // collection takes any).
+    if (collection === FAVORITE_SEASON_COLLECTION_NSID && (season === null || episode !== null)) {
+      return { ok: false, reason: "invalid" };
+    }
+    if (collection === FAVORITE_EPISODE_COLLECTION_NSID && episode === null) return { ok: false, reason: "invalid" };
     const createdMs = dateMs(value.createdAt);
     if (createdMs === null) return { ok: false, reason: "invalid" };
     row = { rkey, kind: "favorite", tmdbId, season, episode, createdMs };

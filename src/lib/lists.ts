@@ -38,11 +38,17 @@
  * deleted. Until the copy has run, readers show what the copy would write
  * (the same function), so nothing looks empty in between.
  *
- * Pure, no imports beyond ./mediaType.ts and erasable syntax only: the
+ * Order: a custom list's items may carry `position` (the owner's order,
+ * src/lib/ordering.ts): positioned items first, ascending, then the rest
+ * newest add first (listShowsOf). Shelves have no manual order.
+ *
+ * Pure, no imports beyond ./mediaType.ts and the ordering helpers, erasable syntax only: the
  * importer's CLI loads it with Node's type stripping, and checks run it
  * standalone.
  */
 import { TV_SHOW_WORK_TYPE, isTvShowItem } from "./mediaType.ts";
+import { orderKeyOf } from "./fractionalIndex.ts";
+import { byPosition } from "./ordering.ts";
 
 export const LIST_COLLECTION = "at.stim.tv.list";
 export const LIST_ITEM_COLLECTION = "at.stim.tv.listItem";
@@ -229,6 +235,10 @@ export interface ListShow {
   posterUrl: string | null;
   year: string | null;
   addedAt: string;
+  // The owner's order key on the item record, null when unordered.
+  position: string | null;
+  // The item record's key (absent for shows built elsewhere).
+  rkey?: string;
 }
 
 export interface CustomList {
@@ -248,7 +258,7 @@ export interface CustomListDetail extends CustomList {
   shows: ListShow[];
 }
 
-function toShow(value: Record<string, unknown>, tmdbId: number): ListShow {
+function toShow(value: Record<string, unknown>, tmdbId: number, rkey?: string): ListShow {
   const releaseDate = typeof value.releaseDate === "string" ? value.releaseDate : "";
   return {
     tmdbId,
@@ -256,23 +266,31 @@ function toShow(value: Record<string, unknown>, tmdbId: number): ListShow {
     posterUrl: typeof value.posterUrl === "string" ? value.posterUrl : null,
     year: /^\d{4}/.test(releaseDate) ? releaseDate.slice(0, 4) : null,
     addedAt: typeof value.addedAt === "string" ? value.addedAt : "",
+    position: orderKeyOf(value.position),
+    ...(rkey ? { rkey } : {}),
   };
 }
 
-/** A custom list's shows: TV only, one per show (earliest add kept), newest first. */
+/** Today's order: newest add first, ties by show id. */
+function byAdded(a: ListShow, b: ListShow): number {
+  return a.addedAt === b.addedAt ? a.tmdbId - b.tmdbId : a.addedAt < b.addedAt ? 1 : -1;
+}
+
+/** A list's display order: the owner's positions first, then newest add first. */
+export const byListOrder: (a: ListShow, b: ListShow) => number = byPosition((s: ListShow) => s.position, byAdded);
+
+/** A custom list's shows: TV only, one per show (earliest add kept), in the list's order (byListOrder). */
 export function listShowsOf(items: ListRecordIn[], listUri: string): ListShow[] {
   const byId = new Map<number, ListShow>();
   for (const it of items) {
     if (it.value.listUri !== listUri || isShelfListType(it.value.listType)) continue;
     const id = itemTmdbId(it.value);
     if (id === null) continue;
-    const show = toShow(it.value, id);
+    const show = toShow(it.value, id, rkeyOf(it.uri));
     const prev = byId.get(id);
     if (!prev || (show.addedAt && show.addedAt < prev.addedAt)) byId.set(id, show);
   }
-  return [...byId.values()].sort((a, b) =>
-    a.addedAt === b.addedAt ? a.tmdbId - b.tmdbId : a.addedAt < b.addedAt ? 1 : -1,
-  );
+  return [...byId.values()].sort(byListOrder);
 }
 
 const TILE_POSTERS = 3;
