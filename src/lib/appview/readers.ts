@@ -84,7 +84,9 @@ import {
   type ListRecordIn,
 } from "@/lib/lists";
 import { customListOf, customListsOf, membershipsOf, type HomeRecords } from "@/lib/listHomes";
-import type { Favorite } from "@/lib/favorites";
+import type { OrderSource } from "@/lib/atproto/order";
+import { maybeMoveLegacyFavorites } from "@/lib/favoritesSplit";
+import { FAVORITE_KINDS, byOrder, favoriteKind, type Favorite, type FavoriteKind } from "@/lib/favorites";
 import { isFilterActive, type HistoryFilter } from "@/lib/historyFilter";
 import {
   asWatchRecord,
@@ -490,19 +492,97 @@ export async function showListItem(agent: Caller, tmdbId: number): Promise<ShowL
  */
 export async function favorites(agent: Caller): Promise<Favorite[]> {
   const did = agent.did;
-  let store = readyStore(did);
-  try {
-    if (store && store.getAccount(did)?.favoritesIndexedAt == null) store = null;
-  } catch (err) {
-    noteIndexReadFailure(err);
-    store = null;
-  }
+  const store = favoritesStore(did);
+  maybeMoveLegacyFavorites(agent, did);
   return indexOrPds(
     "favorites",
     store,
     (store) => store.favorites(did),
     () => listFavorites(agent, did),
   );
+}
+
+/** The store when it holds `did`'s favorites (favoritesIndexedAt), else null. */
+function favoritesStore(did: string): Store | null {
+  const store = readyStore(did);
+  try {
+    if (store && store.getAccount(did)?.favoritesIndexedAt == null) return null;
+  } catch (err) {
+    noteIndexReadFailure(err);
+    return null;
+  }
+  return store;
+}
+
+/**
+ * The order route's source when the index holds the account's favorites:
+ * that kind's order and the stored record values (null: read the PDS).
+ */
+export function indexedFavoriteOrder(did: string, kind: FavoriteKind): OrderSource | null {
+  const store = favoritesStore(did);
+  if (!store) return null;
+  try {
+    const favs = store.favorites(did, { kind });
+    const collectionOf = new Map(favs.map((f) => [f.rkey, f.collection]));
+    return {
+      entries: favs.map((f) => ({ key: f.rkey, position: f.position })),
+      value: (rkey) => store.recordValue(did, collectionOf.get(rkey) ?? "", rkey)?.value ?? null,
+      collectionOf: (rkey) => collectionOf.get(rkey) ?? "",
+    };
+  } catch (err) {
+    noteIndexReadFailure(err);
+    return null;
+  }
+}
+
+export interface FavoriteSection {
+  kind: FavoriteKind;
+  // The first `limit` of this kind, in the user's order.
+  items: Favorite[];
+  total: number;
+}
+
+/**
+ * The account's favorites by kind (the favorites page's Shows / Seasons /
+ * Episodes and the profile's row of shows), each in its own order, only the
+ * first `limits[kind]` of each (absent: none read). Index: one small range
+ * of favorites_by_kind per kind plus the counts, however many favorites
+ * there are. PDS (before the index has the account): the whole walk, cut.
+ */
+export async function favoriteSections(
+  agent: Caller,
+  limits: Partial<Record<FavoriteKind, number>>,
+): Promise<Record<FavoriteKind, FavoriteSection>> {
+  const did = agent.did;
+  const store = favoritesStore(did);
+  maybeMoveLegacyFavorites(agent, did);
+  return indexOrPds(
+    "favorites",
+    store,
+    (store) => {
+      const counts = store.favoriteCounts(did);
+      const out = {} as Record<FavoriteKind, FavoriteSection>;
+      for (const kind of FAVORITE_KINDS) {
+        const limit = limits[kind] ?? 0;
+        out[kind] = { kind, items: limit > 0 ? store.favorites(did, { kind, limit }) : [], total: counts[kind] };
+      }
+      return out;
+    },
+    async () => sectionsOf(await listFavorites(agent, did), limits),
+  );
+}
+
+/** Favorites (any order) cut into per-kind sections (pure; the PDS paths). */
+export function sectionsOf(
+  all: readonly Favorite[],
+  limits: Partial<Record<FavoriteKind, number>>,
+): Record<FavoriteKind, FavoriteSection> {
+  const out = {} as Record<FavoriteKind, FavoriteSection>;
+  for (const kind of FAVORITE_KINDS) {
+    const of = all.filter((f) => favoriteKind(f) === kind).sort(byOrder);
+    out[kind] = { kind, items: of.slice(0, limits[kind] ?? 0), total: of.length };
+  }
+  return out;
 }
 
 export function showListItemFromIndex(store: Store, did: string, tmdbId: number): ShowListItem | null {

@@ -31,6 +31,8 @@ import {
   PERMISSION_SET_SCOPE,
   PREVIOUS_OAUTH_SCOPE,
   PREVIOUS_SPACES_OAUTH_SCOPE,
+  FAVORITE_KIND_SCOPE_COLLECTIONS,
+  scopeCanFavoriteKinds,
   PUBLIC_REPO_COLLECTIONS,
   FOLLOW_SCOPE_COLLECTION,
   ReauthRequiredError,
@@ -152,13 +154,21 @@ console.log("every collection the app writes is granted");
   // collection named in the call.
   const writes = new Set<string>();
   const callRe = /\b(?:writeCreate|writePut|writeDelete|createRecord|putRecord|deleteRecord|applyWritesCreate)\(\s*(?:opts\.)?agent\b[\s\S]{0,400}?collection:\s*([A-Za-z_."]+)/g;
+  // Collections chosen at run time, and every NSID each can be.
+  const favoriteNsids = ["FAVORITE_COLLECTION", "FAVORITE_SEASON_COLLECTION", "FAVORITE_EPISODE_COLLECTION"].map((n) => consts.get(n) ?? n);
+  const dynamic: Record<string, string[]> = {
+    // src/lib/favorites.ts favoriteCollection(kind)
+    favoriteCollection: favoriteNsids,
+    // src/lib/atproto/order.ts: the reordered record's own collection (a favorite or a list item)
+    "w.collection": [...favoriteNsids, consts.get("LIST_ITEM_COLLECTION") ?? "LIST_ITEM_COLLECTION"],
+  };
   for (const f of files) {
     if (f.endsWith(path.join("atproto", "write.ts"))) continue;
     for (const m of src(f).matchAll(callRe)) {
       const raw = m[1];
-      const nsid = raw.startsWith('"') ? raw.replaceAll('"', "") : consts.get(raw);
-      check(`${f}: write collection ${raw} resolves to an NSID`, !!nsid, raw);
-      if (nsid) writes.add(nsid);
+      const nsids = raw.startsWith('"') ? [raw.replaceAll('"', "")] : dynamic[raw] ?? [consts.get(raw)];
+      check(`${f}: write collection ${raw} resolves to an NSID`, nsids.every((n) => !!n && n.includes(".")), raw);
+      for (const n of nsids) if (n) writes.add(n);
     }
   }
   // The list copy's batch writes (applyWrites with op objects).
@@ -218,6 +228,21 @@ console.log("names match the app's");
     ),
   );
   check("favorites collection granted", (PUBLIC_REPO_COLLECTIONS as readonly string[]).includes("at.stim.tv.favorite"));
+  {
+    const favSrc = consts("src/lib/favorites.ts");
+    const names = ["FAVORITE_SEASON_COLLECTION", "FAVORITE_EPISODE_COLLECTION"].map(
+      (n) => new RegExp(`\\b${n} = "([^"]+)"`).exec(favSrc)?.[1] ?? "",
+    );
+    check(
+      "season/episode favorite collections granted, the same names as src/lib/favorites.ts",
+      names.every((v) => (PUBLIC_REPO_COLLECTIONS as readonly string[]).includes(v)) &&
+        names.join(" ") === FAVORITE_KIND_SCOPE_COLLECTIONS.join(" "),
+      names,
+    );
+    check("an old token (no season/episode grants) can't favorite kinds", !scopeCanFavoriteKinds(PREVIOUS_OAUTH_SCOPE));
+    check("a new token can", scopeCanFavoriteKinds(OAUTH_SCOPE) && scopeCanFavoriteKinds(SPACES_OAUTH_SCOPE));
+    check("transition:generic can", scopeCanFavoriteKinds("atproto transition:generic"));
+  }
   check(
     "follow collection granted, and the same name as src/lib/follows.ts",
     (PUBLIC_REPO_COLLECTIONS as readonly string[]).includes(FOLLOW_SCOPE_COLLECTION) &&
@@ -259,27 +284,31 @@ console.log("client metadata and authorize");
     // sign-in; nothing else needs it), and the previous string is tried last,
     // after the explicit scope that carries the grant.
     const undeclared = prev.split(" ").some((t) => !cur.split(" ").includes(t));
-    const onlyFollowMissing =
+    // The same holds for the season/episode favorite collections (December
+    // 2026): the previous string is the current one minus those two grants,
+    // handled at the heart (a sign-in prompt there; shows still work).
+    const onlyKindsMissing =
       !undeclared &&
       cur
         .split(" ")
         .filter((t) => !prev.split(" ").includes(t) && !t.startsWith("include:"))
-        .join(" ") === `repo:${FOLLOW_SCOPE_COLLECTION}`;
+        .join(" ") === FAVORITE_KIND_SCOPE_COLLECTIONS.map((c) => `repo:${c}`).join(" ");
     check(
-      `previous ${label} scope is undeclared by the new metadata, or lacks only the follow grant`,
-      undeclared || onlyFollowMissing,
+      `previous ${label} scope is undeclared by the new metadata, or lacks only the season/episode favorite grants`,
+      undeclared || onlyKindsMissing,
     );
     check(`previous ${label} scope has no transition:*`, !prev.includes("transition:"));
   }
   check(
-    "previous strings = what the release before declared (the five collections, no follow grant)",
-    PREVIOUS_OAUTH_SCOPE === "atproto repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:at.stim.tv.list repo:at.stim.tv.listItem" &&
-      PREVIOUS_SPACES_OAUTH_SCOPE === "atproto include:at.stim.tv.permissions repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:at.stim.tv.list repo:at.stim.tv.listItem",
+    "previous strings = what the release before declared (the six collections, follow included)",
+    PREVIOUS_OAUTH_SCOPE === "atproto repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:at.stim.tv.list repo:at.stim.tv.listItem repo:at.stim.tv.follow" &&
+      PREVIOUS_SPACES_OAUTH_SCOPE === "atproto include:at.stim.tv.permissions repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:at.stim.tv.list repo:at.stim.tv.listItem repo:at.stim.tv.follow",
   );
+  const kinds = FAVORITE_KIND_SCOPE_COLLECTIONS.map((c) => ` repo:${c}`).join("");
   check(
-    "previous strings = the current ones minus the follow grant",
-    PREVIOUS_OAUTH_SCOPE === OAUTH_SCOPE.replace(` repo:${FOLLOW_SCOPE_COLLECTION}`, "") &&
-      PREVIOUS_SPACES_OAUTH_SCOPE === SPACES_OAUTH_SCOPE.replace(` repo:${FOLLOW_SCOPE_COLLECTION}`, ""),
+    "previous strings = the current ones minus the season/episode favorite grants",
+    PREVIOUS_OAUTH_SCOPE === OAUTH_SCOPE.replace(kinds, "") &&
+      PREVIOUS_SPACES_OAUTH_SCOPE === SPACES_OAUTH_SCOPE.replace(kinds, ""),
   );
   for (const tag of ["default", "spaces"] as const) {
     const off = clientScopes(tag, false);
@@ -368,7 +397,12 @@ console.log("who must sign in again to follow (scopeCanFollow)");
 {
   check("a new default session: may follow", scopeCanFollow(OAUTH_SCOPE));
   check("a new spaces session: may follow", scopeCanFollow(SPACES_OAUTH_SCOPE));
-  check("the release before (default/spaces): may not", !scopeCanFollow(PREVIOUS_OAUTH_SCOPE) && !scopeCanFollow(PREVIOUS_SPACES_OAUTH_SCOPE));
+  // The previous strings now date from after follows (they lack only the
+  // season/episode favorite grants): a session from before follows is
+  // the release-before-last's string.
+  const beforeFollows = "atproto repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:at.stim.tv.list repo:at.stim.tv.listItem";
+  check("a session from before follows: may not", !scopeCanFollow(beforeFollows));
+  check("the release before (default/spaces): may follow", scopeCanFollow(PREVIOUS_OAUTH_SCOPE) && scopeCanFollow(PREVIOUS_SPACES_OAUTH_SCOPE));
   check("a Popfeed-era session: may not", !scopeCanFollow(POPFEED_ERA_SCOPE));
   check("transition:generic: may follow", scopeCanFollow("atproto transition:generic"));
   check("create/update only (no delete): may not", !scopeCanFollow(`atproto repo:${FOLLOW_SCOPE_COLLECTION}?action=create&action=update`));

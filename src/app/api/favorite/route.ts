@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { errorJson, readJsonObject, withAuth } from "@/lib/route";
 import { deleteFavorite, putFavorite } from "@/lib/atproto/favorites";
 import { upstreamError } from "@/lib/apiErrors";
+import { isReauthError } from "@/lib/atproto/scopes";
 import { parseSubject, type FavoriteSubject } from "@/lib/favorites";
 import { getShowDetail, tmdbImageUrl } from "@/lib/tmdb";
 
@@ -11,13 +12,29 @@ export const runtime = "nodejs";
  * Favorites: PUT marks a show, season or episode (JSON body { tmdbId,
  * season?, episode? }), DELETE ?tmdbId=&season=&episode= unmarks it. Both are
  * idempotent (the record key is the subject; src/lib/favorites.ts) and write
- * the signed-in account's public repo whatever its diary mode.
+ * the signed-in account's public repo whatever its diary mode, in the
+ * subject's kind's collection (a DELETE also removes a legacy season/episode
+ * record from at.stim.tv.favorite).
+ *
+ * A session granted before seasons and episodes got their own collections
+ * can't write them: 403 { reauth: true } WITHOUT the X-Tvlog-Reauth header
+ * (no global card); the heart offers the sign-in and finishes the favorite
+ * on return. Shows keep working on such a session.
  *
  * The record's display copies (show title, poster) come from TMDB here, not
  * from the client; the show detail is almost always cached by the page the
  * heart is on. Without TMDB (down, or a guest out of lookups) the favorite is
  * still written, with the client's title if it sent one and no poster.
  */
+const REAUTH_FAVORITE_MESSAGE = "Sign in again to favorite seasons and episodes.";
+
+function favoriteError(err: unknown): Response {
+  if (isReauthError(err)) {
+    return Response.json({ error: REAUTH_FAVORITE_MESSAGE, reauth: true }, { status: 403 });
+  }
+  return upstreamError(err);
+}
+
 async function displayCopies(
   subject: FavoriteSubject,
   fallbackTitle: string | null,
@@ -49,7 +66,7 @@ export const PUT = withAuth(async (agent, request) => {
     const { rkey } = await putFavorite(agent, agent.did, parsed.subject, meta);
     return NextResponse.json({ favorite: true, key: rkey });
   } catch (err) {
-    return upstreamError(err);
+    return favoriteError(err);
   }
 });
 
@@ -67,6 +84,6 @@ export const DELETE = withAuth(async (agent, request) => {
     const { rkey } = await deleteFavorite(agent, agent.did, parsed.subject);
     return NextResponse.json({ favorite: false, key: rkey });
   } catch (err) {
-    return upstreamError(err);
+    return favoriteError(err);
   }
 });

@@ -32,7 +32,9 @@ import { includeEnabled } from "../config.ts";
 // nothing in another app's namespace.
 //   at.stim.tv.log       the diary (logs, catch-up, Trakt import)
 //   at.stim.tv.settings  the settings record (Settings' Notes row)
-//   at.stim.tv.favorite  favourite shows, seasons, episodes
+//   at.stim.tv.favorite  favourite shows (and, legacy, seasons/episodes)
+//   at.stim.tv.favoriteSeason / .favoriteEpisode  favourite seasons and
+//                        episodes, one collection each (December 2026)
 //   at.stim.tv.list / .listItem  the shelves (watchlist, watching, watched)
 //                        and the user's own lists
 //   at.stim.tv.follow    who the user follows on tvlog (December 2026)
@@ -45,7 +47,16 @@ export const PUBLIC_REPO_COLLECTIONS = [
   "at.stim.tv.list",
   "at.stim.tv.listItem",
   "at.stim.tv.follow",
+  "at.stim.tv.favoriteSeason",
+  "at.stim.tv.favoriteEpisode",
 ] as const;
+
+// Season and episode favorites (src/lib/favorites.ts), split out of
+// at.stim.tv.favorite in December 2026. Sessions granted before can still
+// favorite SHOWS; hearting a season or episode asks them to sign in again
+// right there (as Follow does: /api/favorite answers 403 { reauth } without
+// the X-Tvlog-Reauth header), and their legacy records move once they can.
+export const FAVORITE_KIND_SCOPE_COLLECTIONS = ["at.stim.tv.favoriteSeason", "at.stim.tv.favoriteEpisode"] as const;
 
 // Follows (src/lib/follows.ts). Added after the lists: sessions granted before
 // it can't write them, and are asked to sign in again only when they tap
@@ -95,20 +106,21 @@ export const INCLUDE_OAUTH_SCOPE = ["atproto", APP_INCLUDE_SCOPE].join(" ");
 export const INCLUDE_SPACES_OAUTH_SCOPE = ["atproto", PERMISSION_SET_SCOPE, APP_INCLUDE_SCOPE].join(" ");
 
 // What each client's metadata declared in the release before this one (the
-// five collections, before at.stim.tv.follow). Only used to retry an
+// six collections, before at.stim.tv.favoriteSeason / .favoriteEpisode). Only used to retry an
 // authorization the server refused with invalid_scope
 // (oauth.ts authorizeWithFallback): an authorization server caches client
 // metadata (the reference provider for 10 minutes), so right after a deploy
 // it may still hold the old metadata and refuse a token it doesn't declare.
 // The old metadata declared exactly these strings, so the retry succeeds
 // there, and the new metadata declares neither, so the retry can't succeed
-// anywhere else. A token from that retry lacks the follow grant; that user is
-// asked to sign in again only if they tap Follow. Update them to the live
+// anywhere else. A token from that retry lacks the season/episode favorite
+// grants; that user is asked to sign in again only if they heart a season or
+// an episode. Update them to the live
 // strings whenever a scope changes; nothing else uses them.
 export const PREVIOUS_OAUTH_SCOPE =
-  "atproto repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:at.stim.tv.list repo:at.stim.tv.listItem";
+  "atproto repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:at.stim.tv.list repo:at.stim.tv.listItem repo:at.stim.tv.follow";
 export const PREVIOUS_SPACES_OAUTH_SCOPE =
-  "atproto include:at.stim.tv.permissions repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:at.stim.tv.list repo:at.stim.tv.listItem";
+  "atproto include:at.stim.tv.permissions repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:at.stim.tv.list repo:at.stim.tv.listItem repo:at.stim.tv.follow";
 
 export type ClientTag = "default" | "spaces";
 
@@ -195,6 +207,17 @@ export function scopeCanWriteLists(scope: string | undefined | null): boolean {
  */
 export function scopeCanFollow(scope: string | undefined | null): boolean {
   return (["create", "update", "delete"] as const).every((a) => scopeAllowsRepo(scope, FOLLOW_SCOPE_COLLECTION, a));
+}
+
+/**
+ * Whether a granted scope lets tvlog keep season and episode favorites:
+ * create, update and delete in both of their collections. False for every
+ * token issued before the split; true for transition:generic.
+ */
+export function scopeCanFavoriteKinds(scope: string | undefined | null): boolean {
+  return FAVORITE_KIND_SCOPE_COLLECTIONS.every((c) =>
+    (["create", "update", "delete"] as const).every((a) => scopeAllowsRepo(scope, c, a)),
+  );
 }
 
 // --- friends-only notes (December 2026) ---------------------------------------

@@ -1,0 +1,57 @@
+{
+  "lexicon": 1,
+  "id": "at.stim.tv.favoriteEpisode",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "any",
+      "description": "A favorite TV episode. One record per favorite episode, in its own collection so favorite shows (at.stim.tv.favorite) stay a small list. The record key is derived from the subject, '<tmdbId>-s<season>e<episode>' (season 0 is specials), so a favorite is idempotent and can be checked or removed without a search. Readers should ignore a record whose key doesn't match its fields.",
+      "record": {
+        "type": "object",
+        "required": [
+          "tmdbId",
+          "season",
+          "episode",
+          "createdAt"
+        ],
+        "properties": {
+          "tmdbId": {
+            "type": "string",
+            "description": "TMDB id of the TV show (the same identifier at.stim.tv.log uses)."
+          },
+          "season": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Season number. 0 is specials."
+          },
+          "episode": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Episode number within the season."
+          },
+          "title": {
+            "type": "string",
+            "description": "Display title of the show, denormalized so a favorite can be shown without a TMDB lookup.",
+            "maxLength": 3000,
+            "maxGraphemes": 300
+          },
+          "posterUrl": {
+            "type": "string",
+            "format": "uri",
+            "description": "TMDB poster URL for display (the show's)."
+          },
+          "position": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "The user's order for this favorite episode: a fractional index key (base-62 digits 0-9 A-Z a-z, compared as plain strings; 1-64 characters, never ending in '0' when written by tvlog). Records with a position sort first, ascending; records without one follow in their usual order (newest first). Optional: absent until the user reorders. Readers must ignore a value that isn't 1-64 base-62 digits."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "datetime",
+            "description": "When the favorite was made."
+          }
+        }
+      }
+    }
+  }
+}

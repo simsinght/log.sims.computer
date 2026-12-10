@@ -56,10 +56,12 @@ import {
   customListRecord,
   isShelfListType,
   itemTmdbId,
+  listShowsOf,
   listUriFor,
   rkeyOf,
   validateListName,
 } from "@/lib/lists";
+import { writeMove } from "@/lib/atproto/order";
 import {
   canAddList,
   canAddShow,
@@ -481,6 +483,45 @@ export async function removeShowFromList(
     removed = 1;
   }
   return { removed };
+}
+
+/**
+ * Moves one show on a custom list (src/lib/ordering.ts): the list's current
+ * order re-read across its homes (as every list write does), the
+ * position(s) computed here and written to the list's home.
+ */
+export async function moveShowInList(
+  agent: Agent,
+  did: string,
+  rkey: string,
+  req: { key: string; after: string | null; before: string | null },
+): Promise<{ order: string[]; written: number; recomputed: boolean }> {
+  const { list } = await requireCustomList(agent, did, rkey);
+  assertNotMoving(did, rkey);
+  const shows = listShowsOf(list.items, listUriFor(did, rkey));
+  const values = new Map(list.items.map((it) => [rkeyOf(it.uri), it.value]));
+  const rkeyBy = new Map(shows.map((s) => [String(s.tmdbId), s.rkey ?? customItemRkey(rkey, s.tmdbId)]));
+  const dest = homeDest(did, list.home);
+  try {
+    const r = await writeMove(
+      agent,
+      dest,
+      did,
+      LIST_ITEM_COLLECTION,
+      {
+        entries: shows.map((s) => ({ key: String(s.tmdbId), position: s.position })),
+        value: (k) => values.get(rkeyBy.get(k) ?? "") ?? null,
+      },
+      req,
+      (k) => rkeyBy.get(k) ?? customItemRkey(rkey, k),
+    );
+    if (list.home !== "public") {
+      for (const w of r.writes) recordSpaceListWrite(did, list.home, LIST_ITEM_COLLECTION, w.rkey, w.value);
+    }
+    return { order: r.order, written: r.written, recomputed: r.recomputed };
+  } finally {
+    if (list.home === "public") invalidateListItems(did);
+  }
 }
 
 // --- changing a list's home ---------------------------------------------------

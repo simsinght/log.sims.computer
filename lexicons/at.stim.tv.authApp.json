@@ -14,6 +14,8 @@
             "at.stim.tv.log",
             "at.stim.tv.settings",
             "at.stim.tv.favorite",
+            "at.stim.tv.favoriteSeason",
+            "at.stim.tv.favoriteEpisode",
             "at.stim.tv.list",
             "at.stim.tv.listItem",
             "at.stim.tv.follow"

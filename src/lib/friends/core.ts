@@ -54,8 +54,7 @@ import { addMsSince, count } from "../metrics/counters.ts";
 import { cleanDisplayName } from "../displayName.ts";
 import { FOLLOW_COLLECTION, toFollow } from "../follows.ts";
 import {
-  FAVORITE_COLLECTION_NSID,
-  LIST_ITEM_COLLECTION_NSID,
+  EVENT_COLLECTION_NSIDS,
   collapseEvents,
   createBurstGate,
   deriveNetworkEvent,
@@ -337,7 +336,7 @@ export function createFriends(deps: FriendsDeps) {
       onFollowEvent(e.commit);
       return;
     }
-    if (e.kind === "commit" && (e.commit.collection === FAVORITE_COLLECTION_NSID || e.commit.collection === LIST_ITEM_COLLECTION_NSID)) {
+    if (e.kind === "commit" && EVENT_COLLECTION_NSIDS.includes(e.commit.collection)) {
       onEventRecord(e.commit);
       return;
     }
@@ -454,7 +453,7 @@ export function createFriends(deps: FriendsDeps) {
       store.networkCatchUp(did, rows, seen, read.complete, seenAt, PER_ACCOUNT_CAP);
       // Favorites and Watchlist adds: one page each, recent and not a burst.
       if (deps.listRecent) {
-        for (const collection of [FAVORITE_COLLECTION_NSID, LIST_ITEM_COLLECTION_NSID]) {
+        for (const collection of EVENT_COLLECTION_NSIDS) {
           const page = await deps.listRecent(did, collection, L.catchupRecords);
           const evs: NetworkEvent[] = [];
           for (const r of page.records.slice(0, L.catchupRecords)) {

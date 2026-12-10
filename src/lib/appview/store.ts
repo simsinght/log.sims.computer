@@ -18,7 +18,6 @@
 import fs from "node:fs";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import {
-  FAVORITE,
   FOLLOW,
   LIST,
   LIST_ITEM,
@@ -37,7 +36,13 @@ import {
   type WatchRow,
 } from "./derive.ts";
 import { addMsSince, count } from "../metrics/counters.ts";
-import type { Favorite } from "../favorites.ts";
+import {
+  FAVORITE_COLLECTIONS,
+  favoriteKind,
+  isFavoriteCollection,
+  type Favorite,
+  type FavoriteKind,
+} from "../favorites.ts";
 import type { FriendLog, FriendProfile, NetworkEvent, NetworkLog } from "../friends/feed.ts";
 import { searchFold } from "../displayName.ts";
 
@@ -493,6 +498,59 @@ const MIGRATIONS: string[] = [
   CREATE INDEX network_events_by_did_time ON network_events (did, created_ms DESC);
   CREATE INDEX network_events_by_time ON network_events (created_ms);
   `,
+  // 13: favorites split by kind, and user-controlled order (December 2026;
+  // src/lib/favorites.ts, src/lib/ordering.ts). favorites is rebuilt keyed
+  // by (did, collection, rkey): seasons and episodes now have their own
+  // collections (at.stim.tv.favoriteSeason / .favoriteEpisode), and while an
+  // account's legacy records move, the old and the new record of one
+  // subject can both exist (readers take the new one). kind: 'show' |
+  // 'season' | 'episode' (from the key), so a profile's top shows is one
+  // small range of favorites_by_kind however many episodes are favorited.
+  // position (favorites and list_items): the record's `position` order key
+  // when valid (fractionalIndex.ts isOrderKey), else NULL; filled here from
+  // the stored JSON. No re-read: the new collections didn't exist before
+  // this release, so no account has records there to miss.
+  `
+  CREATE TABLE favorites_v13 (
+    did TEXT NOT NULL,
+    collection TEXT NOT NULL,
+    rkey TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    tmdb_id INTEGER NOT NULL,
+    season INTEGER,
+    episode INTEGER,
+    title TEXT,
+    poster_url TEXT,
+    created_at TEXT NOT NULL,
+    created_ms INTEGER NOT NULL,
+    position TEXT,
+    PRIMARY KEY (did, collection, rkey)
+  ) WITHOUT ROWID;
+  INSERT INTO favorites_v13 (did, collection, rkey, kind, tmdb_id, season, episode, title, poster_url,
+      created_at, created_ms, position)
+    SELECT f.did, 'at.stim.tv.favorite', f.rkey,
+      CASE WHEN f.episode IS NOT NULL THEN 'episode' WHEN f.season IS NOT NULL THEN 'season' ELSE 'show' END,
+      f.tmdb_id, f.season, f.episode, f.title, f.poster_url, f.created_at, f.created_ms,
+      (SELECT json_extract(r.json, '$.position') FROM records r
+        WHERE r.did = f.did AND r.collection = 'at.stim.tv.favorite' AND r.rkey = f.rkey)
+    FROM favorites f;
+  DROP TABLE favorites;
+  ALTER TABLE favorites_v13 RENAME TO favorites;
+  UPDATE favorites SET position = NULL WHERE position IS NOT NULL AND (
+    typeof(position) != 'text' OR length(position) < 1 OR length(position) > 64
+    OR position GLOB '*[^0-9A-Za-z]*');
+  CREATE INDEX favorites_by_kind ON favorites (did, kind, position, created_ms DESC);
+  CREATE INDEX favorites_by_rkey ON favorites (did, rkey);
+  ALTER TABLE list_items ADD COLUMN position TEXT;
+  UPDATE list_items SET position = (
+    SELECT json_extract(r.json, '$.position') FROM records r
+    WHERE r.did = list_items.did AND r.collection = list_items.collection AND r.rkey = list_items.rkey)
+    WHERE collection = 'at.stim.tv.listItem';
+  UPDATE list_items SET position = NULL WHERE position IS NOT NULL AND (
+    typeof(position) != 'text' OR length(position) < 1 OR length(position) > 64
+    OR position GLOB '*[^0-9A-Za-z]*');
+  CREATE INDEX list_items_by_position ON list_items (did, list_uri, position);
+  `,
 ];
 
 /**
@@ -501,6 +559,13 @@ const MIGRATIONS: string[] = [
  * Activity row's set). Suggestions ("people you know") show no activity, so
  * they add nothing here.
  */
+/**
+ * A favorites row (alias f) that isn't a legacy record whose moved copy is
+ * already indexed (mid-migration both exist; the new one is shown).
+ */
+const NOT_SUPERSEDED = `NOT (f.collection = 'at.stim.tv.favorite' AND f.kind != 'show' AND EXISTS (
+  SELECT 1 FROM favorites n WHERE n.did = f.did AND n.rkey = f.rkey AND n.collection != 'at.stim.tv.favorite'))`;
+
 const TRACKED = (col: string) => `EXISTS (SELECT 1 FROM follows f WHERE f.did = ${col})`;
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
@@ -644,8 +709,8 @@ function makeStore(db: DatabaseSync, file: string) {
       }
     } else if (collection === LIST) {
       q("DELETE FROM lists WHERE did = ? AND rkey = ?").run(did, rkey);
-    } else if (collection === FAVORITE) {
-      q("DELETE FROM favorites WHERE did = ? AND rkey = ?").run(did, rkey);
+    } else if (isFavoriteCollection(collection)) {
+      q("DELETE FROM favorites WHERE did = ? AND collection = ? AND rkey = ?").run(did, collection, rkey);
     } else if (collection === FOLLOW) {
       q("DELETE FROM tv_follows WHERE did = ? AND rkey = ?").run(did, rkey);
     } else if (collection === SETTINGS) {
@@ -697,8 +762,8 @@ function makeStore(db: DatabaseSync, file: string) {
     q(
       `INSERT INTO list_items (did, collection, rkey, kind, list_type, list_uri,
          creative_work_type, tmdb_id, imdb_id, title, poster_url, release_date,
-         added_at, added_ms, episode_count)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         added_at, added_ms, episode_count, position)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       did,
       collection,
@@ -715,6 +780,7 @@ function makeStore(db: DatabaseSync, file: string) {
       r.addedAt,
       r.addedMs,
       r.episodes.length,
+      r.position,
     );
     const ep = q(
       `INSERT OR IGNORE INTO list_item_episodes (did, rkey, season, episode, episode_tmdb_id)
@@ -733,14 +799,27 @@ function makeStore(db: DatabaseSync, file: string) {
     } else if (collection === WATCHLIST_ITEM) {
       const r = deriveWatchlistItem(rkey, value);
       if (r) insertListItem(did, collection, r);
-    } else if (collection === FAVORITE) {
-      const f = deriveFavorite(rkey, value);
+    } else if (isFavoriteCollection(collection)) {
+      const f = deriveFavorite(rkey, value, collection);
       if (f) {
         q(
           `INSERT INTO favorites (did, rkey, tmdb_id, season, episode, title, poster_url,
-             created_at, created_ms)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        ).run(did, f.rkey, f.tmdbId, f.season, f.episode, f.title, f.posterUrl, f.createdAt, f.createdMs);
+             created_at, created_ms, position, kind, collection)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).run(
+          did,
+          f.rkey,
+          f.tmdbId,
+          f.season,
+          f.episode,
+          f.title,
+          f.posterUrl,
+          f.createdAt,
+          f.createdMs,
+          f.position,
+          favoriteKind(f),
+          collection,
+        );
       }
     } else if (collection === FOLLOW) {
       const f = deriveFollow(rkey, value);
@@ -961,7 +1040,7 @@ function makeStore(db: DatabaseSync, file: string) {
           }
         }
         q("DELETE FROM backfill_stage WHERE did = ?").run(did);
-        if (collections.includes(FAVORITE)) {
+        if (FAVORITE_COLLECTIONS.every((c) => collections.includes(c))) {
           q("UPDATE accounts SET favorites_indexed_at = ? WHERE did = ?").run(stats.at, did);
         }
         if (collections.includes(FOLLOW)) {
@@ -1287,13 +1366,23 @@ function makeStore(db: DatabaseSync, file: string) {
 
     // --- favorites -----------------------------------------------------------
 
-    /** The account's favorites, newest first (src/lib/favorites.ts shape). */
-    favorites(did: string): Favorite[] {
+    /**
+     * The account's favorites in display order (src/lib/favorites.ts byOrder:
+     * positioned first by position, then newest first), optionally of one
+     * kind and/or only the first `limit` (favorites_by_kind).
+     */
+    favorites(did: string, opts: { kind?: FavoriteKind; limit?: number } = {}): Favorite[] {
+      const where = opts.kind ? "f.did = ? AND f.kind = ?" : "f.did = ?";
+      const args: (string | number)[] = opts.kind ? [did, opts.kind] : [did];
+      const limit = opts.limit === undefined ? -1 : Math.max(0, Math.trunc(opts.limit));
       const rows = q(
-        `SELECT rkey, tmdb_id, season, episode, title, poster_url, created_at, created_ms
-         FROM favorites WHERE did = ? ORDER BY created_ms DESC, rkey`,
-      ).all(did) as Record<string, unknown>[];
+        `SELECT f.collection, f.rkey, f.tmdb_id, f.season, f.episode, f.title, f.poster_url, f.created_at,
+           f.created_ms, f.position
+         FROM favorites f WHERE ${where} AND ${NOT_SUPERSEDED}
+         ORDER BY f.position IS NULL, f.position, f.created_ms DESC, f.rkey LIMIT ?`,
+      ).all(...args, limit) as Record<string, unknown>[];
       return rows.map((r) => ({
+        collection: r.collection as string,
         rkey: r.rkey as string,
         tmdbId: Number(r.tmdb_id),
         season: (r.season as number | null) ?? null,
@@ -1302,7 +1391,39 @@ function makeStore(db: DatabaseSync, file: string) {
         posterUrl: (r.poster_url as string | null) ?? null,
         createdAt: r.created_at as string,
         createdMs: Number(r.created_ms),
+        position: (r.position as string | null) ?? null,
       }));
+    },
+
+    /** How many favorites of each kind the account has. */
+    favoriteCounts(did: string): Record<FavoriteKind, number> {
+      const out: Record<FavoriteKind, number> = { show: 0, season: 0, episode: 0 };
+      for (const r of q(`SELECT f.kind, COUNT(*) AS n FROM favorites f WHERE f.did = ? AND ${NOT_SUPERSEDED} GROUP BY f.kind`).all(did) as {
+        kind: string;
+        n: number;
+      }[]) {
+        if (r.kind === "show" || r.kind === "season" || r.kind === "episode") out[r.kind] = Number(r.n);
+      }
+      return out;
+    },
+
+    /** Whether the account has legacy season/episode favorites in at.stim.tv.favorite (not yet moved). */
+    hasLegacyFavorites(did: string): boolean {
+      return !!q("SELECT 1 FROM favorites WHERE did = ? AND collection = 'at.stim.tv.favorite' AND kind != 'show' LIMIT 1").get(did);
+    },
+
+    /** One stored record's value and CID, or null (the order routes rewrite records from it). */
+    recordValue(did: string, collection: string, rkey: string): { cid: string; value: Record<string, unknown> } | null {
+      const r = q("SELECT cid, json FROM records WHERE did = ? AND collection = ? AND rkey = ?").get(did, collection, rkey) as
+        | { cid: string; json: string }
+        | undefined;
+      if (!r) return null;
+      try {
+        const value = JSON.parse(r.json) as unknown;
+        return value && typeof value === "object" && !Array.isArray(value) ? { cid: r.cid, value: value as Record<string, unknown> } : null;
+      } catch {
+        return null;
+      }
     },
 
     // --- read API (not yet used by pages) ----------------------------------

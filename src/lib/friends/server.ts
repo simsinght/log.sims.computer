@@ -26,8 +26,7 @@ import { createFriends, type Friends, type RowItem, type Suggestion } from "./co
 import type { FriendsItem } from "./feed";
 import { count } from "@/lib/metrics/counters";
 import {
-  FAVORITE_COLLECTION_NSID,
-  LIST_ITEM_COLLECTION_NSID,
+  EVENT_COLLECTION_NSIDS,
   NETWORK_COLLECTION,
   friendName,
   isPlausibleDid,
@@ -196,7 +195,7 @@ export function startFriends(): void {
     const hosts = jetstreamHosts();
     S.jet = createJetstream({
       hosts,
-      collections: [NETWORK_COLLECTION, FOLLOW_COLLECTION, FAVORITE_COLLECTION_NSID, LIST_ITEM_COLLECTION_NSID],
+      collections: [NETWORK_COLLECTION, FOLLOW_COLLECTION, ...EVENT_COLLECTION_NSIDS],
       dids: null,
       kinds: ["commit"],
       counters: {

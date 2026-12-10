@@ -26,7 +26,17 @@ import { customListFromIndex, customListsFromIndex, recentSeasonKeysFromIndex } 
 import { toWatchRecord, WATCH_COLLECTION } from "@/lib/atproto/records";
 import { SETTINGS_COLLECTION, SETTINGS_RKEY, defaultMode, modeFromRecord } from "@/lib/atproto/diaryMode";
 import { isSpacesPdsUrl } from "@/lib/atproto/spaces-hosts";
-import { FAVORITE_COLLECTION, byNewest, toFavorite, type Favorite } from "@/lib/favorites";
+import {
+  FAVORITE_COLLECTION,
+  FAVORITE_COLLECTIONS,
+  FAVORITE_KINDS,
+  byOrder,
+  dedupeFavorites,
+  toFavorite,
+  type Favorite,
+  type FavoriteKind,
+} from "@/lib/favorites";
+import { sectionsOf, type FavoriteSection } from "@/lib/appview/readers";
 import {
   LIST_COLLECTION,
   LIST_ITEM_COLLECTION,
@@ -54,8 +64,19 @@ export const PERSON_LIMITS = {
   logs: 100,
   lists: 50,
   listItems: 300,
-  favorites: 100,
+  // Per favorites collection (shows; seasons; episodes). An account not in
+  // the index is read up to 20 pages (2,000 records) or ~3 s per
+  // collection, whichever comes first, and sorted; past that bound the
+  // order may be incomplete (docs/access-patterns.md). The profile row reads
+  // only at.stim.tv.favorite (shows: a small collection). Indexed accounts
+  // read the index, with no bound.
+  favorites: 2000,
 };
+
+const FAVORITES_READ_MS = 3_000;
+
+/** Favorite shows a profile's row needs (FAVORITES_ROW_LIMIT, plus one to know there are more). */
+const ROW_SHOWS = 13;
 
 const CACHE_TTL_MS = 60_000;
 const CACHE_MAX = 200;
@@ -95,7 +116,8 @@ function fromIndex(did: string): PersonData | null {
     return {
       recent: recentSeasonKeysFromIndex(store, did, RECENT_ROW_LIMIT),
       lists: customListsFromIndex(store, did).slice(0, PERSON_LIMITS.lists),
-      favorites: store.favorites(did).slice(0, PERSON_LIMITS.favorites),
+      // The row shows favorite SHOWS only: one small range of favorites_by_kind.
+      favorites: store.favorites(did, { kind: "show", limit: ROW_SHOWS }),
     };
   } catch (err) {
     console.warn("[person] index read failed; reading the PDS", { error: errName(err) });
@@ -136,7 +158,11 @@ async function fromPds(did: string): Promise<PersonData> {
     diaryIsPublic(did),
     listPublicRecords(did, LIST_COLLECTION, { limit: PERSON_LIMITS.lists, maxPages: 1 }),
     listPublicRecords(did, LIST_ITEM_COLLECTION, { limit: 100, maxPages: PERSON_LIMITS.listItems / 100 }),
-    listPublicRecords(did, FAVORITE_COLLECTION, { limit: 100, maxPages: PERSON_LIMITS.favorites / 100 }),
+    listPublicRecords(did, FAVORITE_COLLECTION, {
+      limit: 100,
+      maxPages: PERSON_LIMITS.favorites / 100,
+      deadlineMs: Date.now() + FAVORITES_READ_MS,
+    }),
   ]);
   // A diary in a private space: its public repo's logs (if any) aren't the diary.
   const logs = publicDiary
@@ -151,8 +177,10 @@ async function fromPds(did: string): Promise<PersonData> {
     ).slice(0, PERSON_LIMITS.lists),
     favorites: favs.records
       .map((r) => toFavorite(r.rkey, r.value))
-      .filter((f): f is Favorite => f !== null)
-      .sort(byNewest),
+      // The row is shows only; a legacy season/episode record here is left
+      // to the favorites page.
+      .filter((f): f is Favorite => f !== null && f.season === null)
+      .sort(byOrder),
   };
 }
 
@@ -185,6 +213,57 @@ export async function personData(did: string): Promise<{ ok: true; data: PersonD
     console.warn("[person] PDS read failed", { error: errName(err) });
     return { ok: false, reason: "unavailable" };
   }
+}
+
+const FAV = singleton("__tvlogPeopleFavorites", () => ({
+  cache: ttlCache<string, Favorite[]>({ ttlMs: CACHE_TTL_MS, max: CACHE_MAX }),
+}));
+
+/**
+ * Someone's favorites by kind for their favorites page, each section in
+ * their order, the first `limits[kind]` of each. Indexed accounts: the
+ * index (per-kind ranges, uncapped). Others: personData's bounded read.
+ */
+export async function personFavoriteSections(
+  did: string,
+  limits: Partial<Record<FavoriteKind, number>>,
+): Promise<{ ok: true; sections: Record<FavoriteKind, FavoriteSection> } | { ok: false; reason: "slow-down" | "unavailable" }> {
+  const store = getStore();
+  try {
+    const acct = store?.getAccount(did);
+    if (store && acct && acct.favoritesIndexedAt != null && indexReadiness(did).ready) {
+      const counts = store.favoriteCounts(did);
+      const sections = {} as Record<FavoriteKind, FavoriteSection>;
+      for (const kind of FAVORITE_KINDS) {
+        const limit = limits[kind] ?? 0;
+        sections[kind] = { kind, items: limit > 0 ? store.favorites(did, { kind, limit }) : [], total: counts[kind] };
+      }
+      return { ok: true, sections };
+    }
+  } catch (err) {
+    console.warn("[person] index favorites read failed; reading the PDS", { error: errName(err) });
+  }
+  // Not in the index: each collection's bounded walk (cached a minute).
+  let all = FAV.cache.get(did);
+  if (!all) {
+    if (!(await takeGuestProfileRead())) return { ok: false, reason: "slow-down" };
+    try {
+      const reads = await Promise.all(
+        FAVORITE_COLLECTIONS.map((c) =>
+          listPublicRecords(did, c, {
+            limit: 100,
+            maxPages: PERSON_LIMITS.favorites / 100,
+            deadlineMs: Date.now() + FAVORITES_READ_MS,
+          }).then((r) => r.records.map((x) => toFavorite(x.rkey, x.value, c)).filter((f): f is Favorite => f !== null)),
+        ),
+      );
+      all = FAV.cache.set(did, dedupeFavorites(reads.flat()));
+    } catch (err) {
+      console.warn("[person] favorites read failed", { error: errName(err) });
+      return { ok: false, reason: "unavailable" };
+    }
+  }
+  return { ok: true, sections: sectionsOf(all, limits) };
 }
 
 /** personData, with the recent cards' titles and posters (TMDB, under the viewer's own allowance). */
