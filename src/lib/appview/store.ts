@@ -45,7 +45,7 @@ import {
 } from "../favorites.ts";
 import type { FriendLog, FriendProfile, NetworkEvent, NetworkLog } from "../friends/feed.ts";
 import { searchFold } from "../displayName.ts";
-import { SOCIAL_MIGRATION, socialStore } from "./socialStore.ts";
+import { REPLIES_MIGRATION, SOCIAL_MIGRATION, socialStore } from "./socialStore.ts";
 
 export const DRIVER = "node:sqlite";
 
@@ -557,6 +557,9 @@ const MIGRATIONS: string[] = [
   // note_likes (DIDs, keys and times; no text, whatever the visibility),
   // notifications (+ notifications_seen) for accounts signed in here.
   SOCIAL_MIGRATION,
+  // 15: replies on notes (./socialStore.ts): note_replies (DIDs, keys,
+  // times; text only for a public reply, which is a public record).
+  REPLIES_MIGRATION,
 ];
 
 /**
@@ -892,7 +895,7 @@ function makeStore(db: DatabaseSync, file: string) {
   return {
     file,
 
-    // Likes on notes and notifications (schema v13).
+    // Likes and replies on notes, and notifications (schema v14, v15).
     ...socialStore(q, tx),
 
     schemaVersion(): number {

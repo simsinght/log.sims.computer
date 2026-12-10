@@ -246,7 +246,7 @@ console.log("appview: migration v13 (positions and kinds from stored JSON)");
   s.close();
   const raw = new DatabaseSync(file);
   // Back to v12's shape, with rows a v12 build would have written.
-  raw.exec(`DROP TABLE note_likes; DROP TABLE notifications; DROP TABLE notifications_seen;
+  raw.exec(`DROP TABLE note_likes; DROP TABLE notifications; DROP TABLE notifications_seen; DROP TABLE note_replies;
     DROP INDEX list_items_by_position; ALTER TABLE list_items DROP COLUMN position; DROP TABLE favorites;
     CREATE TABLE favorites (did TEXT NOT NULL, rkey TEXT NOT NULL, tmdb_id INTEGER NOT NULL, season INTEGER, episode INTEGER, title TEXT, poster_url TEXT, created_at TEXT NOT NULL, created_ms INTEGER NOT NULL, PRIMARY KEY (did, rkey)) WITHOUT ROWID;
     CREATE INDEX favorites_by_time ON favorites (did, created_ms DESC); PRAGMA user_version = 12;`);
@@ -266,7 +266,7 @@ console.log("appview: migration v13 (positions and kinds from stored JSON)");
   raw.prepare("INSERT INTO list_items (did, collection, rkey, kind, list_type, list_uri, creative_work_type, tmdb_id, added_at, added_ms, episode_count) VALUES (?, 'at.stim.tv.listItem', '3l-7', 'list', '', 'u', 'tv_show', '7', 'x', 0, 0)").run(D);
   raw.close();
   const m = openStore(file);
-  check(`migrates v12 -> v13 -> v${SCHEMA_VERSION} (14)`, m.schemaVersion() === 14 && SCHEMA_VERSION === 14);
+  check(`migrates v12 -> v13 -> v${SCHEMA_VERSION} (15)`, m.schemaVersion() === 15 && SCHEMA_VERSION === 15);
   // The social tables (v14) arrive empty and usable on top of the v13 data.
   check("v14 tables usable after the v12 data migrated", m.likesFor([{ author: D, rkey: "x" }]).get(`${D}/x`)?.length === 0 && !m.hasUnreadNotifications(D) && m.notificationCounts().notifications === 0);
   const rows = m.favorites(D);

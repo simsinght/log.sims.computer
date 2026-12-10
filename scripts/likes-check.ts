@@ -291,7 +291,7 @@ console.log("wiring (source)");
   check("friends' notes get hearts with the friends audience", /audience: "friends" as const/.test(notes));
   check("own notes: none on a private note", /filter\(\(r\) => !r\.notePrivate\)/.test(notes));
   const feed = src("src/components/ActivityFeed.tsx");
-  check("Activity: the heart only once a note is shown (no liking an unread spoiler)", /shown \? \([\s\S]{0,400}<NoteLike/.test(feed));
+  check("Activity: the heart only once a note is shown (no liking an unread spoiler)", /shown \? \([\s\S]{0,500}<NoteLike/.test(feed));
   check("a liked note's heart is the Favorites rose (owner's choice)", /const ON = "text-rose-400"/.test(src("src/components/NoteLike.tsx")));
   const route = src("src/app/api/likes/route.ts");
   check("the API answers reauth without the global header", !/REAUTH_HEADER|headers\.set/.test(route) && /errorResponse\(err, \[LikeError\]\)/.test(route));

@@ -59,6 +59,7 @@ import {
   selectForRender,
 } from "./core";
 import { LIKE_COLLECTION, toLike } from "@/lib/likes";
+import { REPLY_COLLECTION, toReply } from "@/lib/replies";
 import { inRoot } from "@/lib/rootContext";
 import { singleton } from "@/lib/singleton";
 import { errName } from "@/lib/errors";
@@ -419,6 +420,8 @@ function relistOwn(agent: Agent, did: string): Promise<void> {
     // index's copy is brought in step (a like made by another client, or an
     // index rebuilt from scratch). No notifications: this is a re-read.
     await relistOwnLikes(agent, did, dest).catch((err) => warn("own friends likes re-list failed", err));
+    // ...and its replies on friends-only notes (metadata only; never text).
+    await relistOwnReplies(agent, did, dest).catch((err) => warn("own friends replies re-list failed", err));
     // Only notes whose log still exists are offered to friends: a note left
     // behind by a log deleted from a sign-in that couldn't reach the space
     // stays out of the index (and so off every page).
@@ -463,6 +466,26 @@ async function relistOwnLikes(agent: Agent, did: string, dest: WriteDestination)
     if (!cursor || res.records.length === 0) break;
   }
   st.replaceFriendsLikes(did, rows, now);
+}
+
+/** The account's replies in its own friends space → the index's friends-visibility rows for it (src/lib/replies.ts; no text). */
+async function relistOwnReplies(agent: Agent, did: string, dest: WriteDestination): Promise<void> {
+  const st = store();
+  if (!st) return;
+  const now = Date.now();
+  const rows: { replyRkey: string; author: string; rkey: string; createdMs: number }[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < LIMITS.maxPages; page++) {
+    const res = await listRecords(agent, dest, { repo: did, collection: REPLY_COLLECTION, limit: 100, cursor });
+    for (const r of res.records) {
+      const replyRkey = r.uri.split("/").pop() ?? "";
+      const reply = toReply(replyRkey, r.value, now);
+      if (reply) rows.push({ replyRkey, author: reply.author, rkey: reply.rkey, createdMs: reply.createdMs });
+    }
+    cursor = res.cursor;
+    if (!cursor || res.records.length === 0) break;
+  }
+  st.replaceFriendsReplies(did, rows, now);
 }
 
 /**

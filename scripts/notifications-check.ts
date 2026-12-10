@@ -189,7 +189,7 @@ console.log("wiring (source)");
   check("a deleted follow retracts", /else retractFollow\(store, did, subject\)/.test(svc));
   check("backfill never notifies (commitStage is not hooked)", !/commitStage[\s\S]{0,200}notify/.test(svc));
   const store = src("src/lib/appview/store.ts");
-  check("v14 adds the tables", /SOCIAL_MIGRATION,\s*\];/.test(store));
+  check("v14 adds the tables (v15: replies)", /SOCIAL_MIGRATION,[\s\S]{0,200}REPLIES_MIGRATION,\s*\];/.test(store));
   const sql = src("src/lib/appview/socialStore.ts");
   check("notifications hold no text (DIDs, kind, the log rkey, times)", /CREATE TABLE notifications \(\s*recipient TEXT NOT NULL,\s*kind TEXT NOT NULL,\s*actor TEXT NOT NULL,\s*subject TEXT NOT NULL DEFAULT '',\s*created_ms INTEGER NOT NULL,\s*retracted_ms INTEGER,/.test(sql));
   const page = src("src/app/notifications/page.tsx");

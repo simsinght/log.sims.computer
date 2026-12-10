@@ -15,6 +15,7 @@ import {
 } from "@/lib/useHistorySnapshot";
 import type { ListPart } from "@/lib/historySnapshot";
 import type { OwnNoteEntry, OwnNotesPage } from "@/lib/ownNotes";
+import { useNoteReplies } from "@/components/NoteReplies";
 import { noteHomeLabel, type NoteHome, type NotesFilter } from "@/lib/ownNotesCore";
 
 const ENDPOINT = "/api/profile/notes";
@@ -51,14 +52,29 @@ function homeOf(saved: SavedNote): NoteHome {
 
 function NoteEntry({
   entry,
+  account,
   onSaved,
 }: {
   entry: OwnNoteEntry;
+  account?: string;
   onSaved: (saved: SavedNote) => void;
 }) {
   const [editing, setEditing] = useState(false);
   const label = noteHomeLabel(entry.home);
   const name = entry.title ? `${entry.title} ${entry.episodeLine}` : entry.episodeLine;
+  // Replies on a public or friends note: the bubble on the meta line, the thread under the text.
+  const replies = useNoteReplies(
+    account && entry.replyCount !== undefined && entry.home !== "private" && entry.note !== null
+      ? {
+          author: account,
+          rkey: entry.rkey,
+          audience: entry.home === "friends" ? "friends" : "public",
+          count: entry.replyCount,
+          viewer: account,
+          label: entry.episodeLine.split(" · ")[0] ?? entry.episodeLine,
+        }
+      : null,
+  );
   return (
     <li className="py-3">
       {/* Title and episode together are the link (a direct child of the
@@ -76,14 +92,17 @@ function NoteEntry({
           </>
         )}
         {!editing && entry.note !== null && (
-          <button
-            type="button"
-            onClick={() => setEditing(true)}
-            aria-label={`Edit note for ${name}`}
-            className="-my-3 -mr-2 ml-auto min-h-11 px-2 text-xs font-medium text-gray-400 transition-colors hover:text-white"
-          >
-            Edit
-          </button>
+          <span className="-my-3 -mr-2 ml-auto flex items-center">
+            {replies.button}
+            <button
+              type="button"
+              onClick={() => setEditing(true)}
+              aria-label={`Edit note for ${name}`}
+              className="min-h-11 px-2 text-xs font-medium text-gray-400 transition-colors hover:text-white"
+            >
+              Edit
+            </button>
+          </span>
         )}
       </div>
       <div className="mt-1.5">
@@ -108,6 +127,7 @@ function NoteEntry({
         {!editing && entry.tags && entry.tags.length > 0 && (
           <p className="mt-1 truncate text-xs text-gray-500">{entry.tags.join(" · ")}</p>
         )}
+        {!editing && replies.thread}
       </div>
     </li>
   );
@@ -258,7 +278,7 @@ export default function OwnNotesList({
       >
         <ul className="divide-y divide-gray-800/70">
           {entries.map((e) => (
-            <NoteEntry key={e.rkey} entry={e} onSaved={(saved) => update(e.rkey, saved)} />
+            <NoteEntry key={e.rkey} entry={e} account={account} onSaved={(saved) => update(e.rkey, saved)} />
           ))}
         </ul>
       </PagedRows>

@@ -5,14 +5,14 @@ import { useRouter } from "next/navigation";
 import Image from "next/image";
 import Link from "next/link";
 import FollowButton from "@/components/FollowButton";
-import { initials } from "@/lib/format";
+import { initials, shortAgo as when } from "@/lib/format";
 import { profileHref } from "@/lib/routes";
 import type { NotificationItem } from "@/lib/notifications/server";
 
 /**
  * /notifications (the header's bell): your notifications, newest first
- * (someone followed you, someone liked your note), through a kind switch so
- * replies can join later. Opening it marks everything seen (the bell's dot
+ * (someone followed you, liked your note, replied on it), through a kind
+ * switch. Opening it marks everything seen (the bell's dot
  * goes); rows that
  * were new on arrival keep a small dot for this visit. 30 a page.
  */
@@ -62,7 +62,7 @@ export default function NotificationsList({
   }
 
   if (items.length === 0) {
-    return <p className="text-sm text-gray-500">Nothing yet. New followers and likes on your notes show up here.</p>;
+    return <p className="text-sm text-gray-500">Nothing yet. New followers, and likes and replies on your notes, show up here.</p>;
   }
 
   return (
@@ -130,9 +130,10 @@ function Line({ it }: { it: NotificationItem }) {
     case "follow":
       return <p>{who} followed you</p>;
     case "like":
+    case "reply":
       return (
         <p>
-          {who} liked your note
+          {who} {it.kind === "like" ? "liked" : "replied to"} your note
           {it.what && (
             <>
               {" on "}
@@ -148,18 +149,4 @@ function Line({ it }: { it: NotificationItem }) {
         </p>
       );
   }
-}
-
-/** "now", "5m", "3h" today-ish; then "Dec 7" (and the year when it isn't this one). */
-function when(ms: number, now: number): string {
-  const minutes = Math.max(0, Math.round((now - ms) / 60000));
-  if (minutes < 1) return "now";
-  if (minutes < 60) return `${minutes}m`;
-  if (minutes < 24 * 60) return `${Math.round(minutes / 60)}h`;
-  const d = new Date(ms);
-  return d.toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    ...(d.getFullYear() !== new Date(now).getFullYear() ? { year: "numeric" } : {}),
-  });
 }

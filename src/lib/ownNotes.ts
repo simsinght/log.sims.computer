@@ -16,6 +16,7 @@
  *    (friendsNotes/server.ownFriendsNoteTexts). Never written to SQLite.
  * Titles: the same cached TMDB lookups /history's rows use, per page.
  */
+import { replyViewsFor } from "@/lib/repliesServer";
 import type { Agent } from "@atproto/api";
 import type { RecordRouting } from "@/lib/atproto/routing";
 import { episodeWatchFacts } from "@/lib/appview/readers";
@@ -52,6 +53,8 @@ export interface OwnNoteEntry {
   note: string | null;
   home: NoteHome;
   tags?: string[];
+  // Replies on it the owner can see (public and friends notes; src/lib/replies.ts).
+  replyCount?: number;
 }
 
 export interface OwnNotesPage {
@@ -103,6 +106,10 @@ async function entriesFor(agent: Caller, items: NoteCandidate<EpisodeWatch>[]): 
     ownFriendsNoteTexts(agent, did, friendsKeys),
   ]);
   const byUri = new Map(rows.map((r) => [r.uri, r]));
+  const replies = replyViewsFor(
+    did,
+    items.filter((c) => c.home !== "private").map((c) => ({ author: did, rkey: c.watch.rkey })),
+  );
   return items.map((c) => {
     const w = c.watch;
     const row = byUri.get(asWatchRecord(did, w).uri);
@@ -117,6 +124,7 @@ async function entriesFor(agent: Caller, items: NoteCandidate<EpisodeWatch>[]): 
       note,
       home: c.home,
       ...(w.tags && w.tags.length > 0 ? { tags: w.tags } : {}),
+      ...(c.home !== "private" ? { replyCount: replies.get(`${did}/${w.rkey}`)?.count ?? 0 } : {}),
     };
   });
 }

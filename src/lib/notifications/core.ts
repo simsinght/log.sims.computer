@@ -3,9 +3,15 @@
  * relative imports only (with .ts), so scripts/notifications-check.ts and
  * the appview store load it under Node.
  *
- * Two kinds today, through one switch (replies would be a third):
+ * Three kinds, through one switch:
  *  - "follow": `actor` followed the recipient on tvlog (subject "");
- *  - "like":   `actor` liked the recipient's note (subject = the log's rkey).
+ *  - "like":   `actor` liked the recipient's note (subject = the log's rkey);
+ *  - "reply":  `actor` replied on the recipient's note (subject =
+ *    `<log rkey>/<reply rkey>`: each reply its own row, except that a burst
+ *    by one person on one note within ten minutes updates the last row's
+ *    time instead, socialStore notifyReply). Today the recipient is the
+ *    note's author only; other participants could be added as recipients of
+ *    the same kind without a schema change.
  *
  * One row per (recipient, kind, actor, subject): the dedupe key. Undoing the
  * action (unfollow, unlike) RETRACTS the row: it is hidden at once and kept
@@ -14,9 +20,9 @@
  * follow → unfollow → follow can't spam. Only accounts signed in here
  * receive any. No push, no email, no grouping, no preferences.
  */
-export type NotificationKind = "follow" | "like";
+export type NotificationKind = "follow" | "like" | "reply";
 
-export const NOTIFICATION_KINDS: readonly NotificationKind[] = ["follow", "like"];
+export const NOTIFICATION_KINDS: readonly NotificationKind[] = ["follow", "like", "reply"];
 
 export const NOTIFY_LIMITS = {
   /** Kept this long, then dropped (seen or not). */
@@ -36,6 +42,18 @@ export const NOTIFY_LIMITS = {
 /** The dedupe key's subject for a kind: "" for a follow, the liked log's rkey for a like. */
 export function subjectFor(kind: NotificationKind, rkey?: string | null): string {
   return kind === "like" ? (rkey ?? "") : "";
+}
+
+/** A reply notification's subject: `<log rkey>/<reply rkey>` (with "" for the reply: the note's prefix). */
+export function replySubject(noteRkey: string, replyRkey: string): string {
+  return `${noteRkey}/${replyRkey}`;
+}
+
+/** A reply notification's subject → the note's log rkey and the reply's key, or null. */
+export function parseReplyNotificationSubject(subject: string): { noteRkey: string; replyRkey: string } | null {
+  const i = subject.indexOf("/");
+  if (i <= 0 || i === subject.length - 1) return null;
+  return { noteRkey: subject.slice(0, i), replyRkey: subject.slice(i + 1) };
 }
 
 /** A page cursor: `<createdMs>:<kind>:<actor>:<subject>` of the last row shown. */

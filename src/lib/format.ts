@@ -48,3 +48,17 @@ export function initials(name: string): string {
   const last = parts.length > 1 ? parts[parts.length - 1][0] : "";
   return (parts[0][0] + last).toUpperCase();
 }
+
+/** "now", "5m", "3h" today-ish; then "Dec 7" (and the year when it isn't this one). */
+export function shortAgo(ms: number, now: number): string {
+  const minutes = Math.max(0, Math.round((now - ms) / 60000));
+  if (minutes < 1) return "now";
+  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 24 * 60) return `${Math.round(minutes / 60)}h`;
+  const d = new Date(ms);
+  return d.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    ...(d.getFullYear() !== new Date(now).getFullYear() ? { year: "numeric" } : {}),
+  });
+}

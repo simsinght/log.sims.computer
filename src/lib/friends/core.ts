@@ -54,7 +54,8 @@ import { addMsSince, count } from "../metrics/counters.ts";
 import { cleanDisplayName } from "../displayName.ts";
 import { FOLLOW_COLLECTION, didFromFollowRkey, toFollow } from "../follows.ts";
 import { LIKE_COLLECTION, toLike } from "../likes.ts";
-import { notifyFollow, notifyLike, retractFollow, retractLike } from "../notifications/record.ts";
+import { REPLY_COLLECTION, toReply } from "../replies.ts";
+import { notifyFollow, notifyLike, notifyReply, retractFollow, retractLike, retractReply } from "../notifications/record.ts";
 import {
   EVENT_COLLECTION_NSIDS,
   collapseEvents,
@@ -335,6 +336,70 @@ export function createFriends(deps: FriendsDeps) {
     }
   }
 
+  /**
+   * A reply on the network feed (at.stim.tv.reply, any account; public
+   * repos only, so a PUBLIC reply). Hostile input: the replier's DID and the
+   * key are checked, the record too (toReply: a TID key, the subject a log
+   * at-uri, text cleaned of control characters and within the limits).
+   * Kept only when the replier or the note's author is a tvlog member; when
+   * the author is signed in here and their index is complete, only on a log
+   * of theirs that has a public note; at most REPLY_LIMITS.perNote per note
+   * and networkPerReplier per replier not signed in here. Its text is kept
+   * (a public record; bounded). A new one notifies the author (the hourly
+   * per-actor cap applies); a delete removes it (and, when it was their last
+   * there, retracts that); an edit elsewhere updates the text. Replies in
+   * friends spaces never reach a socket.
+   */
+  function onReplyEvent(c: Extract<JetEvent, { kind: "commit" }>["commit"]): void {
+    if (!isPlausibleDid(c.did) || !isPlausibleRkey(c.rkey)) {
+      count("replies.networkInvalid");
+      return;
+    }
+    try {
+      if (c.operation === "delete") {
+        const gone = store.replyDelete(c.did, "public", c.rkey);
+        if (gone) {
+          count("replies.network");
+          retractReply(store, c.did, gone.author, gone.rkey, now());
+        } else count("replies.networkIgnored");
+        return;
+      }
+      const seen = Math.floor(c.timeUs / 1000);
+      const reply = toReply(c.rkey, c.record, seen);
+      if (!reply) {
+        // An edit that made it invalid takes it out.
+        if (c.operation === "update") store.replyDelete(c.did, "public", c.rkey);
+        count("replies.networkInvalid");
+        return;
+      }
+      if (!(store.isMember(c.did) || store.isMember(reply.author))) {
+        count("replies.networkIgnored");
+        return;
+      }
+      const author = store.getAccount(reply.author);
+      if (author?.backfillState === "complete" && author.routing === "public" && !store.hasPublicNote(reply.author, reply.rkey)) {
+        count("replies.networkIgnored");
+        return;
+      }
+      const r = store.replyUpsert({
+        replier: c.did,
+        visibility: "public",
+        replyRkey: c.rkey,
+        author: reply.author,
+        rkey: reply.rkey,
+        text: reply.text,
+        createdMs: reply.createdMs,
+        now: now(),
+        capped: store.getAccount(c.did) === null,
+      });
+      count(r === "refused" ? "replies.networkIgnored" : "replies.network");
+      if (r === "inserted") notifyReply(store, c.did, reply.author, reply.rkey, c.rkey, now());
+    } catch (err) {
+      count("network.handlerErrors");
+      log("warn", "network reply apply failed", { error: errCode(err) });
+    }
+  }
+
   const bursts = createBurstGate();
 
   /**
@@ -407,6 +472,10 @@ export function createFriends(deps: FriendsDeps) {
       onLikeEvent(e.commit);
       return;
     }
+    if (e.kind === "commit" && e.commit.collection === REPLY_COLLECTION) {
+      onReplyEvent(e.commit);
+      return;
+    }
     if (e.kind === "commit" && EVENT_COLLECTION_NSIDS.includes(e.commit.collection)) {
       onEventRecord(e.commit);
       return;
@@ -423,8 +492,9 @@ export function createFriends(deps: FriendsDeps) {
     try {
       if (c.operation === "delete") {
         count(store.networkDelete(c.did, c.rkey) ? "network.applied" : "network.ignored");
-        // The log is gone: so are its note's likes (and their notifications).
+        // The log is gone: so are its note's likes and replies (and their notifications).
         store.likesDeleteSubject(c.did, c.rkey);
+        store.repliesDeleteSubject(c.did, c.rkey);
         return;
       }
       const v = deriveNetworkLog(c.rkey, c.record, Math.floor(c.timeUs / 1000));

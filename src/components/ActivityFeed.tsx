@@ -14,6 +14,7 @@ import { HeartIcon } from "@/components/ui/icons/HeartIcon";
 import { Poster } from "@/components/ui/Poster";
 import type { ActivityItem, ActivityNote } from "@/lib/friends/server";
 import NoteLike from "@/components/NoteLike";
+import { useNoteReplies } from "@/components/NoteReplies";
 
 /**
  * /activity: what the people you follow on tvlog have logged, as a feed of
@@ -342,6 +343,19 @@ function Notes({ it, viewer }: { it: LogItem; viewer: string }) {
 function NoteBody({ note, label, author, viewer }: { note: ActivityNote; label: string | null; author: string; viewer: string }) {
   const [shown, setShown] = useState(note.watched);
   const meta = [label, note.friends ? "Friends" : null].filter(Boolean).join(" · ");
+  // Replies only once the note is shown (the "Note" reveal gates them too).
+  const replies = useNoteReplies(
+    viewer
+      ? {
+          author,
+          rkey: note.rkey,
+          audience: note.friends ? "friends" : "public",
+          count: note.replyCount,
+          viewer,
+          label: `S${note.season}E${note.episode}`,
+        }
+      : null,
+  );
   return (
     <div className="mb-2">
       {meta && <p className="text-xs text-gray-600">{meta}</p>}
@@ -354,6 +368,7 @@ function NoteBody({ note, label, author, viewer }: { note: ActivityNote; label: 
           </div>
           {viewer && (
             <div className="flex">
+              {replies.button}
               <NoteLike
                 author={author}
                 rkey={note.rkey}
@@ -375,6 +390,7 @@ function NoteBody({ note, label, author, viewer }: { note: ActivityNote; label: 
           Note
         </button>
       )}
+      {shown && replies.thread}
     </div>
   );
 }

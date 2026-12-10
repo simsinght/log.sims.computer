@@ -277,7 +277,7 @@ function followChanged(did: string, subject: string): void {
  * Notifications and like cascades from a LIVE change (write-through or the
  * stream; never a backfill, which would replay old follows): a new follow
  * notifies its subject, a deleted one retracts that; a deleted log takes its
- * note's likes (and their notifications) with it. Never throws.
+ * note's likes and replies (and their notifications) with it. Never throws.
  */
 function liveSocial(store: Store, did: string, collection: string, rkey: string, change: "inserted" | "deleted" | null): void {
   if (!change) return;
@@ -291,6 +291,7 @@ function liveSocial(store: Store, did: string, collection: string, rkey: string,
       } else retractFollow(store, did, subject);
     } else if (collection === WATCH && change === "deleted") {
       store.likesDeleteSubject(did, rkey);
+      store.repliesDeleteSubject(did, rkey);
     }
   } catch {
     // never in the way of indexing

@@ -22,6 +22,26 @@ import { currentTier, takeGuestProfileRead } from "@/lib/tiers/server";
 import { likeViewsFor } from "@/lib/likesServer";
 import type { NoteLikeProps } from "@/components/NoteLike";
 import type { NoteAudience } from "@/lib/likes";
+import { replyViewsFor } from "@/lib/repliesServer";
+import type { NoteRepliesProps } from "@/components/NoteReplies";
+
+/** Reply counts for the viewer's OWN notes (replies.ts replyView). A private note has none. */
+async function ownReplies(
+  rows: { rkey: string; notePrivate?: boolean; noteFriends?: boolean; label: string }[],
+): Promise<Map<string, NoteRepliesProps>> {
+  const out = new Map<string, NoteRepliesProps>();
+  const viewer = (await getSession()).did;
+  if (!viewer) return out;
+  const notes = rows
+    .filter((r) => !r.notePrivate)
+    .map((r) => ({ author: viewer, rkey: r.rkey, audience: (r.noteFriends ? "friends" : "public") as NoteAudience, label: r.label }));
+  const views = replyViewsFor(viewer, notes);
+  for (const n of notes) {
+    const view = views.get(`${viewer}/${n.rkey}`);
+    if (view) out.set(n.rkey, { author: viewer, rkey: n.rkey, audience: n.audience, count: view.count, viewer, label: n.label });
+  }
+  return out;
+}
 
 /**
  * Hearts for the viewer's OWN notes (likes.ts likeView: the author sees the
@@ -104,12 +124,13 @@ export async function ShowNotes({
       href: episodeHref(tmdbId, w.season, w.episode),
     }));
 
-  const likes = await ownLikes(
-    watches.map((w) => ({ ...w, label: shortLabel(w.season, w.episode) })),
-  );
+  const labelled = watches.map((w) => ({ ...w, label: shortLabel(w.season, w.episode) }));
+  const [likes, replies] = await Promise.all([ownLikes(labelled), ownReplies(labelled)]);
   for (const it of items) {
     const l = likes.get(it.rkey);
     if (l) it.like = l;
+    const r = replies.get(it.rkey);
+    if (r) it.replies = r;
   }
   const key = items
     .map((i) => `${i.rkey}:${i.notePrivate ? "p" : i.noteFriends ? "f" : ""}:${i.note}:${i.like?.view.count ?? ""}`)
@@ -131,9 +152,8 @@ export async function EpisodeNote({
     (w) => w.season === season && w.episode === episode,
   );
   if (watches.length === 0) return null;
-  const likes = await ownLikes(
-    watches.filter((w) => w.note).map((w) => ({ ...w, label: shortLabel(season, episode) })),
-  );
+  const labelled = watches.filter((w) => w.note).map((w) => ({ ...w, label: shortLabel(season, episode) }));
+  const [likes, replies] = await Promise.all([ownLikes(labelled), ownReplies(labelled)]);
   const props = watches.map((w) => ({
     rkey: w.rkey,
     watchedAt: w.watchedAt,
@@ -142,6 +162,7 @@ export async function EpisodeNote({
     notePrivate: w.notePrivate,
     noteFriends: w.noteFriends,
     ...(likes.get(w.rkey) ? { like: likes.get(w.rkey) } : {}),
+    ...(replies.get(w.rkey) ? { replies: replies.get(w.rkey) } : {}),
   }));
   // Remount when the server data changes (a new log refreshes the page), so
   // the client state starts from it rather than its first props.
@@ -194,6 +215,10 @@ export async function FriendNotes({
       viewer,
       result.items.map((it) => ({ author: it.did, rkey: it.rkey, audience: "friends" as const })),
     );
+    const replyViews = replyViewsFor(
+      viewer,
+      result.items.map((it) => ({ author: it.did, rkey: it.rkey })),
+    );
     const items: FriendNoteEntry[] = result.items.map((it) => ({
       key: `${it.did}/${it.rkey}`,
       name: it.name,
@@ -213,6 +238,14 @@ export async function FriendNotes({
             },
           }
         : {}),
+      replies: {
+        author: it.did,
+        rkey: it.rkey,
+        audience: "friends" as const,
+        count: replyViews.get(`${it.did}/${it.rkey}`)?.count ?? 0,
+        viewer,
+        label: it.season !== null && it.episode !== null ? shortLabel(it.season, it.episode) : "this episode",
+      },
       ...(!onEpisode && it.season !== null && it.episode !== null
         ? {
             // Short: the author's name comes first on the same line.
