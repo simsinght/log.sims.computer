@@ -31,6 +31,9 @@ function Shot({
       width={width}
       height={height}
       sizes="(max-width: 640px) 100vw, 320px"
+      // Served as the file itself: /_next/image answers 401 to signed-out
+      // visitors (authGate), and this page is for people not signed in yet.
+      unoptimized
       className={`${FRAME} rounded-2xl border border-gray-800`}
     />
   );
@@ -56,6 +59,7 @@ function ConfirmStep({ origin }: { origin: string }) {
           alt=""
           width={56}
           height={56}
+          unoptimized
           className="h-14 w-14 rounded-xl"
         />
         <div className="min-w-0">
