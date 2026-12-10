@@ -46,7 +46,9 @@ import { SOCIAL_MIGRATION, socialStore } from "./socialStore.ts";
 import { accountsStore } from "./accountsStore.ts";
 import { membersStore, setTvName } from "./membersStore.ts";
 import { privateNotesStore } from "./privateNotesStore.ts";
+import { suggestionsStore } from "./suggestionsStore.ts";
 import { favoritesStore } from "./favoritesStore.ts";
+import { followsStore } from "./followsStore.ts";
 import { friendNotesStore } from "./friendNotesStore.ts";
 import { listsStore } from "./listsStore.ts";
 import { watchesStore } from "./watchesStore.ts";
@@ -647,9 +649,6 @@ function makeStore(db: DatabaseSync, file: string) {
   const generations = new Map<string, number>();
   const bump = (did: string) => generations.set(did, (generations.get(did) ?? 0) + 1);
 
-  const bskyOn = (viewer: string) =>
-    q("SELECT 1 FROM suggest_prefs WHERE viewer = ? AND bluesky = 'on'").get(viewer) !== undefined;
-
   let depth = 0;
   function tx<T>(fn: () => T): T {
     if (depth > 0) return fn();
@@ -862,6 +861,8 @@ function makeStore(db: DatabaseSync, file: string) {
     ...favoritesStore(q),
     ...privateNotesStore(q, tx),
     ...friendNotesStore(q, tx),
+    ...followsStore(q),
+    ...suggestionsStore(q, tx),
 
     schemaVersion(): number {
       return userVersion(db);
@@ -981,27 +982,6 @@ function makeStore(db: DatabaseSync, file: string) {
         ).run(stats.at, stats.at, stats.pages, stats.ms, did);
         return out;
       });
-    },
-
-    /** Whether `a` and `b` follow each other on tvlog (by the index). */
-    tvMutual(a: string, b: string): boolean {
-      return (
-        q(
-          `SELECT 1 FROM tv_follows x JOIN tv_follows y ON y.did = x.subject AND y.subject = x.did
-           WHERE x.did = ? AND x.subject = ? LIMIT 1`,
-        ).get(a, b) !== undefined
-      );
-    },
-
-    /** Every current tvlog mutual of `did` (the friends space's desired members), up to `limit`. */
-    tvMutualsAll(did: string, limit: number): string[] {
-      return didsOf(
-        q(
-          `SELECT a.subject AS did FROM tv_follows a
-           JOIN tv_follows b ON b.did = a.subject AND b.subject = a.did
-           WHERE a.did = ? AND a.subject != ? ORDER BY a.subject LIMIT ?`,
-        ).all(did, did, limit),
-      );
     },
 
     // --- diagnostics -------------------------------------------------------
@@ -1325,106 +1305,6 @@ function makeStore(db: DatabaseSync, file: string) {
       return q("SELECT 1 FROM network_logs WHERE did = ? LIMIT 1").get(did) !== undefined;
     },
 
-    // --- follows ---------------------------------------------------------------
-
-    followList(viewer: string): { fetchedAt: number; follows: number; truncated: boolean } | null {
-      const r = q("SELECT fetched_at, follows, truncated FROM follow_lists WHERE viewer = ?").get(viewer) as
-        | { fetched_at: number; follows: number; truncated: number }
-        | undefined;
-      return r ? { fetchedAt: r.fetched_at, follows: r.follows, truncated: r.truncated === 1 } : null;
-    },
-
-    /**
-     * Replaces the viewer's cached Bluesky follow list (bsky_follows) in one
-     * transaction, only while they have Bluesky suggestions on (a read that
-     * finishes after they turned it off writes nothing). False when off.
-     */
-    replaceFollows(viewer: string, dids: string[], truncated: boolean, now: number): boolean {
-      return tx(() => {
-        if (!bskyOn(viewer)) return false;
-        q("DELETE FROM bsky_follows WHERE viewer = ?").run(viewer);
-        const ins = q("INSERT OR IGNORE INTO bsky_follows (viewer, did) VALUES (?, ?)");
-        for (const d of dids) ins.run(viewer, d);
-        q(
-          `INSERT INTO follow_lists (viewer, fetched_at, follows, truncated) VALUES (?, ?, ?, ?)
-           ON CONFLICT (viewer) DO UPDATE SET fetched_at = excluded.fetched_at,
-             follows = excluded.follows, truncated = excluded.truncated`,
-        ).run(viewer, now, dids.length, truncated ? 1 : 0);
-        return true;
-      });
-    },
-
-    // --- suggestions (schema v11) ----------------------------------------------
-
-    /** Whether the viewer opted in to Bluesky suggestions: null = never answered. */
-    bskySuggest(viewer: string): "on" | "off" | null {
-      const r = q("SELECT bluesky FROM suggest_prefs WHERE viewer = ?").get(viewer) as { bluesky: string } | undefined;
-      return r ? (r.bluesky === "on" ? "on" : "off") : null;
-    },
-
-    /**
-     * Turns Bluesky suggestions on, or off ("Not now", "Stop suggesting from
-     * Bluesky"): off also deletes the viewer's stored Bluesky follow list.
-     */
-    setBskySuggest(viewer: string, on: boolean, now: number): void {
-      tx(() => {
-        q(
-          `INSERT INTO suggest_prefs (viewer, bluesky, answered_at) VALUES (?, ?, ?)
-           ON CONFLICT (viewer) DO UPDATE SET bluesky = excluded.bluesky, answered_at = excluded.answered_at`,
-        ).run(viewer, on ? "on" : "off", now);
-        if (!on) {
-          q("DELETE FROM bsky_follows WHERE viewer = ?").run(viewer);
-          q("DELETE FROM follow_lists WHERE viewer = ?").run(viewer);
-        }
-      });
-    },
-
-    /**
-     * The viewer's suggestion tiles just rendered: their first-shown time
-     * (kept; a later render doesn't move it). At most `cap` people per
-     * viewer, the oldest dropped.
-     */
-    markSuggestionsShown(viewer: string, dids: string[], now: number, cap = 2000): void {
-      if (dids.length === 0) return;
-      tx(() => {
-        const ins = q("INSERT OR IGNORE INTO suggest_dismissed (viewer, did, shown_at) VALUES (?, ?, ?)");
-        for (const d of dids) ins.run(viewer, d, now);
-        q(
-          `DELETE FROM suggest_dismissed WHERE viewer = ?1 AND did IN (
-             SELECT did FROM suggest_dismissed WHERE viewer = ?1 ORDER BY shown_at DESC, did LIMIT -1 OFFSET ?2)`,
-        ).run(viewer, cap);
-      });
-    },
-
-    /** Back to "never answered": the answer and any stored Bluesky list deleted (the welcome's discard). */
-    clearBskySuggest(viewer: string): void {
-      tx(() => {
-        q("DELETE FROM suggest_prefs WHERE viewer = ?").run(viewer);
-        q("DELETE FROM bsky_follows WHERE viewer = ?").run(viewer);
-        q("DELETE FROM follow_lists WHERE viewer = ?").run(viewer);
-      });
-    },
-
-    /** The viewer opened `did`'s tile: never shown again. */
-    dismissSuggestion(viewer: string, did: string, now: number): void {
-      q(
-        `INSERT INTO suggest_dismissed (viewer, did, shown_at, dismissed_at) VALUES (?, ?, ?, ?)
-         ON CONFLICT (viewer, did) DO UPDATE SET dismissed_at = excluded.dismissed_at`,
-      ).run(viewer, did, now, now);
-    },
-
-    /** People whose tile is done for the viewer: pressed, or first shown at or before `shownBefore`. */
-    dismissedSuggestions(viewer: string, shownBefore: number = -Infinity): Set<string> {
-      return new Set(
-        (
-          q("SELECT did FROM suggest_dismissed WHERE viewer = ? AND (dismissed_at IS NOT NULL OR shown_at <= ?)").all(
-            viewer,
-            Number.isFinite(shownBefore) ? shownBefore : -1,
-          ) as { did: string }[]
-        ).map((r) => r.did),
-      );
-    },
-
     /**
      * Sets the viewer's tvlog follows in the Activity row's follow set
      * (via = 2; since v11 the set holds nothing else) to exactly `dids`.
@@ -1459,77 +1339,6 @@ function makeStore(db: DatabaseSync, file: string) {
     /** Whether the viewer has any follow in the Activity row's set. */
     hasRowFollows(viewer: string): boolean {
       return q("SELECT 1 FROM follows WHERE viewer = ? LIMIT 1").get(viewer) !== undefined;
-    },
-
-    /**
-     * The viewer's Bluesky follows (bsky_follows: only stored while they
-     * have Bluesky suggestions on) that are on tvlog: the account has signed
-     * in here (accounts) or was seen with tvlog records (network_accounts,
-     * logs_seen), the members directory's rule. No
-     * crawl: only what the server already knows. Up to `limit`.
-     */
-    blueskyFollowsOnTvlog(viewer: string, limit: number): string[] {
-      return didsOf(
-        q(
-          `SELECT f.did FROM bsky_follows f
-           WHERE f.viewer = ? AND f.did != ?
-             AND (EXISTS (SELECT 1 FROM accounts a WHERE a.did = f.did)
-               OR EXISTS (SELECT 1 FROM network_accounts n WHERE n.did = f.did AND n.logs_seen = 1))
-           LIMIT ?`,
-        ).all(viewer, viewer, limit),
-      );
-    },
-
-    // --- follows on tvlog (at.stim.tv.follow; schema v8) ----------------------------
-
-    /** Whom `did` follows on tvlog, newest first. */
-    tvFollowing(did: string, limit: number): { did: string; createdMs: number }[] {
-      return (
-        q("SELECT subject, created_ms FROM tv_follows WHERE did = ? ORDER BY created_ms DESC, rkey LIMIT ?").all(
-          did,
-          limit,
-        ) as { subject: string; created_ms: number }[]
-      ).map((r) => ({ did: r.subject, createdMs: r.created_ms }));
-    },
-
-    /** Indexed accounts that follow `subject` on tvlog, newest first. */
-    tvFollowers(subject: string, limit: number): { did: string; createdMs: number }[] {
-      return (
-        q(
-          `SELECT did, created_ms FROM tv_follows WHERE subject = ? AND did != ?
-           ORDER BY created_ms DESC, did LIMIT ?`,
-        ).all(subject, subject, limit) as { did: string; created_ms: number }[]
-      ).map((r) => ({ did: r.did, createdMs: r.created_ms }));
-    },
-
-    /** Does `did` follow `subject` on tvlog (by the index)? */
-    tvFollows(did: string, subject: string): boolean {
-      return q("SELECT 1 FROM tv_follows WHERE did = ? AND subject = ? LIMIT 1").get(did, subject) !== undefined;
-    },
-
-    /**
-     * A follow seen on the network feed (socket #2, src/lib/friends) by an
-     * account this index doesn't hold (an indexed account's follows come
-     * from its own backfill and stream). Kept only when the follower or the
-     * subject is a tvlog member (signed in here, or seen with tvlog
-     * records), at most `cap` per follower; `subject` null is a delete.
-     */
-    networkFollowApply(did: string, rkey: string, subject: string | null, createdMs: number, cap = 1000): boolean {
-      if (q("SELECT 1 FROM accounts WHERE did = ?").get(did) !== undefined) return false;
-      if (subject === null) {
-        return Number(q("DELETE FROM tv_follows WHERE did = ? AND rkey = ?").run(did, rkey).changes) > 0;
-      }
-      const member = (d: string) =>
-        q("SELECT 1 FROM accounts WHERE did = ?").get(d) !== undefined ||
-        q("SELECT 1 FROM network_accounts WHERE did = ? AND logs_seen = 1").get(d) !== undefined;
-      if (!member(subject) && !member(did)) return false;
-      const exists = q("SELECT 1 FROM tv_follows WHERE did = ? AND rkey = ?").get(did, rkey) !== undefined;
-      if (!exists && countOf(q("SELECT COUNT(*) AS n FROM tv_follows WHERE did = ?").get(did)) >= cap) return false;
-      q(
-        `INSERT INTO tv_follows (did, rkey, subject, created_ms) VALUES (?, ?, ?, ?)
-         ON CONFLICT (did, rkey) DO UPDATE SET subject = excluded.subject, created_ms = excluded.created_ms`,
-      ).run(did, rkey, subject, createdMs);
-      return true;
     },
 
     /** One favorite / Watchlist add of a followed account (a create or an update). */
@@ -1633,36 +1442,6 @@ function makeStore(db: DatabaseSync, file: string) {
         if (r?.note) out.set(`${k.did}/${k.rkey}`, r.note);
       }
       return out;
-    },
-
-    /** Mutual follows of `did`: accounts it follows that follow it back (both indexed). */
-    tvMutuals(did: string, limit: number): string[] {
-      return didsOf(
-        q(
-          `SELECT a.subject AS did FROM tv_follows a
-           JOIN tv_follows b ON b.did = a.subject AND b.subject = a.did
-           WHERE a.did = ? ORDER BY a.created_ms DESC LIMIT ?`,
-        ).all(did, limit),
-      );
-    },
-
-    /** Counts of `did`'s follows, followers and mutuals on tvlog (index). */
-    tvFollowCounts(did: string): { following: number; followers: number; mutuals: number } {
-      const n = (sql: string, ...a: string[]) => countOf(q(sql).get(...a));
-      return {
-        following: n("SELECT COUNT(*) AS n FROM tv_follows WHERE did = ?", did),
-        followers: n("SELECT COUNT(*) AS n FROM tv_follows WHERE subject = ? AND did != ?", did, did),
-        mutuals: n(
-          `SELECT COUNT(*) AS n FROM tv_follows a
-           JOIN tv_follows b ON b.did = a.subject AND b.subject = a.did WHERE a.did = ?`,
-          did,
-        ),
-      };
-    },
-
-    /** All indexed follow rows (healthz/metrics: a count). */
-    tvFollowTotal(): number {
-      return countOf(q("SELECT COUNT(*) AS n FROM tv_follows").get());
     },
 
     /**
