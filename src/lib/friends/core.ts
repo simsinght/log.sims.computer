@@ -108,6 +108,8 @@ export const LIMITS = {
   housekeepEveryMs: HOUR,
   /** A viewer's tvlog follows taken into the row's follow set, at most. */
   tvFollowsMax: 5_000,
+  /** /activity: logs read per query (the whole 30-day window, collapsed, then paged). */
+  activityCandidates: 4_800,
   /** Suggestions: candidates considered per query (followers + Bluesky follows on tvlog). */
   suggestCandidates: 200,
   /** ...and shown at most (round tiles at the start of the home row). */
@@ -822,6 +824,47 @@ export function createFriends(deps: FriendsDeps) {
   }
 
   /**
+   * One page of `/activity`: the same collapsed items as the row (a
+   * person's consecutive logs of one show within a day = one item), but all
+   * of them, newest first, `limit` at a time. The whole window (≤ 30 days,
+   * ≤ activityCandidates logs) is collapsed on every call and then sliced, so
+   * a run is never split or repeated across pages. `cursor`: the last item
+   * of the previous page ("<createdMs>~<key>"); null for the first page.
+   * Names: cached profiles (missing ones queued); the caller waits for them.
+   * Never throws.
+   */
+  function activityPage(
+    viewer: string,
+    cursor: string | null,
+    limit: number,
+  ): { items: FriendsItem[]; next: string | null } {
+    try {
+      syncTvlogFollows(viewer);
+      if (!store.hasRowFollows(viewer)) return { items: [], next: null };
+      const logs = store.friendsCandidates(viewer, now() - RETENTION_MS, L.activityCandidates);
+      const all = collapseFriendsItems(logs, Number.POSITIVE_INFINITY);
+      let start = 0;
+      if (cursor) {
+        const sep = cursor.indexOf("~");
+        const ms = Number(cursor.slice(0, sep));
+        const key = cursor.slice(sep + 1);
+        const at = all.findIndex((i) => i.key === key);
+        // The item is gone (deleted, pruned): resume after its time.
+        start = at >= 0 ? at + 1 : all.findIndex((i) => i.createdMs < ms);
+        if (start < 0) start = all.length;
+      }
+      const items = all.slice(start, start + limit);
+      const last = items[items.length - 1];
+      const next = last && start + limit < all.length ? `${last.createdMs}~${last.key}` : null;
+      count("friends.activityQueries");
+      return { items, next };
+    } catch (err) {
+      log("warn", "activity query failed", { error: errCode(err) });
+      return { items: [], next: null };
+    }
+  }
+
+  /**
    * Suggested people for `viewer` (round tiles at the start of the home's
    * Activity row): accounts on tvlog they don't follow on tvlog, whose
    * tile they haven't opened and that was
@@ -918,6 +961,7 @@ export function createFriends(deps: FriendsDeps) {
     profilesWithin,
     blueskyFollowsOnTvlog,
     suggestionsWithin,
+    activityPage,
     refreshDirectory,
     directoryWithin,
     wantTvNames,

@@ -1,0 +1,217 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import Image from "next/image";
+import Link from "next/link";
+import EpisodeArt from "@/components/EpisodeArt";
+import { smallSectionHeading } from "@/components/ui/headings";
+import { initials } from "@/lib/format";
+import { episodeHref, profileHref, seasonHref } from "@/lib/routes";
+import type { ActivityItem } from "@/lib/friends/server";
+
+/**
+ * /activity: what the people you follow on tvlog have logged, as a feed of
+ * its own (not the home row's cards stacked). Grouped by day ("Today",
+ * "Yesterday", then dates; the viewer's timezone, so drawn after mount),
+ * and within a day by person: "who" leads (small avatar + name, a link to
+ * their profile), then "what", one row per item in the History rows'
+ * shape: the episode's still, the show, and "S1E4 · Episode title" (opens
+ * the episode) or, for a run, "S1 · 3 eps" (opens the season). Today's rows
+ * say how long ago on the right; under a dated heading nothing is needed.
+ * 30 items a page ("Load more"); the index keeps 30 days, hence the end
+ * line. Items render through a kind switch (only "log" today) so other
+ * events can join later.
+ */
+export default function ActivityFeed({ initial, initialCursor }: { initial: ActivityItem[]; initialCursor: string | null }) {
+  const [items, setItems] = useState(initial);
+  const [cursor, setCursor] = useState(initialCursor);
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [now, setNow] = useState<number | null>(null);
+  useEffect(() => setNow(Date.now()), []);
+
+  async function more() {
+    if (!cursor) return;
+    setLoading(true);
+    setFailed(false);
+    try {
+      const res = await fetch(`/api/activity?cursor=${encodeURIComponent(cursor)}`);
+      if (!res.ok) throw new Error(String(res.status));
+      const body = (await res.json()) as { items?: ActivityItem[]; cursor?: string };
+      setItems((have) => [...have, ...(body.items ?? [])]);
+      setCursor(body.cursor ?? null);
+    } catch {
+      setFailed(true);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  if (now === null) return <ActivitySkeleton />;
+  const days = groupByDay(items, now);
+
+  return (
+    <>
+      {days.map((day) => (
+        <section key={day.key} className="mt-7 first:mt-0" aria-labelledby={`day-${day.key}`}>
+          <h2 id={`day-${day.key}`} className={smallSectionHeading}>
+            {day.label}
+          </h2>
+          {day.runs.map((run) => (
+            <div key={run.key} className="mt-3">
+              <Person item={run.items[0]} />
+              <ul className="mt-1">
+                {run.items.map((it, i) => (
+                  <li key={`${it.kind}-${it.tmdbId}-${it.createdMs}-${i}`}>
+                    {it.kind === "log" ? <LogRow it={it} ago={day.today ? ago(it.createdMs, now) : null} /> : null}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </section>
+      ))}
+      <div className="mt-8">
+        {cursor ? (
+          <>
+            <button
+              type="button"
+              onClick={() => void more()}
+              disabled={loading}
+              className="flex min-h-11 w-full items-center justify-center rounded-full border border-gray-800 bg-surface text-sm font-medium text-gray-200 transition-colors hover:bg-gray-800 disabled:opacity-60"
+            >
+              {loading ? "Loading…" : "Load more"}
+            </button>
+            {failed && <p role="status" className="mt-3 text-center text-sm text-gray-500">Couldn’t load more. Try again.</p>}
+          </>
+        ) : (
+          <p className="text-center text-sm text-gray-600" data-activity-end>
+            That’s the last 30 days.
+          </p>
+        )}
+      </div>
+    </>
+  );
+}
+
+// --- grouping -----------------------------------------------------------------
+
+interface Day {
+  key: string;
+  label: string;
+  today: boolean;
+  // Consecutive items by the same person: one person line each.
+  runs: { key: string; items: ActivityItem[] }[];
+}
+
+function dayKey(d: Date): string {
+  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+}
+
+function groupByDay(items: ActivityItem[], now: number): Day[] {
+  const today = dayKey(new Date(now));
+  const y = new Date(now);
+  y.setDate(y.getDate() - 1);
+  const yesterday = dayKey(y);
+  const thisYear = new Date(now).getFullYear();
+  const days: Day[] = [];
+  for (const it of items) {
+    const d = new Date(it.createdMs);
+    const key = dayKey(d);
+    let day = days[days.length - 1];
+    if (!day || day.key !== key) {
+      const label =
+        key === today
+          ? "Today"
+          : key === yesterday
+            ? "Yesterday"
+            : d.toLocaleDateString("en-US", {
+                weekday: "short",
+                month: "short",
+                day: "numeric",
+                ...(d.getFullYear() !== thisYear ? { year: "numeric" } : {}),
+              });
+      day = { key, label, today: key === today, runs: [] };
+      days.push(day);
+    }
+    const run = day.runs[day.runs.length - 1];
+    if (run && run.items[0].did === it.did) run.items.push(it);
+    else day.runs.push({ key: `${it.did}-${it.createdMs}`, items: [it] });
+  }
+  return days;
+}
+
+function ago(ms: number, now: number): string {
+  const minutes = Math.max(0, Math.round((now - ms) / 60000));
+  if (minutes < 1) return "now";
+  if (minutes < 60) return `${minutes}m`;
+  return `${Math.round(minutes / 60)}h`;
+}
+
+// --- rows -----------------------------------------------------------------------
+
+function Person({ item }: { item: ActivityItem }) {
+  return (
+    <Link
+      href={profileHref(item.handle ?? item.did)}
+      prefetch={false}
+      className="flex min-h-7 min-w-0 items-center gap-2 text-sm text-gray-300 hover:text-white"
+    >
+      <span className="relative inline-flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#2a2a2a] text-[10px] font-semibold text-gray-300">
+        {item.avatar ? (
+          <Image src={item.avatar} alt="" fill sizes="20px" loading="lazy" className="object-cover" />
+        ) : (
+          <span aria-hidden>{initials(item.name).slice(0, 1)}</span>
+        )}
+      </span>
+      <span className="min-w-0 truncate font-medium">{item.name}</span>
+    </Link>
+  );
+}
+
+function LogRow({ it, ago }: { it: ActivityItem; ago: string | null }) {
+  const run = it.episodes > 1;
+  const href = run ? seasonHref(it.tmdbId, it.season) : episodeHref(it.tmdbId, it.season, it.episode);
+  const what = run
+    ? `S${it.season} · ${it.episodes} eps`
+    : `S${it.season}E${it.episode}${it.episodeTitle ? ` · ${it.episodeTitle}` : ""}`;
+  return (
+    <Link href={href} prefetch={false} className="flex min-h-14 items-center gap-3 py-1.5">
+      <div className="w-24 shrink-0">
+        <EpisodeArt stillUrl={it.stillUrl} backdropUrl={it.backdropUrl} posterUrl={it.posterUrl} sizes="96px" className="rounded" />
+      </div>
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-sm font-medium" title={it.title}>
+          {it.title}
+        </p>
+        <p className="truncate text-xs text-gray-400" title={what}>
+          {what}
+        </p>
+      </div>
+      {ago && <span className="shrink-0 self-start pt-0.5 text-xs tabular-nums text-gray-500">{ago}</span>}
+    </Link>
+  );
+}
+
+function ActivitySkeleton() {
+  return (
+    <div aria-hidden className="animate-pulse">
+      <div className="h-3 w-16 rounded bg-raised" />
+      {Array.from({ length: 4 }).map((_, i) => (
+        <div key={i} className="mt-4">
+          <div className="flex items-center gap-2">
+            <div className="h-5 w-5 rounded-full bg-raised" />
+            <div className="h-3 w-24 rounded bg-raised" />
+          </div>
+          <div className="mt-2 flex items-center gap-3">
+            <div className="aspect-video w-24 rounded bg-raised" />
+            <div className="flex-1">
+              <div className="h-3.5 w-3/5 rounded bg-raised" />
+              <div className="mt-1.5 h-3 w-2/5 rounded bg-raised" />
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}

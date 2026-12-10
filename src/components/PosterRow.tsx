@@ -66,6 +66,7 @@ export interface PosterRowItem {
 export function PosterRowSection({
   id,
   heading,
+  action,
   items,
   eager = 5,
   className = "",
@@ -75,6 +76,8 @@ export function PosterRowSection({
   // Prefix for the heading id ("discover" → "discover-heading").
   id: string;
   heading: ReactNode;
+  // Right of the heading (a "See all" link).
+  action?: ReactNode;
   items: PosterRowItem[];
   // How many posters load eagerly (the first screenful).
   eager?: number;
@@ -87,9 +90,18 @@ export function PosterRowSection({
   const headingId = `${id}-heading`;
   return (
     <section aria-labelledby={headingId} className={className} {...rest}>
-      <h2 id={headingId} className={`${POSTER_ROW_HEADING_GAP} ${sectionHeading}`}>
-        {heading}
-      </h2>
+      {action ? (
+        <div className={`${POSTER_ROW_HEADING_GAP} flex items-center justify-between`}>
+          <h2 id={headingId} className={sectionHeading}>
+            {heading}
+          </h2>
+          {action}
+        </div>
+      ) : (
+        <h2 id={headingId} className={`${POSTER_ROW_HEADING_GAP} ${sectionHeading}`}>
+          {heading}
+        </h2>
+      )}
       <PosterRow items={items} labelledBy={headingId} eager={eager} shape={shape} />
     </section>
   );

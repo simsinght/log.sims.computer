@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { PosterRowSection, POSTER_ROW_SECTION_GAP, type PosterRowItem } from "@/components/PosterRow";
 import { CloseIcon } from "@/components/ui/icons/CloseIcon";
+import { SeeAll } from "@/components/ProfileRows";
 import { friendsWhat } from "@/lib/friends/feed";
 import { apiFetch } from "@/lib/client/apiFetch";
 import { episodeHref, profileHref, showHref } from "@/lib/routes";
@@ -161,6 +162,7 @@ export default function FriendsRow({
     <PosterRowSection
       id="activity"
       heading="Activity"
+      action={items.length > 0 ? <SeeAll href="/activity" /> : undefined}
       shape="still"
       eager={3}
       className={first ? "" : POSTER_ROW_SECTION_GAP}

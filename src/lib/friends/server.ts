@@ -25,7 +25,7 @@ import { getSeasonEpisodesShared, getShowDetailShared, type ShowDetail, type Tmd
 import { createFriends, type Friends, type RowItem, type Suggestion } from "./core";
 import type { FriendsItem } from "./feed";
 import { count } from "@/lib/metrics/counters";
-import { NETWORK_COLLECTION, isPlausibleDid, type FriendProfile } from "./feed";
+import { NETWORK_COLLECTION, friendName, isPlausibleDid, type FriendProfile } from "./feed";
 import { FOLLOW_COLLECTION } from "@/lib/follows";
 import { guardedGetJson, vetUrl } from "@/lib/net/safeFetch";
 import { getPublicRecord } from "@/lib/social/remote";
@@ -212,6 +212,8 @@ export function startFriends(): void {
 /** A row item's show title and art. */
 export interface ItemArt {
   title: string;
+  /** The (newest) episode's name, when the season listing had it in time. */
+  episodeTitle: string | null;
   /** The (newest) episode's still, else the show's backdrop / poster (EpisodeArt's fallbacks). */
   stillUrl: string | null;
   backdropUrl: string | null;
@@ -269,6 +271,7 @@ function decorate<T extends FriendsItem>(items: T[], deadline: number): Promise<
     return {
       ...it,
       title: d.title,
+      episodeTitle: ep?.name?.trim() || null,
       stillUrl: imageUrl(ep?.stillPath, STILL_SIZE),
       backdropUrl: imageUrl(d.backdropPath, BACKDROP_SIZE),
       posterUrl: imageUrl(d.posterPath, POSTER_SIZE),
@@ -312,6 +315,52 @@ export async function suggestionsFor(viewer: string, waitMs: number = FRIENDS_WA
     return await by(f.suggestionsWithin(viewer, Math.max(0, waitMs - 500)), Date.now() + waitMs - 400, []);
   } catch {
     return [];
+  }
+}
+
+/** One /activity item. `kind` leaves room for other events later (none yet but logs). */
+export type ActivityItem = { kind: "log" } & FriendsRowItem;
+
+/** /activity's page size. */
+export const ACTIVITY_PAGE = 30;
+
+/**
+ * One page of /activity (core.ts activityPage): what the people the viewer
+ * follows on tvlog have logged, collapsed like the row, with names (cached
+ * profiles; missing ones waited for briefly, else the handle the index has)
+ * and art (TMDB, `shared`, bounded like the row). Items whose show can't be
+ * named in time are left out of this page. Never rejects.
+ */
+export async function activityFor(
+  viewer: string,
+  cursor: string | null,
+  waitMs = 2_500,
+): Promise<{ items: ActivityItem[]; next: string | null }> {
+  const f = friends();
+  const store = getStore();
+  if (!f || !store) return { items: [], next: null };
+  const deadline = Date.now() + waitMs;
+  try {
+    const page = f.activityPage(viewer, cursor, ACTIVITY_PAGE);
+    if (page.items.length === 0) return page as { items: ActivityItem[]; next: string | null };
+    const dids = [...new Set(page.items.map((i) => i.did))];
+    const profiles = await by(f.profilesWithin(dids, Math.max(0, waitMs - 800)), deadline - 600, new Map<string, FriendProfile>());
+    const named: RowItem[] = [];
+    for (const it of page.items) {
+      const p = profiles.get(it.did);
+      const handle = p?.handle ?? store.getAccount(it.did)?.handle ?? null;
+      const name = friendName(p) || handle;
+      if (name) named.push({ ...it, name, handle, avatar: p?.avatar ?? null });
+    }
+    const items: ActivityItem[] = [];
+    for (const p of decorate(named, deadline)) {
+      const it = await p;
+      if (it) items.push({ kind: "log", ...it });
+    }
+    return { items, next: page.next };
+  } catch (err) {
+    console.warn("[friends] activity failed", { error: (err as { name?: string })?.name ?? "unknown" });
+    return { items: [], next: null };
   }
 }
 

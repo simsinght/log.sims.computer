@@ -860,6 +860,38 @@ console.log("suggested people: followers + opted-in Bluesky follows on tvlog, mi
   check("pressing a square (open / Follow / x) ends it", !(await h.f.suggestionsWithin(V, 1000)).some((x) => x.did === G));
 }
 
+console.log("/activity: paging over the collapsed window (no run split or repeated)");
+{
+  const h = harness();
+  const V = did(7800);
+  const A = did(7801);
+  const B = did(7802);
+  tvFollow(h, V, [A, B]);
+  await h.f.settle();
+  // A binges show 1 (5 eps over 2 h) while B logs singles in between; then more.
+  for (let i = 0; i < 5; i++) emit(h, commit(A, rk(100 + i), "create", rec({ tmdbId: "1", episode: i + 1, created: T0 - 3 * HOUR + i * 30 * MIN })));
+  for (let i = 0; i < 6; i++) emit(h, commit(B, rk(200 + i), "create", rec({ tmdbId: String(10 + i), created: T0 - 3 * HOUR + i * 25 * MIN + 1 })));
+  for (let i = 0; i < 4; i++) emit(h, commit(A, rk(300 + i), "create", rec({ tmdbId: String(20 + i), created: T0 - 2 * DAY - i * HOUR })));
+  const keys: string[] = [];
+  let cursor: string | null = null;
+  let pages = 0;
+  do {
+    const page = h.f.activityPage(V, cursor, 2);
+    check(`page ${pages + 1}: at most 2 items`, page.items.length <= 2);
+    keys.push(...page.items.map((i) => i.key));
+    cursor = page.next;
+    pages++;
+  } while (cursor && pages < 50);
+  const all = collapseFriendsItems(h.store.friendsCandidates(V, h.clock.t - RETENTION_MS, 10_000), Number.POSITIVE_INFINITY);
+  check("pages together are exactly the collapsed window, in order", JSON.stringify(keys) === JSON.stringify(all.map((i) => i.key)), { keys: keys.length, all: all.length });
+  check("no item repeated across pages", new Set(keys).size === keys.length);
+  check("A's binge is one item of 5 eps, whichever page it lands on", all.filter((i) => i.did === A && i.tmdbId === 1).length === 1 && all.find((i) => i.did === A && i.tmdbId === 1)?.episodes === 5);
+  check("the last page says there is no more", h.f.activityPage(V, cursor, 2).items.length === 0 || cursor === null);
+  check("someone following nobody: empty, no cursor", h.f.activityPage(did(7899), null, 30).items.length === 0 && h.f.activityPage(did(7899), null, 30).next === null);
+  const stale = h.f.activityPage(V, `${T0 - DAY}~gone/key`, 30);
+  check("a cursor whose item is gone resumes after its time", stale.items.every((i) => i.createdMs < T0 - DAY) && stale.items.length === 4);
+}
+
 console.log("network follows (socket #2): edges touching a tvlog member, from accounts not indexed here");
 {
   const h = harness();
