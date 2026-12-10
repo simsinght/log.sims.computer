@@ -23,8 +23,12 @@ serves all three domains (`docs/architecture.md` → Hosts).
   is answered as it, so `tvlog.sims.computer` must stay first. Unset, it
   falls back to `BASE_URL` (single host, the old behaviour); `BASE_URL` is
   otherwise unused and can stay for rollback.
-  `SESSION_SECRET` (32+ chars) must be set: without it the cookie is sealed
-  with a dev constant that is in the public source.
+  `SESSION_SECRET` (32+ chars) must be set: without it (or with a shorter
+  one) the server refuses to start — the log says
+  `[startup] FATAL: SESSION_SECRET …` and the container exits, so
+  `restart: unless-stopped` shows it restarting. Only `next dev` and the
+  offline checks fall back to a dev constant (it is in the public source).
+  The image build doesn't need it.
 - **Durable sign-ins**: compose sets `TVLOG_DATA_DIR=/data` and mounts the
   named volume `tvlog-data` there. The image creates `/data` owned by `node`
   (uid 1000), mode 0700, and Docker seeds a new named volume with that

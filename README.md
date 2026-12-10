@@ -113,7 +113,7 @@ Needs Node 22.19 or newer (for the built-in `node:sqlite`) and a
 | Variable | |
 | --- | --- |
 | `TMDB_API_KEY` | required |
-| `SESSION_SECRET` | 32+ characters; without it a dev constant is used |
+| `SESSION_SECRET` | 32+ characters. Required in production (the server refuses to start without it); `next dev` falls back to a dev constant |
 | `TVLOG_DATA_DIR` | optional: where sign-ins, the index and caches are kept. Unset, they're in memory and the index is off |
 | `TVLOG_HOSTS` / `BASE_URL` | optional: the public origin(s); defaults to `http://localhost:3000` |
 

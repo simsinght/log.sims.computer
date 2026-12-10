@@ -6,6 +6,15 @@ set -euo pipefail
 export NEXT_PUBLIC_BASE_URL="${PREVIEW_URL:-http://localhost:3000}"
 export BASE_URL="$NEXT_PUBLIC_BASE_URL"
 
+# `next start` runs with NODE_ENV=production, which refuses to serve without a
+# 32+ char SESSION_SECRET (src/lib/sessionOptions.ts). A preview keeps no
+# state across runs (no TVLOG_DATA_DIR), so a throwaway per-run secret is
+# enough when the preview config doesn't provide one.
+if [ -z "${SESSION_SECRET:-}" ] || [ "${#SESSION_SECRET}" -lt 32 ]; then
+  SESSION_SECRET="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex"))')"
+  export SESSION_SECRET
+fi
+
 npm ci
 npm run build
 nohup npm run start >/tmp/app.log 2>&1 &
