@@ -2,15 +2,18 @@ import { NextResponse, type NextRequest } from "next/server";
 import { safeNextPath } from "@/lib/authGate";
 import { establishPasswordSession } from "@/lib/atproto/passwordSession";
 import { requestOrigin } from "@/lib/requestOrigin";
+import { testLoginCredentials } from "@/lib/debugRoutes";
 
 export const runtime = "nodejs";
 
 export async function GET(request: NextRequest) {
-  const handle = process.env.ATP_TEST_HANDLE;
-  const password = process.env.ATP_TEST_APP_PASSWORD;
-  if (!handle || !password) {
+  // 404 unless the debug routes are on (next dev, or TVLOG_DEBUG_ROUTES=on
+  // in a preview) and the test account's credentials are configured.
+  const creds = testLoginCredentials();
+  if (!creds) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
+  const { handle, password } = creds;
 
   try {
     await establishPasswordSession(handle, password);

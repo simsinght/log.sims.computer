@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthedAgent } from "@/lib/atproto/agent";
 import { WATCH_COLLECTION, listAllRecords } from "@/lib/atproto/records";
+import { debugRoutesEnabled } from "@/lib/debugRoutes";
 
 export const runtime = "nodejs";
 
@@ -13,6 +14,10 @@ function sortKey(value: Record<string, unknown>): string {
 }
 
 export async function GET(request: NextRequest) {
+  // Also refused in the middleware, before the sign-in gate.
+  if (!debugRoutesEnabled()) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
   const agent = await getAuthedAgent();
   if (!agent || !agent.did) {
     return NextResponse.json({ error: "Not authenticated" }, { status: 401 });

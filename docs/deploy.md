@@ -46,8 +46,11 @@ serves all three domains (`docs/architecture.md` → Hosts).
   any shared or backed-up-in-the-clear folder. `GET /api/healthz` answers
   `"sessions": "durable"` when it is in use, `"memory"` when not (unset or
   unwritable; the log then says why).
-  **Never set `ATP_TEST_*` in production** — their absence is what disables
-  `/api/auth/test-login` and the settings "Load sample export" button.
+  **Never set `ATP_TEST_*` or `TVLOG_DEBUG_ROUTES` in production.**
+  `/api/auth/test-login`, `/api/debug/**` and the settings "Load sample
+  export" button answer 404 in a production build unless
+  `TVLOG_DEBUG_ROUTES=on` (the Aviator preview script sets it); test-login
+  and the sample import also need the `ATP_TEST_*` credentials.
   `restart: unless-stopped` gives start-on-boot; no Task Scheduler needed.
 - **Ingress on the NAS**: either a Web Station web portal bound to the
   Container Manager project (hostname `tvlog.sims.computer` → container 3000),

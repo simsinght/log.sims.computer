@@ -7,6 +7,7 @@ import { NOTES_MESSAGES } from "@/lib/privateNotesSettings";
 import { requireAgent } from "@/lib/requireAuth";
 import { ownDisplayName } from "@/lib/displayNameServer";
 import SettingsClient, { type NotesSetting } from "@/components/SettingsClient";
+import { testLoginCredentials } from "@/lib/debugRoutes";
 
 export const dynamic = "force-dynamic";
 
@@ -51,9 +52,7 @@ export default async function SettingsPage({
   // Preview-only affordance: same env gate as /api/auth/test-login. The verify
   // collector can't fill file inputs, so when test credentials are configured
   // the Import section offers a "Load sample export" button instead.
-  const sampleImportEnabled = Boolean(
-    process.env.ATP_TEST_HANDLE && process.env.ATP_TEST_APP_PASSWORD,
-  );
+  const sampleImportEnabled = testLoginCredentials() !== null;
   // One line after turning private notes on/off (?notes=<result>).
   const raw = (await searchParams).notes;
   const notesMessage =

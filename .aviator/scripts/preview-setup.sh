@@ -15,6 +15,12 @@ if [ -z "${SESSION_SECRET:-}" ] || [ "${#SESSION_SECRET}" -lt 32 ]; then
   export SESSION_SECRET
 fi
 
+# Verify signs in through /api/auth/test-login (and drives "Load sample
+# export"). A production build serves those only with this flag on
+# (src/lib/debugRoutes.ts); they also need the ATP_TEST_* secrets, which only
+# the preview has. Never set it on the production server.
+export TVLOG_DEBUG_ROUTES=on
+
 npm ci
 npm run build
 nohup npm run start >/tmp/app.log 2>&1 &
