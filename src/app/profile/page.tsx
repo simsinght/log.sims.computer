@@ -120,8 +120,9 @@ async function Lists({ agent }: { agent: Agent & { did: string } }) {
   );
 }
 
-// Notes: one plain row ("Notes  12 ›", the Settings "Find friends" row's
-// look) to every note (/profile/notes), counting what this sign-in can
+// Notes: one plain row at the very bottom ("Notes  12 ›", the Settings
+// "Find friends" row's look; its bottom margin clears the floating corner
+// buttons) to every note (/profile/notes), counting what this sign-in can
 // read. Nothing at all without a note, and nothing while it loads.
 async function Notes({ agent, session }: { agent: Agent & { did: string }; session: AppSession }) {
   let count = 0;
@@ -135,7 +136,7 @@ async function Notes({ agent, session }: { agent: Agent & { did: string }; sessi
     <Link
       href="/profile/notes"
       prefetch={false}
-      className="mt-8 flex min-h-11 items-center justify-between border-y border-gray-800/70 py-1 text-sm font-medium text-gray-200 transition-colors hover:text-white"
+      className="mb-20 mt-8 flex min-h-11 items-center justify-between border-y border-gray-800/70 py-1 text-sm font-medium text-gray-200 transition-colors hover:text-white"
     >
       Notes
       <span className="flex items-center gap-1.5 text-gray-500">
@@ -208,10 +209,6 @@ export default async function ProfilePage() {
           <Lists agent={agent} />
         </Suspense>
 
-        <Suspense fallback={null}>
-          <Notes agent={agent} session={session} />
-        </Suspense>
-
         <section aria-labelledby="watchlist-heading" className="mt-8">
           <div className="mb-3 flex items-center justify-between">
             <h2 id="watchlist-heading" className={sectionHeading}>
@@ -223,6 +220,11 @@ export default async function ProfilePage() {
             <Watchlist agent={agent} session={session} />
           </Suspense>
         </section>
+
+        {/* Last on the page, below every section. */}
+        <Suspense fallback={null}>
+          <Notes agent={agent} session={session} />
+        </Suspense>
       </div>
     </Page>
   );
