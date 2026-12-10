@@ -45,6 +45,8 @@ function Landing() {
 export default async function Home() {
   const session = await getSession();
   if (!session.did) return <Landing />;
+  // The account's first sign-in here: the welcome, once (src/lib/welcome.ts).
+  if (session.welcome) redirect("/api/welcome/start");
 
   // Started first, so it runs alongside everything below; bounded, so a slow
   // or failing TMDB never holds the page up (the row is just left out).

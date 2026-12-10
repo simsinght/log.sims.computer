@@ -38,6 +38,7 @@ export default function FollowButton({
   name,
   align = "center",
   header = false,
+  onFollow,
 }: {
   subject: string;
   viewer: string;
@@ -52,6 +53,8 @@ export default function FollowButton({
   // chip, and the sign-in / error line under the header (#follow-note,
   // ProfileHeader's sibling).
   header?: boolean;
+  // After a follow (not an unfollow) went through.
+  onFollow?: () => void;
 }) {
   const router = useRouter();
   const [following, setFollowing] = useState(initialFollowing);
@@ -83,6 +86,7 @@ export default function FollowButton({
       }
       if (!res.ok) throw new Error(body.error ?? (follow ? "Couldn't follow" : "Couldn't unfollow"));
       setNeedsSignIn(false);
+      if (follow) onFollow?.();
       router.refresh();
     } catch (err) {
       setFollowing(!follow);

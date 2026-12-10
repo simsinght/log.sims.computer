@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getStore } from "@/lib/appview/service";
+import { isFirstSignIn } from "@/lib/welcome";
 import { Agent } from "@atproto/api";
 import { getOAuthClient, resolveCallbackClient } from "@/lib/atproto/oauth";
 import { resolveIdentity } from "@/lib/atproto/identity";
@@ -73,6 +75,8 @@ export async function GET(request: NextRequest) {
     if (t.admission(did, handle) === "refused") {
       await t.refreshForSignIn(did, handle);
     }
+    // First sign-in here? Decided before admitSignIn records the account.
+    const seenBefore = t.hasSeen(did) || !!getStore()?.getAccount(did);
     if (t.admitSignIn(did, handle) === "refused") {
       console.info("[callback] new guest refused: guest ceiling reached");
       await oauthSession.signOut().catch(() => {});
@@ -83,6 +87,8 @@ export async function GET(request: NextRequest) {
 
     const session = await getSession();
     const sameAccount = session.did === did;
+    if (isFirstSignIn({ seenBefore, indexed: false, refused: false })) session.welcome = true;
+    else if (!sameAccount) session.welcome = undefined;
     session.did = did;
     session.handle = handle ?? did;
     session.method = "oauth";

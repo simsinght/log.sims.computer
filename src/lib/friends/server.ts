@@ -449,6 +449,35 @@ export async function setBlueskySuggest(
   return { ok: true, found: store.blueskyFollowsOnTvlog(viewer, 200).filter((d) => !following.has(d)).length };
 }
 
+/**
+ * The first-sign-up welcome's list (src/lib/welcome.ts): reads the new
+ * account's public Bluesky follows once (the bounded mechanism, opted in
+ * only for this read), keeps the tvlog members, then discards the stored
+ * list and the opt-in at once (back to "never answered"). `done` false: the
+ * read didn't finish within `waitMs` (the screen falls through to home).
+ */
+export async function welcomeListFor(viewer: string, waitMs: number): Promise<{ done: boolean; dids: string[] }> {
+  const f = friends();
+  const store = getStore();
+  if (!f || !store) return { done: false, dids: [] };
+  try {
+    if (store.bskySuggest(viewer) !== null) return { done: true, dids: [] };
+    store.setBskySuggest(viewer, true, Date.now());
+    count("friends.bskyOptIns");
+    const ok = await by(f.refreshFollows(viewer), Date.now() + waitMs, false);
+    const dids = ok ? store.blueskyFollowsOnTvlog(viewer, 500) : [];
+    return { done: ok, dids };
+  } catch {
+    return { done: false, dids: [] };
+  } finally {
+    try {
+      store.clearBskySuggest(viewer);
+    } catch {
+      // the prune drops it in time
+    }
+  }
+}
+
 /** The viewer opened `did`'s suggestion tile: never shown again. */
 export function dismissSuggestion(viewer: string, did: string): boolean {
   const store = getStore();

@@ -51,6 +51,12 @@ export interface AppSession {
   // The same for Friends / Private lists (the list collections in the
   // friends and diary entries of the permission set): src/lib/ownLists.ts.
   listsGrantMissingAt?: number;
+  // The account's FIRST sign-in to this server (src/lib/welcome.ts): set at
+  // sign-in, consumed by /api/welcome/start (the home sends it there once).
+  welcome?: boolean;
+  // /welcome's one list read is allowed until this time (set when the
+  // welcome starts, cleared by the read).
+  welcomeUntil?: number;
 }
 
 export { sessionOptions } from "@/lib/sessionOptions";

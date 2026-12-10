@@ -403,6 +403,8 @@ export function createTiers(deps: TierDeps) {
     tierOf,
     admission,
     admitSignIn,
+    /** Has this DID signed in here before (accounts-seen.json)? Read-only. */
+    hasSeen: (did: string) => seen.has(did),
     noteSeen,
     refresh,
     refreshForSignIn,

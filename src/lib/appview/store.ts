@@ -2220,6 +2220,15 @@ function makeStore(db: DatabaseSync, file: string) {
       });
     },
 
+    /** Back to "never answered": the answer and any stored Bluesky list deleted (the welcome's discard). */
+    clearBskySuggest(viewer: string): void {
+      tx(() => {
+        q("DELETE FROM suggest_prefs WHERE viewer = ?").run(viewer);
+        q("DELETE FROM bsky_follows WHERE viewer = ?").run(viewer);
+        q("DELETE FROM follow_lists WHERE viewer = ?").run(viewer);
+      });
+    },
+
     /** The viewer opened `did`'s tile: never shown again. */
     dismissSuggestion(viewer: string, did: string, now: number): void {
       q(

@@ -10,7 +10,16 @@ import type { Person } from "@/lib/social/people";
  * (a link to their profile), a quiet "Follows you", and a small Follow
  * button. No cards, no dividers.
  */
-export default function PeopleList({ people, viewer }: { people: Person[]; viewer: string }) {
+export default function PeopleList({
+  people,
+  viewer,
+  onFollow,
+}: {
+  people: Person[];
+  viewer: string;
+  // After any follow from a chip (the welcome opts in on the first).
+  onFollow?: () => void;
+}) {
   return (
     <ul className="flex flex-col">
       {people.map((p) => (
@@ -46,6 +55,7 @@ export default function PeopleList({ people, viewer }: { people: Person[]; viewe
               name={p.name}
               align="end"
               compact
+              onFollow={onFollow}
             />
           </div>
           )}

@@ -3,6 +3,7 @@ import { safeNextPath } from "@/lib/authGate";
 import { establishPasswordSession } from "@/lib/atproto/passwordSession";
 import { requestOrigin } from "@/lib/requestOrigin";
 import { testLoginCredentials } from "@/lib/debugRoutes";
+import { getSession } from "@/lib/session";
 
 export const runtime = "nodejs";
 
@@ -17,6 +18,12 @@ export async function GET(request: NextRequest) {
 
   try {
     await establishPasswordSession(handle, password);
+    // Debug only: rehearse the first-sign-up welcome with this (returning) account.
+    if (request.nextUrl.searchParams.get("welcome") === "1") {
+      const session = await getSession();
+      session.welcome = true;
+      await session.save();
+    }
     const next = safeNextPath(request.nextUrl.searchParams.get("next")) ?? "/";
     return NextResponse.redirect(new URL(next, await requestOrigin()), { status: 302 });
   } catch (err) {

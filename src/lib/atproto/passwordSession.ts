@@ -1,3 +1,5 @@
+import { getStore } from "@/lib/appview/service";
+import { isFirstSignIn } from "@/lib/welcome";
 import { AtpAgent } from "@atproto/api";
 import { resolveIdentity } from "@/lib/atproto/identity";
 import { guardedFetch } from "@/lib/net/safeFetch";
@@ -27,6 +29,8 @@ export async function establishPasswordSession(
   if (t.admission(did, agent.session.handle) === "refused") {
     await t.refreshForSignIn(did, agent.session.handle);
   }
+  // First sign-in here? Decided before admitSignIn records the account.
+  const seenBefore = t.hasSeen(did) || !!getStore()?.getAccount(did);
   if (t.admitSignIn(did, agent.session.handle) === "refused") {
     console.info("[password-login] new guest refused: guest ceiling reached");
     await agent.logout().catch(() => {});
@@ -35,6 +39,8 @@ export async function establishPasswordSession(
 
   const session = await getSession();
   const sameAccount = session.did === agent.session.did;
+  if (isFirstSignIn({ seenBefore, indexed: false, refused: false })) session.welcome = true;
+  else if (!sameAccount) session.welcome = undefined;
   session.did = agent.session.did;
   session.handle = agent.session.handle;
   session.method = "app_password";
