@@ -72,6 +72,8 @@ export async function didDocInfo(did: string): Promise<DidDocInfo> {
 export interface RemoteRecord {
   rkey: string;
   value: Record<string, unknown>;
+  /** The record's CID, when the PDS said (getPublicRecord). */
+  cid?: string;
 }
 
 /**
@@ -120,9 +122,12 @@ export async function getPublicRecord(did: string, collection: string, rkey: str
   try {
     const body = (await inRoot(() =>
       guardedGetJson(url, { name: "PersonRead", timeoutMs: READ_TIMEOUT_MS, maxBytes: MAX_BYTES }),
-    )) as { value?: unknown };
+    )) as { value?: unknown; cid?: unknown };
     const v = body?.value;
-    return v && typeof v === "object" && !Array.isArray(v) ? { rkey, value: v as Record<string, unknown> } : null;
+    const cid = typeof body?.cid === "string" && /^[a-z0-9]{8,120}$/i.test(body.cid) ? body.cid : undefined;
+    return v && typeof v === "object" && !Array.isArray(v)
+      ? { rkey, value: v as Record<string, unknown>, ...(cid ? { cid } : {}) }
+      : null;
   } catch (err) {
     if ((err as { status?: number })?.status === 400) return null;
     throw err;

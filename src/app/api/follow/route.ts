@@ -5,6 +5,8 @@ import { followErrorResponse } from "@/lib/followApi";
 import { parseFollowSubject } from "@/lib/follows";
 import { syncFollowsFor } from "@/lib/friends/server";
 import { forgetFollowState } from "@/lib/social/follow";
+import { getStore } from "@/lib/appview/service";
+import { notifyFollow, retractFollow } from "@/lib/notifications/record";
 
 export const runtime = "nodejs";
 
@@ -33,6 +35,15 @@ async function write(did: unknown, op: "put" | "delete"): Promise<Response> {
     return followErrorResponse(err);
   }
   forgetFollowState(agent.did);
+  // The person followed is told (in-app, when they are signed in here); an
+  // unfollow takes that back. The appview's write-through does the same for
+  // an account it has registered; this covers one it hasn't yet (dedupe makes
+  // the second a no-op).
+  const store = getStore();
+  if (store) {
+    if (op === "put") notifyFollow(store, agent.did, parsed.did);
+    else retractFollow(store, agent.did, parsed.did);
+  }
   // The Activity row is tvlog follows: take this one in now.
   syncFollowsFor(agent.did);
   return NextResponse.json({ following: op === "put" });

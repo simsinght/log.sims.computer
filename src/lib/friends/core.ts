@@ -52,7 +52,9 @@ import type { Store } from "../appview/store.ts";
 import type { JetEvent } from "../appview/jetstream.ts";
 import { addMsSince, count } from "../metrics/counters.ts";
 import { cleanDisplayName } from "../displayName.ts";
-import { FOLLOW_COLLECTION, toFollow } from "../follows.ts";
+import { FOLLOW_COLLECTION, didFromFollowRkey, toFollow } from "../follows.ts";
+import { LIKE_COLLECTION, toLike } from "../likes.ts";
+import { notifyFollow, notifyLike, retractFollow, retractLike } from "../notifications/record.ts";
 import {
   FAVORITE_COLLECTION_NSID,
   LIST_ITEM_COLLECTION_NSID,
@@ -250,7 +252,10 @@ export function createFriends(deps: FriendsDeps) {
     }
     try {
       if (c.operation === "delete") {
-        count(store.networkFollowApply(c.did, c.rkey, null, 0) ? "network.applied" : "network.ignored");
+        const applied = store.networkFollowApply(c.did, c.rkey, null, 0);
+        count(applied ? "network.applied" : "network.ignored");
+        const subject = applied ? didFromFollowRkey(c.rkey) : null;
+        if (subject) retractFollow(store, c.did, subject, now());
         return;
       }
       const f = toFollow(c.rkey, c.record);
@@ -262,10 +267,72 @@ export function createFriends(deps: FriendsDeps) {
         count("network.ignored");
         return;
       }
-      count(store.networkFollowApply(c.did, c.rkey, f.subject, f.createdMs) ? "network.applied" : "network.ignored");
+      const had = store.tvFollows(c.did, f.subject);
+      const applied = store.networkFollowApply(c.did, c.rkey, f.subject, f.createdMs);
+      count(applied ? "network.applied" : "network.ignored");
+      // A new edge notifies its subject (when they are signed in here).
+      if (applied && !had) notifyFollow(store, c.did, f.subject, now());
     } catch (err) {
       count("network.handlerErrors");
       log("warn", "network follow apply failed", { error: errCode(err) });
+    }
+  }
+
+  /**
+   * A like on the network feed (at.stim.tv.like, any account; public
+   * repos only, so a PUBLIC like). Hostile input: the liker's DID, the key
+   * and the record are checked (toLike: the subject is a log at-uri, the
+   * key IS the subject's), self-likes dropped. Kept only when the liker or
+   * the note's author is a tvlog member, at most NETWORK_LIKES_PER_LIKER
+   * per liker not signed in here; when the author is signed in here and
+   * their index is complete, only on a log of theirs that has a public
+   * note. A new one notifies the author; a delete removes it and retracts
+   * that. Likes in friends spaces never reach a socket (write-through only).
+   */
+  function onLikeEvent(c: Extract<JetEvent, { kind: "commit" }>["commit"]): void {
+    if (!isPlausibleDid(c.did) || !isPlausibleRkey(c.rkey)) {
+      count("likes.networkInvalid");
+      return;
+    }
+    try {
+      if (c.operation === "delete") {
+        const gone = store.likeDeleteByKey(c.did, c.rkey);
+        if (gone) {
+          count("likes.network");
+          retractLike(store, c.did, gone.author, gone.rkey, now());
+        } else count("likes.networkIgnored");
+        return;
+      }
+      const seen = Math.floor(c.timeUs / 1000);
+      const like = toLike(c.rkey, c.record, seen);
+      if (!like) {
+        count("likes.networkInvalid");
+        return;
+      }
+      if (like.author === c.did || !(store.isMember(c.did) || store.isMember(like.author))) {
+        count("likes.networkIgnored");
+        return;
+      }
+      const author = store.getAccount(like.author);
+      if (author?.backfillState === "complete" && author.routing === "public" && !store.hasPublicNote(like.author, like.rkey)) {
+        count("likes.networkIgnored");
+        return;
+      }
+      const r = store.likeUpsert({
+        liker: c.did,
+        author: like.author,
+        rkey: like.rkey,
+        visibility: "public",
+        likeRkey: c.rkey,
+        createdMs: like.createdMs,
+        now: now(),
+        capped: store.getAccount(c.did) === null,
+      });
+      count(r === "refused" ? "likes.networkIgnored" : "likes.network");
+      if (r === "inserted") notifyLike(store, c.did, like.author, like.rkey, now());
+    } catch (err) {
+      count("network.handlerErrors");
+      log("warn", "network like apply failed", { error: errCode(err) });
     }
   }
 
@@ -337,6 +404,10 @@ export function createFriends(deps: FriendsDeps) {
       onFollowEvent(e.commit);
       return;
     }
+    if (e.kind === "commit" && e.commit.collection === LIKE_COLLECTION) {
+      onLikeEvent(e.commit);
+      return;
+    }
     if (e.kind === "commit" && (e.commit.collection === FAVORITE_COLLECTION_NSID || e.commit.collection === LIST_ITEM_COLLECTION_NSID)) {
       onEventRecord(e.commit);
       return;
@@ -353,6 +424,8 @@ export function createFriends(deps: FriendsDeps) {
     try {
       if (c.operation === "delete") {
         count(store.networkDelete(c.did, c.rkey) ? "network.applied" : "network.ignored");
+        // The log is gone: so are its note's likes (and their notifications).
+        store.likesDeleteSubject(c.did, c.rkey);
         return;
       }
       const v = deriveNetworkLog(c.rkey, c.record, Math.floor(c.timeUs / 1000));

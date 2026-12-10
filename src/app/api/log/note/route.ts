@@ -10,6 +10,7 @@ import {
 } from "@/lib/atproto/privateNotes";
 import { recordPrivateNoteWrite } from "@/lib/privateNotesIndex";
 import { friendsActivity, prepareFriendsEdit, recordFriendsNoteWrite } from "@/lib/friendsNotes/server";
+import { forgetNoteLikes } from "@/lib/likesServer";
 
 export const runtime = "nodejs";
 
@@ -108,6 +109,8 @@ export const PUT = withAuth(async (agent, request) => {
       onFriendsNote: (k, value) => recordFriendsNoteWrite(did, k, value),
     });
     recordWatchWrite(did, routing.diary, rkey, result.record);
+    // The note was removed: its likes (and their notifications) go too.
+    if (!result.note) forgetNoteLikes(did, rkey);
 
     return NextResponse.json({
       note: result.note,
