@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { sectionHeading } from "@/components/ui/Page";
+import { apiFetch, readJson } from "@/lib/client/apiFetch";
 
 interface SpaceMember {
   did: string;
@@ -61,13 +62,9 @@ function SpaceCard({
 
   async function post(bodyObj: Record<string, unknown>): Promise<boolean> {
     setError(null);
-    const res = await fetch("/api/spaces", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(bodyObj),
-    });
+    const res = await apiFetch("/api/spaces", { method: "POST", json: bodyObj });
     if (!res.ok) {
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      const data = await readJson(res);
       setError(data.error ?? "Something went wrong. Try again.");
       return false;
     }
@@ -296,13 +293,9 @@ export default function SpacesSection() {
     setCreating(true);
     setCreateError(null);
     try {
-      const res = await fetch("/api/spaces", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "createWatchlist" }),
-      });
+      const res = await apiFetch("/api/spaces", { method: "POST", json: { action: "createWatchlist" } });
       if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        const body = await readJson(res);
         setCreateError(body.error ?? "Couldn't create the shared watchlist.");
         return;
       }

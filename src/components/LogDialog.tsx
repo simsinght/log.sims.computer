@@ -20,6 +20,7 @@ import {
   type WatchWhen,
 } from "@/lib/watchDate";
 import { ChevronDownIcon } from "@/components/ui/icons";
+import { apiFetch, apiJson } from "@/lib/client/apiFetch";
 
 export interface LogTarget {
   tmdbId: number;
@@ -296,17 +297,16 @@ export default function LogDialog({
   useEffect(() => {
     if (knownGap !== null) return;
     let cancelled = false;
-    fetch("/api/log/catch-up", {
+    apiFetch("/api/log/catch-up", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
+      json: {
         tmdbId: target.tmdbId,
         title: target.title,
         season: target.season,
         episode: target.episode,
         watchedAt: new Date().toISOString(),
         dryRun: true,
-      }),
+      },
     })
       .then((r) => (r.ok ? r.json() : { count: 0 }))
       .then((d: { count?: unknown }) => {
@@ -338,17 +338,16 @@ export default function LogDialog({
     }
     setCatchUpPlan({ state: "counting" });
     try {
-      const res = await fetch("/api/log/catch-up", {
+      const res = await apiFetch("/api/log/catch-up", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+        json: {
           tmdbId: target.tmdbId,
           title: target.title,
           season: target.season,
           episode: target.episode,
           ...currentWhen(),
           dryRun: true,
-        }),
+        },
       });
       if (!res.ok) throw new Error("count failed");
       const data = (await res.json()) as {
@@ -693,9 +692,11 @@ export default function LogDialog({
         season: String(target.season),
         episode: String(target.episode),
       });
-      const res = await fetch(`/api/log/watches?${qs}`, { cache: "no-store" });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body.error ?? "Couldn't load your logs");
+      const body = await apiJson<{ watches: unknown }>(
+        `/api/log/watches?${qs}`,
+        { cache: "no-store" },
+        "Couldn't load your logs",
+      );
       const watches: ExistingWatch[] = Array.isArray(body.watches)
         ? body.watches
         : [];
@@ -775,15 +776,11 @@ export default function LogDialog({
     setSubmitting(true);
     setError(null);
     try {
-      const res = await fetch("/api/log/watch", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ rkey: watch.rkey, ...changes }),
-      });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.error ?? "Failed to save");
-      }
+      await apiJson(
+        "/api/log/watch",
+        { method: "PUT", json: { rkey: watch.rkey, ...changes } },
+        "Failed to save",
+      );
       showToast(`Saved ${episodeLabel}.`);
       onEdited?.({ unwatched: false });
       router.refresh();
@@ -810,13 +807,11 @@ export default function LogDialog({
     setSubmitting(true);
     setError(null);
     try {
-      const res = await fetch("/api/log/watch", {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ rkey: watch.rkey }),
-      });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body.error ?? "Failed to delete");
+      const body = await apiJson<{ warning: unknown; unwatched: unknown }>(
+        "/api/log/watch",
+        { method: "DELETE", json: { rkey: watch.rkey } },
+        "Failed to delete",
+      );
       if (typeof body.warning === "string") showToast(body.warning, "warning");
       else showToast(`Deleted a log of ${episodeLabel}.`);
       onEdited?.({ unwatched: body.unwatched === true });
@@ -841,17 +836,18 @@ export default function LogDialog({
     setSubmitting(true);
     setError(null);
     try {
-      const res = await fetch("/api/log/watch", {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          show: target.tmdbId,
-          season: target.season,
-          episode: target.episode,
-        }),
-      });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body.error ?? "Couldn't mark it unwatched");
+      const body = await apiJson<{ unwatched: unknown }>(
+        "/api/log/watch",
+        {
+          method: "DELETE",
+          json: {
+            show: target.tmdbId,
+            season: target.season,
+            episode: target.episode,
+          },
+        },
+        "Couldn't mark it unwatched",
+      );
       showToast(
         body.unwatched === true
           ? `Marked ${episodeLabel} unwatched.`
@@ -874,28 +870,27 @@ export default function LogDialog({
     setError(null);
     try {
       const picked = currentWhen();
-      const res = await fetch("/api/log", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          tmdbId: target.tmdbId,
-          mediaType: target.mediaType,
-          title: target.title,
-          ...picked,
-          tags,
-          note: note.trim() || undefined,
-          // Only with a note, and only when the sheet offered the choice.
-          ...(note.trim() && shownVisibility ? { noteVisibility: shownVisibility } : {}),
-          // No rewatch field: the server sets it when the episode is already
-          // in the account's history (a Rewatch control may return later).
-          season: target.season,
-          episode: target.episode,
-        }),
-      });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.error ?? "Failed to log");
-      }
+      await apiJson(
+        "/api/log",
+        {
+          method: "POST",
+          json: {
+            tmdbId: target.tmdbId,
+            mediaType: target.mediaType,
+            title: target.title,
+            ...picked,
+            tags,
+            note: note.trim() || undefined,
+            // Only with a note, and only when the sheet offered the choice.
+            ...(note.trim() && shownVisibility ? { noteVisibility: shownVisibility } : {}),
+            // No rewatch field: the server sets it when the episode is already
+            // in the account's history (a Rewatch control may return later).
+            season: target.season,
+            episode: target.episode,
+          },
+        },
+        "Failed to log",
+      );
 
       // The primary log succeeded from here on, so a catch-up failure is a
       // warning toast rather than a failed submit.
@@ -903,21 +898,20 @@ export default function LogDialog({
       let warning: string | null = null;
       if (catchUpEligible && catchUp) {
         try {
-          const catchUpRes = await fetch("/api/log/catch-up", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              tmdbId: target.tmdbId,
-              title: target.title,
-              season: target.season,
-              episode: target.episode,
-              ...picked,
-            }),
-          });
-          const body = await catchUpRes.json().catch(() => ({}));
-          if (!catchUpRes.ok) {
-            throw new Error(body.error ?? "Failed to catch up");
-          }
+          const body = await apiJson<{ added: unknown }>(
+            "/api/log/catch-up",
+            {
+              method: "POST",
+              json: {
+                tmdbId: target.tmdbId,
+                title: target.title,
+                season: target.season,
+                episode: target.episode,
+                ...picked,
+              },
+            },
+            "Failed to catch up",
+          );
           added = typeof body.added === "number" ? body.added : 0;
         } catch (err) {
           warning = err instanceof Error ? err.message : "Failed to catch up";

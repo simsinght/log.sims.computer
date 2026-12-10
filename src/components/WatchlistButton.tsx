@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import type { ShowListState } from "@/lib/atproto/records";
 import { CheckIcon, PlusIcon } from "@/components/ui/icons";
+import { apiJson } from "@/lib/client/apiFetch";
 
 export default function WatchlistButton({
   tmdbId,
@@ -36,17 +37,12 @@ export default function WatchlistButton({
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch("/api/watchlist", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tmdbId, title }),
-      });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.error ?? "Failed to add");
-      }
+      const body = await apiJson<{ state: ShowListState }>(
+        "/api/watchlist",
+        { method: "POST", json: { tmdbId, title } },
+        "Failed to add",
+      );
       // A show in progress moves onto the watchlist with its episodes.
-      const body = (await res.json().catch(() => ({}))) as { state?: ShowListState };
       setState(body.state ?? "watchlist");
       // Drop cached pages (this one, /watchlist, profile) that predate it.
       router.refresh();
@@ -61,15 +57,12 @@ export default function WatchlistButton({
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch(`/api/watchlist?tmdbId=${tmdbId}`, {
-        method: "DELETE",
-      });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.error ?? "Failed to remove");
-      }
+      const body = await apiJson<{ state: ShowListState }>(
+        `/api/watchlist?tmdbId=${tmdbId}`,
+        { method: "DELETE" },
+        "Failed to remove",
+      );
       // With watched episodes it goes back to Currently Watching, not away.
-      const body = (await res.json().catch(() => ({}))) as { state?: ShowListState };
       setState(body.state ?? "none");
       router.refresh();
     } catch (err) {

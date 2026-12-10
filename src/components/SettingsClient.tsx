@@ -8,6 +8,7 @@ import { forgetNoteChoice } from "@/components/NoteVisibility";
 import { aboutDuration } from "@/lib/atproto/writeBudget";
 import { ChevronRightIcon } from "@/components/ui/icons";
 import { sectionHeading } from "@/components/ui/Page";
+import { apiFetch, readJson } from "@/lib/client/apiFetch";
 
 interface Summary {
   eventsFound: number;
@@ -274,17 +275,15 @@ function NotesSection({
     setBusy(true);
     setMessage(null);
     try {
-      const res = await fetch("/api/settings/notes", {
+      const res = await apiFetch("/api/settings/notes", {
         method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ visibility: next }),
+        json: { visibility: next },
       });
-      const data = (await res.json().catch(() => ({}))) as {
-        reauth?: boolean | "friends";
-        noteVisibility?: "public" | "friends" | "private";
-        message?: string;
-        error?: string;
-      };
+      const data = await readJson<{
+        reauth: boolean | "friends";
+        noteVisibility: "public" | "friends" | "private";
+        message: string;
+      }>(res);
       if (data.reauth) {
         // Off to the PDS to grant access; comes back to /settings?notes=…
         startUpgrade(data.reauth === "friends" ? "friends" : "private");
@@ -380,12 +379,11 @@ function DisplayNameField({
     setState("saving");
     setError(null);
     try {
-      const res = await fetch("/api/settings/display-name", {
+      const res = await apiFetch("/api/settings/display-name", {
         method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ displayName: next || null }),
+        json: { displayName: next || null },
       });
-      const data = (await res.json().catch(() => ({}))) as { displayName?: string | null; error?: string };
+      const data = await readJson<{ displayName: string | null }>(res);
       if (!res.ok) {
         setState("error");
         setError(data.error ?? "Couldn't save. Try again in a moment.");
@@ -671,12 +669,8 @@ function ImportSection({ sampleEnabled }: { sampleEnabled: boolean }) {
     setError(null);
     setUploading(true);
     try {
-      const res = await fetch("/api/import/start", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ scope }),
-      });
-      const data = (await res.json().catch(() => ({}))) as { error?: string; started?: boolean };
+      const res = await apiFetch("/api/import/start", { method: "POST", json: { scope } });
+      const data = await readJson<{ started: boolean }>(res);
       if (!res.ok || !data.started) {
         setError(data.error ?? "Import failed to start.");
         if (res.status === 409) setStatus(null);

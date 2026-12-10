@@ -10,6 +10,7 @@ import { listsHref, showHref } from "@/lib/routes";
 import { showToast } from "@/components/Toaster";
 import { countLabel } from "@/components/ListTile";
 import { CloseIcon } from "@/components/ui/icons";
+import { apiError, apiFetch } from "@/lib/client/apiFetch";
 
 // House style (Settings): plain text controls at least 44px tall.
 const buttonBase = "inline-flex min-h-11 items-center text-sm transition-colors disabled:opacity-50";
@@ -17,11 +18,6 @@ const textButton = `${buttonBase} text-gray-400 hover:text-white`;
 const strongButton = `${buttonBase} font-semibold text-white disabled:text-gray-600`;
 const fieldClass =
   "min-w-0 flex-1 rounded-md bg-sheet px-3 py-2 text-base text-white outline-none ring-1 ring-gray-800 placeholder:text-gray-600 focus:ring-gray-500";
-
-async function errorOf(res: Response, fallback: string): Promise<string> {
-  const body = (await res.json().catch(() => ({}))) as { error?: string };
-  return body.error ?? fallback;
-}
 
 /**
  * A one-line name field with its action: "New list" on /lists (and in the
@@ -82,12 +78,8 @@ export function NewList() {
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch("/api/lists", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name }),
-      });
-      if (!res.ok) throw new Error(await errorOf(res, "Couldn't make the list"));
+      const res = await apiFetch("/api/lists", { method: "POST", json: { name } });
+      if (!res.ok) throw await apiError(res, "Couldn't make the list");
       setOpen(false);
       router.refresh();
     } catch (err) {
@@ -193,12 +185,8 @@ export function ListView({ list: initial }: { list: CustomListDetail }) {
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch(base, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: next }),
-      });
-      if (!res.ok) throw new Error(await errorOf(res, "Couldn't rename the list"));
+      const res = await apiFetch(base, { method: "PATCH", json: { name: next } });
+      if (!res.ok) throw await apiError(res, "Couldn't rename the list");
       const body = (await res.json()) as { name: string };
       setName(body.name);
       setDraft(body.name);
@@ -217,7 +205,7 @@ export function ListView({ list: initial }: { list: CustomListDetail }) {
     setShows((s) => s.filter((x) => x.tmdbId !== show.tmdbId));
     try {
       const res = await fetch(`${base}/items?tmdbId=${show.tmdbId}`, { method: "DELETE" });
-      if (!res.ok) throw new Error(await errorOf(res, "Couldn't remove it"));
+      if (!res.ok) throw await apiError(res, "Couldn't remove it");
       router.refresh();
     } catch (err) {
       setShows(before);
@@ -234,7 +222,7 @@ export function ListView({ list: initial }: { list: CustomListDetail }) {
     setError(null);
     try {
       const res = await fetch(base, { method: "DELETE" });
-      if (!res.ok) throw new Error(await errorOf(res, "Couldn't delete the list"));
+      if (!res.ok) throw await apiError(res, "Couldn't delete the list");
       router.replace(listsHref());
       router.refresh();
     } catch (err) {

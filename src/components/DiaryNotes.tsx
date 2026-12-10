@@ -15,6 +15,7 @@ import {
 } from "@/components/NoteVisibility";
 import { PencilIcon } from "@/components/ui/icons";
 import { sectionHeading } from "@/components/ui/Page";
+import { apiFetch, readJson } from "@/lib/client/apiFetch";
 
 // The lexicon's limit on at.stim.tv.log#note (also enforced by
 // PUT /api/log/note).
@@ -85,21 +86,19 @@ async function saveNote(
   note: string,
   visibility: NoteVisibility | null,
 ): Promise<SavedNote> {
-  const res = await fetch("/api/log/note", {
+  const res = await apiFetch("/api/log/note", {
     method: "PUT",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
+    json: {
       rkey,
       note,
       ...(visibility ? { noteVisibility: visibility } : {}),
-    }),
+    },
   });
-  const data = (await res.json().catch(() => ({}))) as {
-    note?: string | null;
-    notePrivate?: boolean;
-    noteFriends?: boolean;
-    error?: string;
-  };
+  const data = await readJson<{
+    note: string | null;
+    notePrivate: boolean;
+    noteFriends: boolean;
+  }>(res);
   if (!res.ok) throw new Error(data.error || "Couldn't save the note.");
   return {
     note: data.note ?? null,

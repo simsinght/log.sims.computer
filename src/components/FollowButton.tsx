@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CheckIcon, PlusIcon } from "@/components/ui/icons";
+import { apiFetch, readJson } from "@/lib/client/apiFetch";
 
 // After "Sign in again": which profile's Follow to finish once back here.
 // Session storage, never the URL (a link must not be able to make anyone
@@ -58,13 +59,11 @@ export default function FollowButton({
     setError(null);
     setFollowing(follow);
     try {
-      const res = await fetch(
+      const res = await apiFetch(
         follow ? "/api/follow" : `/api/follow?did=${encodeURIComponent(subject)}`,
-        follow
-          ? { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ did: subject }) }
-          : { method: "DELETE" },
+        follow ? { method: "PUT", json: { did: subject } } : { method: "DELETE" },
       );
-      const body = (await res.json().catch(() => ({}))) as { error?: string; reauth?: boolean };
+      const body = await readJson(res);
       if (res.status === 403 && body.reauth) {
         setFollowing(!follow);
         // Straight back from signing in and still refused: don't loop.

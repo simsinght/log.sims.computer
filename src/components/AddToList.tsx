@@ -8,11 +8,7 @@ import { showToast } from "@/components/Toaster";
 import { NameField } from "@/components/ListViews";
 import type { ListMembership } from "@/lib/lists";
 import { CheckIcon, ListAddIcon } from "@/components/ui/icons";
-
-async function errorOf(res: Response, fallback: string): Promise<string> {
-  const body = (await res.json().catch(() => ({}))) as { error?: string };
-  return body.error ?? fallback;
-}
+import { apiError, apiFetch } from "@/lib/client/apiFetch";
 
 /**
  * The show page's "add to list": an icon beside the heart opening a bottom
@@ -81,13 +77,9 @@ function ListSheet({ tmdbId, title, onClose }: { tmdbId: number; title: string; 
     setPending((p) => new Set(p).add(list.rkey));
     try {
       const res = next
-        ? await fetch(`/api/lists/${list.rkey}/items`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ tmdbId, title }),
-          })
-        : await fetch(`/api/lists/${list.rkey}/items?tmdbId=${tmdbId}`, { method: "DELETE" });
-      if (!res.ok) throw new Error(await errorOf(res, next ? "Couldn't add it" : "Couldn't remove it"));
+        ? await apiFetch(`/api/lists/${list.rkey}/items`, { method: "POST", json: { tmdbId, title } })
+        : await apiFetch(`/api/lists/${list.rkey}/items?tmdbId=${tmdbId}`, { method: "DELETE" });
+      if (!res.ok) throw await apiError(res, next ? "Couldn't add it" : "Couldn't remove it");
       changed.current = true;
     } catch (err) {
       flip(!next);
@@ -105,12 +97,8 @@ function ListSheet({ tmdbId, title, onClose }: { tmdbId: number; title: string; 
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch("/api/lists", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, tmdbId, title }),
-      });
-      if (!res.ok) throw new Error(await errorOf(res, "Couldn't make the list"));
+      const res = await apiFetch("/api/lists", { method: "POST", json: { name, tmdbId, title } });
+      if (!res.ok) throw await apiError(res, "Couldn't make the list");
       const body = (await res.json()) as { list: { rkey: string; name: string } };
       changed.current = true;
       setLists((ls) =>

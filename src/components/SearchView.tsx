@@ -25,6 +25,7 @@ import {
   type SearchScope,
 } from "@/lib/searchScope";
 import { CloseIcon, MenuCheckIcon, ScopeIcon, SearchIcon } from "@/components/ui/icons";
+import { apiError } from "@/lib/client/apiFetch";
 
 interface SearchResult {
   tmdbId: number;
@@ -398,10 +399,7 @@ export default function SearchView({
           setSlowDown(true);
           return { results: [] };
         }
-        if (!res.ok) {
-          const body = await res.json().catch(() => ({}));
-          throw new Error(body.error ?? "Search failed");
-        }
+        if (!res.ok) throw await apiError(res, "Search failed");
         return res.json();
       })
       .then((data: { results: never[] }) => {

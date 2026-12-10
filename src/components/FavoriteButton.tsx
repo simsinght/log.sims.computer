@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { showToast } from "@/components/Toaster";
 import type { FavoriteSubject } from "@/lib/favorites";
 import { HeartIcon } from "@/components/ui/icons";
+import { apiError, apiFetch } from "@/lib/client/apiFetch";
 
 // The heart (ui/icons HeartIcon): an outline when not a favorite, filled
 // (muted rose, HEART_ON) when it is. No box, no label; the same quiet weight
@@ -49,16 +50,10 @@ export default function FavoriteButton({
       if (subject.season !== null) params.set("season", String(subject.season));
       if (subject.episode !== null) params.set("episode", String(subject.episode));
       const res = next
-        ? await fetch("/api/favorite", {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ ...subject, title }),
-          })
-        : await fetch(`/api/favorite?${params}`, { method: "DELETE" });
-      if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(body.error ?? "");
-      }
+        ? await apiFetch("/api/favorite", { method: "PUT", json: { ...subject, title } })
+        : await apiFetch(`/api/favorite?${params}`, { method: "DELETE" });
+      // No message of its own: the toast below says which change failed.
+      if (!res.ok) throw await apiError(res, "");
       // Drop cached pages (the profile's Favorites row, a season's rows).
       router.refresh();
     } catch (err) {

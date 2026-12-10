@@ -15,6 +15,7 @@ import {
   type RememberedAccount,
 } from "@/lib/rememberedAccounts";
 import { CloseIcon } from "@/components/ui/icons";
+import { apiJson } from "@/lib/client/apiFetch";
 
 // One quiet line each. "resolve" also opens "Other ways to sign in", whose
 // first line says a DID or PDS URL works too (a brand-new PDS handle may not
@@ -272,15 +273,11 @@ function LoginForm() {
     setPwLoading(true);
     setPwError(null);
     try {
-      const res = await fetch("/api/auth/password-login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ handle: pwHandle.trim(), password }),
-      });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.error ?? "Login failed");
-      }
+      await apiJson(
+        "/api/auth/password-login",
+        { method: "POST", json: { handle: pwHandle.trim(), password } },
+        "Login failed",
+      );
       window.location.href = next ?? "/";
     } catch (err) {
       setPwError(err instanceof Error ? err.message : "Login failed");
