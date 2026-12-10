@@ -127,7 +127,7 @@ function card() {
   const markH = 430;
   const markW = (markH * MARK.w) / MARK.h;
   const wordSize = 200; // px per em
-  const tagSize = 50;
+  const tagSize = 60;
   const tagLead = 64;
   const gap = 64; // mark to text
   const wordW = (text.wordmark.advance * wordSize) / 1000;
