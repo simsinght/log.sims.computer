@@ -166,6 +166,7 @@ console.log("where a like goes: public repo vs the liker's friends space");
   // friends route is checked before anything is written.
   const server = src("src/lib/likesServer.ts");
   check("likesServer: the home is likeHome(audience)", /const home = likeHome\(subject\.audience\)/.test(server));
+  check("likesServer: a like new to the index notifies, whatever indexed it first (the friends-space re-read can race the write)", /if \(prior === null\) notifyLike/.test(server));
   check("likesServer: a friends-only like needs the note readable with the viewer's credential", /friendNoteReadable\(agent, viewer, subject\.author, subject\.rkey\)/.test(server));
   check("likesServer: a public like needs a public note (index or one read of the log)", /publicNoteCid\(subject\.author, subject\.rkey\)/.test(server) && /typeof note === "string" && note\.trim\(\)/.test(server));
   check("likesServer: refuses without the grant, never falls back to the other home", /throw new LikeError\(LIKE_REAUTH_MESSAGE, 403/.test(server) && !/likeDest\(/.test(server));
@@ -291,6 +292,7 @@ console.log("wiring (source)");
   check("own notes: none on a private note", /filter\(\(r\) => !r\.notePrivate\)/.test(notes));
   const feed = src("src/components/ActivityFeed.tsx");
   check("Activity: the heart only once a note is shown (no liking an unread spoiler)", /shown \? \([\s\S]{0,400}<NoteLike/.test(feed));
+  check("a liked note's heart is neutral, not the Favorite's rose", /const ON = "text-gray-200"/.test(src("src/components/NoteLike.tsx")));
   const route = src("src/app/api/likes/route.ts");
   check("the API answers reauth without the global header", !/REAUTH_HEADER|headers\.set/.test(route) && /errorResponse\(err, \[LikeError\]\)/.test(route));
   check("GET lists only the caller's own note's likers", /likersOf\(agent\.did, rkey\)/.test(route));

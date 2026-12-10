@@ -192,10 +192,15 @@ console.log("wiring (source)");
   check("v13 adds the tables", /SOCIAL_MIGRATION,\s*\];/.test(store));
   const sql = src("src/lib/appview/socialStore.ts");
   check("notifications hold no text (DIDs, kind, the log rkey, times)", /CREATE TABLE notifications \(\s*recipient TEXT NOT NULL,\s*kind TEXT NOT NULL,\s*actor TEXT NOT NULL,\s*subject TEXT NOT NULL DEFAULT '',\s*created_ms INTEGER NOT NULL,\s*retracted_ms INTEGER,/.test(sql));
-  const page = src("src/app/activity/page.tsx");
-  check("Activity has the Following · You switch", /Following[\s\S]{0,400}You/.test(page) && /view=you/.test(page));
-  check("opening You marks seen (POST /api/notifications/seen)", /\/api\/notifications\/seen/.test(src("src/components/NotificationsList.tsx")));
-  check("the home's dot comes from hasUnreadNotifications", /hasUnreadNotifications\(agent\.did\)/.test(src("src/app/page.tsx")) && /data-unread-dot/.test(src("src/components/FriendsRow.tsx")));
+  const page = src("src/app/notifications/page.tsx");
+  check("/notifications lists them (title Notifications)", /<PageTitle>Notifications<\/PageTitle>/.test(page) && /NotificationsList/.test(page));
+  check("Activity is the feed again: no view switch", !/view=you|NotificationsList/.test(src("src/app/activity/page.tsx")));
+  check("opening /notifications marks seen (POST /api/notifications/seen)", /\/api\/notifications\/seen/.test(src("src/components/NotificationsList.tsx")));
+  const header = src("src/components/AppHeader.tsx");
+  check("the bell is in the header: phones on home only, desktop everywhere", /<NotificationsBell className=\{`[^`]*\$\{pathname === "\/" \? "flex" : "hidden sm:flex"\}`\}/.test(header));
+  const bell = src("src/components/NotificationsBell.tsx");
+  check("the bell's dot comes from /api/notifications/unread, no number", /\/api\/notifications\/unread/.test(bell) && /data-unread-dot/.test(bell) && !/\{count\}/.test(bell));
+  check("no dot on the home's Activity row any more", !/data-unread-dot|unread/.test(src("src/components/FriendsRow.tsx")) && !/hasUnreadNotifications/.test(src("src/app/page.tsx")));
   check("the hidden-suggestions list is not used as a block list", !/dismissedSuggestions|suggest_dismissed/.test(sql + src("src/lib/notifications/server.ts") + src("src/lib/notifications/record.ts")));
 }
 

@@ -11,7 +11,7 @@
  *  - notifications: one row per (recipient, kind, actor, subject), recipient
  *    always an account signed in here; `retracted_ms` marks an undone one
  *    (hidden; a tombstone for a week). notifications_seen: when each
- *    recipient last opened "You".
+ *    recipient last opened /notifications.
  *
  * Relative imports only (with .ts), for Node's strip-types.
  */
@@ -310,13 +310,13 @@ export function socialStore(q: Q, tx: Tx) {
       return rows.map((r) => ({ kind: r.kind, actor: r.actor, subject: r.subject, createdMs: r.created_ms }));
     },
 
-    /** When the recipient last opened "You", or null (never). */
+    /** When the recipient last opened /notifications, or null (never). */
     notificationsSeenAt(recipient: string): number | null {
       const r = q("SELECT seen_ms FROM notifications_seen WHERE recipient = ?").get(recipient) as { seen_ms: number } | undefined;
       return r ? r.seen_ms : null;
     },
 
-    /** Opening "You": everything up to `at` is seen (never moves back). */
+    /** Opening /notifications: everything up to `at` is seen (never moves back). */
     markNotificationsSeen(recipient: string, at: number): void {
       q(
         `INSERT INTO notifications_seen (recipient, seen_ms) VALUES (?, ?)

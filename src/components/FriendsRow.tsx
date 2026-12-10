@@ -13,7 +13,6 @@ import { initials } from "@/lib/format";
 import type { Suggestion } from "@/lib/friends/core";
 import type { HomeRowItem } from "@/lib/friends/server";
 import ActivityGlyphs from "@/components/ActivityGlyphs";
-import { sectionHeading } from "@/components/ui/headings";
 import { HeartIcon } from "@/components/ui/icons/HeartIcon";
 
 /** What the row needs per item (src/lib/friends/server.ts HomeRowItem). */
@@ -61,15 +60,11 @@ export default function FriendsRow({
   items,
   people = [],
   first = false,
-  unread = false,
 }: {
   items: FriendsRowEntry[];
   people?: Suggestion[];
   // The top of the page (no Discover row above it): no top gap.
   first?: boolean;
-  // Notifications newer than the last look at Activity → You: a small dot
-  // beside "See all", which then opens You (src/lib/notifications).
-  unread?: boolean;
 }) {
   // Opening a tile is pressing it: that tile never shows again (server-side;
   // keepalive so the navigation doesn't cancel the request).
@@ -184,53 +179,16 @@ export default function FriendsRow({
     };
   });
 
-  const action = unread ? (
-    <SeeAllUnread />
-  ) : items.length > 0 ? (
-    <SeeAll href="/activity" />
-  ) : undefined;
-  const all = [...tiles, ...cards];
-  // Nothing in the row (you follow nobody yet) but something new for you:
-  // just the heading, so the dot still has a way in.
-  if (all.length === 0) {
-    if (!unread) return null;
-    return (
-      <section aria-labelledby="activity-heading" className={first ? "" : POSTER_ROW_SECTION_GAP} data-activity>
-        <div className="flex items-center justify-between">
-          <h2 id="activity-heading" className={sectionHeading}>
-            Activity
-          </h2>
-          {action}
-        </div>
-      </section>
-    );
-  }
   return (
     <PosterRowSection
       id="activity"
       heading="Activity"
-      action={action}
+      action={items.length > 0 ? <SeeAll href="/activity" /> : undefined}
       shape="still"
       eager={3}
       className={first ? "" : POSTER_ROW_SECTION_GAP}
       data-activity
-      items={all}
+      items={[...tiles, ...cards]}
     />
-  );
-}
-
-/** "See all" with a small dot: something new in Activity → You, which it opens. */
-function SeeAllUnread() {
-  return (
-    <Link
-      href="/activity?view=you"
-      prefetch={false}
-      aria-label="See all, new notifications"
-      className="-my-3 flex min-h-11 items-center gap-1.5 px-1 text-sm font-medium text-gray-300 transition-colors hover:text-white"
-      data-unread-dot
-    >
-      <span aria-hidden className="inline-block h-1.5 w-1.5 rounded-full bg-rose-400" />
-      See all
-    </Link>
   );
 }

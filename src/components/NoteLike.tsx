@@ -26,9 +26,9 @@ export interface NoteLikeProps {
   label: string;
 }
 
-// Liked: the favorite heart's muted rose, but smaller and on the note row,
-// so it never reads as the show/episode Favorite.
-const ON = "text-rose-400";
+// Liked: a neutral filled heart (light grey), never the Favorite's rose, so a
+// liked note and a favorited show don't read as the same thing.
+const ON = "text-gray-200";
 const OFF = "text-gray-600 hover:text-gray-400";
 
 /**

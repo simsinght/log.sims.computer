@@ -10,9 +10,10 @@ import { profileHref } from "@/lib/routes";
 import type { NotificationItem } from "@/lib/notifications/server";
 
 /**
- * Activity → You: your notifications, newest first (someone followed you,
- * someone liked your note), through a kind switch so replies can join
- * later. Opening it marks everything seen (the home's dot goes); rows that
+ * /notifications (the header's bell): your notifications, newest first
+ * (someone followed you, someone liked your note), through a kind switch so
+ * replies can join later. Opening it marks everything seen (the bell's dot
+ * goes); rows that
  * were new on arrival keep a small dot for this visit. 30 a page.
  */
 export default function NotificationsList({
@@ -35,7 +36,7 @@ export default function NotificationsList({
     setNow(Date.now());
     if (!initial.some((it) => it.unread)) return;
     // Seen: keepalive, so leaving at once still clears the dot; then drop
-    // the router's cached pages (the home with its dot).
+    // the router's cached pages.
     void fetch("/api/notifications/seen", { method: "POST", keepalive: true })
       .then(() => router.refresh())
       .catch(() => {});

@@ -125,7 +125,7 @@ export async function likeNote(
       console.warn("[likes] old like not removed", { error: errName(err) }),
     );
   }
-  const r = st.likeUpsert({
+  st.likeUpsert({
     liker: viewer,
     author: subject.author,
     rkey: subject.rkey,
@@ -135,7 +135,11 @@ export async function likeNote(
     now: Date.now(),
   });
   count("likes.likes");
-  if (r === "inserted") notifyLike(st, viewer, subject.author, subject.rkey);
+  // New to the index before this write: the author is told. (Not the
+  // upsert's own answer: the liker's friends-space re-read, started when the
+  // space was ensured, can index the record first. The dedupe key makes a
+  // second call a no-op.)
+  if (prior === null) notifyLike(st, viewer, subject.author, subject.rkey);
 }
 
 /** The signed-in `viewer` takes back their like of the note (from wherever it lives). */

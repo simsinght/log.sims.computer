@@ -1,5 +1,5 @@
 /**
- * Reading notifications (the Activity page's "You"): a page of them with
+ * Reading notifications (/notifications, the header's bell): a page of them with
  * the actor's name and what it is about, the unread state, and marking them
  * seen. Recording is ./record.ts (from the code paths that index follows and
  * likes); the rules are ./core.ts. Local queries plus cached profiles and
@@ -22,7 +22,7 @@ export interface NotificationActor {
   avatar: string | null;
 }
 
-/** One row of "You", through a kind switch (replies would be a third kind). */
+/** One row of /notifications, through a kind switch (replies would be a third kind). */
 export type NotificationItem =
   | {
       kind: "follow";
@@ -138,7 +138,7 @@ export async function notificationsFor(
   return { items, next: rows.length === limit ? encodeCursor(last) : null };
 }
 
-/** When `viewer` last opened "You" (null: never). */
+/** When `viewer` last opened /notifications (null: never). */
 export function notificationsSeenAt(viewer: string): number | null {
   try {
     return store()?.notificationsSeenAt(viewer) ?? null;
@@ -147,7 +147,7 @@ export function notificationsSeenAt(viewer: string): number | null {
   }
 }
 
-/** "You" was opened: everything up to now is seen. */
+/** /notifications was opened: everything up to now is seen. */
 export function markNotificationsSeen(viewer: string, at: number = Date.now()): void {
   try {
     store()?.markNotificationsSeen(viewer, at);
@@ -156,7 +156,7 @@ export function markNotificationsSeen(viewer: string, at: number = Date.now()): 
   }
 }
 
-/** The home's dot: is anything newer than when "You" was last opened? Never throws. */
+/** The bell's dot: is anything newer than the last visit to /notifications? Never throws. */
 export function hasUnreadNotifications(viewer: string): boolean {
   try {
     return store()?.hasUnreadNotifications(viewer) ?? false;

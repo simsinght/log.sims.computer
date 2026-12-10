@@ -52,7 +52,7 @@ export function decodeCursor(raw: unknown): { createdMs: number; key: string } |
   return { createdMs: ms, key: raw.slice(i + 1) };
 }
 
-/** Whether a recipient has anything newer than when they last opened "You". */
+/** Whether a recipient has anything newer than when they last opened /notifications. */
 export function isUnread(createdMs: number, seenMs: number | null): boolean {
   return seenMs === null || createdMs > seenMs;
 }
