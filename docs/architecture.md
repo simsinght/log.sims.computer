@@ -281,7 +281,7 @@ flowchart LR
 
 ### Your notes (`/profile/notes`)
 
-The owner's own notes in one list, newest first across all three homes: the profile's **Notes** section (only when there is at least one; the newest note under the heading, "See all") opens `/profile/notes`. Each entry: show title, "S2E9 · Episode title" (the episode link), the date, a quiet **Friends** / **Private** word (nothing for Public), the text clamped with "more", the log's tags, and **Edit** (the in-place note editor, with its visibility line). A text filter row (All · Public · Friends · Private) shows when notes sit in more than one home. 30 per page ("Load more", `GET /api/profile/notes?cursor=&home=`), and coming back from an episode restores rows, filter and scroll (History's snapshot hooks with a store of their own).
+The owner's own notes in one list, newest first across all three homes: the own profile's **Notes** row (after Lists, only when there is at least one: a plain full-width row "Notes … 12 ›" like Settings' "Find friends", the count being the notes this sign-in can read; no note text fetched for it) opens `/profile/notes`. Each entry: show title, "S2E9 · Episode title" (the episode link), the date, a quiet **Friends** / **Private** word (nothing for Public), the text clamped with "more", the log's tags, and **Edit** (the in-place note editor, with its visibility line). A text filter row (All · Public · Friends · Private) shows when notes sit in more than one home. 30 per page ("Load more", `GET /api/profile/notes?cursor=&home=`), and coming back from an episode restores rows, filter and scroll (History's snapshot hooks with a store of their own).
 
 ```mermaid
 flowchart LR

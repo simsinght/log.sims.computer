@@ -138,13 +138,10 @@ export async function ownNotesPage(
   };
 }
 
-/** The profile's Notes section: how many, and the newest one (null: none). */
-export async function ownNotesSummary(
-  agent: Caller,
-  routing: RecordRouting,
-): Promise<{ count: number; latest: OwnNoteEntry | null } | null> {
-  const all = await candidates(agent, routing);
-  if (all.length === 0) return null;
-  const [latest] = await entriesFor(agent, all.slice(0, 1));
-  return { count: all.length, latest: latest ?? null };
+/**
+ * The profile's Notes row: how many notes this sign-in can read, across the
+ * homes (no note text fetched; notes it can't read aren't counted).
+ */
+export async function ownNotesCount(agent: Caller, routing: RecordRouting): Promise<number> {
+  return (await candidates(agent, routing)).length;
 }

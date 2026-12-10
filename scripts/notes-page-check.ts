@@ -206,7 +206,7 @@ console.log("\n/profile/notes: what is kept where");
   const own = src("../src/lib/ownNotes.ts");
   check("the page reads private notes only through a readable space, friends only with access", /space \? privateNotesFor\(agent, did, space\)/.test(own) && /routing\.notes\.friends\?\.access === "ok"/.test(own));
   check("the API route is the caller's own (withAuth, no DID parameter)", /withAuth\(async \(agent, request\)/.test(src("../src/app/api/profile/notes/route.ts")) && !/searchParams\.get\("(did|actor)"\)/.test(src("../src/app/api/profile/notes/route.ts")));
-  check("the profile's Notes section only renders with a note", /if \(!summary\) return null;/.test(src("../src/app/profile/page.tsx")));
+  check("the profile's Notes row only renders with a note, to /profile/notes", /if \(count === 0\) return null;/.test(src("../src/app/profile/page.tsx")) && /href="\/profile\/notes"/.test(src("../src/app/profile/page.tsx")));
 }
 
 if (failures > 0) {

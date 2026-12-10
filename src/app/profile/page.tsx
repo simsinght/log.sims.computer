@@ -22,8 +22,8 @@ import {
   WatchlistRow,
 } from "@/components/ProfileRows";
 import { ownDisplayName } from "@/lib/displayNameServer";
-import { ownNotesSummary } from "@/lib/ownNotes";
-import { noteHomeLabel } from "@/lib/ownNotesCore";
+import { ownNotesCount } from "@/lib/ownNotes";
+import { ChevronRightIcon } from "@/components/ui/icons/ChevronRightIcon";
 import ProfileHeader, { profilePageClass } from "@/components/ProfileHeader";
 import FollowCounts from "@/components/FollowCounts";
 import { followersOf, ownFollowing } from "@/lib/social/follow";
@@ -120,38 +120,29 @@ async function Lists({ agent }: { agent: Agent & { did: string } }) {
   );
 }
 
-// Notes: the newest note under the heading, "See all" to every note
-// (/profile/notes). Nothing at all without a note, and nothing while it
-// loads (like Favorites and Lists).
+// Notes: one plain row ("Notes  12 ›", the Settings "Find friends" row's
+// look) to every note (/profile/notes), counting what this sign-in can
+// read. Nothing at all without a note, and nothing while it loads.
 async function Notes({ agent, session }: { agent: Agent & { did: string }; session: AppSession }) {
-  let summary: Awaited<ReturnType<typeof ownNotesSummary>> = null;
+  let count = 0;
   try {
-    summary = await ownNotesSummary(agent, await resolveRouting(agent, session));
+    count = await ownNotesCount(agent, await resolveRouting(agent, session));
   } catch (err) {
-    console.error("[profile] notes failed; rendering none", errFields(err));
+    console.error("[profile] notes count failed; rendering none", errFields(err));
   }
-  if (!summary) return null;
-  const latest = summary.latest;
-  const label = latest ? noteHomeLabel(latest.home) : null;
+  if (count === 0) return null;
   return (
-    <section aria-labelledby="notes-heading" className="mt-8">
-      <div className="mb-2 flex items-center justify-between">
-        <h2 id="notes-heading" className={sectionHeading}>
-          Notes
-        </h2>
-        <SeeAll href="/profile/notes" />
-      </div>
-      {latest?.note && (
-        <Link href="/profile/notes" prefetch={false} className="block transition-opacity active:opacity-60">
-          <p className="truncate text-xs text-gray-500">
-            {[latest.title, latest.episodeLine.split(" · ")[0], label].filter(Boolean).join(" · ")}
-          </p>
-          <p className="mt-0.5 line-clamp-2 whitespace-pre-wrap break-words text-sm leading-relaxed text-gray-300">
-            {latest.note}
-          </p>
-        </Link>
-      )}
-    </section>
+    <Link
+      href="/profile/notes"
+      prefetch={false}
+      className="mt-8 flex min-h-11 items-center justify-between border-y border-gray-800/70 py-1 text-sm font-medium text-gray-200 transition-colors hover:text-white"
+    >
+      Notes
+      <span className="flex items-center gap-1.5 text-gray-500">
+        <span className="tabular-nums">{count}</span>
+        <ChevronRightIcon className="h-4 w-4" />
+      </span>
+    </Link>
   );
 }
 
