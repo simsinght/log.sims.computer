@@ -685,12 +685,6 @@ export async function customLists(agent: Caller): Promise<CustomList[]> {
   return customListsOf((await ownLists(agent, "lists")).resolved);
 }
 
-/** The caller's lists with what Settings' "Who can see what" needs. */
-export async function ownListsSummary(agent: Caller): Promise<{ lists: CustomList[]; complete: boolean }> {
-  const view = await ownLists(agent, "lists");
-  return { lists: customListsOf(view.resolved), complete: view.read.friends && view.read.private };
-}
-
 /** Someone's PUBLIC custom lists from the index (other people's profiles: src/lib/social/person.ts). */
 export function customListsFromIndex(store: Store, did: string): CustomList[] {
   const pub = publicHomeFromIndex(store, did);
