@@ -10,17 +10,11 @@ import Toaster from "@/components/Toaster";
 import OfflineIndicator from "@/components/OfflineIndicator";
 import { accountKey } from "@/lib/offlineHeaders";
 import { requestOrigin } from "@/lib/requestOrigin";
-import { DESCRIPTION, TAGLINE } from "@/lib/siteCopy";
+import { DEFAULT_CARD as CARD, DESCRIPTION } from "@/lib/siteCopy";
 
-// The link-preview card: static, generic, and the same for every page (the
-// app's pages are signed-in only, so a crawler only ever sees this one).
-const CARD = {
-  url: "/og/tvlog-card.png",
-  width: 1200,
-  height: 630,
-  alt: `tvlog: a line drawing of a little TV on a log, and the line “${TAGLINE}”`,
-  type: "image/png",
-};
+// The generic link-preview card. Signed-in pages and the landing use it;
+// a signed-out request for a show, season, episode, person or profile gets
+// that page's own preview instead (src/app/preview, src/lib/preview).
 
 // Per request, so a card's absolute URLs are on whichever configured origin
 // was asked (TVLOG_HOSTS; the primary for an unknown host, never a raw Host).

@@ -23,7 +23,11 @@ export default function FollowCounts({
           {shown.map((p, i) => (
             <span key={p.label} className="whitespace-nowrap">
               {i > 0 && <span aria-hidden> · </span>}
-              <Link href={p.href} prefetch={false} className="hover:text-gray-300">
+              {/* pointer-events-auto: on phones the profile header rides up into
+              the app header's row with pointer-events: none (.title-in-header,
+              so the wordmark under it stays tappable); its own controls opt
+              back in. The padding makes a ≥ 32px target without moving text. */}
+          <Link href={p.href} prefetch={false} className="pointer-events-auto -my-2 inline-block py-2 hover:text-gray-300">
                 {p.label} <span className="font-semibold text-gray-300">{p.n.toLocaleString("en-US")}</span>
               </Link>
             </span>

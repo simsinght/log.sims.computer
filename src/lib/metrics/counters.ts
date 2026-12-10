@@ -125,6 +125,13 @@ export const COUNTERS = [
   "tmdb.upstreamMs",
   "tmdb.guestRefused",
   "tmdb.posterFetches",
+  // Link previews (src/lib/preview): signed-out shells and card images
+  "preview.shells", // a signed-out GET of a shareable page answered with its preview shell
+  "preview.cardHits", // a card served from the on-disk cache
+  "preview.cardRenders", // a card drawn (cold)
+  "preview.renderMs",
+  "preview.cardFallbacks", // the static default card instead (rate, queue, no data, render failure)
+  "preview.lookupsRefused", // a preview's TMDB / profile lookup refused by its budget
   // PDS record traffic (src/lib/atproto/write.ts, writeBudget.ts)
   "pds.read.bsky",
   "pds.read.other",

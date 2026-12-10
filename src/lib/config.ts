@@ -99,6 +99,15 @@ export function tmdbDiskCacheOff(): boolean {
   return process.env.TVLOG_TMDB_CACHE === "off";
 }
 
+/**
+ * TVLOG_LINK_PREVIEWS=off: no per-page link previews. Signed-out requests
+ * for shareable pages redirect to /login as before (generic card) and the
+ * /og/ card routes answer with the static default card.
+ */
+export function linkPreviewsOff(env: Env = process.env): boolean {
+  return lower(env.TVLOG_LINK_PREVIEWS) === "off";
+}
+
 /** TVLOG_METRICS=off stops the resource-metrics sampler. */
 export function metricsOff(): boolean {
   return process.env.TVLOG_METRICS?.trim().toLowerCase() === "off";

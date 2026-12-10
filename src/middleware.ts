@@ -5,6 +5,9 @@ import { PATH_HEADER, isPublicPath, loginPath } from "@/lib/authGate";
 import { originForHeaders } from "@/config/hosts";
 import { ACCOUNT_HEADER, BUILD_HEADER, BUILD_ID, accountKey } from "@/lib/offlineHeaders";
 import { debugRoutesEnabled } from "@/lib/debugRoutes";
+import { PREVIEW_PREFIX, previewTargetForPath } from "@/lib/preview/targets";
+import { linkPreviewsOff } from "@/lib/config";
+import { count } from "@/lib/metrics/counters";
 
 // Default-deny gate: everything except the public allowlist in
 // @/lib/authGate needs a session cookie that unseals with the server's
@@ -46,6 +49,10 @@ export async function middleware(request: NextRequest) {
   if ((pathname === "/api/debug" || pathname.startsWith("/api/debug/")) && !debugRoutesEnabled()) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
+  // The preview shells are reached only through the rewrite below.
+  if (pathname === PREVIEW_PREFIX || pathname.startsWith(`${PREVIEW_PREFIX}/`)) {
+    return new NextResponse("Not found", { status: 404 });
+  }
   if (isPublicPath(pathname)) {
     // `/` is public (the signed-out landing) but is also the signed-in home,
     // the PWA's start URL: stamp it when signed in so it can be saved.
@@ -61,6 +68,24 @@ export async function middleware(request: NextRequest) {
     const headers = new Headers(request.headers);
     headers.set(PATH_HEADER, `${pathname}${search}`);
     return stampOffline(NextResponse.next({ request: { headers } }), did);
+  }
+
+  // A shareable page (a show, season, episode, person or profile) asked for
+  // without a session — a link-preview crawler, or someone who tapped a
+  // shared link: its preview shell (src/app/preview), public data only, with
+  // a "Sign in to tvlog" link back here. Document GETs only; RSC payload
+  // requests still redirect.
+  if (
+    (request.method === "GET" || request.method === "HEAD") &&
+    !request.headers.has("rsc") &&
+    !linkPreviewsOff() &&
+    previewTargetForPath(pathname)
+  ) {
+    count("preview.shells");
+    // Same-origin rewrite. (Run the server with HOSTNAME=0.0.0.0, as the
+    // container does: with 127.0.0.1 Next's own URL normalising makes any
+    // middleware rewrite look cross-origin and it is proxied instead.)
+    return NextResponse.rewrite(new URL(`${PREVIEW_PREFIX}${pathname}`, request.url));
   }
 
   // Data and the image optimizer answer 401 rather than an HTML redirect.

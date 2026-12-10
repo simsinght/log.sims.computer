@@ -178,6 +178,14 @@ export interface MemoOptions {
    * spends nor is refused by a guest's lookup allowance.
    */
   shared?: boolean;
+  /**
+   * With `shared`: asked instead of opts.admit before this call's own TMDB
+   * fetch (a miss), under the same rules (throwing refuses the fetch; an
+   * older copy stands in when there is one). Link previews use it for their
+   * own small budget, so signed-out crawlers can't spend guests' or anyone's
+   * allowance, and a crawler storm is capped on its own.
+   */
+  admit?: () => Promise<void> | void;
 }
 
 function errCode(err: unknown): string {
@@ -305,10 +313,11 @@ export function createTmdbCache(opts: TmdbCacheOptions) {
   }
 
   /** opts.admit for a fetch this request would start (joining one in flight is free). */
-  async function admit(key: string, shared: boolean): Promise<void> {
-    if (shared || !opts.admit || inflight.has(key)) return;
+  async function admit(key: string, shared: boolean, own?: () => Promise<void> | void): Promise<void> {
+    const gate = shared ? own : opts.admit;
+    if (!gate || inflight.has(key)) return;
     try {
-      await opts.admit();
+      await gate();
     } catch (err) {
       stats.notAdmitted++;
       throw err;
@@ -316,10 +325,10 @@ export function createTmdbCache(opts: TmdbCacheOptions) {
   }
 
   /** Disk, then TMDB, with stale-on-error. Throws what TMDB threw when there is no copy. */
-  async function load(path: string, key: string, shared = false): Promise<Loaded> {
+  async function load(path: string, key: string, shared = false, own?: () => Promise<void> | void): Promise<Loaded> {
     const policy = store ? policyFor(key) : null;
     if (!policy) {
-      await admit(key, shared);
+      await admit(key, shared, own);
       return fetchNet(path, key, TIMEOUT_MS);
     }
     const row = diskGet(key);
@@ -344,7 +353,7 @@ export function createTmdbCache(opts: TmdbCacheOptions) {
       return { ...fallback, stale: "error" };
     }
     try {
-      await admit(key, shared);
+      await admit(key, shared, own);
     } catch (err) {
       // Not a TMDB failure: no circuit, no error count; an old copy will do.
       if (fallback) {
@@ -410,7 +419,7 @@ export function createTmdbCache(opts: TmdbCacheOptions) {
     }
     let loaded: Loaded;
     try {
-      loaded = await load(path, key, memoOpts.shared === true);
+      loaded = await load(path, key, memoOpts.shared === true, memoOpts.admit);
     } catch (err) {
       // The hot copy can stand in too (e.g. the disk tier failed to write it).
       if (hot && isStaleable(err) && t - hot.fetchedAt < HARD_MAX_AGE_MS) {

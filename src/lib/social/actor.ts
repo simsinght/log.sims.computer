@@ -89,6 +89,12 @@ function remember(key: string, actor: Actor | null): Actor | null {
   return actor;
 }
 
+/** True when resolveActor(input) would answer from its cache (no request). */
+export function actorCached(input: string): boolean {
+  const hit = cache.get(input);
+  return Boolean(hit && Date.now() - hit.at < (hit.actor ? TTL_MS : MISS_TTL_MS));
+}
+
 /**
  * The account `input` (a parsed actor: handle or DID) names, or null when
  * there is none (unknown handle, DID without a document). Throws only when
