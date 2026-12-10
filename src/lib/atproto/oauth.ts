@@ -7,6 +7,7 @@ import {
 } from "@atproto/oauth-client-node";
 import { JoseKey } from "@atproto/jwk-jose";
 import { APP_ORIGINS, PRIMARY_ORIGIN } from "@/config/hosts";
+import { guardedFetch } from "@/lib/net/safeFetch";
 import path from "node:path";
 import {
   dataDir,
@@ -226,6 +227,11 @@ async function buildClient(
       tag === "spaces" ? spacesClientMetadata(origin) : clientMetadata(origin),
     keyset: [key],
     handleResolver: HANDLE_RESOLVER,
+    // Every request the client makes goes to a host a stranger can choose
+    // (their DID document, PDS, authorization server; and every request of
+    // an OAuth session), so all of it goes through the SSRF guard: https to
+    // public addresses only, no redirects, timeout, size cap.
+    fetch: guardedFetch,
     ...caches,
     // Every client shares ONE underlying state map and ONE session map (via
     // the globalThis singletons in ./oauth-store). Both are wrapped per client:

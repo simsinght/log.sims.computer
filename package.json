@@ -3,21 +3,22 @@
   "version": "0.1.0",
   "private": true,
   "engines": {
-    "node": ">=22.19"
+    "node": ">=22.20"
   },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start -p 3000",
-    "lint": "next lint",
-    "typecheck": "tsc --noEmit"
+    "lint": "eslint src",
+    "typecheck": "tsc --noEmit",
+    "test": "node scripts/run-checks.mjs"
   },
   "dependencies": {
     "@atproto/api": "0.32.11",
     "@atproto/crypto": "0.5.9",
+    "@atproto/jwk-jose": "0.2.4",
     "@atproto/oauth-client-node": "^0.4.9",
     "@atproto/space": "0.1.0",
-    "@atproto/xrpc": "0.8.22",
     "iron-session": "^8.0.4",
     "next": "^15.5.29",
     "react": "^19.0.0",
@@ -26,6 +27,7 @@
   "devDependencies": {
     "@atproto/oauth-scopes": "0.6.0",
     "@atproto/syntax": "0.8.0",
+    "@eslint/eslintrc": "^3.3.6",
     "@types/node": "^22.10.5",
     "@types/react": "^19.0.6",
     "@types/react-dom": "^19.0.3",

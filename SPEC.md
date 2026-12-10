@@ -1,5 +1,7 @@
 # Spec
 
+> **Historical:** the original July 2026 spec (movies and TV, single user). tvlog has since become TV-only and multi-user; the current design is in [README.md](README.md) and [docs/](docs/architecture.md).
+
 ## Product
 
 A Letterboxd-style personal log for movies **and TV**, backed by atproto records in the owner's existing Bluesky PDS. Single-user first (sim), but nothing should preclude other atproto users logging in later.

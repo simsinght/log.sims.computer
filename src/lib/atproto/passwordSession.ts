@@ -1,5 +1,6 @@
 import { AtpAgent } from "@atproto/api";
 import { resolveIdentity } from "@/lib/atproto/identity";
+import { guardedFetch } from "@/lib/net/safeFetch";
 import { initSpacesForSession } from "@/lib/atproto/spaces";
 import { refreshSessionMode } from "@/lib/atproto/diaryMode";
 import { fetchPublicProfile } from "@/lib/atproto/publicProfile";
@@ -12,7 +13,7 @@ export async function establishPasswordSession(
   password: string,
 ): Promise<{ did: string; handle: string }> {
   const { pdsUrl } = await resolveIdentity(handle);
-  const agent = new AtpAgent({ service: pdsUrl });
+  const agent = new AtpAgent({ service: pdsUrl, fetch: guardedFetch });
   await agent.login({ identifier: handle, password });
 
   if (!agent.session) {

@@ -47,7 +47,9 @@ but new accounts are capped, and things change often.
 - **Notes can be public, friends-only or private.** Friends-only notes are readable only by your
   mutual follows on tvlog; private notes only by you.
 - **Trakt import** from Trakt's official export zip.
-- **Works offline** for pages you've already opened.
+- **Works offline, read-only**, for signed-in pages you've already opened (the installed app's
+  service worker keeps saved copies and shows them only when the server can't be reached;
+  saving anything needs a connection).
 
 ## Your data
 
@@ -102,30 +104,36 @@ flowchart LR
   metadata (whose note, which episode) on disk, never the text.
 
 More: [architecture](docs/architecture.md), [access patterns](docs/access-patterns.md),
-[badges](docs/badges.md), [deploy](docs/deploy.md).
+[badges](docs/badges.md), [deploy](docs/deploy.md), [configuration](docs/config.md).
 
 ## Running it locally
 
-Needs Node 22.19 or newer (for the built-in `node:sqlite`) and a
+Needs Node 22.20 or newer (the built-in `node:sqlite`; older 22.x can't bind the numbered
+parameters the index uses) and a
 [TMDB API key](https://www.themoviedb.org/settings/api). There is no `.env.example`; put these in
 `.env.local`:
 
 | Variable | |
 | --- | --- |
 | `TMDB_API_KEY` | required |
-| `SESSION_SECRET` | 32+ characters; without it a dev constant is used |
+| `SESSION_SECRET` | 32+ characters. Required in production (the server refuses to start without it); `next dev` falls back to a dev constant |
 | `TVLOG_DATA_DIR` | optional: where sign-ins, the index and caches are kept. Unset, they're in memory and the index is off |
 | `TVLOG_HOSTS` / `BASE_URL` | optional: the public origin(s); defaults to `http://localhost:3000` |
+
+Every other variable (ops switches, limits, upstreams) is in [docs/config.md](docs/config.md).
 
 ```sh
 npm ci
 npm run dev        # http://localhost:3000
 npm run typecheck
 npm run lint
+npm test           # typecheck + every scripts/*-check.* (offline, no secrets)
 ```
 
 Locally, sign in with an app password; OAuth needs the app on a public https URL. The feature
-checks are plain scripts: `node scripts/<name>-check.ts`.
+checks are plain scripts (`node scripts/<name>-check.ts`, or `npm test -- <name>`); CI
+(`.github/workflows/ci.yml`) runs typecheck, lint and `npm test` on every push to main and
+every pull request.
 
 **Deploying.** Production is one Docker container (`infra/Dockerfile`, `infra/compose.yaml`) on a
 Synology NAS at home, behind Cloudflare, answering on several domains, with a data volume for

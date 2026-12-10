@@ -18,6 +18,7 @@ import {
   summaryFields,
 } from "@/lib/import/job";
 import { tierFor } from "@/lib/tiers/server";
+import { testLoginCredentials } from "@/lib/debugRoutes";
 import { GUEST_IMPORT_MAX_BYTES } from "@/lib/tiers/limits";
 
 export const runtime = "nodejs";
@@ -35,9 +36,7 @@ export const maxDuration = 300;
 // same gate as /api/auth/test-login. Re-checked server-side so the sample path
 // can never be driven in production even if the client asks for it.
 function sampleImportEnabled(): boolean {
-  return Boolean(
-    process.env.ATP_TEST_HANDLE && process.env.ATP_TEST_APP_PASSWORD,
-  );
+  return testLoginCredentials() !== null;
 }
 
 const FIXTURE_PATH = "test/fixtures/trakt-tiny.zip";

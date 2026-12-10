@@ -21,6 +21,7 @@ import {
   type WriteDestination,
 } from "@/lib/atproto/write";
 import { rkeyFromUri } from "@/lib/atproto/writeObserver";
+import { guardedFetch } from "@/lib/net/safeFetch";
 import { FAVORITE, FOLLOW, LIST, LIST_ITEM, SETTINGS, WATCH, WATCHLIST_ITEM } from "./derive";
 import type { AccountRow, Source, StagedRecord, Store } from "./store";
 
@@ -86,7 +87,7 @@ export async function runBackfill(opts: {
   const { store, account, userAgent, touched } = opts;
   if (!account.pds) throw new Error("account has no PDS URL");
   const started = Date.now();
-  const publicAgent = new AtpAgent({ service: account.pds });
+  const publicAgent = new AtpAgent({ service: account.pds, fetch: guardedFetch });
 
   store.clearStage(account.did);
   store.markBackfillStarted(account.did, started);

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Outline the social card's two lines of text to SVG paths.
+"""Outline the social card's text (wordmark, tagline line(s)) to SVG paths.
 
 The card (scripts/build-icons.mjs -> public/og/tvlog-card.png) draws its text
 as paths so the render never depends on which fonts the machine has. This is
@@ -7,7 +7,7 @@ the one step that needs a font: run it only when the wordmark or tagline
 changes, then rerun `node scripts/build-icons.mjs`.
 
     python3 -m venv /tmp/ft && /tmp/ft/bin/pip install fonttools
-    /tmp/ft/bin/python scripts/outline-og-text.py "Log what you watch." "Keep it yours."
+    /tmp/ft/bin/python scripts/outline-og-text.py "Log what you watch."
 
 (one argument per tagline line).
 
@@ -68,7 +68,7 @@ def outline(font_file, text, tracking_em):
 
 
 def main():
-    lines = sys.argv[1:] or ["Log what you watch.", "Keep it yours."]
+    lines = sys.argv[1:] or ["Log what you watch."]
     data = {
         "wordmark": outline("Arial Bold.ttf", "tvlog", -0.025),
         "tagline": [outline("Arial.ttf", line, 0) for line in lines],

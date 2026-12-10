@@ -1,5 +1,7 @@
 # Deploy: tvlog on nimbus
 
+Every environment variable the app reads: [config.md](./config.md).
+
 How the production instance runs. Network path: **Cloudflare (proxied DNS for
 `tvlog.sims.computer`, `tv.stim.at`, `tvlog.stim.at`) → apartment public IP →
 router → nimbus → DSM routing → container on port 3000**. One container
@@ -15,16 +17,21 @@ serves all three domains (`docs/architecture.md` → Hosts).
   nimbus) and `docker compose pull` on the NAS — or, registry-free,
   `docker save … | gzip` → scp → `sudo docker load`.
 - **Runtime**: `infra/compose.yaml` as a **Container Manager Project** on
-  nimbus, rooted at `~/tvlog/` next to a `.env` (chmod 600) holding exactly:
+  nimbus, rooted at `~/tvlog/` next to a `.env` (chmod 600) holding:
   `TVLOG_HOSTS=https://tvlog.sims.computer,https://tv.stim.at,https://tvlog.stim.at`,
-  `BASE_URL=https://tvlog.sims.computer`, `SESSION_SECRET`, `TMDB_API_KEY`.
+  `BASE_URL=https://tvlog.sims.computer`, `SESSION_SECRET`, `TMDB_API_KEY`
+  (and optionally `TVLOG_METRICS_TOKEN` for `/api/metrics`).
   `TVLOG_HOSTS` lists every public origin, **primary first**: stored
   sign-ins from before multi-host belong to the primary, and an unknown host
   is answered as it, so `tvlog.sims.computer` must stay first. Unset, it
   falls back to `BASE_URL` (single host, the old behaviour); `BASE_URL` is
   otherwise unused and can stay for rollback.
-  `SESSION_SECRET` (32+ chars) must be set: without it the cookie is sealed
-  with a dev constant that is in the public source.
+  `SESSION_SECRET` (32+ chars) must be set: without it (or with a shorter
+  one) the server refuses to start — the log says
+  `[startup] FATAL: SESSION_SECRET …` and the container exits, so
+  `restart: unless-stopped` shows it restarting. Only `next dev` and the
+  offline checks fall back to a dev constant (it is in the public source).
+  The image build doesn't need it.
 - **Durable sign-ins**: compose sets `TVLOG_DATA_DIR=/data` and mounts the
   named volume `tvlog-data` there. The image creates `/data` owned by `node`
   (uid 1000), mode 0700, and Docker seeds a new named volume with that
@@ -42,8 +49,11 @@ serves all three domains (`docs/architecture.md` → Hosts).
   any shared or backed-up-in-the-clear folder. `GET /api/healthz` answers
   `"sessions": "durable"` when it is in use, `"memory"` when not (unset or
   unwritable; the log then says why).
-  **Never set `ATP_TEST_*` in production** — their absence is what disables
-  `/api/auth/test-login` and the settings "Load sample export" button.
+  **Never set `ATP_TEST_*` or `TVLOG_DEBUG_ROUTES` in production.**
+  `/api/auth/test-login`, `/api/debug/**` and the settings "Load sample
+  export" button answer 404 in a production build unless
+  `TVLOG_DEBUG_ROUTES=on` (the Aviator preview script sets it); test-login
+  and the sample import also need the `ATP_TEST_*` credentials.
   `restart: unless-stopped` gives start-on-boot; no Task Scheduler needed.
 - **Ingress on the NAS**: either a Web Station web portal bound to the
   Container Manager project (hostname `tvlog.sims.computer` → container 3000),

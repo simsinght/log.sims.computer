@@ -36,6 +36,7 @@ import {
   parseSpaceUri,
 } from "@/lib/atproto/space-uri";
 import { resolveIdentity } from "@/lib/atproto/identity";
+import { guardedFetch } from "@/lib/net/safeFetch";
 
 type AudienceDid = Parameters<typeof createSpaceSigHeaders>[0]["audience"];
 
@@ -84,7 +85,7 @@ const bareAgents = new Map<string, AtpAgent>();
 function bareAgent(service: string): AtpAgent {
   let a = bareAgents.get(service);
   if (!a) {
-    a = new AtpAgent({ service });
+    a = new AtpAgent({ service, fetch: guardedFetch });
     bareAgents.set(service, a);
   }
   return a;
@@ -129,7 +130,7 @@ export interface SpaceRecord {
  * authorizeSpaceSync, the writer's for credentialed reads). Default: the
  * DID document via resolveIdentity and a plain AtpAgent. Friends-only notes
  * (src/lib/friendsNotes/server.ts) pass one that resolves and fetches
- * through src/lib/friends/safeFetch.ts, since those hosts are chosen by
+ * through src/lib/net/safeFetch.ts, since those hosts are chosen by
  * strangers.
  */
 export interface SpaceTransport {

@@ -12,6 +12,15 @@ export async function register(): Promise<void> {
   // the edge runtime too and only drops the Node-only import (node:fs,
   // node:sqlite) when it is guarded like this.
   if (process.env.NEXT_RUNTIME === "nodejs") {
+    // Fail closed: a production server without a real SESSION_SECRET would
+    // seal cookies with the public dev constant (anyone could forge a
+    // session for any DID). Refuse to start rather than serve like that.
+    const { sessionSecretProblem } = await import("@/lib/sessionOptions");
+    const problem = sessionSecretProblem();
+    if (problem) {
+      console.error(`[startup] FATAL: ${problem}`);
+      process.exit(1);
+    }
     try {
       // The server's root async context, captured before any request exists:
       // the appview runs its PDS re-reads inside it, so they never inherit a

@@ -2,14 +2,14 @@
 
 ## What this is
 
-A thin wrapper around the data in **your own atproto PDS**: it writes your watch history there as interoperable records, reads it back to show your diary, and garnishes it with metadata fetched from TMDB. The app holds no data of its own — if it vanished tomorrow, your history is intact in your PDS and readable by any app that speaks the lexicons.
+A diary app over the data in **your own atproto PDS**: it writes your watch history there as interoperable records, reads it back to show your diary, and garnishes it with metadata fetched from TMDB. **The PDS is the source of truth**: if tvlog vanished tomorrow, your history is intact there and readable by any app that speaks the lexicons. The server does keep data of its own, all of it derived or operational: a disposable SQLite index of signed-in accounts' records (the [appview](#appview); private notes included, rebuilt from the PDS if deleted), friends' notes metadata (never their text), durable sign-ins (OAuth sessions and signing key), and caches (TMDB responses, optimized images, metrics). Where it lives: [deploy](./deploy.md).
 
 ```mermaid
 flowchart LR
-  YOU([You]) --> APP["log.sims.computer<br/>the app"]
-  APP -->|"writes + reads your watch records:<br/>what · when · tags · notes<br/>(shapes: see Record model)"| PDS[("Your PDS")]
-  APP -->|"fetches display metadata:<br/>titles · posters · genres"| TMDB[("TMDB")]
-  PDS -.->|"records hold TMDB ids only —<br/>no calls ever happen here"| TMDB
+  YOU([You]) --> APP["tvlog<br/>tvlog.sims.computer · tv.stim.at · tvlog.stim.at"]
+  APP -->|"writes + reads your records:<br/>what · when · tags · notes"| PDS[("Your PDS<br/>source of truth")]
+  APP <-->|"fast reads; fed by backfill,<br/>Jetstream and own writes"| IDX[("Appview index<br/>SQLite, disposable")]
+  APP -->|"titles · posters · genres"| TMDB[("TMDB")]
 ```
 
 ## How it's shaped
@@ -18,15 +18,15 @@ One Next.js app acting as UI + backend-for-frontend: the browser only ever talks
 
 ```mermaid
 flowchart TB
-  subgraph browser [Browser]
-    UI["Diary (/) · Search (/search) · Login (/login)"]
+  subgraph browser [Browser / PWA]
+    UI["Home · Show / season / episode · History · Lists · Watchlist<br/>Profile · Search · Settings · Login"]
   end
 
-  subgraph app ["Next.js app — log.sims.computer"]
+  subgraph app ["Next.js app — tvlog.sims.computer · tv.stim.at · tvlog.stim.at"]
     direction LR
     subgraph api ["API routes (BFF — everything same-origin)"]
       AUTH["/api/auth/*<br/>OAuth + app-password sessions"]
-      LOGAPI["/api/log · /api/diary"]
+      LOGAPI["/api/log · /api/history · /api/lists<br/>/api/watchlist · /api/favorite · /api/follow …"]
       TPROXY["/api/tmdb/*<br/>search + title proxy<br/>(key stays server-side)"]
       NIMG["/_next/image<br/>poster proxy"]
     end
@@ -34,8 +34,11 @@ flowchart TB
       SESS["iron-session<br/>sealed httpOnly cookie"]
       RECLIB["records lib<br/>(lexicon shapes, upserts)"]
       TMDBLIB["TMDB client + cache"]
+      APPV["appview<br/>(SQLite index + readers)"]
     end
   end
+
+  JET["Jetstream<br/>(live commits)"]
 
   IMP["scripts/import-trakt.ts<br/>(CLI, Trakt export zip)"]
 
@@ -53,7 +56,11 @@ flowchart TB
   AUTH --> IDR
   AUTH -->|"OAuth (DPoP) or<br/>com.atproto.server.createSession"| PDS
   LOGAPI --> RECLIB
+  LOGAPI -->|"reads when ready"| APPV
   RECLIB -->|"putRecord / listRecords"| PDS
+  RECLIB -->|"write-through"| APPV
+  APPV -->|"backfill"| PDS
+  JET --> APPV
   TPROXY --> TMDBLIB
   TMDBLIB -->|"titles · posters · genres"| TMDB
   NIMG --> TMDB
@@ -64,15 +71,14 @@ flowchart TB
 Invariants worth knowing without reading code:
 
 - **Same-origin rule**: no browser request ever leaves the app's origin — TMDB data comes through the proxy routes, posters through `/_next/image`. Keeps the TMDB key server-side and the whole app observable to Aviator verify's collector (which drops cross-origin traffic).
-- **Two auth paths**: OAuth (confidential client, DPoP) for humans; app-password sessions for the importer and automation. `/api/auth/test-login` is env-gated — active only where `ATP_TEST_*` secrets exist (preview), absent in production.
+- **Two auth paths**: OAuth (confidential client, DPoP) for humans; app-password sessions for the importer and automation. `/api/auth/test-login` and `/api/debug/**` are gated (`src/lib/debugRoutes.ts`): on under `next dev`; in a production build only with `TVLOG_DEBUG_ROUTES=on`, which `.aviator/scripts/preview-setup.sh` sets; otherwise 404. test-login also needs the `ATP_TEST_*` secrets (preview only).
 - **Narrow OAuth scopes** (`src/lib/atproto/scopes.ts`): neither OAuth client asks for `transition:generic`, so the consent screen lists only tvlog's data, never the user's Bluesky profile, posts, follows or preferences. Both ask only for `repo:` on the six public-repo collections the app writes, all its own (`at.stim.tv.log`, `.settings`, `.favorite`, `.list`, `.listItem`, `.follow`); the spaces client adds `include:at.stim.tv.permissions`. With `TVLOG_OAUTH_INCLUDE=on` the six collapse into one `include:at.stim.tv.authApp` (falling back to the explicit scopes on `invalid_scope`). A session granted an older scope that can't write the lists is asked to sign in again (`ReauthPrompt`, [lexicons §11](./lexicons.md#11-own-lists-december-2026)); one that can't write follows is asked only when it taps Follow ([lexicons §12](./lexicons.md#12-follows-december-2026)).
 - **Sign-in state**: the iron-session cookie (400 days) names the DID; the tokens behind it live server-side — OAuth sessions and the client signing key, plus the latest rotated app-password tokens — in JSON files under `TVLOG_DATA_DIR` (`src/lib/durableStore.ts`), so a restart doesn't sign anyone out. Unset (dev), they are in memory. The device remembers accounts in `localStorage` (`tvlog.rememberedAccounts`) for one-tap "Continue as" on `/login`.
-- **Client reuse**: `experimental.staleTimes` (`next.config.ts`) keeps each visited page's RSC payload in the browser for 5 minutes, so going back to a page, or tapping into one again, within that window paints it instantly with no server render. The price is that every client mutation must call `router.refresh()` on success, which drops that cache: the log sheet's callers (Watching card, episode row, episode page — catch-up included), note save/delete, watchlist add/remove (show page and `/watchlist` grid), spaces changes in Settings, and the end of an import. Sign-in and sign-out are full page loads, which start with an empty cache. A new write path that skips `router.refresh()` shows stale pages for up to 5 minutes. The service worker still caches no pages.
 - **Several hosts, one app**: the instance answers on every origin in `TVLOG_HOSTS` (tvlog.sims.computer, tv.stim.at, tvlog.stim.at), each a separate OAuth client and a separate cookie jar; anything built from a host comes from that allowlist, never from a raw `Host` header. See [Hosts](#hosts).
-- **Single-process assumptions**: OAuth login state (one round trip) is in-memory, and the TMDB cache's hot tier is per process (its disk tier is one SQLite file). Fine for one instance. The appview itself is single-process too: one SQLite connection and one Jetstream socket per process.
-
 - **Client reuse**: `experimental.staleTimes` (`next.config.ts`) keeps each visited page's RSC payload in the browser for 5 minutes, so going back to a page, or tapping into one again, within that window paints it instantly with no server render. The price is that every client mutation must call `router.refresh()` on success, which drops that cache: the log sheet's callers (Watching card, episode row, episode page — catch-up included), note save/delete, watchlist add/remove (show page and `/watchlist` grid), list changes (the add-to-list sheet when it closes after a change, and every edit on `/lists` and a list page), spaces changes in Settings, and the end of an import. Sign-in and sign-out are full page loads, which start with an empty cache. A new write path that skips `router.refresh()` shows stale pages for up to 5 minutes. The service worker also keeps saved copies of visited pages, but serves them only when the server can't be reached — see [Offline](#offline).
-- **Single-process assumptions**: OAuth login state (one round trip) and the TMDB cache are in-memory. Fine for one instance; these can move to the appview's store. The appview itself is single-process too: one SQLite connection and one Jetstream socket per process.
+- **Single-process assumptions**: OAuth login state (one round trip) is in memory, and the TMDB cache's hot tier is per process (its disk tier is one SQLite file under `TVLOG_DATA_DIR`). Fine for one instance. The appview itself is single-process too: one SQLite connection and one Jetstream socket per process.
+- **Stranger-chosen hosts go through the SSRF guard** (`src/lib/net/safeFetch.ts`): the server sits on a home network, and a DID document, PDS URL or authorization server is chosen by whoever signs in or is looked up. The OAuth client, every `AtpAgent`, identity resolution (did:web documents; the PDS URL a document names is vetted) and every direct read of someone's PDS use it: https on the default port, public addresses only (the connection goes to a vetted address), no redirects, timeouts and a size cap. Fixed hosts (TMDB, `plc.directory`, `bsky.social`, `public.api.bsky.app`, the relay) use plain `fetch` with a timeout.
+- **Fails closed without a session secret**: a production server without a 32+ char `SESSION_SECRET` refuses to start (`src/lib/sessionOptions.ts`, `src/instrumentation.ts`).
 
 ## Deeper dives
 
@@ -85,10 +91,10 @@ Invariants worth knowing without reading code:
 - [Profiles and follows — other people's pages, following on tvlog, Find friends](#profiles-and-follows), below
 - [Friends and guests — who gets what](#friends-and-guests), below
 - [Resource metrics — where the server's time and memory go](#resource-metrics), below
-
 - [Hosts — one instance on several domains](#hosts), below
 - [Offline — saved pages in the service worker](#offline), below
-- Deploy topology (nimbus, Cloudflare) — *not built yet; same*
+- [Deploy — the container on nimbus, behind Cloudflare](./deploy.md)
+- [Configuration — every environment variable](./config.md)
 
 ## Hosts
 
@@ -182,7 +188,7 @@ flowchart LR
 
 **Failure behaviour.** Everything is fail-soft and fire-and-forget: no `TVLOG_DATA_DIR` (dev, previews) or `TVLOG_APPVIEW=off` → disabled, app unchanged; a file that won't open or migrate → disabled for that process, logged; a lock or bad record → that operation is skipped and logged, the next reconcile repairs it (writes give up after 250 ms rather than block the event loop); stream down → backoff and resume from the cursor. None of it can fail a page or a write.
 
-**Driver.** Node's built-in `node:sqlite` (`DatabaseSync`), loaded via `process.getBuiltinModule` so the bundler never sees it. Unflagged since Node 22.13; the image is `node:22-slim` (22.23 when checked) and `engines` requires ≥ 22.19. Chosen over `better-sqlite3` because nothing native has to compile in the image or be traced into Next's standalone output, and the importer CLI can load the store under plain Node. Costs: Node prints one `ExperimentalWarning` at start, and the API is synchronous (fine for one process and short statements).
+**Driver.** Node's built-in `node:sqlite` (`DatabaseSync`), loaded via `process.getBuiltinModule` so the bundler never sees it. Unflagged since Node 22.13; the image is `node:22-slim` (22.23 when checked) and `engines` requires ≥ 22.20 (22.19 and older bind numbered parameters like `?1` wrongly: "column index out of range"). Chosen over `better-sqlite3` because nothing native has to compile in the image or be traced into Next's standalone output, and the importer CLI can load the store under plain Node. Costs: Node prints one `ExperimentalWarning` at start, and the API is synchronous (fine for one process and short statements).
 
 ### Readers and readiness
 
@@ -195,7 +201,7 @@ flowchart LR
 
 Every reader takes the signed-in caller's agent — its DID is the only key any query uses — and the request's routing. Where the PDS path ran a transform over `listRecords` values, the index path runs **the same function** over the stored raw records (`toWatchRecord`, `toCurrentlyWatching`, `toWatchlistShows`, `pickShowItem`/`toShowListItem`, `toEpisodeWatch`, `newestWatches`, `showStats`), so both paths return the same objects. `GET /api/appview/status?ab=1` recomputes every reader both ways for the caller and compares them (ids and hashes only; `&detail=1` lists the first differing keys).
 
-**Readiness** (`indexReadiness` in `service.ts`, the one definition; list readers additionally need the account's own lists in the index, `readyListStore`): the appview is enabled, the account is registered, a full backfill has completed at least once (a later re-read swaps in atomically, so the index stays readable while one runs), nothing has marked it **stale** since — a Jetstream `#sync`, an applyWrites without per-record results, a failed write-through or live apply, a stream gap, a routing change; a mark is cleared only by a re-read that *started after* it — the index was built for the request's routing, and the Jetstream socket is open or has been down for under 5 minutes. **Spaces-routed accounts are not served from the index in this slice** (the path can't be tested here): their readers keep the PDS path; flipping `SERVE_SPACES_FROM_INDEX` enables a recency rule (last authenticated re-read under 15 min). Re-reads run in the server's root async context (captured in `instrumentation.ts`), never inside the request that triggered them — inside a page render, Next's fetch de-duplication would replay that render's earlier `listRecords` responses to the re-read.
+**Readiness** (`indexReadiness` in `service.ts`, the one definition; list readers additionally need the account's own lists in the index, `readyListStore`): the appview is enabled, the account is registered, a full backfill has completed at least once (a later re-read swaps in atomically, so the index stays readable while one runs), nothing has marked it **stale** since — a Jetstream `#sync`, an applyWrites without per-record results, a failed write-through or live apply, a stream gap, a routing change; a mark is cleared only by a re-read that *started after* it — the index was built for the request's routing, and the Jetstream socket is open or has been down for under 5 minutes. **Spaces-routed accounts are not served from the index** (the path can't be tested here): their readers keep the PDS path. Serving them would need a recency rule too (last authenticated re-read under 15 min); the earlier hard-coded-off switch for it was removed. Re-reads run in the server's root async context (captured in `instrumentation.ts`), never inside the request that triggered them — inside a page render, Next's fetch de-duplication would replay that render's earlier `listRecords` responses to the re-read.
 
 **Read-your-writes.** `write.ts` reports each successful PDS write to the appview synchronously, after the PDS answers and before the write function returns, so the route's response (and the `router.refresh()` after it) always sees the write in the index. If applying it fails, the account is marked stale and pages read the PDS until a re-read repairs it. A batch write without per-record results does the same. Writes by other clients arrive over Jetstream, typically within seconds.
 
@@ -276,7 +282,7 @@ flowchart LR
 
 **What is stored** (schema v5, `store.ts`): `network_logs` (did, rkey, tmdb_id, season, episode, watched_ms, watched_precision, created_ms, indexed_at; no note, no tags, no raw JSON) — and only rows the row can show: TV episodes, not an import or backfill (watched more than 7 days before `createdAt`, or month/year precision), `createdAt` within **30 days** (a future `createdAt` is clamped to when it was seen); and only for accounts in some cached follow list. **Retention**: at most the newest **30 rows per account** (trimmed on insert past 50, exactly by the hourly prune), nothing older than 30 days, and an account no follow list holds any more loses its rows. Validation (`src/lib/friends/feed.ts` `deriveNetworkLog`) treats every field as hostile: DIDs, rkeys, ids, numbers and ISO dates checked and length-capped; anything else is dropped. `network_accounts` records that an account has the collection (and its catch-up state), nothing more, for accounts nobody follows.
 
-**Catch-up.** When an account is followed by some viewer here and was never read (seen live, or found by discovery): ONE `listRecords` page of its newest 20 records from its PDS, keeping those inside the window; rows the page should have returned but didn't are deleted. One at a time, 2 s apart, from a queue in the store (failed: retried after 30 min, 5 times). The PDS comes from the DID document (did:plc: only the fixed `plc.directory` host; did:web: that host's `/.well-known/did.json`), so it is stranger-supplied. Every such fetch (the did:web document and the PDS; plc.directory too) goes through `src/lib/friends/safeFetch.ts`: https on the default port only, no credentials, IP literals or local names (`.local`, `.home.arpa`, `.ts.net`, …); the name is resolved **once** and every returned address must be public — loopback, RFC 1918, CGNAT `100.64/10` (the tailnet), link-local, unique-local, multicast, `0/8`, documentation ranges and their v4-mapped / NAT64 / 6to4 forms are refused — then the connection goes to that exact address with the original name for SNI, certificate check and `Host`, so no second resolution (DNS rebinding) can happen; redirects are not followed, 8 s timeout, 1 MB body cap. **Discovery**: `com.atproto.sync.listReposByCollection` on `bsky.network` (works; `TVLOG_RELAY_URL` overrides) at most daily, only to learn which accounts exist; followed ones are queued.
+**Catch-up.** When an account is followed by some viewer here and was never read (seen live, or found by discovery): ONE `listRecords` page of its newest 20 records from its PDS, keeping those inside the window; rows the page should have returned but didn't are deleted. One at a time, 2 s apart, from a queue in the store (failed: retried after 30 min, 5 times). The PDS comes from the DID document (did:plc: only the fixed `plc.directory` host; did:web: that host's `/.well-known/did.json`), so it is stranger-supplied. Every such fetch (the did:web document and the PDS; plc.directory too) goes through `src/lib/net/safeFetch.ts`: https on the default port only, no credentials, IP literals or local names (`.local`, `.home.arpa`, `.ts.net`, …); the name is resolved **once** and every returned address must be public — loopback, RFC 1918, CGNAT `100.64/10` (the tailnet), link-local, unique-local, multicast, `0/8`, documentation ranges and their v4-mapped / NAT64 / 6to4 forms are refused — then the connection goes to that exact address with the original name for SNI, certificate check and `Host`, so no second resolution (DNS rebinding) can happen; redirects are not followed, 8 s timeout, 1 MB body cap. **Discovery**: `com.atproto.sync.listReposByCollection` on `bsky.network` (works; `TVLOG_RELAY_URL` overrides) at most daily, only to learn which accounts exist; followed ones are queued.
 
 **Follows and profiles.** A viewer's follows come from the public `app.bsky.graph.getFollows` (their DID is the only thing sent), up to 50 pages = 5,000, stored as DIDs (`follows`, `follow_lists`), read when that viewer loads the home and the list is over 6 h old (a failure keeps the old list; retried after 15 min), one read at a time across the server; dropped after 30 days without a visit. A first visit with no list waits for it as long as Discover waits (1.5 s from the start of the render), else renders without the row. Profiles (`network_profiles`: handle, display name, a `cdn.bsky.app` avatar, plus the tvlog name since v10) are fetched with `app.bsky.actor.getProfiles`, 25 per request, one request at a time, for authors about to appear in a row **and, since the members directory ([Search scopes](#search-scopes)), for every known tvlog account**, kept 24 h (served stale while refreshing); an item whose author has no profile yet is left out of that render (a first visit waits for it within the same budget) rather than shown nameless.
 
@@ -297,7 +303,7 @@ flowchart LR
 
 **`/profile/<actor>`** (`src/app/profile/[actor]/page.tsx`). The actor is a handle or a DID (`src/lib/social/actor.ts`): the public Bluesky AppView's `getProfile` gives the DID, a verified handle, name and avatar; an account it doesn't know is resolved the atproto way (a handle with `resolveHandle`, a DID through its DID document via safeFetch, whose claimed handle is used only if it resolves back). Cached 10 minutes. A DID or an odd-cased handle redirects to `/profile/<handle>`; your own redirects to `/profile`; nothing resolvable is "Account not found." The header is `ProfileHeader` read-only (Share links to this page; no Settings), then the Follow button, then what the person has made public (`src/lib/social/person.ts`): **Recently watched** (one card per season, ≤12), **Lists** (their custom lists as tiles, not opened: `/lists` is yours) and **Favorites**; with none of the three, "Nothing logged yet." A diary kept in a private space shows no history, and the page says nothing about why. No note text is shown.
 
-- **Where the data comes from.** The index when it holds the account (it has signed in here), its routing is public, it is ready (`indexReadiness`) and its lists and favorites have been read: the same transforms the owner's readers run (`recentSeasonKeysFromIndex`, `customListsFromIndex`, `store.favorites`); private notes live in a table nothing here reads, and a spaces-routed account is never served from the index. Otherwise their PDS (`src/lib/social/remote.ts`): the DID document (only `plc.directory` for did:plc; did:web's host) and every PDS request through `src/lib/friends/safeFetch.ts`, exactly as the Friends row's catch-up (https, default port, one vetted public address pinned, no redirects, 5 s, 1 MB): their `at.stim.tv.settings/self` (a diary in a space, by the record or the host list, reads no logs), ONE page of the newest 100 logs, 50 list records, ≤3 pages of list items, 1 page of favorites. A view is cached per person for a minute (bounded), and a guest pays one profile read for a view that needs the PDS ([Friends and guests](#friends-and-guests)).
+- **Where the data comes from.** The index when it holds the account (it has signed in here), its routing is public, it is ready (`indexReadiness`) and its lists and favorites have been read: the same transforms the owner's readers run (`recentSeasonKeysFromIndex`, `customListsFromIndex`, `store.favorites`); private notes live in a table nothing here reads, and a spaces-routed account is never served from the index. Otherwise their PDS (`src/lib/social/remote.ts`): the DID document (only `plc.directory` for did:plc; did:web's host) and every PDS request through `src/lib/net/safeFetch.ts`, exactly as the Friends row's catch-up (https, default port, one vetted public address pinned, no redirects, 5 s, 1 MB): their `at.stim.tv.settings/self` (a diary in a space, by the record or the host list, reads no logs), ONE page of the newest 100 logs, 50 list records, ≤3 pages of list items, 1 page of favorites. A view is cached per person for a minute (bounded), and a guest pays one profile read for a view that needs the PDS ([Friends and guests](#friends-and-guests)).
 - **Follow state.** "Do I follow them" is the index's `tv_follows` when it has read the viewer's follows (`follows_indexed_at`), else the viewer's own PDS (bounded walk, cached a minute, dropped on the viewer's follow writes). "Do they follow me" is the index when it holds them; otherwise **one bounded `listRecords` of their follows** (≤200, through safeFetch, cached a minute), never a `getRecord` at the viewer's key, which would tell their PDS who is looking at their profile. The button reads Follow, Following, or **Friends** when both follow; a quiet "Follows you" beside Follow when only they do.
 - **Writes.** `PUT /api/follow { did }` / `DELETE /api/follow?did=` (`src/app/api/follow/route.ts`, `src/lib/atproto/follows.ts`): the write seam (budget, metrics, write-through), the public repo, idempotent by key; following yourself or a non-DID is 400. Without the grant: 403 `{ reauth: true }` without `X-Tvlog-Reauth` (`src/lib/followApi.ts`), and the button offers the sign-in in place ([lexicons §12](./lexicons.md#12-follows-december-2026)). After a write the Friends row's follow set is re-synced at once (`syncFollowsFor`), so a newly followed account is caught up.
 - **Index** (schema v8, `store.ts`): `tv_follows (did, rkey, subject, created_ms)`, keyed like the record, indexed by subject, derived by `deriveFollow` (key must be the subject's; self-follows dropped); `accounts.follows_indexed_at` (when a backfill that read the collection completed; v8 clears `last_reconcile_at` so every account re-reads soon); `follows.via` (1 Bluesky, 2 tvlog; every older row is 1). The collection is in `PUBLIC_COLLECTIONS` (the DID-filtered Jetstream socket) and in every account's backfill plan (public repo). Queries: `tvFollowing`, `tvFollowers` (among indexed accounts), `tvFollows`, `tvMutuals`, `tvFollowCounts`. Healthz and metrics carry the row count only (`friends.tvlogFollows`, `rows.follows`).

@@ -30,7 +30,7 @@ import { openStore, type Store } from "../src/lib/appview/store.ts";
 import { createJetstream, type JetEvent } from "../src/lib/appview/jetstream.ts";
 import { counterTotals, resetCounters } from "../src/lib/metrics/counters.ts";
 import { findIdentifiers, makeSample } from "../src/lib/metrics/core.ts";
-import { guardedGetJson, isPrivateAddress, vetUrl } from "../src/lib/friends/safeFetch.ts";
+import { guardedGetJson, isPrivateAddress, vetUrl } from "../src/lib/net/safeFetch.ts";
 import https from "node:https";
 import { execFileSync } from "node:child_process";
 
@@ -623,6 +623,8 @@ console.log("guarded fetch: stranger-chosen URLs (SSRF, DNS pinning, redirects)"
     tlsOk = true;
   } catch {
     console.log("       (openssl unavailable: pinned-connection checks skipped)");
+    // CI must not pass by skipping them.
+    check("openssl is available (required under CI)", !process.env.CI);
   }
   if (tlsOk) {
     const cert = fs.readFileSync(path.join(dir, "c.pem"), "utf8");

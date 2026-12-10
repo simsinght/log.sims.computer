@@ -4,6 +4,7 @@ import { SESSION_COOKIE, sessionOptions } from "@/lib/sessionOptions";
 import { PATH_HEADER, isPublicPath, loginPath } from "@/lib/authGate";
 import { originForHeaders } from "@/config/hosts";
 import { ACCOUNT_HEADER, BUILD_HEADER, BUILD_ID, accountKey } from "@/lib/offlineHeaders";
+import { debugRoutesEnabled } from "@/lib/debugRoutes";
 
 // Default-deny gate: everything except the public allowlist in
 // @/lib/authGate needs a session cookie that unseals with the server's
@@ -40,6 +41,11 @@ async function stampOffline(res: NextResponse, did: string): Promise<NextRespons
 
 export async function middleware(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
+  // Debug routes are absent in production unless TVLOG_DEBUG_ROUTES=on
+  // (@/lib/debugRoutes): 404 for everyone, before the sign-in gate.
+  if ((pathname === "/api/debug" || pathname.startsWith("/api/debug/")) && !debugRoutesEnabled()) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
   if (isPublicPath(pathname)) {
     // `/` is public (the signed-out landing) but is also the signed-in home,
     // the PWA's start URL: stamp it when signed in so it can be saved.
