@@ -33,12 +33,15 @@ import {
   PREVIOUS_SPACES_OAUTH_SCOPE,
   PUBLIC_REPO_COLLECTIONS,
   FOLLOW_SCOPE_COLLECTION,
+  LIKE_SCOPE_COLLECTION,
   ReauthRequiredError,
   SPACES_OAUTH_SCOPE,
   clientScopes,
   isReauthError,
   scopeAllowsRepo,
   scopeCanFollow,
+  scopeCanLike,
+  scopeCanLikeInFriends,
   scopeCanWriteLists,
 } from "../src/lib/atproto/scopes.ts";
 import { includeEnabled } from "../src/lib/config.ts";
@@ -109,6 +112,7 @@ for (const [name, scope] of Object.entries(CLIENTS)) {
 check("default: no space permission set", !OAUTH_SCOPE.split(" ").some((t) => t.startsWith("include:")) && !INCLUDE_OAUTH_SCOPE.includes(PERMISSION_SET_SCOPE));
 check("lists are granted: at.stim.tv.list and .listItem", LIST_COLLECTIONS.every((c) => OAUTH_SCOPE.split(" ").includes(`repo:${c}`)));
 check("follows are granted: at.stim.tv.follow, both clients", [OAUTH_SCOPE, SPACES_OAUTH_SCOPE].every((sc) => sc.split(" ").includes(`repo:${FOLLOW_SCOPE_COLLECTION}`)));
+check("likes are granted: at.stim.tv.like, both clients", [OAUTH_SCOPE, SPACES_OAUTH_SCOPE].every((sc) => sc.split(" ").includes(`repo:${LIKE_SCOPE_COLLECTION}`)));
 check("spaces: carries include:at.stim.tv.permissions", SPACES_OAUTH_SCOPE.split(" ").includes(PERMISSION_SET_SCOPE));
 check(
   "spaces = default + the permission set",
@@ -252,34 +256,34 @@ console.log("client metadata and authorize");
     check(`previous ${label} scope differs from the current one`, prev !== cur);
     // Before follows, the previous string always held a token the new
     // metadata dropped, so its retry could only succeed against cached old
-    // metadata. Adding at.stim.tv.follow only ADDED a token: the previous
-    // string is now the current one minus that grant, which the new metadata
-    // also declares. That is acceptable only because a token lacking the
-    // follow grant is handled where it matters (the Follow button asks for a
-    // sign-in; nothing else needs it), and the previous string is tried last,
-    // after the explicit scope that carries the grant.
+    // metadata. Adding at.stim.tv.follow, then at.stim.tv.like, only ADDED a
+    // token: the previous string is now the current one minus the like
+    // grant, which the new metadata also declares. That is acceptable only
+    // because a token lacking the like grant is handled where it matters (a
+    // note's heart asks for a sign-in; nothing else needs it), and the
+    // previous string is tried last, after the explicit scope that carries it.
     const undeclared = prev.split(" ").some((t) => !cur.split(" ").includes(t));
-    const onlyFollowMissing =
+    const onlyLikeMissing =
       !undeclared &&
       cur
         .split(" ")
         .filter((t) => !prev.split(" ").includes(t) && !t.startsWith("include:"))
-        .join(" ") === `repo:${FOLLOW_SCOPE_COLLECTION}`;
+        .join(" ") === `repo:${LIKE_SCOPE_COLLECTION}`;
     check(
-      `previous ${label} scope is undeclared by the new metadata, or lacks only the follow grant`,
-      undeclared || onlyFollowMissing,
+      `previous ${label} scope is undeclared by the new metadata, or lacks only the like grant`,
+      undeclared || onlyLikeMissing,
     );
     check(`previous ${label} scope has no transition:*`, !prev.includes("transition:"));
   }
   check(
-    "previous strings = what the release before declared (the five collections, no follow grant)",
-    PREVIOUS_OAUTH_SCOPE === "atproto repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:at.stim.tv.list repo:at.stim.tv.listItem" &&
-      PREVIOUS_SPACES_OAUTH_SCOPE === "atproto include:at.stim.tv.permissions repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:at.stim.tv.list repo:at.stim.tv.listItem",
+    "previous strings = what the release before declared (the six collections, no like grant)",
+    PREVIOUS_OAUTH_SCOPE === "atproto repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:at.stim.tv.list repo:at.stim.tv.listItem repo:at.stim.tv.follow" &&
+      PREVIOUS_SPACES_OAUTH_SCOPE === "atproto include:at.stim.tv.permissions repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:at.stim.tv.list repo:at.stim.tv.listItem repo:at.stim.tv.follow",
   );
   check(
-    "previous strings = the current ones minus the follow grant",
-    PREVIOUS_OAUTH_SCOPE === OAUTH_SCOPE.replace(` repo:${FOLLOW_SCOPE_COLLECTION}`, "") &&
-      PREVIOUS_SPACES_OAUTH_SCOPE === SPACES_OAUTH_SCOPE.replace(` repo:${FOLLOW_SCOPE_COLLECTION}`, ""),
+    "previous strings = the current ones minus the like grant",
+    PREVIOUS_OAUTH_SCOPE === OAUTH_SCOPE.replace(` repo:${LIKE_SCOPE_COLLECTION}`, "") &&
+      PREVIOUS_SPACES_OAUTH_SCOPE === SPACES_OAUTH_SCOPE.replace(` repo:${LIKE_SCOPE_COLLECTION}`, ""),
   );
   for (const tag of ["default", "spaces"] as const) {
     const off = clientScopes(tag, false);
@@ -368,7 +372,9 @@ console.log("who must sign in again to follow (scopeCanFollow)");
 {
   check("a new default session: may follow", scopeCanFollow(OAUTH_SCOPE));
   check("a new spaces session: may follow", scopeCanFollow(SPACES_OAUTH_SCOPE));
-  check("the release before (default/spaces): may not", !scopeCanFollow(PREVIOUS_OAUTH_SCOPE) && !scopeCanFollow(PREVIOUS_SPACES_OAUTH_SCOPE));
+  const beforeFollows = PREVIOUS_OAUTH_SCOPE.replace(` repo:${FOLLOW_SCOPE_COLLECTION}`, "");
+  check("the release before follows: may not", !scopeCanFollow(beforeFollows));
+  check("the release before likes (the previous string): may", scopeCanFollow(PREVIOUS_OAUTH_SCOPE) && scopeCanFollow(PREVIOUS_SPACES_OAUTH_SCOPE));
   check("a Popfeed-era session: may not", !scopeCanFollow(POPFEED_ERA_SCOPE));
   check("transition:generic: may follow", scopeCanFollow("atproto transition:generic"));
   check("create/update only (no delete): may not", !scopeCanFollow(`atproto repo:${FOLLOW_SCOPE_COLLECTION}?action=create&action=update`));
@@ -379,6 +385,45 @@ console.log("who must sign in again to follow (scopeCanFollow)");
   check("the app permission set grants follows too", scopeCanFollow(["atproto", ...expanded].join(" ")), expanded);
   const lex = JSON.parse(src(`lexicons/${FOLLOW_SCOPE_COLLECTION}.json`));
   check("lexicons/at.stim.tv.follow.json: a record with subject (did) and createdAt", lex.id === FOLLOW_SCOPE_COLLECTION && lex.defs.main.type === "record" && lex.defs.main.record.properties.subject.format === "did" && lex.defs.main.record.required.join() === "subject,createdAt");
+}
+
+console.log("who must sign in again to like (scopeCanLike, scopeCanLikeInFriends)");
+{
+  const did = "did:plc:aaaaaaaaaaaaaaaaaaaaaaab";
+  check("a new default session: may like public notes", scopeCanLike(OAUTH_SCOPE));
+  check("a new spaces session: may like public notes", scopeCanLike(SPACES_OAUTH_SCOPE));
+  check("the release before (default/spaces): may not", !scopeCanLike(PREVIOUS_OAUTH_SCOPE) && !scopeCanLike(PREVIOUS_SPACES_OAUTH_SCOPE));
+  check("transition:generic: may like", scopeCanLike("atproto transition:generic") && scopeCanLikeInFriends("atproto transition:generic", did));
+  check("create/update only (no delete): may not", !scopeCanLike(`atproto repo:${LIKE_SCOPE_COLLECTION}?action=create&action=update`));
+  check("app.bsky.feed.like is never granted", !scopeAllowsRepo(OAUTH_SCOPE, "app.bsky.feed.like", "create"));
+  const set = JSON.parse(src(`lexicons/${APP_PERMISSION_SET}.json`));
+  const expanded = IncludeScope.fromString(APP_INCLUDE_SCOPE)!.toScopes(set.defs.main);
+  check("the app permission set grants likes too", scopeCanLike(["atproto", ...expanded].join(" ")), expanded);
+  // The friends entry of the space permission set, expanded the way the
+  // authorization server does (its tokens name the collections).
+  const perms = JSON.parse(src("lexicons/at.stim.tv.permissions.json"));
+  const friends = perms.defs.main.permissions.find((p: { spaceType: string }) => p.spaceType === "at.stim.tv.friends");
+  check("the friends entry carries at.stim.tv.like", friends.collection.includes(LIKE_SCOPE_COLLECTION));
+  const tokenOf = (collections: string[]) =>
+    `space:${friends.spaceType}?authority=*&skey=friends&${collections.map((c) => `collection=${c}`).join("&")}&action=read&action=create&action=update&action=delete&manage=create&manage=update&manage=delete`;
+  check("a token from the new set: may like friends-only notes", scopeCanLikeInFriends(`atproto ${tokenOf(friends.collection)}`, did));
+  check(
+    "a token from before the set gained likes: may not (asked at the heart only)",
+    !scopeCanLikeInFriends(`atproto ${tokenOf(friends.collection.filter((c: string) => c !== LIKE_SCOPE_COLLECTION))}`, did),
+  );
+  check("a public-repo grant alone: may not like friends-only notes", !scopeCanLikeInFriends(OAUTH_SCOPE, did));
+  const space = JSON.parse(src("lexicons/at.stim.tv.friends.json"));
+  check("the friends space type lists at.stim.tv.like", space.defs.main.collections.includes(LIKE_SCOPE_COLLECTION));
+  const lex = JSON.parse(src(`lexicons/${LIKE_SCOPE_COLLECTION}.json`));
+  check(
+    "lexicons/at.stim.tv.like.json: a record with subject (strongRef) and createdAt",
+    lex.id === LIKE_SCOPE_COLLECTION && lex.defs.main.type === "record" && lex.defs.main.record.properties.subject.ref === "com.atproto.repo.strongRef" && lex.defs.main.record.required.join() === "subject,createdAt",
+  );
+  check(
+    "like collection granted, and the same name as src/lib/likes.ts",
+    (PUBLIC_REPO_COLLECTIONS as readonly string[]).includes(LIKE_SCOPE_COLLECTION) &&
+      /LIKE_COLLECTION = "([^"]+)"/.exec(src("src/lib/likes.ts"))?.[1] === LIKE_SCOPE_COLLECTION,
+  );
 }
 
 console.log(failures === 0 ? "\nall checks passed" : `\n${failures} check(s) FAILED`);

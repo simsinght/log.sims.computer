@@ -482,13 +482,13 @@ console.log("scopes: friends grant, against @atproto/oauth-scopes");
 
   const perms = JSON.parse(src("lexicons/at.stim.tv.permissions.json"));
   const entry = perms.defs.main.permissions.find((p: { spaceType?: string }) => p.spaceType === FRIENDS_SPACE_TYPE);
-  // The list collections joined later (per-list visibility, scripts/list-visibility-check.ts).
-  check("permission set: friends entry (any authority, skey friends, note (+ lists), read/create/update/delete, manage c/u/d)",
-    entry && entry.resource === "space" && entry.authority === "*" && entry.skey === "friends" && entry.collection.join() === `${NOTE_COLLECTION_NSID},at.stim.tv.list,at.stim.tv.listItem` &&
+  // The list collections joined later (per-list visibility, scripts/list-visibility-check.ts), then likes (scripts/likes-check.ts).
+  check("permission set: friends entry (any authority, skey friends, note (+ lists, likes), read/create/update/delete, manage c/u/d)",
+    entry && entry.resource === "space" && entry.authority === "*" && entry.skey === "friends" && entry.collection.join() === `${NOTE_COLLECTION_NSID},at.stim.tv.list,at.stim.tv.listItem,at.stim.tv.like` &&
       entry.action.join() === "read,create,update,delete" && entry.manage.join() === "create,update,delete", entry);
   check("permission set: diary and watchlist entries unchanged", perms.defs.main.permissions.some((p: { spaceType?: string }) => p.spaceType === "at.stim.tv.diary") && perms.defs.main.permissions.some((p: { spaceType?: string }) => p.spaceType === "at.stim.tv.watchlist"));
   const lex = JSON.parse(src("lexicons/at.stim.tv.friends.json"));
-  check("at.stim.tv.friends: a space type, key literal:friends, holds at.stim.tv.note (and the friends lists)", lex.id === FRIENDS_SPACE_TYPE && lex.defs.main.type === "space" && lex.defs.main.key === "literal:friends" && lex.defs.main.collections.join() === `${NOTE_COLLECTION_NSID},at.stim.tv.list,at.stim.tv.listItem`);
+  check("at.stim.tv.friends: a space type, key literal:friends, holds at.stim.tv.note (and the friends lists, likes)", lex.id === FRIENDS_SPACE_TYPE && lex.defs.main.type === "space" && lex.defs.main.key === "literal:friends" && lex.defs.main.collections.join() === `${NOTE_COLLECTION_NSID},at.stim.tv.list,at.stim.tv.listItem,at.stim.tv.like`);
   const settings = JSON.parse(src("lexicons/at.stim.tv.settings.json"));
   check("settings: noteVisibility knows friends", settings.defs.main.record.properties.noteVisibility.knownValues.join() === "public,friends,private");
   // Sign-in is untouched by the new entry: the client strings are the same.
