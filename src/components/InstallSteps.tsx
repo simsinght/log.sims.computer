@@ -41,11 +41,11 @@ function ConfirmStep({ origin }: { origin: string }) {
     <div
       role="img"
       aria-label="The Add to Home Screen confirmation with the tvlog icon and an Add button"
-      className={`${FRAME} overflow-hidden rounded-2xl border border-gray-800 bg-[#141414] pb-4`}
+      className={`${FRAME} overflow-hidden rounded-2xl border border-gray-800 bg-surface pb-4`}
     >
       <div className="flex items-center justify-between px-5 pt-4 text-sm">
         <span className="text-gray-400">Cancel</span>
-        <span className="font-semibold text-[#ededed]">Add to Home Screen</span>
+        <span className="font-semibold text-foreground">Add to Home Screen</span>
         <span className="rounded-full border-2 border-lime-400 px-2 py-0.5 font-semibold text-lime-400">
           Add
         </span>
@@ -59,7 +59,7 @@ function ConfirmStep({ origin }: { origin: string }) {
           className="h-14 w-14 rounded-xl"
         />
         <div className="min-w-0">
-          <p className="text-sm font-semibold text-[#ededed]">tvlog</p>
+          <p className="text-sm font-semibold text-foreground">tvlog</p>
           <p className="truncate text-xs text-gray-500">
             {origin}
           </p>

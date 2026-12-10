@@ -4,6 +4,10 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useOpenSearch } from "@/components/SearchOverlay";
+import { HomeIcon } from "@/components/ui/icons/HomeIcon";
+import { ProfileIcon } from "@/components/ui/icons/ProfileIcon";
+import { SearchIcon } from "@/components/ui/icons/SearchIcon";
+import { SettingsIcon } from "@/components/ui/icons/SettingsIcon";
 
 /**
  * The phone's floating corner, bottom-right (AppChrome places it):
@@ -33,52 +37,6 @@ export type FloatingNavPage = "home" | "profile" | "history" | "other";
 export function stackClearance(page: FloatingNavPage): string {
   if (page === "history") return "4.5rem";
   return page === "other" ? "5rem" : "8.5rem";
-}
-
-const iconProps = {
-  viewBox: "0 0 24 24",
-  fill: "none",
-  stroke: "currentColor",
-  strokeLinecap: "round" as const,
-  strokeLinejoin: "round" as const,
-  "aria-hidden": true,
-};
-
-export function SearchIcon({ className }: { className?: string }) {
-  return (
-    <svg {...iconProps} strokeWidth="2" className={className}>
-      <circle cx="11" cy="11" r="7" />
-      <path d="m21 21-4.3-4.3" />
-    </svg>
-  );
-}
-
-export function HomeIcon({ className }: { className?: string }) {
-  return (
-    <svg {...iconProps} strokeWidth="2" className={className}>
-      <path d="M3.5 11.2 12 4l8.5 7.2" />
-      <path d="M6 9.5V20h12V9.5" />
-      <path d="M10 20v-5.5h4V20" />
-    </svg>
-  );
-}
-
-export function ProfileIcon({ className }: { className?: string }) {
-  return (
-    <svg {...iconProps} strokeWidth="1.8" className={className}>
-      <circle cx="12" cy="8" r="4" />
-      <path d="M4 20c0-3.5 3.6-6 8-6s8 2.5 8 6" />
-    </svg>
-  );
-}
-
-export function SettingsIcon({ className }: { className?: string }) {
-  return (
-    <svg {...iconProps} strokeWidth="1.8" className={className}>
-      <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
-      <circle cx="12" cy="12" r="3" />
-    </svg>
-  );
 }
 
 // Opens the search overlay and focuses its field inside the tap, so iOS

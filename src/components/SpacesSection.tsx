@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { sectionHeading } from "@/components/ui/headings";
+import { apiFetch, readJson } from "@/lib/client/apiFetch";
 
 interface SpaceMember {
   did: string;
@@ -36,8 +38,7 @@ const SPACE_META: Record<AppSpace["kind"], { title: string; blurb: string }> = {
 };
 
 // Same plain controls as the rest of Settings.
-const headingClass =
-  "text-sm font-semibold uppercase tracking-wide text-gray-500";
+const headingClass = sectionHeading;
 const textButtonClass =
   "inline-flex min-h-11 items-center text-sm text-gray-400 transition-colors hover:text-white disabled:opacity-50";
 const errorClass = "text-sm text-red-300";
@@ -61,13 +62,9 @@ function SpaceCard({
 
   async function post(bodyObj: Record<string, unknown>): Promise<boolean> {
     setError(null);
-    const res = await fetch("/api/spaces", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(bodyObj),
-    });
+    const res = await apiFetch("/api/spaces", { method: "POST", json: bodyObj });
     if (!res.ok) {
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      const data = await readJson(res);
       setError(data.error ?? "Something went wrong. Try again.");
       return false;
     }
@@ -146,7 +143,7 @@ function SpaceCard({
           autoCapitalize="none"
           autoCorrect="off"
           spellCheck={false}
-          className="min-h-11 min-w-0 flex-1 rounded-md bg-[#141414] px-3 text-sm placeholder-gray-600 outline-none transition-colors focus:bg-[#1c1c1c]"
+          className="min-h-11 min-w-0 flex-1 rounded-md bg-surface px-3 text-sm placeholder-gray-600 outline-none transition-colors focus:bg-raised"
         />
         <button
           onClick={() => void onAdd()}
@@ -184,8 +181,8 @@ function SpacesSkeleton() {
   return (
     <SpacesShell>
       <div className="mt-3 animate-pulse space-y-3">
-        <div className="h-3.5 w-3/4 rounded bg-[#1c1c1c]" />
-        <div className="h-3.5 w-1/2 rounded bg-[#1c1c1c]" />
+        <div className="h-3.5 w-3/4 rounded bg-raised" />
+        <div className="h-3.5 w-1/2 rounded bg-raised" />
       </div>
     </SpacesShell>
   );
@@ -296,13 +293,9 @@ export default function SpacesSection() {
     setCreating(true);
     setCreateError(null);
     try {
-      const res = await fetch("/api/spaces", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "createWatchlist" }),
-      });
+      const res = await apiFetch("/api/spaces", { method: "POST", json: { action: "createWatchlist" } });
       if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        const body = await readJson(res);
         setCreateError(body.error ?? "Couldn't create the shared watchlist.");
         return;
       }

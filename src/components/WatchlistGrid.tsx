@@ -1,10 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { WatchlistShow } from "@/lib/atproto/records";
+import { CloseIcon } from "@/components/ui/icons/CloseIcon";
+import { GRID_POSTER_BOX, Poster } from "@/components/ui/Poster";
 
 function Card({
   show,
@@ -35,21 +36,12 @@ function Card({
   return (
     <div className="group relative">
       <Link href={`/show/${show.tmdbId}`} prefetch={false} className="block">
-        <div className="relative aspect-[2/3] w-full overflow-hidden rounded-md bg-gray-800">
-          {show.posterUrl ? (
-            <Image
-              src={show.posterUrl}
-              alt={show.title}
-              fill
-              sizes="(max-width: 640px) 33vw, (max-width: 1024px) 20vw, 160px"
-              className="object-cover"
-            />
-          ) : (
-            <div className="flex h-full items-center justify-center p-2 text-center text-xs text-gray-500">
-              No poster
-            </div>
-          )}
-        </div>
+        <Poster
+          url={show.posterUrl}
+          alt={show.title}
+          sizes="(max-width: 640px) 33vw, (max-width: 1024px) 20vw, 160px"
+          box={GRID_POSTER_BOX}
+        />
         <div className="mt-2">
           <p className="truncate text-sm font-medium" title={show.title}>
             {show.title}
@@ -70,18 +62,7 @@ function Card({
         aria-label={`Remove ${show.title} from watchlist`}
         className="absolute right-1.5 top-1.5 flex h-7 w-7 items-center justify-center rounded-full bg-black/70 text-gray-200 backdrop-blur-sm transition-colors hover:bg-black hover:text-white disabled:opacity-50"
       >
-        <svg
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          className="h-4 w-4"
-          aria-hidden="true"
-        >
-          <path d="M18 6 6 18M6 6l12 12" />
-        </svg>
+        <CloseIcon className="h-4 w-4" />
       </button>
     </div>
   );

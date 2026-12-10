@@ -11,7 +11,7 @@ import {
   type NoteVisibility,
 } from "@/components/NoteVisibility";
 import { hasEarlierUnwatched, type EpisodeRef } from "@/lib/nextEpisode";
-import { useScrollLock } from "@/lib/useScrollLock";
+import { Sheet, SheetClose, SheetHandle } from "@/components/ui/Sheet";
 import {
   formatWatchWhen,
   periodStart,
@@ -19,6 +19,8 @@ import {
   type WatchPrecision,
   type WatchWhen,
 } from "@/lib/watchDate";
+import { ChevronDownIcon } from "@/components/ui/icons/ChevronDownIcon";
+import { apiFetch, apiJson } from "@/lib/client/apiFetch";
 
 export interface LogTarget {
   tmdbId: number;
@@ -295,17 +297,16 @@ export default function LogDialog({
   useEffect(() => {
     if (knownGap !== null) return;
     let cancelled = false;
-    fetch("/api/log/catch-up", {
+    apiFetch("/api/log/catch-up", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
+      json: {
         tmdbId: target.tmdbId,
         title: target.title,
         season: target.season,
         episode: target.episode,
         watchedAt: new Date().toISOString(),
         dryRun: true,
-      }),
+      },
     })
       .then((r) => (r.ok ? r.json() : { count: 0 }))
       .then((d: { count?: unknown }) => {
@@ -337,17 +338,16 @@ export default function LogDialog({
     }
     setCatchUpPlan({ state: "counting" });
     try {
-      const res = await fetch("/api/log/catch-up", {
+      const res = await apiFetch("/api/log/catch-up", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+        json: {
           tmdbId: target.tmdbId,
           title: target.title,
           season: target.season,
           episode: target.episode,
           ...currentWhen(),
           dryRun: true,
-        }),
+        },
       });
       if (!res.ok) throw new Error("count failed");
       const data = (await res.json()) as {
@@ -553,18 +553,6 @@ export default function LogDialog({
     };
   }, [detailsOpen]);
 
-  useEffect(() => {
-    // On window, not document: React's root container is `document`, so a
-    // document listener would sit beside React's delegated one and run even
-    // when a field (the tag input) stops propagation. Window is always after
-    // document on the bubble path; `defaultPrevented` marks a consumed key.
-    function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape" && !e.defaultPrevented) onClose();
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
   const airDate = useMemo(() => airDateNoon(target.airDate), [target.airDate]);
   const airDateLabel = useMemo(
     () =>
@@ -578,8 +566,8 @@ export default function LogDialog({
     [airDate],
   );
 
+  // The Sheet locks page scroll (touches may scroll inside this panel).
   const panelRef = useRef<HTMLDivElement>(null);
-  useScrollLock(true, panelRef);
   const headerRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const drag = useRef<SheetDrag | null>(null);
@@ -704,9 +692,11 @@ export default function LogDialog({
         season: String(target.season),
         episode: String(target.episode),
       });
-      const res = await fetch(`/api/log/watches?${qs}`, { cache: "no-store" });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body.error ?? "Couldn't load your logs");
+      const body = await apiJson<{ watches: unknown }>(
+        `/api/log/watches?${qs}`,
+        { cache: "no-store" },
+        "Couldn't load your logs",
+      );
       const watches: ExistingWatch[] = Array.isArray(body.watches)
         ? body.watches
         : [];
@@ -786,15 +776,11 @@ export default function LogDialog({
     setSubmitting(true);
     setError(null);
     try {
-      const res = await fetch("/api/log/watch", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ rkey: watch.rkey, ...changes }),
-      });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.error ?? "Failed to save");
-      }
+      await apiJson(
+        "/api/log/watch",
+        { method: "PUT", json: { rkey: watch.rkey, ...changes } },
+        "Failed to save",
+      );
       showToast(`Saved ${episodeLabel}.`);
       onEdited?.({ unwatched: false });
       router.refresh();
@@ -821,13 +807,11 @@ export default function LogDialog({
     setSubmitting(true);
     setError(null);
     try {
-      const res = await fetch("/api/log/watch", {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ rkey: watch.rkey }),
-      });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body.error ?? "Failed to delete");
+      const body = await apiJson<{ warning: unknown; unwatched: unknown }>(
+        "/api/log/watch",
+        { method: "DELETE", json: { rkey: watch.rkey } },
+        "Failed to delete",
+      );
       if (typeof body.warning === "string") showToast(body.warning, "warning");
       else showToast(`Deleted a log of ${episodeLabel}.`);
       onEdited?.({ unwatched: body.unwatched === true });
@@ -852,17 +836,18 @@ export default function LogDialog({
     setSubmitting(true);
     setError(null);
     try {
-      const res = await fetch("/api/log/watch", {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          show: target.tmdbId,
-          season: target.season,
-          episode: target.episode,
-        }),
-      });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body.error ?? "Couldn't mark it unwatched");
+      const body = await apiJson<{ unwatched: unknown }>(
+        "/api/log/watch",
+        {
+          method: "DELETE",
+          json: {
+            show: target.tmdbId,
+            season: target.season,
+            episode: target.episode,
+          },
+        },
+        "Couldn't mark it unwatched",
+      );
       showToast(
         body.unwatched === true
           ? `Marked ${episodeLabel} unwatched.`
@@ -885,28 +870,27 @@ export default function LogDialog({
     setError(null);
     try {
       const picked = currentWhen();
-      const res = await fetch("/api/log", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          tmdbId: target.tmdbId,
-          mediaType: target.mediaType,
-          title: target.title,
-          ...picked,
-          tags,
-          note: note.trim() || undefined,
-          // Only with a note, and only when the sheet offered the choice.
-          ...(note.trim() && shownVisibility ? { noteVisibility: shownVisibility } : {}),
-          // No rewatch field: the server sets it when the episode is already
-          // in the account's history (a Rewatch control may return later).
-          season: target.season,
-          episode: target.episode,
-        }),
-      });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.error ?? "Failed to log");
-      }
+      await apiJson(
+        "/api/log",
+        {
+          method: "POST",
+          json: {
+            tmdbId: target.tmdbId,
+            mediaType: target.mediaType,
+            title: target.title,
+            ...picked,
+            tags,
+            note: note.trim() || undefined,
+            // Only with a note, and only when the sheet offered the choice.
+            ...(note.trim() && shownVisibility ? { noteVisibility: shownVisibility } : {}),
+            // No rewatch field: the server sets it when the episode is already
+            // in the account's history (a Rewatch control may return later).
+            season: target.season,
+            episode: target.episode,
+          },
+        },
+        "Failed to log",
+      );
 
       // The primary log succeeded from here on, so a catch-up failure is a
       // warning toast rather than a failed submit.
@@ -914,21 +898,20 @@ export default function LogDialog({
       let warning: string | null = null;
       if (catchUpEligible && catchUp) {
         try {
-          const catchUpRes = await fetch("/api/log/catch-up", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              tmdbId: target.tmdbId,
-              title: target.title,
-              season: target.season,
-              episode: target.episode,
-              ...picked,
-            }),
-          });
-          const body = await catchUpRes.json().catch(() => ({}));
-          if (!catchUpRes.ok) {
-            throw new Error(body.error ?? "Failed to catch up");
-          }
+          const body = await apiJson<{ added: unknown }>(
+            "/api/log/catch-up",
+            {
+              method: "POST",
+              json: {
+                tmdbId: target.tmdbId,
+                title: target.title,
+                season: target.season,
+                episode: target.episode,
+                ...picked,
+              },
+            },
+            "Failed to catch up",
+          );
           added = typeof body.added === "number" ? body.added : 0;
         } catch (err) {
           warning = err instanceof Error ? err.message : "Failed to catch up";
@@ -1168,20 +1151,11 @@ export default function LogDialog({
             className="flex min-h-[44px] w-full items-center justify-between gap-2 text-sm text-gray-400 transition-colors hover:text-gray-200"
           >
             <span>Add tags or a note</span>
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
+            <ChevronDownIcon
               className={`h-4 w-4 shrink-0 transition-transform ${
                 detailsOpen ? "rotate-180" : ""
               }`}
-              aria-hidden="true"
-            >
-              <path d="m6 9 6 6 6-6" />
-            </svg>
+            />
           </button>
           {detailsOpen && tagsAndNote}
         </div>
@@ -1365,81 +1339,51 @@ export default function LogDialog({
   }
 
   return (
-    <div
-      className="tvlog-backdrop fixed inset-0 z-[100] flex items-end justify-center bg-black/60 sm:items-center sm:p-4"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+    <Sheet
+      onClose={onClose}
+      panelRef={panelRef}
+      maxHeight="max-h-[92dvh]"
+      labelledBy={headingId}
+      panelProps={{
+        onPointerDown,
+        onPointerMove,
+        onPointerUp: onPointerEnd,
+        onPointerCancel: onPointerEnd,
       }}
     >
-      <style>{tvlogStyles}</style>
-      <div
-        ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={headingId}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerEnd}
-        onPointerCancel={onPointerEnd}
-        className="tvlog-panel flex [-webkit-tap-highlight-color:transparent] max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-[30px] bg-[#161616] text-[#ededed] sm:max-w-md sm:rounded-[28px]"
-      >
-        <div ref={headerRef} className="shrink-0 touch-none">
-          <div className="mx-auto mt-2 h-[5px] w-9 rounded-full bg-white/20 sm:hidden" />
+      <div ref={headerRef} className="shrink-0 touch-none">
+        <SheetHandle />
 
-          <div className="flex items-start justify-between gap-3 px-5 pb-4 pt-4 sm:pt-6">
-            <div id={headingId} className="min-w-0">
-              <h2 className="text-lg font-semibold leading-tight">
-                {target.title}
-                {target.year && (
-                  <span className="ml-2 text-sm font-normal text-gray-500">
-                    {target.year}
-                  </span>
-                )}
-              </h2>
-              <p className="mt-1 text-sm text-gray-400">
-                {episodeLabel}
-                {target.episodeName ? ` · ${target.episodeName}` : ""}
-              </p>
-            </div>
-            <button
-              onClick={onClose}
-              className="-mr-2 -mt-2 flex h-11 w-11 shrink-0 items-center justify-center text-2xl leading-none text-gray-500 transition-colors hover:text-gray-300"
-              aria-label="Close"
-            >
-              &times;
-            </button>
+        <div className="flex items-start justify-between gap-3 px-5 pb-4 pt-4 sm:pt-6">
+          <div id={headingId} className="min-w-0">
+            <h2 className="text-lg font-semibold leading-tight">
+              {target.title}
+              {target.year && (
+                <span className="ml-2 text-sm font-normal text-gray-500">
+                  {target.year}
+                </span>
+              )}
+            </h2>
+            <p className="mt-1 text-sm text-gray-400">
+              {episodeLabel}
+              {target.episodeName ? ` · ${target.episodeName}` : ""}
+            </p>
           </div>
-        </div>
-
-        <div className="flex min-h-0 flex-1 flex-col">
-          <div
-            ref={scrollRef}
-            className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-5"
-          >
-            {body}
-          </div>
-
-          <div className="tvlog-footer px-5 pt-4">{footer}</div>
+          <SheetClose onClick={onClose} />
         </div>
       </div>
-    </div>
+
+      <div className="flex min-h-0 flex-1 flex-col">
+        <div
+          ref={scrollRef}
+          className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-5"
+        >
+          {body}
+        </div>
+
+        <div className="sheet-pad-bottom px-5 pt-4">{footer}</div>
+      </div>
+    </Sheet>
   );
 }
 
-const tvlogStyles = `
-@keyframes tvlogBackdrop { from { opacity: 0 } to { opacity: 1 } }
-@keyframes tvlogSheet { from { transform: translateY(100%) } to { transform: translateY(0) } }
-@keyframes tvlogDialog { from { opacity: 0; transform: translateY(8px) scale(.98) } to { opacity: 1; transform: none } }
-.tvlog-backdrop { animation: tvlogBackdrop .2s ease-out; }
-.tvlog-panel { animation: tvlogSheet .32s cubic-bezier(.32,.72,0,1); }
-.tvlog-footer { padding-bottom: calc(env(safe-area-inset-bottom) + 16px); }
-@media (min-width: 640px) {
-  .tvlog-panel { animation: tvlogDialog .18s ease-out; }
-  .tvlog-footer { padding-bottom: 20px; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .tvlog-backdrop, .tvlog-panel { animation: none; }
-}
-.wheel-col { scrollbar-width: none; -ms-overflow-style: none; }
-.wheel-col::-webkit-scrollbar { display: none; }
-`;

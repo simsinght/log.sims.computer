@@ -1,6 +1,7 @@
 "use client";
 
 import { showToast } from "@/components/Toaster";
+import { ShareIcon } from "@/components/ui/icons/ShareIcon";
 
 /**
  * The plain Share icon (a line "box with an arrow out of it", gray, no
@@ -55,22 +56,7 @@ export default function ShareButton({
       onClick={share}
       className={`text-gray-500 transition-colors hover:text-gray-300 active:text-gray-200 ${className}`}
     >
-      <svg
-        width="22"
-        height="22"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-        className="block"
-      >
-        <path d="M8.5 9.5H7a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1.5" />
-        <path d="M12 2.5v12.5" />
-        <path d="M8.5 6 12 2.5 15.5 6" />
-      </svg>
+      <ShareIcon size={22} className="block" />
     </button>
   );
 }

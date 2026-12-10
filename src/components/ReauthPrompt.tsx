@@ -73,10 +73,10 @@ export default function ReauthPrompt({ did }: { did: string }) {
     <div
       role="region"
       aria-label="Sign in again"
-      className="fixed left-4 right-4 z-[95] mx-auto max-w-md rounded-xl border border-gray-800 bg-[#141414] p-3 shadow-xl"
+      className="fixed left-4 right-4 z-[95] mx-auto max-w-md rounded-xl border border-gray-800 bg-surface p-3 shadow-xl"
       style={{ top: "calc(0.75rem + env(safe-area-inset-top))" }}
     >
-      <p className="text-sm font-medium text-[#ededed]">tvlog was updated</p>
+      <p className="text-sm font-medium text-foreground">tvlog was updated</p>
       <p className="mt-0.5 text-xs text-gray-400">
         Your watchlist and lists now live in tvlog&apos;s own records. Sign in again once so
         tvlog can keep them.

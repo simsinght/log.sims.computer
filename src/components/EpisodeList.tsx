@@ -5,12 +5,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import LogDialog, { LogTarget } from "@/components/LogDialog";
 import EpisodeArt from "@/components/EpisodeArt";
-import { HEART_ON, HeartIcon } from "@/components/FavoriteButton";
-import {
-  CheckIcon,
-  LogControl,
-  episodeKey,
-} from "@/components/WatchedMarkers";
+import { HEART_ON } from "@/components/FavoriteButton";
+import { CheckIcon } from "@/components/ui/icons/CheckIcon";
+import { HeartIcon } from "@/components/ui/icons/HeartIcon";
+import { LogControl, episodeKey } from "@/components/WatchedMarkers";
 import { episodeMetaLabel } from "@/lib/format";
 import { episodeHref } from "@/lib/routes";
 import type { EpisodeRef } from "@/lib/nextEpisode";
@@ -218,7 +216,7 @@ export default function EpisodeList({
                       className="-my-2 -mr-2 flex shrink-0 flex-col items-end py-2 pl-2 pr-2 text-right transition-opacity active:opacity-70"
                     >
                       <span className="flex h-[1.203125rem] items-center gap-1 text-xs font-medium text-green-300">
-                        <CheckIcon className="h-3 w-3" />
+                        <CheckIcon strokeWidth={3} className="h-3 w-3" />
                         Watched
                       </span>
                       <span className="mt-0.5 h-4 whitespace-nowrap text-xs text-gray-500">

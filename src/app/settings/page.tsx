@@ -7,6 +7,7 @@ import { NOTES_MESSAGES } from "@/lib/privateNotesSettings";
 import { requireAgent } from "@/lib/requireAuth";
 import { ownDisplayName } from "@/lib/displayNameServer";
 import SettingsClient, { type NotesSetting } from "@/components/SettingsClient";
+import { Page, PageTitle } from "@/components/ui/Page";
 import { testLoginCredentials } from "@/lib/debugRoutes";
 
 export const dynamic = "force-dynamic";
@@ -61,9 +62,9 @@ export default async function SettingsPage({
       : null;
 
   return (
-    <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
+    <Page>
       <div className="container mx-auto max-w-2xl px-4 pb-12 pt-8">
-        <h1 className="text-3xl font-bold tracking-tight">Settings</h1>
+        <PageTitle>Settings</PageTitle>
         <SettingsClient
           handle={handle}
           did={did}
@@ -81,6 +82,6 @@ export default async function SettingsPage({
           blueskyName={session.displayName?.trim() || null}
         />
       </div>
-    </div>
+    </Page>
   );
 }

@@ -5,7 +5,6 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { initials } from "@/lib/format";
-import { sectionHeading } from "@/components/ProfileRows";
 import { formatWatchWhen, type WatchPrecision } from "@/lib/watchDate";
 import {
   FriendsGrantLine,
@@ -14,6 +13,9 @@ import {
   useNoteChoice,
   type NoteVisibility,
 } from "@/components/NoteVisibility";
+import { PencilIcon } from "@/components/ui/icons/PencilIcon";
+import { sectionHeading } from "@/components/ui/headings";
+import { apiFetch, readJson } from "@/lib/client/apiFetch";
 
 // The lexicon's limit on at.stim.tv.log#note (also enforced by
 // PUT /api/log/note).
@@ -73,24 +75,6 @@ function WatchDate({ iso, precision }: { iso: string; precision?: WatchPrecision
   return <time dateTime={iso}>{text}</time>;
 }
 
-function PencilIcon({ className }: { className: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-      aria-hidden="true"
-    >
-      <path d="M12 20h9" />
-      <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
-    </svg>
-  );
-}
-
 interface SavedNote {
   note: string | null;
   notePrivate: boolean;
@@ -102,21 +86,19 @@ async function saveNote(
   note: string,
   visibility: NoteVisibility | null,
 ): Promise<SavedNote> {
-  const res = await fetch("/api/log/note", {
+  const res = await apiFetch("/api/log/note", {
     method: "PUT",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
+    json: {
       rkey,
       note,
       ...(visibility ? { noteVisibility: visibility } : {}),
-    }),
+    },
   });
-  const data = (await res.json().catch(() => ({}))) as {
-    note?: string | null;
-    notePrivate?: boolean;
-    noteFriends?: boolean;
-    error?: string;
-  };
+  const data = await readJson<{
+    note: string | null;
+    notePrivate: boolean;
+    noteFriends: boolean;
+  }>(res);
   if (!res.ok) throw new Error(data.error || "Couldn't save the note.");
   return {
     note: data.note ?? null,

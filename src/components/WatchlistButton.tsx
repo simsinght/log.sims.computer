@@ -3,6 +3,9 @@
 import { useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import type { ShowListState } from "@/lib/atproto/records";
+import { CheckIcon } from "@/components/ui/icons/CheckIcon";
+import { PlusIcon } from "@/components/ui/icons/PlusIcon";
+import { apiJson } from "@/lib/client/apiFetch";
 
 export default function WatchlistButton({
   tmdbId,
@@ -35,17 +38,12 @@ export default function WatchlistButton({
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch("/api/watchlist", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tmdbId, title }),
-      });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.error ?? "Failed to add");
-      }
+      const body = await apiJson<{ state: ShowListState }>(
+        "/api/watchlist",
+        { method: "POST", json: { tmdbId, title } },
+        "Failed to add",
+      );
       // A show in progress moves onto the watchlist with its episodes.
-      const body = (await res.json().catch(() => ({}))) as { state?: ShowListState };
       setState(body.state ?? "watchlist");
       // Drop cached pages (this one, /watchlist, profile) that predate it.
       router.refresh();
@@ -60,15 +58,12 @@ export default function WatchlistButton({
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch(`/api/watchlist?tmdbId=${tmdbId}`, {
-        method: "DELETE",
-      });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.error ?? "Failed to remove");
-      }
+      const body = await apiJson<{ state: ShowListState }>(
+        `/api/watchlist?tmdbId=${tmdbId}`,
+        { method: "DELETE" },
+        "Failed to remove",
+      );
       // With watched episodes it goes back to Currently Watching, not away.
-      const body = (await res.json().catch(() => ({}))) as { state?: ShowListState };
       setState(body.state ?? "none");
       router.refresh();
     } catch (err) {
@@ -92,18 +87,11 @@ export default function WatchlistButton({
             : "inline-flex items-center gap-1.5 rounded-full border border-gray-700 px-4 py-1.5 text-sm font-semibold text-gray-200 transition-colors hover:border-gray-500 hover:text-white disabled:opacity-50"
         }
       >
-        <svg
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2.2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          className="h-3.5 w-3.5"
-          aria-hidden="true"
-        >
-          {onWatchlist ? <path d="M20 6 9 17l-5-5" /> : <path d="M12 5v14M5 12h14" />}
-        </svg>
+        {onWatchlist ? (
+          <CheckIcon strokeWidth={2.2} className="h-3.5 w-3.5" />
+        ) : (
+          <PlusIcon className="h-3.5 w-3.5" />
+        )}
         {onWatchlist ? "On Watchlist" : "Watchlist"}
       </button>
       {extra}

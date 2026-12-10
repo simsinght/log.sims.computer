@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Poster } from "@/components/ProfileRows";
+import { Poster } from "@/components/ui/Poster";
 import type { CustomList } from "@/lib/lists";
 import { listHref } from "@/lib/routes";
 
@@ -11,7 +11,7 @@ const STEP = 6;
  * to two more peeking out behind, dimmer), its name and its count under it.
  * An empty list is a bare frame. The whole tile links to the list.
  */
-export function ListStack({
+function ListStack({
   posters,
   sizes = "96px",
   priority = false,
@@ -47,7 +47,7 @@ export function ListStack({
         {posters.length > 0 ? (
           <Poster url={front ?? null} sizes={sizes} priority={priority} />
         ) : (
-          <div className="aspect-[2/3] w-full rounded-md bg-[#141414]" />
+          <div className="aspect-[2/3] w-full rounded-md bg-surface" />
         )}
       </div>
     </div>

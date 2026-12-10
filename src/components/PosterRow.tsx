@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { Poster, sectionHeading } from "@/components/ProfileRows";
+import { Poster } from "@/components/ui/Poster";
 import EpisodeArt from "@/components/EpisodeArt";
+import { sectionHeading } from "@/components/ui/headings";
 
 /**
  * The home's compact poster rows (Discover, and Friends under it): a heading,
@@ -15,21 +16,21 @@ import EpisodeArt from "@/components/EpisodeArt";
  */
 
 // Poster width; height follows at 2:3 (82 → 123).
-export const POSTER_ROW_CARD_WIDTH = "w-[82px]";
-export const POSTER_ROW_IMAGE_SIZES = "82px";
+const POSTER_ROW_CARD_WIDTH = "w-[82px]";
+const POSTER_ROW_IMAGE_SIZES = "82px";
 // shape="still" (the Friends row: items are episodes): a 16:9 episode still,
 // 146 wide → 82 tall, about 2.6 visible at 402pt.
-export const POSTER_ROW_STILL_WIDTH = "w-[146px]";
-export const POSTER_ROW_STILL_SIZES = "146px";
+const POSTER_ROW_STILL_WIDTH = "w-[146px]";
+const POSTER_ROW_STILL_SIZES = "146px";
 
-export type PosterRowShape = "poster" | "still";
+type PosterRowShape = "poster" | "still";
 // Between a section's heading and its row, and between home sections.
 export const POSTER_ROW_HEADING_GAP = "mb-2";
 export const POSTER_ROW_SECTION_GAP = "mt-5";
 
 // The page's 16px gutter as the row's starting inset; it bleeds to the edges
 // when scrolled (as rowClass in ProfileRows, with an 8px gap).
-export const posterRowClass =
+const posterRowClass =
   "no-scrollbar -mx-4 flex snap-x snap-proximity scroll-pl-4 gap-2 overflow-x-auto overscroll-x-contain pl-4";
 
 export interface PosterRowItem {
@@ -86,7 +87,7 @@ export function PosterRowSection({
 }
 
 /** Just the scrolling row (for a section that draws its own heading). */
-export default function PosterRow({
+function PosterRow({
   items,
   labelledBy,
   eager = 5,
@@ -152,16 +153,16 @@ export function PosterRowSkeleton({
 }) {
   return (
     <div aria-hidden className={`animate-pulse ${className}`}>
-      <div className={`${POSTER_ROW_HEADING_GAP} h-5 w-20 rounded bg-[#1c1c1c]`} />
+      <div className={`${POSTER_ROW_HEADING_GAP} h-5 w-20 rounded bg-raised`} />
       <ul className={`${posterRowClass} overflow-hidden`}>
         {Array.from({ length: 5 }).map((_, i) => (
           <li key={i} className={`${POSTER_ROW_CARD_WIDTH} shrink-0`}>
-            <div className="aspect-[2/3] w-full rounded-md bg-[#1c1c1c]" />
+            <div className="aspect-[2/3] w-full rounded-md bg-raised" />
             {captionLines > 0 && (
               <div className="mt-1 flex flex-col">
                 {Array.from({ length: captionLines }).map((_, j) => (
                   <div key={j} className="flex h-4 items-center">
-                    <div className="h-2.5 w-4/5 rounded bg-[#1c1c1c]" />
+                    <div className="h-2.5 w-4/5 rounded bg-raised" />
                   </div>
                 ))}
               </div>
