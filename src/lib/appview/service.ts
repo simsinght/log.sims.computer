@@ -55,12 +55,6 @@ const RETRY_MIGRATION_MS = 15 * MINUTE;
 // Readers stop trusting a public account's index once the stream has been
 // down this long (writes from other clients would be missing).
 const INGEST_GRACE_MS = 5 * MINUTE;
-// Spaces-routed accounts: the index is only as fresh as the last re-read.
-const SPACE_FRESH_MS = SPACE_RESYNC_MS;
-// Spaces-routed accounts are NOT served from the index in this slice: their
-// path can't be tested here, so they keep the original PDS readers. Flip to
-// enable the recency rule below for them.
-const SERVE_SPACES_FROM_INDEX = false;
 
 type InitState = "uninitialized" | "ready" | "disabled";
 
@@ -624,7 +618,6 @@ export type Readiness =
         | "lists-not-copied"
         | "routing-mismatch"
         | "spaces-not-served"
-        | "space-not-fresh"
         | "ingest-down"
     | "read-failed"
         | "error";
@@ -643,9 +636,9 @@ export type Readiness =
  *    the same routing;
  *  - public-repo accounts: the Jetstream socket is open, or has been down for
  *    under INGEST_GRACE_MS (other clients' writes arrive through it);
- *  - spaces-routed accounts: not served in this slice (see
- *    SERVE_SPACES_FROM_INDEX); when enabled, the last authenticated re-read
- *    must be under SPACE_FRESH_MS old.
+ *  - spaces-routed accounts: never served from the index (their path can't
+ *    be tested here, so they keep the PDS readers). Serving them would also
+ *    need a freshness rule (the last authenticated re-read, S.lastSpaceSync).
  * Never throws.
  */
 // A read query that throws (file locked past the busy timeout, I/O error, the
@@ -690,10 +683,7 @@ export function indexReadiness(did: string, routing?: RecordRouting): Readiness 
     }
     const now = Date.now();
     if (account.routing === "space") {
-      if (!SERVE_SPACES_FROM_INDEX) return { ready: false, reason: "spaces-not-served" };
-      const last = S.lastSpaceSync.get(did) ?? account.lastReconcileAt ?? 0;
-      if (now - last > SPACE_FRESH_MS) return { ready: false, reason: "space-not-fresh" };
-      return { ready: true };
+      return { ready: false, reason: "spaces-not-served" };
     }
     const js = S.jet?.status();
     if (!js) return { ready: false, reason: "ingest-down" };
