@@ -2,14 +2,14 @@
 
 ## What this is
 
-A thin wrapper around the data in **your own atproto PDS**: it writes your watch history there as interoperable records, reads it back to show your diary, and garnishes it with metadata fetched from TMDB. The app holds no data of its own — if it vanished tomorrow, your history is intact in your PDS and readable by any app that speaks the lexicons.
+A diary app over the data in **your own atproto PDS**: it writes your watch history there as interoperable records, reads it back to show your diary, and garnishes it with metadata fetched from TMDB. **The PDS is the source of truth**: if tvlog vanished tomorrow, your history is intact there and readable by any app that speaks the lexicons. The server does keep data of its own, all of it derived or operational: a disposable SQLite index of signed-in accounts' records (the [appview](#appview); private notes included, rebuilt from the PDS if deleted), friends' notes metadata (never their text), durable sign-ins (OAuth sessions and signing key), and caches (TMDB responses, optimized images, metrics). Where it lives: [deploy](./deploy.md).
 
 ```mermaid
 flowchart LR
-  YOU([You]) --> APP["log.sims.computer<br/>the app"]
-  APP -->|"writes + reads your watch records:<br/>what · when · tags · notes<br/>(shapes: see Record model)"| PDS[("Your PDS")]
-  APP -->|"fetches display metadata:<br/>titles · posters · genres"| TMDB[("TMDB")]
-  PDS -.->|"records hold TMDB ids only —<br/>no calls ever happen here"| TMDB
+  YOU([You]) --> APP["tvlog<br/>tvlog.sims.computer · tv.stim.at · tvlog.stim.at"]
+  APP -->|"writes + reads your records:<br/>what · when · tags · notes"| PDS[("Your PDS<br/>source of truth")]
+  APP <-->|"fast reads; fed by backfill,<br/>Jetstream and own writes"| IDX[("Appview index<br/>SQLite, disposable")]
+  APP -->|"titles · posters · genres"| TMDB[("TMDB")]
 ```
 
 ## How it's shaped
@@ -18,15 +18,15 @@ One Next.js app acting as UI + backend-for-frontend: the browser only ever talks
 
 ```mermaid
 flowchart TB
-  subgraph browser [Browser]
-    UI["Diary (/) · Search (/search) · Login (/login)"]
+  subgraph browser [Browser / PWA]
+    UI["Home · Show / season / episode · History · Lists · Watchlist<br/>Profile · Search · Settings · Login"]
   end
 
-  subgraph app ["Next.js app — log.sims.computer"]
+  subgraph app ["Next.js app — tvlog.sims.computer · tv.stim.at · tvlog.stim.at"]
     direction LR
     subgraph api ["API routes (BFF — everything same-origin)"]
       AUTH["/api/auth/*<br/>OAuth + app-password sessions"]
-      LOGAPI["/api/log · /api/diary"]
+      LOGAPI["/api/log · /api/history · /api/lists<br/>/api/watchlist · /api/favorite · /api/follow …"]
       TPROXY["/api/tmdb/*<br/>search + title proxy<br/>(key stays server-side)"]
       NIMG["/_next/image<br/>poster proxy"]
     end
@@ -34,8 +34,11 @@ flowchart TB
       SESS["iron-session<br/>sealed httpOnly cookie"]
       RECLIB["records lib<br/>(lexicon shapes, upserts)"]
       TMDBLIB["TMDB client + cache"]
+      APPV["appview<br/>(SQLite index + readers)"]
     end
   end
+
+  JET["Jetstream<br/>(live commits)"]
 
   IMP["scripts/import-trakt.ts<br/>(CLI, Trakt export zip)"]
 
@@ -53,7 +56,11 @@ flowchart TB
   AUTH --> IDR
   AUTH -->|"OAuth (DPoP) or<br/>com.atproto.server.createSession"| PDS
   LOGAPI --> RECLIB
+  LOGAPI -->|"reads when ready"| APPV
   RECLIB -->|"putRecord / listRecords"| PDS
+  RECLIB -->|"write-through"| APPV
+  APPV -->|"backfill"| PDS
+  JET --> APPV
   TPROXY --> TMDBLIB
   TMDBLIB -->|"titles · posters · genres"| TMDB
   NIMG --> TMDB
@@ -67,12 +74,11 @@ Invariants worth knowing without reading code:
 - **Two auth paths**: OAuth (confidential client, DPoP) for humans; app-password sessions for the importer and automation. `/api/auth/test-login` and `/api/debug/**` are gated (`src/lib/debugRoutes.ts`): on under `next dev`; in a production build only with `TVLOG_DEBUG_ROUTES=on`, which `.aviator/scripts/preview-setup.sh` sets; otherwise 404. test-login also needs the `ATP_TEST_*` secrets (preview only).
 - **Narrow OAuth scopes** (`src/lib/atproto/scopes.ts`): neither OAuth client asks for `transition:generic`, so the consent screen lists only tvlog's data, never the user's Bluesky profile, posts, follows or preferences. Both ask only for `repo:` on the six public-repo collections the app writes, all its own (`at.stim.tv.log`, `.settings`, `.favorite`, `.list`, `.listItem`, `.follow`); the spaces client adds `include:at.stim.tv.permissions`. With `TVLOG_OAUTH_INCLUDE=on` the six collapse into one `include:at.stim.tv.authApp` (falling back to the explicit scopes on `invalid_scope`). A session granted an older scope that can't write the lists is asked to sign in again (`ReauthPrompt`, [lexicons §11](./lexicons.md#11-own-lists-december-2026)); one that can't write follows is asked only when it taps Follow ([lexicons §12](./lexicons.md#12-follows-december-2026)).
 - **Sign-in state**: the iron-session cookie (400 days) names the DID; the tokens behind it live server-side — OAuth sessions and the client signing key, plus the latest rotated app-password tokens — in JSON files under `TVLOG_DATA_DIR` (`src/lib/durableStore.ts`), so a restart doesn't sign anyone out. Unset (dev), they are in memory. The device remembers accounts in `localStorage` (`tvlog.rememberedAccounts`) for one-tap "Continue as" on `/login`.
-- **Client reuse**: `experimental.staleTimes` (`next.config.ts`) keeps each visited page's RSC payload in the browser for 5 minutes, so going back to a page, or tapping into one again, within that window paints it instantly with no server render. The price is that every client mutation must call `router.refresh()` on success, which drops that cache: the log sheet's callers (Watching card, episode row, episode page — catch-up included), note save/delete, watchlist add/remove (show page and `/watchlist` grid), spaces changes in Settings, and the end of an import. Sign-in and sign-out are full page loads, which start with an empty cache. A new write path that skips `router.refresh()` shows stale pages for up to 5 minutes. The service worker still caches no pages.
 - **Several hosts, one app**: the instance answers on every origin in `TVLOG_HOSTS` (tvlog.sims.computer, tv.stim.at, tvlog.stim.at), each a separate OAuth client and a separate cookie jar; anything built from a host comes from that allowlist, never from a raw `Host` header. See [Hosts](#hosts).
-- **Single-process assumptions**: OAuth login state (one round trip) is in-memory, and the TMDB cache's hot tier is per process (its disk tier is one SQLite file). Fine for one instance. The appview itself is single-process too: one SQLite connection and one Jetstream socket per process.
-
 - **Client reuse**: `experimental.staleTimes` (`next.config.ts`) keeps each visited page's RSC payload in the browser for 5 minutes, so going back to a page, or tapping into one again, within that window paints it instantly with no server render. The price is that every client mutation must call `router.refresh()` on success, which drops that cache: the log sheet's callers (Watching card, episode row, episode page — catch-up included), note save/delete, watchlist add/remove (show page and `/watchlist` grid), list changes (the add-to-list sheet when it closes after a change, and every edit on `/lists` and a list page), spaces changes in Settings, and the end of an import. Sign-in and sign-out are full page loads, which start with an empty cache. A new write path that skips `router.refresh()` shows stale pages for up to 5 minutes. The service worker also keeps saved copies of visited pages, but serves them only when the server can't be reached — see [Offline](#offline).
-- **Single-process assumptions**: OAuth login state (one round trip) and the TMDB cache are in-memory. Fine for one instance; these can move to the appview's store. The appview itself is single-process too: one SQLite connection and one Jetstream socket per process.
+- **Single-process assumptions**: OAuth login state (one round trip) is in memory, and the TMDB cache's hot tier is per process (its disk tier is one SQLite file under `TVLOG_DATA_DIR`). Fine for one instance. The appview itself is single-process too: one SQLite connection and one Jetstream socket per process.
+- **Stranger-chosen hosts go through the SSRF guard** (`src/lib/net/safeFetch.ts`): the server sits on a home network, and a DID document, PDS URL or authorization server is chosen by whoever signs in or is looked up. The OAuth client, every `AtpAgent`, identity resolution (did:web documents; the PDS URL a document names is vetted) and every direct read of someone's PDS use it: https on the default port, public addresses only (the connection goes to a vetted address), no redirects, timeouts and a size cap. Fixed hosts (TMDB, `plc.directory`, `bsky.social`, `public.api.bsky.app`, the relay) use plain `fetch` with a timeout.
+- **Fails closed without a session secret**: a production server without a 32+ char `SESSION_SECRET` refuses to start (`src/lib/sessionOptions.ts`, `src/instrumentation.ts`).
 
 ## Deeper dives
 
@@ -85,10 +91,10 @@ Invariants worth knowing without reading code:
 - [Profiles and follows — other people's pages, following on tvlog, Find friends](#profiles-and-follows), below
 - [Friends and guests — who gets what](#friends-and-guests), below
 - [Resource metrics — where the server's time and memory go](#resource-metrics), below
-
 - [Hosts — one instance on several domains](#hosts), below
 - [Offline — saved pages in the service worker](#offline), below
-- Deploy topology (nimbus, Cloudflare) — *not built yet; same*
+- [Deploy — the container on nimbus, behind Cloudflare](./deploy.md)
+- [Configuration — every environment variable](./config.md)
 
 ## Hosts
 

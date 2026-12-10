@@ -8,6 +8,9 @@ flowchart TB
     LIST["at.stim.tv.list — key = listType<br/>currently_watching_tv_shows · watched_tv_shows<br/>tv_show_watchlist"]
     ITEM["at.stim.tv.listItem — one per show, key &lt;tmdbId&gt;<br/>identifiers (tmdbId/imdbId) · display fields (posterUrl, genres, credits)<br/>watchedEpisodes"]
     WATCH["at.stim.tv.log — one per play (the diary layer)<br/>watchedAt · tags · note · rewatch · season/episode"]
+    FAV["at.stim.tv.favorite — key = the subject<br/>show · season · episode"]
+    FOLLOW["at.stim.tv.follow — one per followed account<br/>key = their DID"]
+    SET["at.stim.tv.settings/self<br/>where diary + notes live · display name"]
   end
   ITEM -->|listUri| LIST
   WATCH -->|"subject (strongRef, optional)<br/>work = tmdbId + mediaType"| ITEM
@@ -33,6 +36,10 @@ flowchart TB
 tvlog's own lexicons live in `lexicons/at.stim.tv.*.json` and are published from the `tv.stim.at` authority ([lexicons §4](./lexicons.md#4-how-to-change-a-lexicon)). The vendored `social.popfeed.feed.*` copies there are reference only: tvlog reads Popfeed's records for the one-time copy and writes none. Popfeed's shapes were verified against the Popfeed developer's live repo (2026-07-25), and Popfeed's own published schemas (DNS `_lexicon.feed.popfeed.social`) were read on 2026-12-08: they now include `social.popfeed.feed.log` (dated experiences) and `listItem.status`.
 
 `tv_show_watchlist` is our own coinage, not a value seen in the wild (Popfeed has `movie_watchlist`, no TV one); it stays the watchlist shelf's `listType` and record key.
+
+## Favorites
+
+A favorite show, season or episode is an `at.stim.tv.favorite` record in the user's public repo (always, even when the diary lives in a space): `tmdbId` and `createdAt`, plus `season` / `episode` for a season or an episode, and the display copies `title` and `posterUrl`. The record key is the subject: `1396` (show), `1396-s2` (season), `1396-s1e4` (episode), so favoriting is a `putRecord` at that key, checking is a `getRecord` and un-favoriting a `deleteRecord`. No `mediaType`: it is TV by name. A separate record type rather than a field on the log, so someone's favorites can be read without reading their logs. Details: [lexicons §9](./lexicons.md#9-favorites-december-2026).
 
 ## Follows
 

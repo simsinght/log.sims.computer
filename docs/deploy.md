@@ -1,5 +1,7 @@
 # Deploy: tvlog on nimbus
 
+Every environment variable the app reads: [config.md](./config.md).
+
 How the production instance runs. Network path: **Cloudflare (proxied DNS for
 `tvlog.sims.computer`, `tv.stim.at`, `tvlog.stim.at`) → apartment public IP →
 router → nimbus → DSM routing → container on port 3000**. One container
@@ -15,9 +17,10 @@ serves all three domains (`docs/architecture.md` → Hosts).
   nimbus) and `docker compose pull` on the NAS — or, registry-free,
   `docker save … | gzip` → scp → `sudo docker load`.
 - **Runtime**: `infra/compose.yaml` as a **Container Manager Project** on
-  nimbus, rooted at `~/tvlog/` next to a `.env` (chmod 600) holding exactly:
+  nimbus, rooted at `~/tvlog/` next to a `.env` (chmod 600) holding:
   `TVLOG_HOSTS=https://tvlog.sims.computer,https://tv.stim.at,https://tvlog.stim.at`,
-  `BASE_URL=https://tvlog.sims.computer`, `SESSION_SECRET`, `TMDB_API_KEY`.
+  `BASE_URL=https://tvlog.sims.computer`, `SESSION_SECRET`, `TMDB_API_KEY`
+  (and optionally `TVLOG_METRICS_TOKEN` for `/api/metrics`).
   `TVLOG_HOSTS` lists every public origin, **primary first**: stored
   sign-ins from before multi-host belong to the primary, and an unknown host
   is answered as it, so `tvlog.sims.computer` must stay first. Unset, it

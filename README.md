@@ -47,7 +47,9 @@ but new accounts are capped, and things change often.
 - **Notes can be public, friends-only or private.** Friends-only notes are readable only by your
   mutual follows on tvlog; private notes only by you.
 - **Trakt import** from Trakt's official export zip.
-- **Works offline** for pages you've already opened.
+- **Works offline, read-only**, for signed-in pages you've already opened (the installed app's
+  service worker keeps saved copies and shows them only when the server can't be reached;
+  saving anything needs a connection).
 
 ## Your data
 
@@ -102,7 +104,7 @@ flowchart LR
   metadata (whose note, which episode) on disk, never the text.
 
 More: [architecture](docs/architecture.md), [access patterns](docs/access-patterns.md),
-[badges](docs/badges.md), [deploy](docs/deploy.md).
+[badges](docs/badges.md), [deploy](docs/deploy.md), [configuration](docs/config.md).
 
 ## Running it locally
 
@@ -117,6 +119,8 @@ parameters the index uses) and a
 | `SESSION_SECRET` | 32+ characters. Required in production (the server refuses to start without it); `next dev` falls back to a dev constant |
 | `TVLOG_DATA_DIR` | optional: where sign-ins, the index and caches are kept. Unset, they're in memory and the index is off |
 | `TVLOG_HOSTS` / `BASE_URL` | optional: the public origin(s); defaults to `http://localhost:3000` |
+
+Every other variable (ops switches, limits, upstreams) is in [docs/config.md](docs/config.md).
 
 ```sh
 npm ci
