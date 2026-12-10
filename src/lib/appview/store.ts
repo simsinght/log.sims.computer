@@ -46,6 +46,9 @@ import {
 import type { FriendLog, FriendProfile, NetworkEvent, NetworkLog } from "../friends/feed.ts";
 import { searchFold } from "../displayName.ts";
 import { SOCIAL_MIGRATION, socialStore } from "./socialStore.ts";
+import { byRkeyDesc, countOf, didsOf, precisionOf, toRaw, type RawRecord, type Row } from "./storeRows.ts";
+
+export type { RawRecord } from "./storeRows.ts";
 
 export const DRIVER = "node:sqlite";
 
@@ -3014,39 +3017,6 @@ export interface ListItemWithEpisodes {
   episodes: { season: number; episode: number; tmdbId: string | null }[];
 }
 
-export interface RawRecord {
-  rkey: string;
-  cid: string;
-  value: Record<string, unknown>;
-}
-
-// Sorted in JS rather than ORDER BY rkey: with it SQLite walks the account's
-// whole primary key instead of the narrow secondary index (CROSS JOIN pins
-// the indexed side as the outer loop). Byte order, like the PDS's.
-function byRkeyDesc(a: { rkey: string }, b: { rkey: string }): number {
-  return a.rkey < b.rkey ? 1 : a.rkey > b.rkey ? -1 : 0;
-}
-
-// node:sqlite types every row as Record<string, SQLOutputValue>. The row
-// mappers below say what a query's columns are, each in one place
-// (scripts/appview-check.ts runs them against a real database).
-type Row = Record<string, unknown>;
-
-/** A `SELECT COUNT(*) AS n` row's count. */
-function countOf(row: Row | undefined): number {
-  return (row as { n: number }).n;
-}
-
-/** Each row's `did` column. */
-function didsOf(rows: Row[]): string[] {
-  return rows.map((r) => r.did as string);
-}
-
-/** A `SELECT rkey, cid, json` row as the record it holds. */
-function toRaw(r: Row): RawRecord {
-  return { rkey: r.rkey as string, cid: r.cid as string, value: JSON.parse(r.json as string) as Record<string, unknown> };
-}
-
 function decodeCursor(c: string | null | undefined): { ms: number; rkey: string } | null {
   if (!c) return null;
   const i = c.indexOf(":");
@@ -3054,10 +3024,6 @@ function decodeCursor(c: string | null | undefined): { ms: number; rkey: string 
   const ms = Number(c.slice(0, i));
   const rkey = c.slice(i + 1);
   return Number.isFinite(ms) && rkey ? { ms, rkey } : null;
-}
-
-function precisionOf(v: unknown): WatchRow["watchedAtPrecision"] {
-  return v === "year" || v === "month" || v === "day" ? v : null;
 }
 
 function toWatch(r: Record<string, unknown>): WatchRow {
