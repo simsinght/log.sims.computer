@@ -268,7 +268,9 @@ console.log("the fallback before the copy: what the copy will write, read only")
   const st = await records.getShowListItem(agent, DID, 1396);
   check("show page: state and ticks", st?.state === "watching" && st.watchedEpisodes.length === 3, st);
   const lists = await import("../src/lib/atproto/lists.ts");
-  const custom = await lists.getCustomLists(agent, DID);
+  const custom = (await import("../src/lib/listHomes.ts")).customListsOf(
+    (await lists.ownListView(agent, DID, await lists.pdsPublicRecords(agent, DID))).resolved,
+  );
   check("custom lists: the two tvlog lists", custom.map((l) => `${l.name}:${l.count}`).join() === "Empty:0,kids:2", custom);
   check("still nothing written", pds.writes.length === 0, pds.writes);
 

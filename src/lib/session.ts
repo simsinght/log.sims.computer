@@ -48,6 +48,9 @@ export interface AppSession {
   // a day has passed, Friends reads as unavailable rather than offering the
   // same sign-in again (src/lib/friendsNotes/access.ts).
   friendsGrantMissingAt?: number;
+  // The same for Friends / Private lists (the list collections in the
+  // friends and diary entries of the permission set): src/lib/ownLists.ts.
+  listsGrantMissingAt?: number;
 }
 
 export { sessionOptions } from "@/lib/sessionOptions";

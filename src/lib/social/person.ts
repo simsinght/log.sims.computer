@@ -22,12 +22,19 @@
  * on someone else's shows, never the shared one.
  */
 import { getStore, indexReadiness } from "@/lib/appview/service";
-import { customListsFromIndex, recentSeasonKeysFromIndex } from "@/lib/appview/readers";
+import { customListFromIndex, customListsFromIndex, recentSeasonKeysFromIndex } from "@/lib/appview/readers";
 import { toWatchRecord, WATCH_COLLECTION } from "@/lib/atproto/records";
 import { SETTINGS_COLLECTION, SETTINGS_RKEY, defaultMode, modeFromRecord } from "@/lib/atproto/diaryMode";
 import { isSpacesPdsUrl } from "@/lib/atproto/spaces-hosts";
 import { FAVORITE_COLLECTION, byNewest, toFavorite, type Favorite } from "@/lib/favorites";
-import { LIST_COLLECTION, LIST_ITEM_COLLECTION, toCustomLists, type CustomList } from "@/lib/lists";
+import {
+  LIST_COLLECTION,
+  LIST_ITEM_COLLECTION,
+  toCustomListDetail,
+  toCustomLists,
+  type CustomList,
+  type CustomListDetail,
+} from "@/lib/lists";
 import {
   enrichRecentSeasons,
   isEpisodeWatch,
@@ -193,4 +200,51 @@ export async function personView(did: string): Promise<PersonResult> {
       favorites: r.data.favorites,
     },
   };
+}
+
+// --- one public list ------------------------------------------------------------------
+
+// Items read for one list on the PDS path: every page up to this (the list
+// holds at most 500 shows, but its items share the collection with the
+// shelves and the other lists).
+const LIST_ITEM_PAGES = 20;
+
+/**
+ * One of `did`'s PUBLIC custom lists with its shows (the read-only list
+ * page), or null when there is no such public list. The index when it holds
+ * the account's lists, else their PDS (bounded; a guest pays one profile
+ * read). Never a Friends or Private list: those live in spaces this never
+ * reads (src/lib/friendsLists.ts reads a mutual's Friends lists).
+ */
+export async function personList(
+  did: string,
+  rkey: string,
+): Promise<{ ok: true; list: CustomListDetail | null } | { ok: false; reason: "slow-down" | "unavailable" }> {
+  try {
+    const store = getStore();
+    if (store && store.getAccount(did) && store.hasOwnLists(did) && indexReadiness(did).ready) {
+      return { ok: true, list: customListFromIndex(store, did, rkey) };
+    }
+  } catch (err) {
+    console.warn("[person] index list read failed; reading the PDS", { error: errName(err) });
+  }
+  if (!(await takeGuestProfileRead())) return { ok: false, reason: "slow-down" };
+  try {
+    const rec = await getPublicRecord(did, LIST_COLLECTION, rkey);
+    if (!rec) return { ok: true, list: null };
+    const uri = `at://${did}/${LIST_COLLECTION}/${rkey}`;
+    const items = await listPublicRecords(did, LIST_ITEM_COLLECTION, { limit: 100, maxPages: LIST_ITEM_PAGES });
+    return {
+      ok: true,
+      list: toCustomListDetail(
+        { uri, value: rec.value },
+        items.records
+          .filter((r) => r.value.listUri === uri)
+          .map((r) => ({ uri: `at://${did}/${LIST_ITEM_COLLECTION}/${r.rkey}`, value: r.value })),
+      ),
+    };
+  } catch (err) {
+    console.warn("[person] list read failed", { error: errName(err) });
+    return { ok: false, reason: "unavailable" };
+  }
 }

@@ -22,7 +22,7 @@ import { resolveIdentity } from "@/lib/atproto/identity";
 import { setWriteListener, type WriteEvent } from "@/lib/atproto/writeObserver";
 import type { RecordRouting } from "@/lib/atproto/routing";
 import { DRIVER, openStore, type AccountRow, type Store } from "./store";
-import { FOLLOW, PUBLIC_COLLECTIONS, WATCH, isIndexedCollection } from "./derive";
+import { FOLLOW, LIST, LIST_ITEM, PUBLIC_COLLECTIONS, WATCH, isIndexedCollection } from "./derive";
 import { friendsFollowChanged } from "@/lib/friendsNotes/server";
 import { runBackfill } from "./backfill";
 import { createJetstream, jetstreamHealth, type JetEvent, type Jetstream } from "./jetstream";
@@ -307,6 +307,11 @@ function onWrite(e: WriteEvent): void {
     }
     if (!isIndexedCollection(e.collection)) return;
     const source = e.dest.kind === "space" ? "space" : "repo";
+    // A Friends or Private list (src/lib/listHomes.ts) lives in a space and
+    // must never reach the list tables other viewers' queries read; and a
+    // space delete at the same key as a public record (a list moving
+    // between homes) must not remove the public row.
+    if ((e.collection === LIST || e.collection === LIST_ITEM) && source === "space") return;
     if (e.collection === WATCH) {
       const routing = S.routingByDid.get(e.did);
       if ((routing === "space") !== (source === "space")) return;

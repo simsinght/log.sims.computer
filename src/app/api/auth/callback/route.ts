@@ -14,7 +14,7 @@ import {
   parseUpgradePurpose,
   safeNextPath,
 } from "@/lib/authGate";
-import { scopeHasFriendsGrant } from "@/lib/atproto/scopes";
+import { scopeCanKeepListsIn, scopeHasFriendsGrant } from "@/lib/atproto/scopes";
 import { forgetFriendsProbe } from "@/lib/friendsNotes/access";
 import { tiers } from "@/lib/tiers/server";
 import { enableFriendsNotes, enablePrivateNotes } from "@/lib/privateNotesSettings";
@@ -112,9 +112,24 @@ export async function GET(request: NextRequest) {
     // it, so an upgrade that came back without it (the permission set not
     // yet published with it) isn't offered again straight away.
     forgetFriendsProbe(did);
-    const friendsGranted = scopeHasFriendsGrant(await tokenScope(oauthSession), did);
+    const scope = await tokenScope(oauthSession);
+    const friendsGranted = scopeHasFriendsGrant(scope, did);
     if (friendsGranted) session.friendsGrantMissingAt = undefined;
-    else if (upgradeDid === did && purpose !== "private") session.friendsGrantMissingAt = Date.now();
+    else if (upgradeDid === did && purpose !== "private" && purpose !== "lists") session.friendsGrantMissingAt = Date.now();
+    // Friends / Private lists: the list collections in both space entries.
+    // A sign-in made for them that comes back without them (the permission
+    // set not yet republished) makes them "unavailable" for a day instead
+    // of offering the same sign-in again (src/lib/ownLists.ts).
+    const listsGranted = scopeCanKeepListsIn(scope, did, "friends") && scopeCanKeepListsIn(scope, did, "private");
+    if (listsGranted) session.listsGrantMissingAt = undefined;
+    else if (upgradeDid === did && purpose === "lists") session.listsGrantMissingAt = Date.now();
+
+    if (upgradeDid && purpose === "lists") {
+      await session.save();
+      console.info("[callback] lists upgrade", { result: upgradeDid === did && tag === "spaces" && listsGranted ? "granted" : "missing" });
+      const back = safeNextPath(request.cookies.get(NEXT_COOKIE)?.value) ?? "/";
+      return clearFlowCookies(NextResponse.redirect(new URL(back, origin), { status: 302 }));
+    }
 
     if (upgradeDid && purpose !== "private") {
       // Friends-only notes: Settings' Friends ("friends"), or an editor /
@@ -168,7 +183,7 @@ export async function GET(request: NextRequest) {
       // public. Back to Settings with one calm line.
       const declined = params.has("error");
       const back =
-        purpose === "grant"
+        purpose === "grant" || purpose === "lists"
           ? (safeNextPath(request.cookies.get(NEXT_COOKIE)?.value) ?? "/")
           : `/settings?notes=${declined ? (purpose === "friends" ? "friends-declined" : "declined") : "error"}`;
       return clearFlowCookies(NextResponse.redirect(new URL(back, origin), { status: 302 }));

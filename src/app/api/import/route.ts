@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { writeFile, unlink } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { homeDest, spaceHomeRecords } from "@/lib/ownLists";
 import { join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { getAuthedAgent } from "@/lib/atproto/agent";
@@ -143,8 +144,18 @@ export async function POST(request: NextRequest) {
     // Diary records follow the account's routing (its diary space on a spaces
     // PDS, failing closed there); the shelf stays public.
     const routing = await resolveRouting(agent, await getSession());
+    // The account's Friends / Private lists (src/lib/listHomes.ts): a Trakt
+    // list of the same name gets its new shows there, in its own home.
+    const otherHomes = await Promise.all(
+      (["friends", "private"] as const).map(async (home) => {
+        const r = await spaceHomeRecords(agent, did, home);
+        const strip = (x: { uri: string; value: Record<string, unknown> }) => ({ uri: x.uri, cid: "", value: x.value });
+        return { dest: homeDest(did, home), lists: r.lists.map(strip), items: r.items.map(strip) };
+      }),
+    );
     const plan = await computePlan(agent, did, parsed, {
       diary: routing.diary,
+      otherHomes,
     });
 
     // Parked until the user confirms (POST /api/import/start); a guest's may

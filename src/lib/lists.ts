@@ -239,6 +239,9 @@ export interface CustomList {
   count: number;
   // The newest few shows' posters (newest first), for the list's tile.
   posters: (string | null)[];
+  // Where it lives (src/lib/listHomes.ts): the public repo (absent: public),
+  // the friends space or the diary space.
+  home?: "public" | "friends" | "private";
 }
 
 export interface CustomListDetail extends CustomList {
@@ -322,6 +325,7 @@ export interface ListMembership {
   name: string;
   count: number;
   has: boolean;
+  home?: "public" | "friends" | "private";
 }
 
 export function toMemberships(

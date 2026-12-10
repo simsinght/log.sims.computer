@@ -33,6 +33,7 @@ import type { Agent } from "@atproto/api";
 import type { ImportCounts, ImportPlan, ImportProgress, ImportResult, ImportScope } from "./importer.ts";
 import { executeImport, planPoints, type ImportPace } from "./importer.ts";
 import { agentHost } from "@/lib/atproto/write";
+import { forgetOwnLists } from "@/lib/ownLists";
 import { importEstimateMessage, isBlueskyHost, reportsLimits } from "@/lib/atproto/writeBudget";
 import { openKeyValueMap, type KeyValueMap } from "@/lib/durableStore";
 import { createImportQueue } from "@/lib/tiers/importQueue";
@@ -339,6 +340,9 @@ function runJob(
     },
   })
     .then((result: ImportResult) => {
+      // Shows added to a Friends / Private list went to its space: the
+      // owner's in-memory copy of those homes is read again.
+      if (plan.listPlans.some((p) => p.dest && p.toAdd.length > 0)) forgetOwnLists(did);
       job.result = result;
       job.phase = "done";
       job.finishedAt = Date.now();

@@ -5,6 +5,7 @@ import {
   addSpaceMember,
   createWatchlistSpace,
   detectSpacesCapability,
+  diarySpaceUri,
   errFields,
   getAppSpaces,
   isOwnedBy,
@@ -13,6 +14,8 @@ import {
 import { spacesExpectedFor } from "@/lib/atproto/spaces-hosts";
 import { refreshSessionMode } from "@/lib/atproto/diaryMode";
 import { upstreamError } from "@/lib/apiErrors";
+import { spaceHomeRecords } from "@/lib/ownLists";
+import { normalizeSpaceUri } from "@/lib/atproto/space-uri";
 
 export const runtime = "nodejs";
 
@@ -155,6 +158,23 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ uri });
     }
     if (action === "addMember") {
+      // A diary member could read the owner's Private lists (they live in
+      // the diary space, src/lib/listHomes.ts): refused while there are any.
+      let isDiary = false;
+      try {
+        isDiary = normalizeSpaceUri(space) === diarySpaceUri(agent.did);
+      } catch {
+        isDiary = false;
+      }
+      if (isDiary) {
+        const priv = await spaceHomeRecords(agent, agent.did, "private");
+        if (priv.lists.length > 0) {
+          return NextResponse.json(
+            { error: "You have private lists, which diary members could read. Make them Friends or Public first." },
+            { status: 409 },
+          );
+        }
+      }
       const identifier =
         typeof body.identifier === "string" ? body.identifier : "";
       const { did } = await addSpaceMember(agent, space, identifier);

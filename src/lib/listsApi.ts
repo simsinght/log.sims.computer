@@ -12,7 +12,12 @@ export function parseTmdbId(raw: unknown): number | null {
 /** A ListError as its status and message; anything else as an upstream failure. */
 export function listError(err: unknown) {
   if (err instanceof ListError) {
-    return NextResponse.json({ error: err.message }, { status: err.status });
+    // `reauth: "lists"`: a new sign-in would allow a Friends / Private list.
+    // No X-Tvlog-Reauth header: the control offers the sign-in itself.
+    return NextResponse.json(
+      { error: err.message, ...(err.reauth ? { reauth: err.reauth } : {}) },
+      { status: err.status },
+    );
   }
   return upstreamError(err);
 }

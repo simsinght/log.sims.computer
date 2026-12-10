@@ -73,17 +73,17 @@ import { ownFriendsNotesFor } from "@/lib/friendsNotes/server";
 import { privateNotesFor } from "@/lib/privateNotesIndex";
 import type { RawRecord, Store } from "./store";
 import { listFavorites } from "@/lib/atproto/favorites";
-import { getCustomList, getCustomLists, getMemberships } from "@/lib/atproto/lists";
+import { ownListView, pdsPublicRecords, type OwnListView } from "@/lib/atproto/lists";
 import {
   LIST_COLLECTION,
   toCustomListDetail,
   toCustomLists,
-  toMemberships,
   type CustomList,
   type CustomListDetail,
   type ListMembership,
   type ListRecordIn,
 } from "@/lib/lists";
+import { customListOf, customListsOf, membershipsOf, type HomeRecords } from "@/lib/listHomes";
 import type { Favorite } from "@/lib/favorites";
 import { isFilterActive, type HistoryFilter } from "@/lib/historyFilter";
 import {
@@ -645,47 +645,58 @@ export function readinessFor(did: string, routing: RecordRouting) {
   return indexReadiness(did, routing);
 }
 
-// --- custom lists (src/lib/lists.ts) ----------------------------------------
-// Readiness without a routing check, like showListItem: lists and their items
-// live in the public repo under either routing.
+// --- custom lists (src/lib/lists.ts, src/lib/listHomes.ts) ----------------------
+// The PUBLIC home is read from the index (readiness without a routing check,
+// like showListItem: public lists live in the public repo under either
+// routing) or the PDS. The owner's Friends and Private lists come from their
+// spaces, read with their own session and kept in memory only
+// (src/lib/ownLists.ts); they never touch the index.
 
 function listIn(did: string, collection: string, records: RawRecord[]): ListRecordIn[] {
   return records.map((r) => ({ uri: `at://${did}/${collection}/${r.rkey}`, value: r.value }));
 }
 
+function publicHomeFromIndex(store: Store, did: string): HomeRecords {
+  return {
+    home: "public",
+    lists: listIn(did, LIST_COLLECTION, store.listRecordsRaw(did)),
+    items: listIn(did, LIST_ITEM_COLLECTION, store.customListItemRecords(did)),
+  };
+}
+
+/** The caller's lists in every home (see the section header). */
+async function ownLists(agent: Caller, reader: string): Promise<OwnListView> {
+  const did = agent.did;
+  const pub = await indexOrPds(
+    reader,
+    readyListStore(did),
+    (store) => publicHomeFromIndex(store, did),
+    () => pdsPublicRecords(agent, did),
+  );
+  return ownListView(agent, did, pub);
+}
+
 /**
- * The account's custom lists (name, count, the tile's posters), by name.
- * Index: the stored list containers and non-shelf listItems through the same
- * transform (toCustomLists). PDS: a listRecords walk of both collections.
+ * The account's custom lists in every home (name, count, the tile's
+ * posters, home), by name.
  */
 export async function customLists(agent: Caller): Promise<CustomList[]> {
-  const did = agent.did;
-  return indexOrPds(
-    "lists",
-    readyListStore(did),
-    (store) => customListsFromIndex(store, did),
-    () => getCustomLists(agent, did),
-  );
+  return customListsOf((await ownLists(agent, "lists")).resolved);
 }
 
+/** The caller's lists with what Settings' "Who can see what" needs. */
+export async function ownListsSummary(agent: Caller): Promise<{ lists: CustomList[]; complete: boolean }> {
+  const view = await ownLists(agent, "lists");
+  return { lists: customListsOf(view.resolved), complete: view.read.friends && view.read.private };
+}
+
+/** Someone's PUBLIC custom lists from the index (other people's profiles: src/lib/social/person.ts). */
 export function customListsFromIndex(store: Store, did: string): CustomList[] {
-  return toCustomLists(
-    listIn(did, LIST_COLLECTION, store.listRecordsRaw(did)),
-    listIn(did, LIST_ITEM_COLLECTION, store.customListItemRecords(did)),
-  );
+  const pub = publicHomeFromIndex(store, did);
+  return toCustomLists(pub.lists, pub.items);
 }
 
-/** One custom list with its shows, or null (no such list, or not a custom one). */
-export async function customList(agent: Caller, rkey: string): Promise<CustomListDetail | null> {
-  const did = agent.did;
-  return indexOrPds(
-    "list",
-    readyListStore(did),
-    (store) => customListFromIndex(store, did, rkey),
-    () => getCustomList(agent, did, rkey),
-  );
-}
-
+/** Someone's PUBLIC list from the index, or null. */
 export function customListFromIndex(store: Store, did: string, rkey: string): CustomListDetail | null {
   const list = store.listRecordsRaw(did).find((r) => r.rkey === rkey);
   if (!list) return null;
@@ -696,18 +707,12 @@ export function customListFromIndex(store: Store, did: string, rkey: string): Cu
   );
 }
 
-/** For the add-to-list sheet: every custom list and whether the show is on it. */
+/** One of the caller's custom lists (any home) with its shows, or null. */
+export async function customList(agent: Caller, rkey: string): Promise<CustomListDetail | null> {
+  return customListOf((await ownLists(agent, "list")).resolved, rkey);
+}
+
+/** For the add-to-list sheet: every custom list (any home) and whether the show is on it. */
 export async function listMemberships(agent: Caller, tmdbId: number): Promise<ListMembership[]> {
-  const did = agent.did;
-  return indexOrPds(
-    "list-memberships",
-    readyListStore(did),
-    (store) =>
-      toMemberships(
-        listIn(did, LIST_COLLECTION, store.listRecordsRaw(did)),
-        listIn(did, LIST_ITEM_COLLECTION, store.customListItemRecords(did)),
-        tmdbId,
-      ),
-    () => getMemberships(agent, did, tmdbId),
-  );
+  return membershipsOf((await ownLists(agent, "list-memberships")).resolved, tmdbId);
 }

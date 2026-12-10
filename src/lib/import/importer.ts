@@ -131,6 +131,10 @@ export interface ListPlan {
   privacy: string;
   // The account's existing custom list of this name (reused), or null: created.
   uri: string | null;
+  // Where that existing list lives when it isn't the public repo (a Friends
+  // or Private list, src/lib/listHomes.ts): its shows are added there. New
+  // lists are always public.
+  dest?: WriteDestination;
   toAdd: WatchlistEntry[];
   already: number;
 }
@@ -158,6 +162,11 @@ export interface ComputePlanOptions {
   // Diary destination from resolveRouting (the diary space for spaces
   // accounts). Defaults to the public repo.
   diary?: WriteDestination;
+  // The account's Friends / Private lists (read by the server, which can
+  // reach its spaces; the CLI passes none): their names count against the
+  // limit and are matched like public ones, and a matched list gets its new
+  // shows in its own home, never the public repo.
+  otherHomes?: { dest: WriteDestination; lists: RepoRecord[]; items: RepoRecord[] }[];
 }
 
 const noop: Logger = () => {};
@@ -244,11 +253,19 @@ export async function computePlan(
   );
   const watchlistSkipped = watchlistEntries.length - watchlistToCreate.length;
 
+  const others = opts.otherHomes ?? [];
   const { plans: listPlans, counts: listCounts } = planCustomLists(
     parsed.customLists ?? [],
-    existingLists,
-    existingItems,
+    [...existingLists, ...others.flatMap((h) => h.lists)],
+    [...existingItems, ...others.flatMap((h) => h.items)],
   );
+  // A matched list outside the public repo keeps its home.
+  const homeOf = new Map<string, WriteDestination>();
+  for (const h of others) for (const l of h.lists) homeOf.set(l.uri, h.dest);
+  for (const p of listPlans) {
+    const d = p.uri ? homeOf.get(p.uri) : undefined;
+    if (d) p.dest = d;
+  }
 
   const counts: ImportCounts = {
     events: events.length,
@@ -867,7 +884,7 @@ async function writeCustomLists(
         const listUri = uri;
         await withRateLimit(
           () =>
-            writeCreate(agent, PUBLIC_REPO, {
+            writeCreate(agent, p.dest ?? PUBLIC_REPO, {
               repo: did,
               collection: LIST_ITEM_COLLECTION,
               rkey: customItemRkey(rkeyOf(listUri), entry.tmdbId),

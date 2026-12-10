@@ -82,6 +82,15 @@ export const COUNTERS = [
   "friendsNotes.fetchMs",
   "friendsNotes.skippedAuthors", // over the per-render author cap, or a guest's allowance
   "friendsNotes.textCacheHits",
+  // Friends / Private lists (src/lib/ownLists.ts, src/lib/friendsLists.ts):
+  // the owner's space reads, and viewers' reads of a friend's lists. Counts
+  // and durations only.
+  "ownLists.reads",
+  "ownLists.readFailures",
+  "friendsLists.fetches",
+  "friendsLists.fetchFailures",
+  "friendsLists.renderTimeouts",
+  "friendsLists.fetchMs",
   // The search's Members scope (src/app/api/members/search): searches,
   // suggestion lists (empty query), refusals (rate limit), rows returned;
   // the directory's tvlog-name reads (members' settings records) and their

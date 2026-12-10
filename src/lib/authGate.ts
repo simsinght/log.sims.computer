@@ -17,11 +17,12 @@ export const UPGRADE_COOKIE = "tvlog_upgrade";
 // What that upgrade is for: "private" (Settings: private notes; also what an
 // absent cookie means), "friends" (Settings: friends-only notes by default),
 // or "grant" (an editor or a show page: just the newer grant, then back to
-// the page it came from).
+// the page it came from), or "lists" (a list's Friends / Private choice:
+// the list grants, then back to the page it came from).
 export const UPGRADE_PURPOSE_COOKIE = "tvlog_upgrade_for";
-export type UpgradePurpose = "private" | "friends" | "grant";
+export type UpgradePurpose = "private" | "friends" | "grant" | "lists";
 export function parseUpgradePurpose(raw: unknown): UpgradePurpose {
-  return raw === "friends" || raw === "grant" ? raw : "private";
+  return raw === "friends" || raw === "grant" || raw === "lists" ? raw : "private";
 }
 
 // Exact paths reachable without a session. Everything not listed here (or

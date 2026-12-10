@@ -35,14 +35,14 @@ function toSettings(notes: string, origin: string): NextResponse {
  */
 export async function POST(request: Request) {
   // Form fields (all optional): `for` = "private" (default) | "friends" |
-  // "grant", and `next` = where a "grant" upgrade comes back to (a
+  // "grant" | "lists", and `next` = where a "grant" or "lists" upgrade comes back to (a
   // same-origin path; Settings otherwise).
   let purpose = parseUpgradePurpose(undefined);
   let next = "/settings";
   try {
     const form = await request.formData();
     purpose = parseUpgradePurpose(form.get("for"));
-    if (purpose === "grant") next = safeNextPath(String(form.get("next") ?? "")) ?? "/";
+    if (purpose === "grant" || purpose === "lists") next = safeNextPath(String(form.get("next") ?? "")) ?? "/";
   } catch {
     // no form body: the private-notes upgrade, as before
   }

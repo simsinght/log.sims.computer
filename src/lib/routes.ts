@@ -64,3 +64,8 @@ export function profileHref(actor: string): string {
   // Handles and DIDs are URL-safe as they are, but for a did:web's "%".
   return `/profile/${/^[A-Za-z0-9._:-]+$/.test(actor) ? actor : encodeURIComponent(actor)}`;
 }
+
+// Someone else's list, read-only (public, or Friends for a mutual).
+export function personListHref(actor: string, rkey: string): string {
+  return `${profileHref(actor)}/lists/${rkey}`;
+}

@@ -55,6 +55,22 @@ globalThis.fetch = (async (input: unknown) => {
 const L = await import("../src/lib/lists.ts");
 const records = await import("../src/lib/atproto/records.ts");
 const lists = await import("../src/lib/atproto/lists.ts");
+const LH = await import("../src/lib/listHomes.ts");
+// The owner's view across every home (the fake agent has no spaces: the
+// public home only), without the `home` label the index readers don't add.
+type Ag = Parameters<typeof lists.pdsPublicRecords>[0];
+const ownView = async (agent: Ag) => (await lists.ownListView(agent, DID, await lists.pdsPublicRecords(agent, DID))).resolved;
+const unlabel = <T extends { home?: unknown }>(x: T) => {
+  const { home: _home, ...rest } = x;
+  void _home;
+  return rest;
+};
+const getMemberships = async (agent: Ag, _did: string, tmdbId: number) => LH.membershipsOf(await ownView(agent), tmdbId);
+const getCustomList = async (agent: Ag, _did: string, rkey: string) => {
+  const d = LH.customListOf(await ownView(agent), rkey);
+  return d ? unlabel(d) : null;
+};
+const getCustomLists = async (agent: Ag, _did?: string) => (LH.customListsOf(await ownView(agent))).map(unlabel);
 const { parseExport } = await import("../src/lib/import/parse.ts");
 const { computePlan, executeImport, planPoints } = await import("../src/lib/import/importer.ts");
 const { indexExistingItems } = await import("../src/lib/import/records.ts");
@@ -135,6 +151,11 @@ class Repo {
             async applyWrites(p: { writes: { $type: string; collection: string; rkey?: string; value?: Record<string, unknown> }[] }) {
               const results = p.writes.map((w) => {
                 const rkey = w.rkey ?? tid();
+                if (w.$type.endsWith("#delete")) {
+                  self.coll(w.collection).delete(rkey);
+                  self.ops.push(`delete ${w.collection}`);
+                  return {};
+                }
                 self.coll(w.collection).set(rkey, w.value ?? {});
                 self.ops.push(`create ${w.collection}`);
                 return { uri: uri(w.collection, rkey), cid: `c-${rkey}` };
@@ -248,7 +269,7 @@ console.log("app writes (src/lib/atproto/lists.ts)");
 
   const b = await lists.createList(agent, DID, "Later");
   await lists.addShowToList(agent, DID, b.rkey, { tmdbId: 1396, title: "BB" });
-  const m = await lists.getMemberships(agent, DID, 1396);
+  const m = await getMemberships(agent, DID, 1396);
   check("a show on two lists; memberships by name", m.map((x) => `${x.name}:${x.has}:${x.count}`).join() === "Comfort:true:2,Later:true:1", m);
 
   const ren = await lists.renameList(agent, DID, a.rkey, "Cozy");
@@ -272,7 +293,7 @@ console.log("app writes (src/lib/atproto/lists.ts)");
   const rm = await lists.removeShowFromList(agent, DID, a.rkey, 999);
   check("remove: one item gone, the watchlist item kept", rm.removed === 1 && repo.coll(ITEM).has("999") && !repo.coll(ITEM).has(`${a.rkey}-999`));
 
-  const detail = await lists.getCustomList(agent, DID, a.rkey);
+  const detail = await getCustomList(agent, DID, a.rkey);
   check("the list page's read: name, one show", detail?.name === "Cozy" && detail.shows.map((s) => s.tmdbId).join() === "1396", detail);
 
   const del = await lists.deleteList(agent, DID, a.rkey);
@@ -300,12 +321,12 @@ console.log("app writes (src/lib/atproto/lists.ts)");
   console.log("appview index = PDS");
   const s = openStore(":memory:");
   for (const c of [LIST, ITEM]) for (const [rkey, value] of repo.coll(c)) s.applyUpsert(DID, c, rkey, `c-${rkey}`, "repo", value);
-  const pdsLists = await lists.getCustomLists(agent, DID);
+  const pdsLists = await getCustomLists(agent, DID);
   const ixLists = readers.customListsFromIndex(s, DID);
   check("custom lists: index = PDS", JSON.stringify(ixLists) === JSON.stringify(pdsLists) && ixLists.length === 1, { ixLists, pdsLists });
   check(
     "one list: index = PDS",
-    JSON.stringify(readers.customListFromIndex(s, DID, b.rkey)) === JSON.stringify(await lists.getCustomList(agent, DID, b.rkey)),
+    JSON.stringify(readers.customListFromIndex(s, DID, b.rkey)) === JSON.stringify(await getCustomList(agent, DID, b.rkey)),
   );
   check("a shelf by rkey is no custom list (index)", readers.customListFromIndex(s, DID, "tv_show_watchlist") === null);
   const custom = s.customListItemRecords(DID);

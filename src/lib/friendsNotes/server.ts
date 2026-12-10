@@ -512,6 +512,43 @@ function pruneTexts(): void {
   for (const [k, e] of S.own) if (e.expiresAt <= now) S.own.delete(k);
 }
 
+/**
+ * Every record of `collection` in `author`'s friends space as `viewer` may
+ * read it: the viewer's own credential (minted and cached as for notes),
+ * through the same guarded transport and the server-wide fetch gate. Up to
+ * `maxPages` pages of 100. Throws when the space can't be read (not a
+ * member, no space, the PDS down). Friends lists use this
+ * (src/lib/friendsLists.ts).
+ */
+export async function readFriendsSpaceAs(
+  viewerAgent: Agent,
+  viewer: string,
+  author: string,
+  collection: string,
+  maxPages: number,
+): Promise<{ rkey: string; value: Record<string, unknown> }[]> {
+  return S.gate.run(async () => {
+    const space = friendsSpaceUri(author);
+    const mgr = await SpaceCredentialManager.create(viewerAgent, viewer, transport);
+    if (!mgr.hasCredential(space)) count("friendsNotes.credentialMints");
+    const out: { rkey: string; value: Record<string, unknown> }[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < maxPages; page++) {
+      const res = await mgr.listRecords(space, author, { collection, limit: 100, cursor });
+      for (const r of res.records) out.push({ rkey: r.uri.split("/").pop() ?? "", value: r.value });
+      cursor = res.cursor;
+      if (!cursor || res.records.length === 0) break;
+    }
+    return out;
+  });
+}
+
+/** When `viewer`'s cached credential for `author`'s friends space stops being used, or null. */
+export async function friendsCredentialExpiry(viewerAgent: Agent, viewer: string, author: string): Promise<number | null> {
+  const mgr = await SpaceCredentialManager.create(viewerAgent, viewer, transport);
+  return mgr.credentialExpiresAt(friendsSpaceUri(author));
+}
+
 /** The author's friends-note text as `viewer` may read it, fetched with the viewer's credential. */
 async function fetchAuthor(viewerAgent: Agent, viewer: string, author: string): Promise<void> {
   const started = Date.now();
