@@ -12,10 +12,16 @@ import {
   createSnapshotStore,
   type HistorySnapshot,
   type ListPart,
+  type SnapshotStore,
   type SnapshotView,
 } from "@/lib/historySnapshot";
 
 export const historySnapshots = createSnapshotStore();
+
+// The same machinery for another paged list that should come back as it was
+// left (/profile/notes): its own store, passed to the hooks below in place
+// of History's (`store`, History's by default).
+export { createSnapshotStore };
 
 const isBrowser = typeof window !== "undefined";
 
@@ -48,23 +54,26 @@ function returningTo(href: string): boolean {
  * it was left: the snapshot to restore, or null. A fresh visit (`account`
  * given: the page itself, not its loading fallback) starts a new snapshot.
  */
-export function useRestoreDecision(account?: string | null): HistorySnapshot | null {
+export function useRestoreDecision(
+  account?: string | null,
+  store: SnapshotStore = historySnapshots,
+): HistorySnapshot | null {
   const [restore] = useState<HistorySnapshot | null>(() => {
     if (!isBrowser) return null;
     const href = here();
-    const snap = returningTo(href) ? historySnapshots.restorable(href, account ?? null) : null;
+    const snap = returningTo(href) ? store.restorable(href, account ?? null) : null;
     if (snap) return snap;
-    if (account !== undefined) historySnapshots.begin(account, href);
+    if (account !== undefined) store.begin(account, href);
     return null;
   });
   return restore;
 }
 
 /** For history/loading.tsx: the snapshot to show while the page is fetched again, if any. */
-export function peekRestore(): HistorySnapshot | null {
+export function peekRestore(store: SnapshotStore = historySnapshots): HistorySnapshot | null {
   if (!isBrowser) return null;
   const href = here();
-  return returningTo(href) ? historySnapshots.restorable(href, null) : null;
+  return returningTo(href) ? store.restorable(href, null) : null;
 }
 
 export const RestoreContext = createContext<HistorySnapshot | null>(null);
@@ -77,17 +86,25 @@ export function useRestoredList<Row>(view: SnapshotView): ListPart<Row> | null {
 }
 
 /** Keeps this list's rows in the snapshot (null: nothing loaded yet). */
-export function useKeepList<Row>(view: SnapshotView, part: ListPart<Row> | null): void {
+export function useKeepList<Row>(
+  view: SnapshotView,
+  part: ListPart<Row> | null,
+  store: SnapshotStore = historySnapshots,
+): void {
   const { rows, cursor, shownQuery } = part ?? {};
   useEffect(() => {
-    if (rows) historySnapshots.patchList(here(), view, { rows, cursor, shownQuery: shownQuery ?? null });
-  }, [view, rows, cursor, shownQuery]);
+    if (rows) store.patchList(here(), view, { rows, cursor, shownQuery: shownQuery ?? null });
+  }, [view, rows, cursor, shownQuery, store]);
 }
 
 /** Keeps the rest of the page's state in the snapshot. */
-export function useKeepPage(part: Parameters<typeof historySnapshots.patch>[1], deps: unknown[]): void {
+export function useKeepPage(
+  part: Parameters<typeof historySnapshots.patch>[1],
+  deps: unknown[],
+  store: SnapshotStore = historySnapshots,
+): void {
   useEffect(() => {
-    historySnapshots.patch(here(), part);
+    store.patch(here(), part);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
 }
@@ -97,7 +114,7 @@ export function useKeepPage(part: Parameters<typeof historySnapshots.patch>[1], 
  * keeps it in the snapshot while the page is up. A layout effect, so it stops
  * listening before the next page scrolls to its top.
  */
-export function useKeepScroll(restore: HistorySnapshot | null): void {
+export function useKeepScroll(restore: HistorySnapshot | null, store: SnapshotStore = historySnapshots): void {
   const target = useRef(restore?.scrollY ?? null);
   useLayoutEffect(() => {
     const y = target.current;
@@ -114,7 +131,7 @@ export function useKeepScroll(restore: HistorySnapshot | null): void {
       if (raf) return;
       raf = requestAnimationFrame(() => {
         raf = 0;
-        historySnapshots.patch(here(), { scrollY: Math.round(window.scrollY) });
+        store.patch(here(), { scrollY: Math.round(window.scrollY) });
       });
     };
     window.addEventListener("scroll", onScroll, { passive: true });
@@ -123,7 +140,8 @@ export function useKeepScroll(restore: HistorySnapshot | null): void {
       cancelAnimationFrame(raf);
       cancelAnimationFrame(fix);
     };
-  }, []);
+    // `store` is a module constant: this still runs once per mount.
+  }, [store]);
 }
 
 // One re-check per list per return: the loading fallback, the Episodes

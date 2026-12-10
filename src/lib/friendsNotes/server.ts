@@ -32,7 +32,7 @@ import {
   putReadMembers,
   removeMembers,
 } from "@/lib/atproto/spaces";
-import { listRecords, type WriteDestination } from "@/lib/atproto/write";
+import { getRecord, listRecords, type WriteDestination } from "@/lib/atproto/write";
 import {
   FRIENDS_SPACE_FAILED,
   NOTE_COLLECTION,
@@ -93,6 +93,12 @@ interface Globals {
   budget: ReturnType<typeof createSpaceBudget>;
   gate: ReturnType<typeof createGate>;
 }
+
+// The owner's own friends-note text fetched one record at a time (a page of
+// /profile/notes), keyed `${did} ${rkey}`: memory only, minutes, like `own`.
+const pageTexts = singleton("__tvlogOwnFriendsPageTexts", () =>
+  ttlCache<string, string>({ ttlMs: LIMITS.ownTextTtlMs, max: 5000 }),
+);
 
 const S: Globals = singleton("__tvlogFriendsNotes", (): Globals => ({
   running: new Map(),
@@ -365,11 +371,13 @@ export function recordFriendsNoteWrite(did: string, rkey: string, record: Record
     const meta = record ? noteMeta(record) : null;
     store()?.setFriendNote(did, rkey, meta);
     const own = S.own.get(did);
+    const text = record ? noteTextOf(record) : null;
     if (own) {
-      const text = record ? noteTextOf(record) : null;
       if (text) own.texts.set(rkey, text);
       else own.texts.delete(rkey);
     }
+    if (text) pageTexts.set(`${did} ${rkey}`, text);
+    else pageTexts.delete(`${did} ${rkey}`);
   } catch (err) {
     warn("index write-through failed", err);
   }
@@ -447,6 +455,78 @@ export async function ownFriendsNotesFor(agent: Agent, did: string): Promise<Rea
     return fresh && fresh.expiresAt > Date.now() ? fresh.texts : new Map();
   } catch {
     return new Map();
+  }
+}
+
+/**
+ * The owner's friends-only note text for just these rkeys (one page of
+ * /profile/notes, which pages by the metadata index): the in-memory copy
+ * when it is fresh, else one getRecord per note not held yet (at most
+ * LIMITS.concurrency at once), held in memory minutes. Never written to
+ * SQLite. A note that can't be read is simply absent from the answer.
+ */
+export async function ownFriendsNoteTexts(
+  agent: Agent,
+  did: string,
+  rkeys: readonly string[],
+): Promise<ReadonlyMap<string, string>> {
+  const out = new Map<string, string>();
+  if (rkeys.length === 0) return out;
+  const whole = S.own.get(did);
+  const fresh = whole && whole.expiresAt > Date.now() ? whole.texts : null;
+  const missing: string[] = [];
+  for (const k of rkeys) {
+    const t = fresh?.get(k) ?? pageTexts.get(`${did} ${k}`);
+    if (t !== undefined) out.set(k, t);
+    else missing.push(k);
+  }
+  const dest: WriteDestination = { kind: "space", spaceUri: friendsSpaceUri(did) };
+  let next = 0;
+  const worker = async () => {
+    while (next < missing.length) {
+      const rkey = missing[next++];
+      try {
+        const r = await getRecord(agent, dest, { repo: did, collection: NOTE_COLLECTION, rkey });
+        const text = r ? noteTextOf(r.value) : null;
+        if (text) out.set(rkey, pageTexts.set(`${did} ${rkey}`, text));
+      } catch (err) {
+        warn("own friends note read failed", err);
+      }
+    }
+  };
+  await within(
+    Promise.all(Array.from({ length: Math.min(LIMITS.concurrency, missing.length) }, worker)).then(() => undefined),
+    FETCH_TIMEOUT_MS,
+    undefined,
+  );
+  return out;
+}
+
+/**
+ * The rkeys of the owner's friends-only notes (the metadata index; one
+ * re-list of the space first when it was never listed, or without the
+ * index, the in-memory copy). Empty without a friends space.
+ */
+export async function ownFriendsNoteKeys(agent: Agent, did: string): Promise<ReadonlySet<string>> {
+  try {
+    if (!hasSpace(did)) return new Set();
+    const st = store();
+    if (st) {
+      if (st.friendSpace(did)?.notesListedAt == null) await within(relistOwn(agent, did), LIMITS.renderBudgetMs, undefined);
+      return new Set(st.friendNoteKeys(did));
+    }
+    return new Set((await ownFriendsNotesFor(agent, did)).keys());
+  } catch {
+    return new Set();
+  }
+}
+
+/** Whether the owner has friends-only notes as far as the index knows (no network). */
+export function ownFriendsNoteCount(did: string): number {
+  try {
+    return store()?.friendNoteKeys(did).length ?? 0;
+  } catch {
+    return 0;
   }
 }
 

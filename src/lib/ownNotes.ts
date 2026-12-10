@@ -1,0 +1,147 @@
+/**
+ * /profile/notes: every note the signed-in account wrote, newest first,
+ * across the three homes (./ownNotesCore.ts decides; this file feeds it).
+ * Only ever for the caller's own DID.
+ *
+ * Where each part comes from, and what it costs:
+ *  - the logs: the watch index's light rows (readers.episodeWatchFacts:
+ *    the appview's watches table, cached per account until its next write;
+ *    else the in-memory diary index), public note text included;
+ *  - Private: the private-notes index (./privateNotesIndex.ts; the text is
+ *    already kept there, in the appview's private_notes table), only when
+ *    routing says this sign-in reaches the diary space;
+ *  - Friends: which logs have one from the friends-note metadata index
+ *    (friend_notes: no text), and the text for just the page shown, fetched
+ *    live with the owner's session and held in memory minutes
+ *    (friendsNotes/server.ownFriendsNoteTexts). Never written to SQLite.
+ * Titles: the same cached TMDB lookups /history's rows use, per page.
+ */
+import type { Agent } from "@atproto/api";
+import type { RecordRouting } from "@/lib/atproto/routing";
+import { episodeWatchFacts } from "@/lib/appview/readers";
+import { privateNotesFor } from "@/lib/privateNotesIndex";
+import { ownFriendsNoteCount, ownFriendsNoteKeys, ownFriendsNoteTexts } from "@/lib/friendsNotes/server";
+import { asWatchRecord, isFilterableWatch } from "@/lib/historySearch";
+import { historyEntries } from "@/lib/history";
+import { episodeHref } from "@/lib/routes";
+import { getStore } from "@/lib/appview/service";
+import type { EpisodeWatch } from "@/lib/watchIndex";
+import type { WatchPrecision } from "@/lib/watchDate";
+import {
+  NOTES_PAGE_SIZE,
+  episodeLine,
+  homeCounts,
+  noteCandidates,
+  notesPage,
+  type NoteCandidate,
+  type NoteHome,
+  type NotesFilter,
+} from "@/lib/ownNotesCore";
+
+type Caller = Agent & { did: string };
+
+export interface OwnNoteEntry {
+  rkey: string;
+  title: string;
+  // "S2E9 · Episode title"
+  episodeLine: string;
+  href: string;
+  watchedAt: string;
+  watchedAtPrecision?: WatchPrecision;
+  // Null when a friends note's text couldn't be read just now.
+  note: string | null;
+  home: NoteHome;
+  tags?: string[];
+}
+
+export interface OwnNotesPage {
+  entries: OwnNoteEntry[];
+  cursor?: string;
+  // Notes per home (the filter row; page 1 only).
+  counts?: Record<NotesFilter, number>;
+  // Some Friends / Private notes exist but this sign-in can't read them;
+  // a new sign-in (the editors' grant) would.
+  hidden?: boolean;
+}
+
+async function candidates(agent: Caller, routing: RecordRouting): Promise<NoteCandidate<EpisodeWatch>[]> {
+  const did = agent.did;
+  const { watches } = await episodeWatchFacts(agent, routing);
+  const repo = routing.diary.kind === "publicRepo";
+  const space = repo ? routing.notes.spaceUri : null;
+  const [privateNotes, friends] = await Promise.all([
+    space ? privateNotesFor(agent, did, space) : Promise.resolve(new Map<string, string>()),
+    repo && routing.notes.friends?.access === "ok"
+      ? ownFriendsNoteKeys(agent, did)
+      : Promise.resolve(new Set<string>()),
+  ]);
+  return noteCandidates(watches.filter(isFilterableWatch), { privateNotes, friends });
+}
+
+// Notes this sign-in can't read but a new sign-in would (by the indexes,
+// no network): friends notes without friends access, private notes without
+// a readable diary space.
+function hiddenNotes(did: string, routing: RecordRouting): boolean {
+  if (routing.diary.kind !== "publicRepo") return false;
+  const notes = routing.notes;
+  if (notes.friends?.access === "reauth" && ownFriendsNoteCount(did) > 0) return true;
+  if (!notes.spaceUri && notes.private === "reauth") {
+    try {
+      return (getStore()?.privateNotes(did).size ?? 0) > 0;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+async function entriesFor(agent: Caller, items: NoteCandidate<EpisodeWatch>[]): Promise<OwnNoteEntry[]> {
+  const did = agent.did;
+  const friendsKeys = items.filter((c) => c.home === "friends").map((c) => c.watch.rkey);
+  const [rows, friendsTexts] = await Promise.all([
+    historyEntries(items.map((c) => asWatchRecord(did, c.watch)), "as-given"),
+    ownFriendsNoteTexts(agent, did, friendsKeys),
+  ]);
+  const byUri = new Map(rows.map((r) => [r.uri, r]));
+  return items.map((c) => {
+    const w = c.watch;
+    const row = byUri.get(asWatchRecord(did, w).uri);
+    const note = c.home === "friends" ? (friendsTexts.get(w.rkey) ?? null) : (c.text ?? null);
+    return {
+      rkey: w.rkey,
+      title: row?.title ?? "",
+      episodeLine: episodeLine(w.season, w.episode, row?.episodeName),
+      href: episodeHref(Number(w.tmdbId), w.season, w.episode),
+      watchedAt: w.watchedAt,
+      ...(w.watchedAtPrecision ? { watchedAtPrecision: w.watchedAtPrecision } : {}),
+      note,
+      home: c.home,
+      ...(w.tags && w.tags.length > 0 ? { tags: w.tags } : {}),
+    };
+  });
+}
+
+/** One page of /profile/notes (`cursor` from the previous one; `filter` a home or all). */
+export async function ownNotesPage(
+  agent: Caller,
+  routing: RecordRouting,
+  opts: { cursor?: string; filter?: NotesFilter; limit?: number } = {},
+): Promise<OwnNotesPage> {
+  const all = await candidates(agent, routing);
+  const page = notesPage(all, { cursor: opts.cursor, filter: opts.filter, limit: opts.limit ?? NOTES_PAGE_SIZE });
+  const entries = await entriesFor(agent, page.items);
+  return {
+    entries,
+    ...(page.cursor ? { cursor: page.cursor } : {}),
+    ...(opts.cursor ? {} : { counts: homeCounts(all) }),
+    ...(!opts.cursor && hiddenNotes(agent.did, routing) ? { hidden: true } : {}),
+  };
+}
+
+/**
+ * The profile's Notes row: how many notes this sign-in can read, across the
+ * homes (no note text fetched; notes it can't read aren't counted).
+ */
+export async function ownNotesCount(agent: Caller, routing: RecordRouting): Promise<number> {
+  return (await candidates(agent, routing)).length;
+}

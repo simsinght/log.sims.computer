@@ -5,14 +5,19 @@ import { useEffect, useState } from "react";
 export type NoteVisibility = "public" | "friends" | "private";
 export type FriendsAccess = "ok" | "reauth" | "unavailable";
 
-// What GET /api/log/note said: whether this session can keep a note in the
-// diary space (Private), whether it can keep one friends-only (Friends: "ok",
-// or "reauth" = offered, but choosing it asks to sign in again), and the
-// Settings default for a new note.
+// What GET /api/log/note said: whether this session can keep a note
+// friends-only (Friends) and in the diary space (Private), each "ok",
+// "reauth" (offered, but choosing it asks to sign in again: one line under
+// the editor) or "unavailable" (not offered), and the Settings default for a
+// new note.
 interface NoteChoice {
-  choice: boolean;
   friends: FriendsAccess;
+  private: FriendsAccess;
   default: NoteVisibility;
+}
+
+function access(v: unknown): FriendsAccess {
+  return v === "ok" || v === "reauth" ? v : "unavailable";
 }
 
 // One answer per page for a minute: the log sheet and the note editors open
@@ -26,12 +31,13 @@ function loadNoteChoice(): Promise<NoteChoice> {
   if (cached && Date.now() - cached.at < TTL_MS) return cached.promise;
   const promise = fetch("/api/log/note", { cache: "no-store" })
     .then((r) => (r.ok ? r.json() : null))
-    .then((d: Partial<NoteChoice> | null): NoteChoice => ({
-      choice: d?.choice === true,
-      friends: d?.friends === "ok" || d?.friends === "reauth" ? d.friends : "unavailable",
+    .then((d: (Partial<NoteChoice> & { choice?: boolean }) | null): NoteChoice => ({
+      friends: access(d?.friends),
+      // An older server answered `choice` only.
+      private: d?.private !== undefined ? access(d.private) : d?.choice === true ? "ok" : "unavailable",
       default: d?.default === "private" || d?.default === "friends" ? d.default : "public",
     }))
-    .catch((): NoteChoice => ({ choice: false, friends: "unavailable", default: "public" }));
+    .catch((): NoteChoice => ({ friends: "unavailable", private: "unavailable", default: "public" }));
   cached = { at: Date.now(), promise };
   void promise.then((c) => {
     settled = c;
@@ -49,7 +55,7 @@ export function forgetNoteChoice(): void {
 export function noteOptions(c: NoteChoice): NoteVisibility[] {
   const out: NoteVisibility[] = ["public"];
   if (c.friends !== "unavailable") out.push("friends");
-  if (c.choice) out.push("private");
+  if (c.private !== "unavailable") out.push("private");
   return out;
 }
 
@@ -80,10 +86,17 @@ export function useNoteChoice(): NoteVisibility | null {
   return options.length > 1 && options.includes(choice.default) ? choice.default : null;
 }
 
-/** The options the picker shows, and whether Friends needs a new sign-in first. */
-export function useNoteOptions(): { options: NoteVisibility[]; friends: FriendsAccess } {
+/** The options the picker shows, and whether Friends / Private need a new sign-in first. */
+export function useNoteOptions(): { options: NoteVisibility[]; friends: FriendsAccess; private: FriendsAccess } {
   const choice = useChoice();
-  return choice ? { options: noteOptions(choice), friends: choice.friends } : { options: ["public"], friends: "unavailable" };
+  return choice
+    ? { options: noteOptions(choice), friends: choice.friends, private: choice.private }
+    : { options: ["public"], friends: "unavailable", private: "unavailable" };
+}
+
+/** Whether choosing `v` needs the grant sign-in first (the line under the editor). */
+export function needsGrant(v: NoteVisibility | null, c: { friends: FriendsAccess; private: FriendsAccess }): boolean {
+  return (v === "friends" && c.friends === "reauth") || (v === "private" && c.private === "reauth");
 }
 
 const LABELS: Record<NoteVisibility, string> = { public: "Public", friends: "Friends", private: "Private" };
@@ -136,8 +149,9 @@ export function NoteVisibilityPicker({
 }
 
 /**
- * Sends the browser through the sign-in that grants friends-only notes
- * (/api/auth/upgrade, for=grant), coming back to this page. A real form
+ * Sends the browser through the sign-in that grants friends-only and
+ * private notes (/api/auth/upgrade, for=grant: a token from the spaces
+ * client, which reaches both spaces), coming back to this page. A real form
  * post, so the browser follows it to the consent screen.
  */
 export function startFriendsGrant(): void {
@@ -159,15 +173,16 @@ export function startFriendsGrant(): void {
 }
 
 /**
- * Under a note editor when Friends is picked but this sign-in can't keep
- * friends-only notes yet: one line and the sign-in, at the point of use only.
+ * Under a note editor when Friends or Private is picked but this sign-in
+ * can't keep such notes yet: one line and the sign-in, at the point of use
+ * only. Saving without it is refused (never another home instead).
  */
-export function FriendsGrantLine({ visibility }: { visibility: NoteVisibility | null }) {
-  const { friends } = useNoteOptions();
-  if (visibility !== "friends" || friends !== "reauth") return null;
+export function NoteGrantLine({ visibility }: { visibility: NoteVisibility | null }) {
+  const options = useNoteOptions();
+  if (!needsGrant(visibility, options)) return null;
   return (
     <p className="flex items-center justify-between gap-3 text-xs text-gray-500">
-      <span>Friends-only notes need a new sign-in.</span>
+      <span>{visibility === "private" ? "Private notes need a new sign-in." : "Friends-only notes need a new sign-in."}</span>
       <button
         type="button"
         onClick={startFriendsGrant}

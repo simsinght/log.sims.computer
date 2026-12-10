@@ -12,6 +12,7 @@ import {
   removeSpaceMember,
 } from "@/lib/atproto/spaces";
 import { spacesExpectedFor } from "@/lib/atproto/spaces-hosts";
+import { forgetPrivateSpaceCheck } from "@/lib/privateNotesSpace";
 import { refreshSessionMode } from "@/lib/atproto/diaryMode";
 import { upstreamError } from "@/lib/apiErrors";
 import { spaceHomeRecords } from "@/lib/ownLists";
@@ -154,6 +155,8 @@ export const POST = withAuth(async (agent, request) => {
       const identifier =
         typeof body.identifier === "string" ? body.identifier : "";
       const { did } = await addSpaceMember(agent, space, identifier);
+      // Private notes check the diary space's members before the next one.
+      if (isDiary) forgetPrivateSpaceCheck(agent.did);
       return NextResponse.json({ did });
     }
     if (action === "removeMember") {

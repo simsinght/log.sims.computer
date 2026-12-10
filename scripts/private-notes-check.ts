@@ -189,8 +189,9 @@ console.log("notes routing (repoNotesRoute)");
   n = repoNotesRoute(v("private"), { method: "app_password" }, SPACE);
   check("private + app password: refused with a pointer to OAuth", n?.write === "unavailable" && n.spaceUri === null);
 
-  // Per-note Public / Private: offered only when this session can write to
-  // the space right now. Never an upgrade from the editor.
+  // Per-note Private: `choice` says this session can write to the space
+  // right now. (Since 2026-12-10 Private is also OFFERED without it, like
+  // Friends: routing.notes.private "reauth", scripts/notes-page-check.ts.)
   check("choice: spaces token, default public", repoNotesRoute(v("public"), spacesTok, SPACE)?.choice === true);
   check("choice: spaces token, default private", repoNotesRoute(v("private"), spacesTok, SPACE)?.choice === true);
   check("no choice: default-client token (private notes never turned on with this sign-in)", !repoNotesRoute(v("public"), defaultTok, SPACE)?.choice && !repoNotesRoute(v("private"), defaultTok, SPACE)?.choice);
@@ -808,10 +809,11 @@ console.log("lexicons, scope, names");
     /choice: repo && notes\.choice === true/.test(noteRoute) && /const repo = routing\.diary\.kind === "publicRepo"/.test(noteRoute) && /choice: false, default: "public", friends: "unavailable"/.test(noteRoute),
   );
   check("PUT /api/log/note and /api/log/watch pass the choice to editLog", /edit: \{ note, visibility: visibility\.value \}/.test(noteRoute) && /note,\s+visibility,\s+apply:/.test(src("../src/app/api/log/watch/route.ts")));
-  // Friends-only notes changed this: an editor may start the "grant" upgrade
-  // (for=grant: just the newer token, back to the same page), and only when
-  // Friends is chosen without it. Never the private-notes upgrade.
-  check("editors start only the friends grant (for=grant), never the private-notes upgrade", !/auth\/upgrade/.test(src("../src/components/LogDialog.tsx")) && !/auth\/upgrade/.test(src("../src/components/DiaryNotes.tsx")) && /\["for", "grant"\]/.test(src("../src/components/NoteVisibility.tsx")) && (src("../src/components/NoteVisibility.tsx").match(/form\.action = "\/api\/auth\/upgrade"/g) ?? []).length === 1);
+  // An editor may start the "grant" upgrade (for=grant: just the spaces
+  // client's token, back to the same page), only when Friends or Private is
+  // chosen without it. Never the Settings private-notes upgrade (for=private,
+  // which also changes the default).
+  check("editors start only the grant sign-in (for=grant) for Friends and Private, never the private-notes upgrade", !/auth\/upgrade/.test(src("../src/components/LogDialog.tsx")) && !/auth\/upgrade/.test(src("../src/components/DiaryNotes.tsx")) && /\["for", "grant"\]/.test(src("../src/components/NoteVisibility.tsx")) && (src("../src/components/NoteVisibility.tsx").match(/form\.action = "\/api\/auth\/upgrade"/g) ?? []).length === 1);
   const nv = src("../src/components/NoteVisibility.tsx");
   check("editors show the control only when the server offered the choice", /return options\.length > 1 && options\.includes\(choice\.default\) \? choice\.default : null;/.test(nv) && /\{shownVisibility && \(/.test(src("../src/components/LogDialog.tsx")) && /\{visibility && \(/.test(src("../src/components/DiaryNotes.tsx")));
   check("catch-up and import write no notes", !/\bnote\b/.test(src("../src/app/api/log/catch-up/route.ts")) && !/\bnote\b/.test(src("../src/lib/import/importer.ts")));

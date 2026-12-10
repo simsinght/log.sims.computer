@@ -23,11 +23,13 @@ import type { Agent } from "@atproto/api";
 import type { AppSession } from "@/lib/session";
 import { PUBLIC_REPO, type WriteDestination } from "@/lib/atproto/write";
 import { refreshSessionMode } from "@/lib/atproto/diaryMode";
-import { repoNotesRoute, type NotesRoute } from "@/lib/atproto/privateNotes";
+import { repoNotesRoute, type NotesRoute, type SpacesSupportAnswer } from "@/lib/atproto/privateNotes";
 import { friendsRouteFor } from "@/lib/friendsNotes/access";
+import { resolveIdentity } from "@/lib/atproto/identity";
 import {
   detectSpacesCapability,
   diarySpaceUri,
+  spacesSupportFor,
   watchlistSpaceExists,
   watchlistSpaceUri,
 } from "@/lib/atproto/spaces";
@@ -128,6 +130,17 @@ async function assertSpacesUsable(
   }
 }
 
+// Whether the account's PDS does spaces at all (the unauthenticated check,
+// cached per PDS for a day): decides whether Private is offered to a sign-in
+// that can't reach the diary space yet (privateNotesAccess). Never throws.
+async function pdsSpacesSupport(did: string, session: RoutingSession): Promise<SpacesSupportAnswer> {
+  try {
+    return await spacesSupportFor(session.pdsUrl ?? (await resolveIdentity(did)).pdsUrl);
+  } catch {
+    return "unknown";
+  }
+}
+
 export async function resolveRouting(
   agent: Agent,
   session: RoutingSession,
@@ -140,12 +153,11 @@ export async function resolveRouting(
   if (mode.diaryLocation === "repo") {
     // The diary is in the public repo (every account by default, bsky.social
     // included). Only the notes may be elsewhere (repoNotesRoute).
-    const notes = repoNotesRoute(
-      mode,
-      session,
-      diarySpaceUri(ownerDid),
-      await friendsRouteFor(agent, session),
-    );
+    const [friends, pdsSupport] = await Promise.all([
+      friendsRouteFor(agent, session),
+      pdsSpacesSupport(ownerDid, session),
+    ]);
+    const notes = repoNotesRoute(mode, session, diarySpaceUri(ownerDid), friends, pdsSupport);
     if (!notes) {
       // A spaces-client token on an account whose mode can't be read and
       // was never read before: it chose a space for its diary or its notes

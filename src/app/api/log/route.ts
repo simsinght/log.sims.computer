@@ -16,6 +16,7 @@ import {
   nextTid,
   parseNoteVisibility,
 } from "@/lib/atproto/privateNotes";
+import { preparePrivateNote } from "@/lib/privateNotesSpace";
 import { recordPrivateNoteWrite } from "@/lib/privateNotesIndex";
 import { ensureFriendsSpaceFor, friendsActivity, recordFriendsNoteWrite } from "@/lib/friendsNotes/server";
 import { isTvMediaType } from "@/lib/mediaType";
@@ -126,6 +127,12 @@ export const POST = withAuth(async (agent, request) => {
         throw new PrivateNoteError(FRIENDS_SPACE_FAILED, 503);
       }
       friendsActivity(agent, did);
+    }
+
+    // Private: the diary space exists and has no members (a sign-in from
+    // the editors' grant may never have created it).
+    if (privateSpace !== null && !friendsNote) {
+      await preparePrivateNote(agent, did, routing.notes, routing.diary, visibility.value, note);
     }
 
     // A server known to be refusing this account's writes right now: say so

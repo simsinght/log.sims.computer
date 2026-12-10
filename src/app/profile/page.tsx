@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import Link from "next/link";
 import type { Agent } from "@atproto/api";
 import { requireAgent } from "@/lib/requireAuth";
 import { getSession, type AppSession } from "@/lib/session";
@@ -22,6 +23,8 @@ import {
   WatchlistRow,
 } from "@/components/ProfileRows";
 import { ownDisplayName } from "@/lib/displayNameServer";
+import { ownNotesCount } from "@/lib/ownNotes";
+import { ChevronRightIcon } from "@/components/ui/icons/ChevronRightIcon";
 import ProfileHeader, { profilePageClass } from "@/components/ProfileHeader";
 import FollowCounts from "@/components/FollowCounts";
 import { followersOf, ownFollowing } from "@/lib/social/follow";
@@ -120,6 +123,33 @@ async function Lists({ agent }: { agent: Agent & { did: string } }) {
   );
 }
 
+// Notes: one plain row at the very bottom ("Notes  12 ›", the Settings
+// "Find friends" row's look; its bottom margin clears the floating corner
+// buttons) to every note (/profile/notes), counting what this sign-in can
+// read. Nothing at all without a note, and nothing while it loads.
+async function Notes({ agent, session }: { agent: Agent & { did: string }; session: AppSession }) {
+  let count = 0;
+  try {
+    count = await ownNotesCount(agent, await resolveRouting(agent, session));
+  } catch (err) {
+    console.error("[profile] notes count failed; rendering none", errFields(err));
+  }
+  if (count === 0) return null;
+  return (
+    <Link
+      href="/profile/notes"
+      prefetch={false}
+      className="mb-20 mt-8 flex min-h-11 items-center justify-between border-y border-gray-800/70 py-1 text-sm font-medium text-gray-200 transition-colors hover:text-white"
+    >
+      Notes
+      <span className="flex items-center gap-1.5 text-gray-500">
+        <span className="tabular-nums">{count}</span>
+        <ChevronRightIcon className="h-4 w-4" />
+      </span>
+    </Link>
+  );
+}
+
 // "Following 3 · Followers 2" right under the handle (the header's counts
 // line), each only when above zero (nothing at all when both are zero),
 // linking to the list (/profile/following: Following, Followers).
@@ -193,6 +223,11 @@ export default async function ProfilePage() {
             <Watchlist agent={agent} session={session} />
           </Suspense>
         </section>
+
+        {/* Last on the page, below every section. */}
+        <Suspense fallback={null}>
+          <Notes agent={agent} session={session} />
+        </Suspense>
       </div>
     </Page>
   );

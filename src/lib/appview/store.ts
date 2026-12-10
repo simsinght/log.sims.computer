@@ -1241,6 +1241,11 @@ function makeStore(db: DatabaseSync, file: string) {
       return rows.map((r) => ({ did: r.did, rkey: r.rkey, season: r.season, episode: r.episode, updatedMs: r.updated_ms }));
     },
 
+    /** The rkeys of `did`'s own friends-only notes (metadata only; /profile/notes). */
+    friendNoteKeys(did: string): string[] {
+      return (q("SELECT rkey FROM friend_notes WHERE did = ?").all(did) as { rkey: string }[]).map((r) => r.rkey);
+    },
+
     /** Whether the index holds `did`'s diary log `rkey` (a friends note is shown only while its log exists). */
     hasWatch(did: string, rkey: string): boolean {
       return q("SELECT 1 FROM watches WHERE did = ? AND rkey = ? LIMIT 1").get(did, rkey) !== undefined;

@@ -375,6 +375,19 @@ export async function historyFilterWatches(
   agent: Caller,
   routing: RecordRouting,
 ): Promise<{ watches: EpisodeWatch[]; key: string | null }> {
+  const base = await episodeWatchFacts(agent, routing);
+  return { watches: await withPrivateNotes(agent, routing, base.watches.filter(isFilterableWatch)), key: base.key };
+}
+
+/**
+ * historyFilterWatches without the note overlays: every TV episode watch
+ * with its public note only (watches.note). /profile/notes lays the other
+ * homes over it itself, a page at a time (src/lib/ownNotes.ts).
+ */
+export async function episodeWatchFacts(
+  agent: Caller,
+  routing: RecordRouting,
+): Promise<{ watches: EpisodeWatch[]; key: string | null }> {
   const did = agent.did;
   const store = readyStore(did, routing);
   const base = await indexOrPds<{ watches: EpisodeWatch[]; key: string | null }>(
@@ -398,7 +411,7 @@ export async function historyFilterWatches(
     },
     async () => ({ watches: [...(await getAllWatches(agent, did, routing.diary))], key: null }),
   );
-  return { watches: await withPrivateNotes(agent, routing, base.watches.filter(isFilterableWatch)), key: base.key };
+  return base;
 }
 
 /** The caller's logs that pass `filter` on `view` (see matchWatches). */
