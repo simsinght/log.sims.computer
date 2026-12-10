@@ -9,6 +9,7 @@ import { appviewRuntime, getStore } from "@/lib/appview/service";
 import { planFor } from "@/lib/appview/backfill";
 import { readinessFor } from "@/lib/appview/readers";
 import { runAb } from "@/lib/appview/ab";
+import { indexedWatchRkeys } from "@/lib/watchIndex";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -47,19 +48,12 @@ async function handle(agent: AuthedAgent, request: NextRequest, force: boolean) 
     const account = store.getAccount(did);
     if (!account) return NextResponse.json({ enabled: true, account: null });
 
-    // (a) The in-memory watch index (src/lib/watchIndex.ts), read from its
-    // globalThis map without touching that module: same key, same filter.
-    const key =
-      routing.diary.kind === "space" ? `${did}|space|${routing.diary.spaceUri}` : `${did}|public`;
-    const wi = (
-      globalThis as unknown as {
-        __tvlogWatchIndex?: Map<string, { watches: { rkey: string }[] | null }>;
-      }
-    ).__tvlogWatchIndex?.get(key)?.watches;
+    // (a) The in-memory watch index (src/lib/watchIndex.ts), when warm.
+    const wi = indexedWatchRkeys(did, routing.diary);
     const dbRkeys = store.tvEpisodeWatchRkeys(did);
     let watchIndex: Record<string, unknown> = { warm: false };
     if (wi) {
-      const idx = wi.map((w) => w.rkey).sort();
+      const idx = wi.sort();
       const sorted = [...dbRkeys].sort();
       watchIndex = {
         warm: true,

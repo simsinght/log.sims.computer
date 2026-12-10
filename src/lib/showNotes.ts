@@ -1,7 +1,7 @@
 import { getAuthedAgent } from "@/lib/atproto/agent";
 import { getSession } from "@/lib/session";
 import { resolveRouting } from "@/lib/atproto/routing";
-import { errFields } from "@/lib/atproto/spaces";
+import { errFields } from "@/lib/errors";
 import type { EpisodeWatch } from "@/lib/watchIndex";
 import { showDiaryWatches } from "@/lib/appview/readers";
 

@@ -31,9 +31,9 @@ import {
   detectSpacesCapability,
   diarySpaceUri,
   ensureDiarySpace,
-  errFields,
   isScopeError,
 } from "@/lib/atproto/spaces";
+import { errFields } from "@/lib/errors";
 import { getPrivateNote } from "@/lib/atproto/privateNotes";
 import type { AppSession } from "@/lib/session";
 import { friendsRouteFor } from "@/lib/friendsNotes/access";

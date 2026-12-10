@@ -7,6 +7,7 @@ import { count } from "@/lib/metrics/counters";
 import { createTokenBuckets } from "@/lib/tiers/bucket";
 import { MEMBERS, parseMemberQuery, toMemberResult } from "@/lib/members";
 import { SLOW_DOWN_MESSAGE } from "@/lib/tiers/messages";
+import { singleton } from "@/lib/singleton";
 
 export const runtime = "nodejs";
 
@@ -23,13 +24,13 @@ export const runtime = "nodejs";
  * is never logged or counted by content. With the index off: no results.
  */
 
-const g = globalThis as unknown as { __tvlogMembersSearch?: ReturnType<typeof createTokenBuckets> };
-
 function buckets() {
-  return (g.__tvlogMembersSearch ??= createTokenBuckets({
-    capacity: MEMBERS.perMinute,
-    perMinute: MEMBERS.perMinute,
-  }));
+  return singleton("__tvlogMembersSearch", () =>
+    createTokenBuckets({
+      capacity: MEMBERS.perMinute,
+      perMinute: MEMBERS.perMinute,
+    }),
+  );
 }
 
 const NO_STORE = { "Cache-Control": "no-store" };

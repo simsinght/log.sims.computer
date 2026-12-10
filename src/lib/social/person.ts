@@ -46,6 +46,8 @@ import {
 import { takeGuestProfileRead } from "@/lib/tiers/server";
 import { didDocInfo, getPublicRecord, listPublicRecords, type RemoteRecord } from "./remote";
 import { cleanDisplayName } from "@/lib/displayName";
+import { singleton } from "@/lib/singleton";
+import { ttlCache } from "@/lib/ttlCache";
 
 /** Read caps per view (PDS path). */
 export const PERSON_LIMITS = {
@@ -156,10 +158,10 @@ async function fromPds(did: string): Promise<PersonData> {
 
 // --- the view -------------------------------------------------------------------------
 
-const g = globalThis as unknown as {
-  __tvlogPeople?: { cache: Map<string, { at: number; data: PersonData }>; inflight: Map<string, Promise<PersonData>> };
-};
-const S = (g.__tvlogPeople ??= { cache: new Map(), inflight: new Map() });
+const S = singleton("__tvlogPeople", () => ({
+  cache: ttlCache<string, PersonData>({ ttlMs: CACHE_TTL_MS, max: CACHE_MAX }),
+  inflight: new Map<string, Promise<PersonData>>(),
+}));
 
 /**
  * The public tvlog data of `did` (never the viewer's own: the page redirects
@@ -168,7 +170,7 @@ const S = (g.__tvlogPeople ??= { cache: new Map(), inflight: new Map() });
  */
 export async function personData(did: string): Promise<{ ok: true; data: PersonData } | { ok: false; reason: "slow-down" | "unavailable" }> {
   const hit = S.cache.get(did);
-  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return { ok: true, data: hit.data };
+  if (hit) return { ok: true, data: hit };
   const indexed = fromIndex(did);
   if (indexed) return { ok: true, data: indexed };
   let p = S.inflight.get(did);
@@ -178,10 +180,7 @@ export async function personData(did: string): Promise<{ ok: true; data: PersonD
     S.inflight.set(did, p);
   }
   try {
-    const data = await p;
-    if (S.cache.size >= CACHE_MAX) S.cache.delete(S.cache.keys().next().value as string);
-    S.cache.set(did, { at: Date.now(), data });
-    return { ok: true, data };
+    return { ok: true, data: S.cache.set(did, await p) };
   } catch (err) {
     console.warn("[person] PDS read failed", { error: errName(err) });
     return { ok: false, reason: "unavailable" };

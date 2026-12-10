@@ -58,6 +58,10 @@ import {
   reconcileDue,
   selectForRender,
 } from "./core";
+import { inRoot } from "@/lib/rootContext";
+import { singleton } from "@/lib/singleton";
+import { errName } from "@/lib/errors";
+import { ttlCache, type TtlCache } from "@/lib/ttlCache";
 
 const MINUTE = 60_000;
 const NEGATIVE_TTL_MS = 2 * MINUTE;
@@ -78,7 +82,7 @@ interface Globals {
   // Authors whose friends space is known to exist (without the store too).
   created: Set<string>;
   // When each author's space was last confirmed with the PDS.
-  ensured: Map<string, number>;
+  ensured: TtlCache<string, true>;
   // `${viewer} ${author}` -> the author's friends-note text as the viewer may read it.
   texts: Map<string, TextEntry>;
   // Owner's own friends-note text.
@@ -90,22 +94,21 @@ interface Globals {
   gate: ReturnType<typeof createGate>;
 }
 
-const g = globalThis as unknown as { __tvlogFriendsNotes?: Globals };
-const S: Globals = (g.__tvlogFriendsNotes ??= {
+const S: Globals = singleton("__tvlogFriendsNotes", (): Globals => ({
   running: new Map(),
   tried: new Map(),
   timers: new Map(),
   created: new Set(),
-  ensured: new Map(),
+  ensured: ttlCache<string, true>({ ttlMs: ENSURE_TTL_MS }),
   texts: new Map(),
   own: new Map(),
   ownRunning: new Map(),
   touched: new Map(),
   budget: createSpaceBudget(),
   gate: createGate(),
-});
+}));
 
-S.ensured ??= new Map();
+S.ensured ??= ttlCache<string, true>({ ttlMs: ENSURE_TTL_MS });
 
 function store() {
   try {
@@ -115,19 +118,9 @@ function store() {
   }
 }
 
-function errName(err: unknown): string {
-  const e = err as { name?: string; status?: number; error?: string };
-  return [e?.name, e?.status, e?.error].filter((x) => x !== undefined && x !== "").join(":") || "unknown";
-}
-
 function warn(msg: string, err?: unknown): void {
   // Error names/codes only: never a DID, handle, title or note text.
   console.warn(`[friendsNotes] ${msg}`, err === undefined ? "" : { error: errName(err) });
-}
-
-function detached<T>(fn: () => T): T {
-  const root = (globalThis as { __tvlogRootContext?: <R>(f: () => R) => R }).__tvlogRootContext;
-  return root ? root(fn) : fn();
 }
 
 /** `p`, or `fallback` once `ms` have passed. Never rejects. */
@@ -208,7 +201,7 @@ function markPending(did: string): void {
 export function reconcileFriends(did: string, agent?: Agent | null): Promise<void> {
   const inflight = S.running.get(did);
   if (inflight) return inflight;
-  const p = detached(async () => {
+  const p = inRoot(async () => {
     const st = store();
     if (!st) return;
     const started = Date.now();
@@ -276,11 +269,10 @@ export async function ensureFriendsSpaceFor(agent: Agent, did: string): Promise<
   const uri = friendsSpaceUri(did);
   // Checked against the PDS at most every ten minutes (a getSpace, or the
   // create), so a space removed elsewhere is made again before the next write.
-  const seen = S.ensured.get(did);
-  if (seen && Date.now() - seen < ENSURE_TTL_MS) return uri;
+  if (S.ensured.get(did)) return uri;
   await ensureFriendsSpace(agent, did);
   S.created.add(did);
-  S.ensured.set(did, Date.now());
+  S.ensured.set(did, true);
   try {
     store()?.setFriendSpace(did, { createdAt: Date.now() });
   } catch {
@@ -385,7 +377,7 @@ function relistOwn(agent: Agent, did: string): Promise<void> {
   const touched = new Set<string>();
   S.touched.set(did, touched);
   const dest: WriteDestination = { kind: "space", spaceUri: friendsSpaceUri(did) };
-  const p = detached(async () => {
+  const p = inRoot(async () => {
     const texts = new Map<string, string>();
     const rows: { rkey: string; tmdbId: string; season: number | null; episode: number | null; updatedMs: number }[] = [];
     let cursor: string | undefined;
@@ -471,7 +463,7 @@ const transport: SpaceTransport = {
     return (await didDocInfo(did)).pds.origin;
   },
   async post(service, nsid, body) {
-    const r = await detached(() =>
+    const r = await inRoot(() =>
       guardedRequestJson(new URL(`/xrpc/${nsid}`, service), { method: "POST", body }, {
         name: "FriendsNotes",
         timeoutMs: FETCH_TIMEOUT_MS,
@@ -484,7 +476,7 @@ const transport: SpaceTransport = {
   async get(service, nsid, params, headers) {
     const url = new URL(`/xrpc/${nsid}`, service);
     for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
-    const r = await detached(() =>
+    const r = await inRoot(() =>
       guardedRequestJson(url, { headers }, { name: "FriendsNotes", timeoutMs: FETCH_TIMEOUT_MS, maxBytes: 1024 * 1024 }),
     );
     if (r.status !== 200) throw xrpcError(r.status, r.json);

@@ -9,7 +9,7 @@ import {
   parseUpgradePurpose,
   safeNextPath,
 } from "@/lib/authGate";
-import { errFields } from "@/lib/atproto/spaces";
+import { errFields } from "@/lib/errors";
 
 export const runtime = "nodejs";
 

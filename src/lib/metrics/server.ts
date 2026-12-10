@@ -28,6 +28,7 @@ import { passwordSessionCount } from "@/lib/atproto/passwordTokens";
 import { count, httpGroup } from "./counters";
 import { DEFAULT_INTERVAL_MS, createSampler, type Sampler } from "./sampler";
 import { openOrRecreateMetricsStore, type MetricsStore } from "./store";
+import { singleton } from "@/lib/singleton";
 
 const MB = 1024 * 1024;
 const DB_FILE = "metrics.sqlite";
@@ -39,14 +40,13 @@ interface MetricsGlobal {
   http: boolean;
   disabledReason: string | null;
 }
-const g = globalThis as unknown as { __tvlogMetrics?: MetricsGlobal };
-const S: MetricsGlobal = (g.__tvlogMetrics ??= {
+const S: MetricsGlobal = singleton("__tvlogMetrics", () => ({
   sampler: null,
   store: null,
   started: false,
   http: false,
   disabledReason: null,
-});
+}));
 
 function log(msg: string, fields?: Record<string, unknown>): void {
   if (fields) console.info(`[metrics] ${msg}`, fields);

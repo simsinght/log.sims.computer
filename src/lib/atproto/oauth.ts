@@ -30,6 +30,7 @@ import {
   SPACES_OAUTH_SCOPE,
   clientScopes,
 } from "@/lib/atproto/scopes";
+import { singleton } from "@/lib/singleton";
 
 export type { OAuthClientTag, OAuthClientRef };
 export { resolveClientTagFromState };
@@ -154,11 +155,7 @@ interface OAuthGlobals {
   clientPromises?: Record<string, Promise<NodeOAuthClient>>;
 }
 
-const globals = globalThis as typeof globalThis & {
-  __atprotoOAuth?: OAuthGlobals;
-};
-globals.__atprotoOAuth ??= {};
-const store = globals.__atprotoOAuth;
+const store = singleton<OAuthGlobals>("__atprotoOAuth", () => ({}));
 
 store.caches ??= {
   didCache: new TtlStore(60 * 60e3, 1000),

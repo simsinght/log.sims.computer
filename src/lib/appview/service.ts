@@ -33,6 +33,8 @@ import {
   noteCopied,
   sessionCanWriteLists,
 } from "@/lib/atproto/listCopy";
+import { inRoot } from "@/lib/rootContext";
+import { singleton } from "@/lib/singleton";
 
 const DB_FILE = "appview.sqlite";
 const CURSOR_KEY = "jetstream.cursor_us";
@@ -87,8 +89,7 @@ interface AppviewGlobal {
   migratedNoStore: Set<string>;
 }
 
-const g = globalThis as unknown as { __tvlogAppview?: AppviewGlobal };
-const S: AppviewGlobal = (g.__tvlogAppview ??= {
+const S: AppviewGlobal = singleton("__tvlogAppview", (): AppviewGlobal => ({
   init: "uninitialized",
   disabledReason: null,
   store: null,
@@ -109,24 +110,13 @@ const S: AppviewGlobal = (g.__tvlogAppview ??= {
   migrationAttempt: new Map(),
   migrationNotBefore: new Map(),
   migratedNoStore: new Set(),
-});
+}));
 
 S.stale ??= new Map();
 S.migrating ??= new Set();
 S.migrationAttempt ??= new Map();
 S.migrationNotBefore ??= new Map();
 S.migratedNoStore ??= new Set();
-
-// Runs `fn` in the server's root async context (captured by
-// src/instrumentation.ts), outside whichever request happened to trigger it.
-// Without this, a re-read started from a page render — or scheduled by a
-// timer that inherited one — runs inside that render's context, where
-// Next's fetch de-duplication can hand it the render's earlier listRecords
-// responses instead of reading the PDS again.
-function detached<T>(fn: () => T): T {
-  const root = (globalThis as { __tvlogRootContext?: <R>(f: () => R) => R }).__tvlogRootContext;
-  return root ? root(fn) : fn();
-}
 
 function log(msg: string, fields?: Record<string, unknown>): void {
   if (fields) console.info(`[appview] ${msg}`, fields);
@@ -356,7 +346,7 @@ function backfill(did: string, userAgent: Agent | null, why: string): Promise<bo
   S.dirty.delete(did);
   count("appview.backfills");
   if (why === "reconcile") count("appview.reconciles");
-  const p = detached(async () => {
+  const p = inRoot(async () => {
     const account = store.getAccount(did);
     if (!account) return;
     if (!account.pds) {
@@ -469,7 +459,7 @@ function migrateLists(agent: Agent, routing: RecordRouting, store: Store | null)
     logError("list copy check failed", err);
     return;
   }
-  void detached(async () => {
+  void inRoot(async () => {
     try {
       // A token from before the move can't write the new collections: stop
       // here, quietly, and let it try again after the user signs in again.
@@ -650,11 +640,11 @@ export type Readiness =
 // file gone) trips this for a minute: every reader answers from the PDS until
 // it clears, instead of failing page after page on the same broken store.
 const READ_FAILURE_COOLDOWN_MS = 60_000;
-const readFailure = globalThis as unknown as { __tvlogIndexReadFailedUntil?: number };
+const readFailure = singleton("__tvlogIndexReadFailure", () => ({ until: 0 }));
 
 /** Called by a reader whose index query threw; logs the error code only. */
 export function noteIndexReadFailure(err: unknown): void {
-  readFailure.__tvlogIndexReadFailedUntil = Date.now() + READ_FAILURE_COOLDOWN_MS;
+  readFailure.until = Date.now() + READ_FAILURE_COOLDOWN_MS;
   const e = err as { code?: string; name?: string };
   console.error("[appview] index read failed; serving from the PDS", {
     code: e?.code ?? e?.name ?? "unknown",
@@ -663,7 +653,7 @@ export function noteIndexReadFailure(err: unknown): void {
 
 export function indexReadiness(did: string, routing?: RecordRouting): Readiness {
   try {
-    if ((readFailure.__tvlogIndexReadFailedUntil ?? 0) > Date.now()) {
+    if (readFailure.until > Date.now()) {
       return { ready: false, reason: "read-failed" };
     }
     const store = getStore();

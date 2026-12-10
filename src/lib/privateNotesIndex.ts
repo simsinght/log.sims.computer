@@ -21,6 +21,8 @@ import type { Agent } from "@atproto/api";
 import { listPrivateNotes } from "@/lib/atproto/privateNotes";
 import { getStore } from "@/lib/appview/service";
 import type { Store } from "@/lib/appview/store";
+import { inRoot } from "@/lib/rootContext";
+import { singleton } from "@/lib/singleton";
 
 const STALE_MS = 15 * 60 * 1000;
 
@@ -37,12 +39,11 @@ interface Globals {
   touched: Map<string, Set<string>>;
 }
 
-const g = globalThis as unknown as { __tvlogPrivateNotes?: Globals };
-const S: Globals = (g.__tvlogPrivateNotes ??= {
+const S: Globals = singleton("__tvlogPrivateNotes", () => ({
   mem: new Map(),
   running: new Map(),
   touched: new Map(),
-});
+}));
 
 function store(): Store | null {
   try {
@@ -85,20 +86,12 @@ function current(did: string, space: string): ReadonlyMap<string, string> {
   return memFor(did, space).notes;
 }
 
-// Runs `fn` outside the request that triggered it (see appview/service.ts
-// detached: Next's fetch de-duplication must not answer a background re-read).
-function detached<T>(fn: () => T): T {
-  const root = (globalThis as { __tvlogRootContext?: <R>(f: () => R) => R })
-    .__tvlogRootContext;
-  return root ? root(fn) : fn();
-}
-
 function sync(agent: Agent, did: string, space: string): Promise<void> {
   const inflight = S.running.get(did);
   if (inflight) return inflight;
   const touched = new Set<string>();
   S.touched.set(did, touched);
-  const p = detached(async () => {
+  const p = inRoot(async () => {
     const notes = await listPrivateNotes(agent, did, space);
     const at = Date.now();
     const mem = memFor(did, space);

@@ -9,13 +9,15 @@
  * or note text; callers pass classes ("bsky" / "other", a route group, a TMDB
  * request kind), never the thing itself.
  *
- * No imports, and the numbers live on globalThis: this file is loaded by the
+ * Its one import (../singleton.ts) has none of its own, and the numbers live
+ * on globalThis: this file is loaded by the
  * importer CLI and the scripts/*-check files under Node's strip-types, and in
  * the server it can be bundled more than once (instrumentation vs route
  * chunks), but there must be one set of counters per process.
  *
  * Sampling, storage and reading: ./server.ts, ./store.ts, ./core.ts.
  */
+import { singleton } from "../singleton.ts";
 
 export const HTTP_GROUPS = ["pages", "api_log", "api_import", "api_auth", "api_other", "static"] as const;
 export type HttpGroup = (typeof HTTP_GROUPS)[number];
@@ -146,14 +148,12 @@ export const COUNTERS = [
 export type CounterName = (typeof COUNTERS)[number];
 
 type Bag = Record<string, number>;
-const g = globalThis as unknown as { __tvlogMetricCounters?: Bag };
-
 function bag(): Bag {
-  if (g.__tvlogMetricCounters) return g.__tvlogMetricCounters;
-  const b: Bag = {};
-  for (const n of COUNTERS) b[n] = 0;
-  g.__tvlogMetricCounters = b;
-  return b;
+  return singleton("__tvlogMetricCounters", () => {
+    const b: Bag = {};
+    for (const n of COUNTERS) b[n] = 0;
+    return b;
+  });
 }
 
 /** Adds `n` (default 1) to a counter. Never throws. */

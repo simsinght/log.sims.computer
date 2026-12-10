@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { errFields } from "@/lib/errors";
 import { errorJson, readJson, withAuth, type AuthedAgent } from "@/lib/route";
 import { getSession } from "@/lib/session";
 import {
@@ -6,7 +7,6 @@ import {
   createWatchlistSpace,
   detectSpacesCapability,
   diarySpaceUri,
-  errFields,
   getAppSpaces,
   isOwnedBy,
   removeSpaceMember,

@@ -9,7 +9,7 @@ import {
   writeNoteVisibility,
 } from "@/lib/privateNotesSettings";
 import { friendsRouteFor } from "@/lib/friendsNotes/access";
-import { errFields } from "@/lib/atproto/spaces";
+import { errFields } from "@/lib/errors";
 
 export const runtime = "nodejs";
 

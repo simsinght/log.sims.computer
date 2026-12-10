@@ -28,10 +28,10 @@ import { friendsRouteFor } from "@/lib/friendsNotes/access";
 import {
   detectSpacesCapability,
   diarySpaceUri,
-  errFields,
   watchlistSpaceExists,
   watchlistSpaceUri,
 } from "@/lib/atproto/spaces";
+import { errFields } from "@/lib/errors";
 import { noteRouting } from "@/lib/appview/service";
 
 export type WatchlistRoute =

@@ -4,7 +4,7 @@ import { getAuthedAgent } from "@/lib/atproto/agent";
 import { getSession } from "@/lib/session";
 import { TAGLINE } from "@/lib/siteCopy";
 import { resolveRouting } from "@/lib/atproto/routing";
-import { errFields } from "@/lib/atproto/spaces";
+import { errFields } from "@/lib/errors";
 import type { WatchingResult } from "@/lib/watching";
 import { watching as readWatching } from "@/lib/appview/readers";
 import Watching from "@/components/Watching";

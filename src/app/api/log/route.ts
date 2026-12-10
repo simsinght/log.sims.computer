@@ -20,7 +20,7 @@ import { recordPrivateNoteWrite } from "@/lib/privateNotesIndex";
 import { ensureFriendsSpaceFor, friendsActivity, recordFriendsNoteWrite } from "@/lib/friendsNotes/server";
 import { isTvMediaType } from "@/lib/mediaType";
 import { POINTS, assertWriteBudget } from "@/lib/atproto/writeBudget";
-import { errFields } from "@/lib/atproto/spaces";
+import { errFields } from "@/lib/errors";
 
 export const runtime = "nodejs";
 

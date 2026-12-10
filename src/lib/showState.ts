@@ -2,7 +2,7 @@ import { getAuthedAgent } from "@/lib/atproto/agent";
 import type { ShowListState } from "@/lib/atproto/records";
 import { favorites, showListItem } from "@/lib/appview/readers";
 import { showFavoriteKeys } from "@/lib/favorites";
-import { errFields } from "@/lib/atproto/spaces";
+import { errFields } from "@/lib/errors";
 import type { EpisodeRef } from "@/lib/nextEpisode";
 
 export interface ShowWatchState {

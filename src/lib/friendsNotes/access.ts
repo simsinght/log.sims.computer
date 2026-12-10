@@ -24,20 +24,19 @@ import { friendsSpaceUri, probeFriendsSpace, spacesSupportFor } from "@/lib/atpr
 import { grantedScope } from "@/lib/atproto/listCopy";
 import { accessFromScope } from "./core";
 import { resolveIdentity } from "@/lib/atproto/identity";
+import { singleton } from "@/lib/singleton";
+import { ttlCache } from "@/lib/ttlCache";
 
 const PROBE_TTL_MS = 10 * 60_000;
 const UNKNOWN_TTL_MS = 60_000;
 
-const g = globalThis as unknown as { __tvlogFriendsProbe?: Map<string, { ok: boolean; at: number; ttl: number }> };
-const probes = (g.__tvlogFriendsProbe ??= new Map());
+const probes = singleton("__tvlogFriendsProbe", () => ttlCache<string, boolean>({ ttlMs: PROBE_TTL_MS }));
 
 async function probed(agent: Agent, did: string): Promise<boolean> {
   const hit = probes.get(did);
-  if (hit && Date.now() - hit.at < hit.ttl) return hit.ok;
+  if (hit !== undefined) return hit;
   const r = await probeFriendsSpace(agent, did);
-  const ok = r === "exists" || r === "missing";
-  probes.set(did, { ok, at: Date.now(), ttl: r === "unknown" ? UNKNOWN_TTL_MS : PROBE_TTL_MS });
-  return ok;
+  return probes.set(did, r === "exists" || r === "missing", r === "unknown" ? UNKNOWN_TTL_MS : PROBE_TTL_MS);
 }
 
 /** Forget a cached probe (after a sign-in or a space change). */

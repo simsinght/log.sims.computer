@@ -20,6 +20,8 @@ import { getStore, indexReadiness } from "@/lib/appview/service";
 import { listOwnFollows } from "@/lib/atproto/follows";
 import { FOLLOW_COLLECTION, toFollow } from "@/lib/follows";
 import { listPublicRecords } from "./remote";
+import { singleton } from "@/lib/singleton";
+import { ttlCache } from "@/lib/ttlCache";
 
 const TTL_MS = 60_000;
 const CACHE_MAX = 500;
@@ -28,20 +30,10 @@ const REMOTE_FOLLOW_PAGES = 2;
 /** People lists (following, followers, friends): at most this many. */
 export const PEOPLE_MAX = 500;
 
-type Cached = { at: number; dids: string[] };
-const g = globalThis as unknown as { __tvlogFollowState?: { own: Map<string, Cached>; theirs: Map<string, Cached> } };
-const S = (g.__tvlogFollowState ??= { own: new Map(), theirs: new Map() });
-
-function put(map: Map<string, Cached>, key: string, dids: string[]): string[] {
-  if (map.size >= CACHE_MAX) map.delete(map.keys().next().value as string);
-  map.set(key, { at: Date.now(), dids });
-  return dids;
-}
-
-function fresh(map: Map<string, Cached>, key: string): string[] | null {
-  const hit = map.get(key);
-  return hit && Date.now() - hit.at < TTL_MS ? hit.dids : null;
-}
+const S = singleton("__tvlogFollowState", () => ({
+  own: ttlCache<string, string[]>({ ttlMs: TTL_MS, max: CACHE_MAX }),
+  theirs: ttlCache<string, string[]>({ ttlMs: TTL_MS, max: CACHE_MAX }),
+}));
 
 /** After the viewer followed or unfollowed someone. */
 export function forgetFollowState(viewer: string): void {
@@ -66,10 +58,10 @@ export async function ownFollowing(agent: Agent & { did: string }): Promise<stri
   const did = agent.did;
   const store = indexFor(did);
   if (store) return store.tvFollowing(did, PEOPLE_MAX).map((f) => f.did);
-  const hit = fresh(S.own, did);
+  const hit = S.own.get(did);
   if (hit) return hit;
   try {
-    return put(S.own, did, (await listOwnFollows(agent, did)).map((f) => f.subject).slice(0, PEOPLE_MAX));
+    return S.own.set(did, (await listOwnFollows(agent, did)).map((f) => f.subject).slice(0, PEOPLE_MAX));
   } catch (err) {
     console.warn("[follow] own follows read failed", { error: (err as { name?: string })?.name ?? "unknown" });
     return [];
@@ -98,7 +90,7 @@ export function followersOf(did: string): string[] {
 export async function theirFollowing(subject: string): Promise<string[] | null> {
   const store = indexFor(subject);
   if (store) return store.tvFollowing(subject, PEOPLE_MAX).map((f) => f.did);
-  const hit = fresh(S.theirs, subject);
+  const hit = S.theirs.get(subject);
   if (hit) return hit;
   try {
     const r = await listPublicRecords(subject, FOLLOW_COLLECTION, { limit: 100, maxPages: REMOTE_FOLLOW_PAGES });
@@ -106,7 +98,7 @@ export async function theirFollowing(subject: string): Promise<string[] | null> 
       .map((x) => toFollow(x.rkey, x.value))
       .filter((f): f is NonNullable<typeof f> => f !== null && f.subject !== subject)
       .map((f) => f.subject);
-    return put(S.theirs, subject, dids);
+    return S.theirs.set(subject, dids);
   } catch {
     return null;
   }

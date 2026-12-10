@@ -3,7 +3,7 @@ import type { Agent } from "@atproto/api";
 import { requireAgent } from "@/lib/requireAuth";
 import { getSession, type AppSession } from "@/lib/session";
 import { resolveRouting } from "@/lib/atproto/routing";
-import { errFields } from "@/lib/atproto/spaces";
+import { errFields } from "@/lib/errors";
 import type { HistoryPage } from "@/lib/history";
 import { historyPage } from "@/lib/appview/readers";
 import HistoryList from "@/components/HistoryList";

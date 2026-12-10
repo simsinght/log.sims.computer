@@ -24,6 +24,7 @@ import type {
   NodeSavedState,
   NodeSavedStateStore,
 } from "@atproto/oauth-client-node";
+import { singleton } from "../singleton.ts";
 
 export type OAuthClientTag = "default" | "spaces";
 
@@ -61,11 +62,7 @@ interface OAuthStoreGlobals {
   nonceTags?: Map<string, OAuthClientTag | OAuthClientRef>;
 }
 
-const globalRef = globalThis as typeof globalThis & {
-  __atprotoOAuthStore?: OAuthStoreGlobals;
-};
-globalRef.__atprotoOAuthStore ??= {};
-const stores = globalRef.__atprotoOAuthStore;
+const stores = singleton<OAuthStoreGlobals>("__atprotoOAuthStore", () => ({}));
 
 function stateMap(): Map<string, NodeSavedState> {
   return (stores.stateStore ??= new Map());

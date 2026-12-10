@@ -21,6 +21,7 @@ import { resolveIdentity } from "@/lib/atproto/identity";
 import type { AppSession } from "@/lib/session";
 import { spacesExpectedFor } from "@/lib/atproto/spaces-hosts";
 import { noteSignIn } from "@/lib/appview/service";
+import { errFields } from "@/lib/errors";
 
 // The unauthenticated "does this PDS support spaces" check (Settings).
 export {
@@ -95,17 +96,6 @@ function errText(err: unknown): { status?: number; text: string } {
     status: e?.status,
     text: `${e?.error ?? ""} ${e?.message ?? ""}`.toLowerCase(),
   };
-}
-
-// Structured fields for logging a caught error — status/error/message only, no
-// request/response bodies or tokens.
-export function errFields(err: unknown): {
-  status?: number;
-  error?: string;
-  message?: string;
-} {
-  const e = err as Xrpcish;
-  return { status: e?.status, error: e?.error, message: e?.message };
 }
 
 function isMethodUnsupported(err: unknown): boolean {

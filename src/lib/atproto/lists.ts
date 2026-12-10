@@ -70,6 +70,9 @@ import {
   type ListHome,
   type ResolvedList,
 } from "@/lib/listHomes";
+import { inRoot } from "@/lib/rootContext";
+import { singleton } from "@/lib/singleton";
+import { errName } from "@/lib/errors";
 
 /** A refusal the routes answer with its status (400 bad input, 404, 409). */
 export class ListError extends Error {
@@ -149,8 +152,7 @@ interface Globals {
   jobs: Map<string, MoveJob>;
   repairing: Map<string, Promise<void>>;
 }
-const g = globalThis as unknown as { __tvlogListMoves?: Globals };
-const S: Globals = (g.__tvlogListMoves ??= { jobs: new Map(), repairing: new Map() });
+const S: Globals = singleton("__tvlogListMoves", (): Globals => ({ jobs: new Map(), repairing: new Map() }));
 
 const JOB_KEEP_MS = 5 * 60_000;
 
@@ -164,16 +166,6 @@ function moving(did: string, rkey: string): boolean {
 
 function assertNotMoving(did: string, rkey: string): void {
   if (moving(did, rkey)) throw new ListError("This list is moving. Try again in a moment.", 409);
-}
-
-function detached<T>(fn: () => T): T {
-  const root = (globalThis as { __tvlogRootContext?: <R>(f: () => R) => R }).__tvlogRootContext;
-  return root ? root(fn) : fn();
-}
-
-function errName(err: unknown): string {
-  const e = err as { name?: string; status?: number; error?: string };
-  return [e?.name, e?.status, e?.error].filter((x) => x !== undefined && x !== "").join(":") || "unknown";
 }
 
 /** The move/repair I/O over the write seam, for `did`'s own repo and spaces. */
@@ -239,7 +231,7 @@ async function mayWriteHomes(agent: Agent, did: string, homes: readonly ListHome
 /** Settles lists a cut-short move left in two homes, in the background (one run per owner). */
 function scheduleRepair(agent: Agent, did: string, anomalies: ListAnomaly[]): void {
   if (S.repairing.has(did)) return;
-  const p = detached(async () => {
+  const p = inRoot(async () => {
     for (const a of anomalies) {
       if (moving(did, a.rkey)) continue;
       if (!(await mayWriteHomes(agent, did, [a.home, ...a.extraLists, ...a.strayItems]))) continue;
@@ -565,7 +557,7 @@ export async function setListHome(
       promise: Promise.resolve(),
     };
     S.jobs.set(k, job);
-    job.promise = detached(async () => {
+    job.promise = inRoot(async () => {
       try {
         const r = await moveList(homeIO(agent, did), {
           rkey,

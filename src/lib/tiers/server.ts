@@ -39,16 +39,11 @@ import {
   OWNER_DID,
   TEST_GUEST_DIDS,
 } from "./limits";
+import { inRoot } from "@/lib/rootContext";
+import { singleton } from "@/lib/singleton";
 
 export type { Admission, Tier };
 export { CLOSED_MESSAGE, SLOW_DOWN_MESSAGE } from "./messages";
-
-// Outbound calls run in the server's root async context (captured in
-// instrumentation.ts), not inside whichever render triggered the refresh.
-function inRoot<R>(fn: () => R): R {
-  const root = (globalThis as { __tvlogRootContext?: <T>(f: () => T) => T }).__tvlogRootContext;
-  return root ? root(fn) : fn();
-}
 
 async function getJson(url: URL): Promise<unknown> {
   const res = await inRoot(() =>
@@ -107,15 +102,8 @@ function dataDirFiles(): TierFiles | null {
   };
 }
 
-const g = globalThis as unknown as {
-  __tvlogTiers?: Tiers;
-  __tvlogGuestLookups?: ReturnType<typeof createTokenBuckets>;
-  __tvlogGuestProfileReads?: ReturnType<typeof createTokenBuckets>;
-};
-
 export function tiers(): Tiers {
-  if (g.__tvlogTiers) return g.__tvlogTiers;
-  g.__tvlogTiers = createTiers({
+  return singleton("__tvlogTiers", () => createTiers({
     files: dataDirFiles(),
     ownerDid: OWNER_DID,
     fetchFollowsPage,
@@ -129,15 +117,16 @@ export function tiers(): Tiers {
     maxPages: FOLLOWS_MAX_PAGES,
     overridesCheckMs: OVERRIDES_CHECK_MS,
     handleTtlMs: OVERRIDE_HANDLE_TTL_MS,
-  });
-  return g.__tvlogTiers;
+  }));
 }
 
 function guestLookups() {
-  return (g.__tvlogGuestLookups ??= createTokenBuckets({
-    capacity: GUEST_TMDB_BURST,
-    perMinute: GUEST_TMDB_PER_MINUTE,
-  }));
+  return singleton("__tvlogGuestLookups", () =>
+    createTokenBuckets({
+      capacity: GUEST_TMDB_BURST,
+      perMinute: GUEST_TMDB_PER_MINUTE,
+    }),
+  );
 }
 
 /** Server start: load the cache and overrides, and refresh the list once. */
@@ -192,11 +181,13 @@ export async function takeGuestLookup(): Promise<boolean> {
 export async function takeGuestProfileRead(): Promise<boolean> {
   const who = await currentTier();
   if (!who || who.tier !== "guest") return true;
-  g.__tvlogGuestProfileReads ??= createTokenBuckets({
-    capacity: GUEST_PROFILE_READS_PER_MIN,
-    perMinute: GUEST_PROFILE_READS_PER_MIN,
-  });
-  return g.__tvlogGuestProfileReads.take(who.did);
+  const buckets = singleton("__tvlogGuestProfileReads", () =>
+    createTokenBuckets({
+      capacity: GUEST_PROFILE_READS_PER_MIN,
+      perMinute: GUEST_PROFILE_READS_PER_MIN,
+    }),
+  );
+  return buckets.take(who.did);
 }
 
 /** Non-identifying counts for /api/healthz. */

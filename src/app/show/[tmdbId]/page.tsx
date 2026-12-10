@@ -13,7 +13,7 @@ import {
   type ShowCredits,
 } from "@/lib/tmdb";
 import SlowDown from "@/components/SlowDown";
-import { errFields } from "@/lib/atproto/spaces";
+import { errFields } from "@/lib/errors";
 import WatchlistButton from "@/components/WatchlistButton";
 import FavoriteButton from "@/components/FavoriteButton";
 import AddToList from "@/components/AddToList";

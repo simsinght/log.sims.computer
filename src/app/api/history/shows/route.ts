@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { errorJson, withAuth } from "@/lib/route";
 import { getSession } from "@/lib/session";
 import { resolveRouting } from "@/lib/atproto/routing";
-import { errFields } from "@/lib/atproto/spaces";
+import { errFields } from "@/lib/errors";
 import { isValidShowsCursor } from "@/lib/historyShows";
 import { historyShowsPage } from "@/lib/appview/readers";
 import { upstreamError } from "@/lib/apiErrors";

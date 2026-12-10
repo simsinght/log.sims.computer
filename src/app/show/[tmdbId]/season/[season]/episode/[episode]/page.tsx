@@ -12,7 +12,7 @@ import {
   type TmdbEpisode,
 } from "@/lib/tmdb";
 import SlowDown from "@/components/SlowDown";
-import { errFields } from "@/lib/atproto/spaces";
+import { errFields } from "@/lib/errors";
 import EpisodeArt from "@/components/EpisodeArt";
 import EpisodeTitleRow, {
   type SharePlacement,

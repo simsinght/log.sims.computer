@@ -18,7 +18,7 @@ import SlowDown from "@/components/SlowDown";
 import { SLOW_DOWN_MESSAGE } from "@/lib/tiers/messages";
 import ClampedText from "@/components/ClampedText";
 import ShareButton from "@/components/ShareButton";
-import { errFields } from "@/lib/atproto/spaces";
+import { errFields } from "@/lib/errors";
 import EpisodeList from "@/components/EpisodeList";
 import FavoriteButton from "@/components/FavoriteButton";
 import { favoriteEpisodes, favoriteKey } from "@/lib/favorites";

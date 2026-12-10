@@ -6,6 +6,8 @@ import { SLOW_DOWN_MESSAGE, takeGuestLookup } from "@/lib/tiers/server";
 import { addMsSince, count, tmdbKind } from "@/lib/metrics/counters";
 import { deriveTrendingTv, type TrendingShow } from "@/lib/discover";
 import { derivePersonSearch, type TmdbPersonSearchResult } from "@/lib/personSearch";
+import { singleton } from "@/lib/singleton";
+import { inRoot } from "@/lib/rootContext";
 
 export type { TmdbPersonSearchResult };
 
@@ -178,18 +180,18 @@ async function fetchTmdbJson(path: string, timeoutMs: number): Promise<unknown> 
  * TVLOG_DATA_DIR when there is one. On globalThis, like the appview: route
  * chunks and dev HMR may each load this module, but there is one file handle.
  */
-const cacheGlobal = globalThis as unknown as { __tvlogTmdbCache?: TmdbCache };
-
 function tmdbCache(): TmdbCache {
-  if (cacheGlobal.__tvlogTmdbCache) return cacheGlobal.__tvlogTmdbCache;
-  const root = (globalThis as { __tvlogRootContext?: <R>(f: () => R) => R }).__tvlogRootContext;
+  return singleton("__tvlogTmdbCache", openTmdbCache);
+}
+
+function openTmdbCache(): TmdbCache {
   const common = {
     fetchRaw: (p: string, t: number) => countedUpstream(p, () => fetchTmdbJson(p, t)),
     admit: admitLookup,
     // Background refreshes run in the server's root async context (captured
     // in src/instrumentation.ts), never inside the render that triggered
     // them, where Next's fetch de-duplication could replay its responses.
-    detached: <R,>(fn: () => R): R => (root ? root(fn) : fn()),
+    detached: inRoot,
   };
   let cache: TmdbCache;
   const dir = process.env.TVLOG_TMDB_CACHE === "off" ? null : dataDir();
@@ -212,7 +214,6 @@ function tmdbCache(): TmdbCache {
       cache = createTmdbCache({ ...common, store: null, disabledReason: "file failed to open" });
     }
   }
-  cacheGlobal.__tvlogTmdbCache = cache;
   return cache;
 }
 

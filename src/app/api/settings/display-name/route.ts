@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { errorJson, readJson, withAuth } from "@/lib/route";
-import { errFields } from "@/lib/atproto/spaces";
+import { errFields } from "@/lib/errors";
 import { upstreamError } from "@/lib/apiErrors";
 import { parseOwnDisplayName } from "@/lib/displayName";
 import { writeOwnDisplayName } from "@/lib/displayNameServer";
