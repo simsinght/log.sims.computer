@@ -4,7 +4,8 @@ import Link from "next/link";
  * The quiet line under a profile's @handle: "Following N · Followers N"
  * (plus "Friends N" on your own profile), each part a link to that person's
  * list page, each only when above zero; nothing at all when every part is
- * zero. `followsYou` (someone else's profile) adds a quiet "Follows you".
+ * zero. `followsYou` (someone else's profile) adds a quiet "Follows you"
+ * on its own line under the counts.
  */
 export default function FollowCounts({
   parts,
@@ -16,23 +17,21 @@ export default function FollowCounts({
   const shown = parts.filter((p) => p.n > 0);
   if (shown.length === 0 && !followsYou) return null;
   return (
-    <p className="max-w-full text-balance text-[13px] leading-5 text-gray-500" data-follow-counts>
-      {shown.map((p, i) => (
-        <span key={p.label} className="whitespace-nowrap">
-          {i > 0 && <span aria-hidden> · </span>}
-          <Link href={p.href} prefetch={false} className="hover:text-gray-300">
-            {p.label} <span className="font-semibold text-gray-300">{p.n.toLocaleString("en-US")}</span>
-          </Link>
-        </span>
-      ))}
-      {followsYou && (
-        <>
-          <span className="whitespace-nowrap">
-            {shown.length > 0 && <span aria-hidden> · </span>}
-            Follows you
-          </span>
-        </>
+    <>
+      {shown.length > 0 && (
+        <p className="max-w-full text-balance text-[13px] leading-5 text-gray-500" data-follow-counts>
+          {shown.map((p, i) => (
+            <span key={p.label} className="whitespace-nowrap">
+              {i > 0 && <span aria-hidden> · </span>}
+              <Link href={p.href} prefetch={false} className="hover:text-gray-300">
+                {p.label} <span className="font-semibold text-gray-300">{p.n.toLocaleString("en-US")}</span>
+              </Link>
+            </span>
+          ))}
+        </p>
       )}
-    </p>
+      {/* Its own line, so the counts never compete with it for width. */}
+      {followsYou && <p className="text-[13px] leading-5 text-gray-500">Follows you</p>}
+    </>
   );
 }
