@@ -1,11 +1,8 @@
 "use client";
 
-import { useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { PosterRowSection, POSTER_ROW_SECTION_GAP, type PosterRowItem } from "@/components/PosterRow";
-import { CloseIcon } from "@/components/ui/icons/CloseIcon";
 import { friendsWhat } from "@/lib/friends/feed";
 import { apiFetch } from "@/lib/client/apiFetch";
 import { episodeHref, profileHref, showHref } from "@/lib/routes";
@@ -42,33 +39,30 @@ function Avatar({ url, name }: { url: string | null; name: string }) {
   );
 }
 
-// A suggested person's tile: a square as tall as the 16:9 stills (82px), so
-// the row's baseline holds.
-const SQUARE_WIDTH = "w-[82px]";
+// A suggested person's tile: narrow, so several fit before the first card.
+const TILE_WIDTH = "w-[88px]";
 
-const toggle = (set: Set<string>, did: string, on: boolean) => {
-  const next = new Set(set);
-  if (on) next.add(did);
-  else next.delete(did);
-  return next;
-};
+/** The tile's quiet line: why they are here. */
+function captionFor(p: Suggestion): string {
+  return p.followsYou ? "Follows you" : p.justJoined ? "Just joined" : "On tvlog";
+}
 
 /**
- * The home's one social row, "Following" (src/lib/friends). First,
- * suggested people (on tvlog, not followed yet: who follow the viewer on
- * tvlog, and, only if they said yes, their Bluesky follows): square tiles of
- * their avatar, the name under it (to their profile) and a Follow text
- * action, a small x; never their activity. A square is a one-shot nudge:
- * pressed in any way (opened, Follow, x) it is gone for good, and it expires
- * 7 days after it was first shown (Find friends still lists everyone). Then recent logs by people the viewer follows on tvlog (not
- * Bluesky): the episode's still (backdrop or poster when there is none; a
- * run shows its newest episode's), the author (avatar + name, to their
- * profile) and what ("S1E4 Severance", "3 eps Severance"); one episode opens
- * that episode, a run the show.
+ * The home's one social row, "Following" (src/lib/friends). First, small
+ * round tiles announcing people on tvlog the viewer doesn't follow yet (who
+ * follow them on tvlog, and, only if they said yes, their Bluesky follows):
+ * the avatar, the name and a quiet "Just joined" / "On tvlog" / "Follows
+ * you"; the whole tile opens their profile (where the Follow control is);
+ * never their activity. A tile is a one-shot announcement: opened, it is
+ * gone for good, and it expires 7 days after it was first shown (Find
+ * friends still lists everyone). Then recent logs by people the viewer
+ * follows on tvlog (not Bluesky): the episode's still (backdrop or poster
+ * when there is none; a run shows its newest episode's), the author (avatar
+ * + name, to their profile) and what ("S1E4 Severance", "3 eps Severance");
+ * one episode opens that episode, a run the show.
  *
  * One heading, "Following", whatever the row holds. Nothing to show: no
- * section at all. Following someone refreshes the
- * page: their tile goes, their activity joins the row once caught up.
+ * section at all.
  */
 export default function FriendsRow({
   items,
@@ -80,96 +74,38 @@ export default function FriendsRow({
   // The top of the page (no Discover row above it): no top gap.
   first?: boolean;
 }) {
-  const router = useRouter();
-  const [hidden, setHidden] = useState<Set<string>>(new Set());
-  const [followed, setFollowed] = useState<Set<string>>(new Set());
-
-  // Pressed in any way (opened, followed, hidden): that square never shows
-  // again (server-side; keepalive so an opening navigation doesn't cancel it).
+  // Opening a tile is pressing it: that tile never shows again (server-side;
+  // keepalive so the navigation doesn't cancel the request).
   function pressed(did: string) {
     void apiFetch("/api/suggestions/dismiss", { method: "POST", json: { did }, keepalive: true }).catch(() => {});
   }
 
-  async function follow(did: string) {
-    pressed(did);
-    setFollowed((s) => toggle(s, did, true));
-    try {
-      const res = await apiFetch("/api/follow", { method: "PUT", json: { did } });
-      if (!res.ok) throw new Error();
-      router.refresh();
-    } catch {
-      setFollowed((s) => toggle(s, did, false));
-    }
-  }
-
-  async function dismiss(did: string) {
-    setHidden((s) => toggle(s, did, true));
-    try {
-      const res = await apiFetch("/api/suggestions/dismiss", { method: "POST", json: { did } });
-      if (!res.ok) throw new Error();
-    } catch {
-      setHidden((s) => toggle(s, did, false));
-    }
-  }
-
-  const squares: PosterRowItem[] = people
-    .filter((p) => !hidden.has(p.did))
-    .map((p) => {
-      const profile = profileHref(p.handle ?? p.did);
-      const isFollowed = followed.has(p.did);
-      return {
-        key: `person-${p.did}`,
-        href: profile,
-        posterUrl: null,
-        label: p.name,
-        width: SQUARE_WIDTH,
-        onOpen: () => pressed(p.did),
-        art: (
-          <span className="relative flex aspect-square w-full items-center justify-center overflow-hidden rounded-md bg-raised text-2xl font-semibold text-gray-500">
-            {p.avatar ? (
-              <Image src={p.avatar} alt="" fill sizes="82px" loading="lazy" className="object-cover" />
-            ) : (
-              <span aria-hidden>{initials(p.name).slice(0, 1)}</span>
-            )}
-          </span>
-        ),
-        overlay: (
-          <button
-            type="button"
-            onClick={() => void dismiss(p.did)}
-            aria-label={`Hide ${p.name}`}
-            className="flex h-8 w-8 items-center justify-center"
-          >
-            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-black/60 text-gray-300">
-              <CloseIcon className="h-3 w-3" strokeWidth={2.5} />
-            </span>
-          </button>
-        ),
-        under: (
-          <>
-            <Link
-              href={profile}
-              prefetch={false}
-              tabIndex={-1}
-              aria-hidden
-              onClick={() => pressed(p.did)}
-              className="block h-4 truncate text-xs leading-4 text-gray-400 hover:text-gray-200"
-            >
-              {p.name}
-            </Link>
-            <button
-              type="button"
-              onClick={() => void follow(p.did)}
-              disabled={isFollowed}
-              aria-label={isFollowed ? `Following ${p.name}` : `Follow ${p.name}`}
-              className={`block h-4 text-xs font-semibold leading-4 ${isFollowed ? "text-gray-500" : "text-white hover:text-gray-300"}`}
-            >
-              {isFollowed ? "Following" : "Follow"}
-            </button>
-          </>
-        ),
-      };
-    });
+  const tiles: PosterRowItem[] = people.map((p) => ({
+    key: `person-${p.did}`,
+    href: profileHref(p.handle ?? p.did),
+    posterUrl: null,
+    label: `${p.name}, ${captionFor(p)}`,
+    width: TILE_WIDTH,
+    onOpen: () => pressed(p.did),
+    // A circle, centred in the stills' 82px image band so the row holds.
+    art: (
+      <span className="flex h-[82px] items-center justify-center">
+        <span className="relative flex h-[68px] w-[68px] items-center justify-center overflow-hidden rounded-full bg-raised text-xl font-semibold text-gray-500">
+          {p.avatar ? (
+            <Image src={p.avatar} alt="" fill sizes="68px" loading="lazy" className="object-cover" />
+          ) : (
+            <span aria-hidden>{initials(p.name).slice(0, 1)}</span>
+          )}
+        </span>
+      </span>
+    ),
+    caption: (
+      <span className="block text-center">
+        <span className="block h-4 truncate text-xs leading-4 text-gray-400">{p.name}</span>
+        <span className="block h-4 truncate text-xs leading-4 text-gray-500">{captionFor(p)}</span>
+      </span>
+    ),
+  }));
 
   const cards: PosterRowItem[] = items.map((it, i) => {
     const what = friendsWhat(it);
@@ -206,7 +142,7 @@ export default function FriendsRow({
       eager={3}
       className={first ? "" : POSTER_ROW_SECTION_GAP}
       data-following
-      items={[...squares, ...cards]}
+      items={[...tiles, ...cards]}
     />
   );
 }

@@ -38,7 +38,7 @@
  * Who the Following row shows (THE decision, here and nowhere else): the
  * viewer's follows on tvlog (at.stim.tv.follow records in the appview index,
  * kept in step in the `follows` table by syncTvlogFollows), nothing else.
- * Bluesky follows never put anyone in it: they only feed the suggestion squares
+ * Bluesky follows never put anyone in it: they only feed the suggestion tiles
  * (suggestions), and only for a viewer who asked. A tvlog-followed account
  * is always tracked: it gets a network_accounts row and its catch-up,
  * whether or not relay discovery has seen it.
@@ -110,10 +110,12 @@ export const LIMITS = {
   tvFollowsMax: 5_000,
   /** Suggestions: candidates considered per query (followers + Bluesky follows on tvlog). */
   suggestCandidates: 200,
-  /** ...and shown at most (square tiles at the start of the home row). */
+  /** ...and shown at most (round tiles at the start of the home row). */
   suggestMax: 5,
-  /** A square is shown for at most this long after it first rendered for a viewer. */
+  /** A suggestion tile is shown for at most this long after it first rendered for a viewer. */
   suggestTtlMs: 7 * 24 * HOUR,
+  /** "Just joined": first known on tvlog (signed in here, or first seen with tvlog records) this recently. */
+  justJoinedMs: 14 * 24 * HOUR,
   /** Members' settings records read per directory refresh (one at a time). */
   tvNameBatch: 100,
   tvNamePauseMs: 1_000,
@@ -146,7 +148,7 @@ export interface FriendsDeps {
   limits?: Partial<typeof LIMITS>;
 }
 
-/** A suggested person (a square tile in the home row): who they are, never what they watch. */
+/** A suggested person (a round "just joined" tile in the home row): who they are, never what they watch. */
 export interface Suggestion {
   did: string;
   name: string;
@@ -156,6 +158,8 @@ export interface Suggestion {
   followsYou: boolean;
   /** When they joined tvlog as far as this server knows (newest first). */
   joinedAt: number | null;
+  /** Joined within justJoinedMs (the tile says "Just joined", else "On tvlog"). */
+  justJoined: boolean;
 }
 
 export interface RowItem extends FriendsItem {
@@ -818,9 +822,9 @@ export function createFriends(deps: FriendsDeps) {
   }
 
   /**
-   * Suggested people for `viewer` (square tiles at the start of the home's
+   * Suggested people for `viewer` (round tiles at the start of the home's
    * Following row): accounts on tvlog they don't follow on tvlog, whose
-   * square they haven't pressed (opened, followed, hidden) and that was
+   * tile they haven't opened and that was
    * first shown to them under 7 days ago (rendering marks it shown), from
    * two sources: people who follow them on
    * tvlog (no Bluesky involved), and, only when they turned Bluesky
@@ -841,7 +845,7 @@ export function createFriends(deps: FriendsDeps) {
       const followers = store.tvFollowers(viewer, L.suggestCandidates).map((f) => f.did);
       const bsky = on ? store.blueskyFollowsOnTvlog(viewer, L.suggestCandidates) : [];
       const skip = new Set(store.tvFollowing(viewer, L.tvFollowsMax).map((f) => f.did));
-      // A square is a one-shot nudge: gone once pressed, or suggestTtlMs after it was first shown.
+      // A tile is a one-shot announcement: gone once opened, or suggestTtlMs after it was first shown.
       for (const d of store.dismissedSuggestions(viewer, now() - L.suggestTtlMs)) skip.add(d);
       skip.add(viewer);
       const followerSet = new Set(followers);
@@ -861,7 +865,16 @@ export function createFriends(deps: FriendsDeps) {
         const handle = p?.handle ?? store.getAccount(d)?.handle ?? null;
         const name = friendName(p) || handle;
         if (!name) continue;
-        out.push({ did: d, name, handle, avatar: p?.avatar ?? null, followsYou: followerSet.has(d), joinedAt: joined.get(d) ?? null });
+        const j = joined.get(d) ?? null;
+        out.push({
+          did: d,
+          name,
+          handle,
+          avatar: p?.avatar ?? null,
+          followsYou: followerSet.has(d),
+          joinedAt: j,
+          justJoined: j !== null && now() - j <= L.justJoinedMs,
+        });
         if (out.length >= max) break;
       }
       store.markSuggestionsShown(viewer, out.map((x) => x.did), now());

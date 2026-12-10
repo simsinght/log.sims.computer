@@ -433,8 +433,8 @@ const MIGRATIONS: string[] = [
   // follow_lists keeps its fetch time), feeds suggestions only, and is
   // deleted when they stop it. suggest_prefs: each viewer's answer (absent
   // = not asked yet; 'on' / 'off'); suggest_dismissed: each suggested person's
-  // square on their home, when it was first shown and when they pressed it
-  // (opened, followed or hid; a square is a one-shot nudge, gone once
+  // tile on their home, when it was first shown and when they opened it
+  // (a tile is a one-shot announcement, gone once
   // pressed or 7 days after it was first shown). Nobody had opted in before this: every stored
   // Bluesky follow list goes, and with it the network rows only those lists
   // kept (the next prune would drop them anyway). Not the owner-tier list
@@ -2200,7 +2200,7 @@ function makeStore(db: DatabaseSync, file: string) {
     },
 
     /**
-     * The viewer's suggestion squares just rendered: their first-shown time
+     * The viewer's suggestion tiles just rendered: their first-shown time
      * (kept; a later render doesn't move it). At most `cap` people per
      * viewer, the oldest dropped.
      */
@@ -2216,7 +2216,7 @@ function makeStore(db: DatabaseSync, file: string) {
       });
     },
 
-    /** The viewer pressed `did`'s square (opened, followed or hid it): never shown again. */
+    /** The viewer opened `did`'s tile: never shown again. */
     dismissSuggestion(viewer: string, did: string, now: number): void {
       q(
         `INSERT INTO suggest_dismissed (viewer, did, shown_at, dismissed_at) VALUES (?, ?, ?, ?)
@@ -2224,7 +2224,7 @@ function makeStore(db: DatabaseSync, file: string) {
       ).run(viewer, did, now, now);
     },
 
-    /** People whose square is done for the viewer: pressed, or first shown at or before `shownBefore`. */
+    /** People whose tile is done for the viewer: pressed, or first shown at or before `shownBefore`. */
     dismissedSuggestions(viewer: string, shownBefore: number = -Infinity): Set<string> {
       return new Set(
         (

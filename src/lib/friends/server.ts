@@ -301,7 +301,7 @@ export async function friendsRowFor(viewer: string, waitMs: number = FRIENDS_WAI
 }
 
 /**
- * Suggested people for the home row's square tiles (core.ts
+ * Suggested people for the home row's round tiles (core.ts
  * suggestionsWithin): the person only, never their activity. [] when off.
  * Never rejects.
  */
@@ -351,7 +351,7 @@ export async function setBlueskySuggest(
   return { ok: true, found: store.blueskyFollowsOnTvlog(viewer, 200).filter((d) => !following.has(d)).length };
 }
 
-/** The viewer pressed `did`'s suggestion square (opened, followed, hid): never shown again. */
+/** The viewer opened `did`'s suggestion tile: never shown again. */
 export function dismissSuggestion(viewer: string, did: string): boolean {
   const store = getStore();
   if (!store || !isPlausibleDid(did)) return false;

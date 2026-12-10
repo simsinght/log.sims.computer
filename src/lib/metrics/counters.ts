@@ -54,7 +54,7 @@ export const COUNTERS = [
   "network.connects",
   "network.reconnects",
   "network.gaps", // started from now (no cursor, or older than the replay window)
-  // The Following row and its suggestion squares (src/lib/friends/core.ts)
+  // The Following row and its suggestion tiles (src/lib/friends/core.ts)
   "friends.catchups",
   "friends.catchupFailures",
   "friends.catchupRecords",

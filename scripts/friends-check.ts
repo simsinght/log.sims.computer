@@ -816,6 +816,7 @@ console.log("suggested people: followers + opted-in Bluesky follows on tvlog, mi
   s = await h.f.suggestionsWithin(V, 1000);
   check("opted in: A (joined, known) then F (join time unknown); not B (followed), not N (not here)", s.length === 2 && s[0].did === A && s[1].did === F, s.map((x) => x.did));
   check("a suggestion carries the person only (no activity)", !("item" in s[0]) && s[0].name.length > 0 && s[0].joinedAt === T0);
+  check("joined within 14 days: \"Just joined\"", s[0].justJoined === true);
   h.store.dismissSuggestion(V, A, T0);
   s = await h.f.suggestionsWithin(V, 1000);
   check("pressed: A is gone for good", s.length === 1 && s[0].did === F);
@@ -839,6 +840,14 @@ console.log("suggested people: followers + opted-in Bluesky follows on tvlog, mi
   check("dismissals survive opting out", h.store.dismissedSuggestions(V).has(A));
   const hh = h.f.health();
   check("health: opt-ins and dismissals as counts", hh.bskySuggestOn === 0 && hh.dismissedSuggestions === 1);
+  const OLDM = did(7700);
+  h.store.networkAccountSeen(OLDM, h.clock.t - 20 * DAY);
+  h.follows.set(V, [A, B, N, NEW, OLDM]);
+  h.store.setBskySuggest(V, true, h.clock.t);
+  await h.f.refreshFollows(V);
+  const old = (await h.f.suggestionsWithin(V, 1000)).find((x) => x.did === OLDM);
+  check("a member who joined 20 days ago is not \"Just joined\" (On tvlog)", old !== undefined && old.justJoined === false, old);
+  h.store.setBskySuggest(V, false, h.clock.t);
   // One-shot: a square expires 7 days after it was first shown.
   h.clock.t = T0 + 7 * DAY - MIN;
   check("still shown just under 7 days after first shown", (await h.f.suggestionsWithin(V, 1000)).some((x) => x.did === F));

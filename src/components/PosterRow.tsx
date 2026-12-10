@@ -19,7 +19,7 @@ import { sectionHeading } from "@/components/ui/headings";
 // Poster width; height follows at 2:3 (82 → 123).
 const POSTER_ROW_CARD_WIDTH = "w-[82px]";
 const POSTER_ROW_IMAGE_SIZES = "82px";
-// shape="still" (Following: items are episodes, plus square person tiles): a 16:9 episode still,
+// shape="still" (Following: items are episodes, plus round person tiles): a 16:9 episode still,
 // 146 wide → 82 tall, about 2.6 visible at 402pt.
 const POSTER_ROW_STILL_WIDTH = "w-[146px]";
 const POSTER_ROW_STILL_SIZES = "146px";
@@ -52,16 +52,11 @@ export interface PosterRowItem {
   // posterUrl shown whole (EpisodeArt's fallbacks).
   stillUrl?: string | null;
   backdropUrl?: string | null;
-  // Drawn instead of the art: a suggested person's square avatar tile.
+  // Drawn instead of the art: a suggested person's round avatar tile.
   art?: ReactNode;
-  // The item's width class instead of the shape's (a square tile in a still row).
+  // The item's width class instead of the shape's (a narrow person tile in a still row).
   width?: string;
-  // Instead of byline + caption: lines under the art, drawn as they are
-  // (no link around them; a suggested person's name and Follow).
-  under?: ReactNode;
-  // Over the art's top-right corner, outside its link (a dismiss button).
-  overlay?: ReactNode;
-  // Called when the art's link is followed (a suggestion square: pressed).
+  // Called when the item's link is followed (a person tile: pressed).
   onOpen?: () => void;
 }
 
@@ -119,7 +114,7 @@ function PosterRow({
       className={`${posterRowClass} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/40`}
     >
       {items.map((item, i) => (
-        <li key={item.key} className={`${item.width ?? (still ? POSTER_ROW_STILL_WIDTH : POSTER_ROW_CARD_WIDTH)} relative shrink-0 snap-start`}>
+        <li key={item.key} className={`${item.width ?? (still ? POSTER_ROW_STILL_WIDTH : POSTER_ROW_CARD_WIDTH)} shrink-0 snap-start`}>
           <Link
             href={item.href}
             prefetch={false}
@@ -141,12 +136,10 @@ function PosterRow({
             ) : (
               <Poster url={item.posterUrl} sizes={POSTER_ROW_IMAGE_SIZES} priority={i < eager} />
             )}
-            {!item.under && !item.byline && item.caption && <div className="mt-1">{item.caption}</div>}
+            {!item.byline && item.caption && <div className="mt-1">{item.caption}</div>}
           </Link>
-          {item.overlay && <div className="absolute right-0 top-0">{item.overlay}</div>}
-          {item.under && <div className="mt-1">{item.under}</div>}
-          {!item.under && item.byline && <div className="mt-1">{item.byline}</div>}
-          {!item.under && item.byline && item.caption && (
+          {item.byline && <div className="mt-1">{item.byline}</div>}
+          {item.byline && item.caption && (
             <Link href={item.href} prefetch={false} tabIndex={-1} aria-hidden className="block">
               {item.caption}
             </Link>

@@ -25,7 +25,7 @@ file. It also fails when the code reads a name this table doesn't list. Producti
 | Name | Default | What it does | Read in |
 | --- | --- | --- | --- |
 | `TVLOG_APPVIEW` | on | `off` disables the appview (index, Jetstream, backfill); every read goes to the PDS | `config.ts` `appviewOff()`, for `src/lib/appview/service.ts` |
-| `TVLOG_FRIENDS` | on (needs the appview) | `off` / `0` / `false` turns the home's Following row (and its suggestion squares) off: no network socket, no catch-ups, no Bluesky follows read for anyone, no "See who you know on tvlog?" | `config.ts` `friendsEnabled()`, for `src/lib/friends/server.ts` |
+| `TVLOG_FRIENDS` | on (needs the appview) | `off` / `0` / `false` turns the home's Following row (and its suggestion tiles) off: no network socket, no catch-ups, no Bluesky follows read for anyone, no "See who you know on tvlog?" | `config.ts` `friendsEnabled()`, for `src/lib/friends/server.ts` |
 | `TVLOG_LIST_COPY` | on | `off` holds the background one-time copy of Popfeed lists into `at.stim.tv.list` | `config.ts` `listCopyOff()`, for `src/lib/appview/service.ts` |
 | `TVLOG_OAUTH_INCLUDE` | off | `on` requests `include:at.stim.tv.authApp` instead of the explicit `repo:` scopes (falls back on `invalid_scope`) | `config.ts` `includeEnabled()`, for `src/lib/atproto/scopes.ts` |
 | `TVLOG_TMDB_CACHE` | on | `off` keeps the TMDB cache in memory only (no SQLite disk tier) | `config.ts` `tmdbDiskCacheOff()`, for `src/lib/tmdb.ts` |
