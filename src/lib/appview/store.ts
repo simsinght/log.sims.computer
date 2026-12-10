@@ -40,17 +40,18 @@ import {
   FAVORITE_COLLECTIONS,
   favoriteKind,
   isFavoriteCollection,
-  type Favorite,
-  type FavoriteKind,
 } from "../favorites.ts";
 import type { FriendLog, NetworkEvent, NetworkLog } from "../friends/feed.ts";
 import { SOCIAL_MIGRATION, socialStore } from "./socialStore.ts";
 import { accountsStore } from "./accountsStore.ts";
 import { membersStore, setTvName } from "./membersStore.ts";
+import { favoritesStore } from "./favoritesStore.ts";
+import { listsStore } from "./listsStore.ts";
 import { watchesStore } from "./watchesStore.ts";
-import { byRkeyDesc, countOf, didsOf, toRaw, type RawRecord } from "./storeRows.ts";
+import { countOf, didsOf } from "./storeRows.ts";
 
 export type { AccountRow, BackfillState, RoutingKind } from "./accountsStore.ts";
+export type { ListItemWithEpisodes } from "./listsStore.ts";
 export type { MemberRow } from "./membersStore.ts";
 export type { RawRecord } from "./storeRows.ts";
 export type { ShowAggregate, ShowSummary } from "./watchesStore.ts";
@@ -545,13 +546,6 @@ const MIGRATIONS: string[] = [
  * Activity row's set). Suggestions ("people you know") show no activity, so
  * they add nothing here.
  */
-/**
- * A favorites row (alias f) that isn't a legacy record whose moved copy is
- * already indexed (mid-migration both exist; the new one is shown).
- */
-const NOT_SUPERSEDED = `NOT (f.collection = 'at.stim.tv.favorite' AND f.kind != 'show' AND EXISTS (
-  SELECT 1 FROM favorites n WHERE n.did = f.did AND n.rkey = f.rkey AND n.collection != 'at.stim.tv.favorite'))`;
-
 const TRACKED = (col: string) => `EXISTS (SELECT 1 FROM follows f WHERE f.did = ${col})`;
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
@@ -862,6 +856,8 @@ function makeStore(db: DatabaseSync, file: string) {
     ...accountsStore(q),
     ...membersStore(q, tx),
     ...watchesStore(q),
+    ...listsStore(q),
+    ...favoritesStore(q),
 
     schemaVersion(): number {
       return userVersion(db);
@@ -1241,54 +1237,6 @@ function makeStore(db: DatabaseSync, file: string) {
       return n;
     },
 
-    // --- favorites -----------------------------------------------------------
-
-    /**
-     * The account's favorites in display order (src/lib/favorites.ts byOrder:
-     * positioned first by position, then newest first), optionally of one
-     * kind and/or only the first `limit` (favorites_by_kind).
-     */
-    favorites(did: string, opts: { kind?: FavoriteKind; limit?: number } = {}): Favorite[] {
-      const where = opts.kind ? "f.did = ? AND f.kind = ?" : "f.did = ?";
-      const args: (string | number)[] = opts.kind ? [did, opts.kind] : [did];
-      const limit = opts.limit === undefined || !Number.isFinite(opts.limit) ? -1 : Math.max(0, Math.trunc(opts.limit));
-      const rows = q(
-        `SELECT f.collection, f.rkey, f.tmdb_id, f.season, f.episode, f.title, f.poster_url, f.created_at,
-           f.created_ms, f.position
-         FROM favorites f WHERE ${where} AND ${NOT_SUPERSEDED}
-         ORDER BY f.position IS NULL, f.position, f.created_ms DESC, f.rkey LIMIT ?`,
-      ).all(...args, limit) as Record<string, unknown>[];
-      return rows.map((r) => ({
-        collection: r.collection as string,
-        rkey: r.rkey as string,
-        tmdbId: Number(r.tmdb_id),
-        season: (r.season as number | null) ?? null,
-        episode: (r.episode as number | null) ?? null,
-        title: (r.title as string | null) ?? null,
-        posterUrl: (r.poster_url as string | null) ?? null,
-        createdAt: r.created_at as string,
-        createdMs: Number(r.created_ms),
-        position: (r.position as string | null) ?? null,
-      }));
-    },
-
-    /** How many favorites of each kind the account has. */
-    favoriteCounts(did: string): Record<FavoriteKind, number> {
-      const out: Record<FavoriteKind, number> = { show: 0, season: 0, episode: 0 };
-      for (const r of q(`SELECT f.kind, COUNT(*) AS n FROM favorites f WHERE f.did = ? AND ${NOT_SUPERSEDED} GROUP BY f.kind`).all(did) as {
-        kind: string;
-        n: number;
-      }[]) {
-        if (r.kind === "show" || r.kind === "season" || r.kind === "episode") out[r.kind] = Number(r.n);
-      }
-      return out;
-    },
-
-    /** Whether the account has legacy season/episode favorites in at.stim.tv.favorite (not yet moved). */
-    hasLegacyFavorites(did: string): boolean {
-      return !!q("SELECT 1 FROM favorites WHERE did = ? AND collection = 'at.stim.tv.favorite' AND kind != 'show' LIMIT 1").get(did);
-    },
-
     /** One stored record's value and CID, or null (the order routes rewrite records from it). */
     recordValue(did: string, collection: string, rkey: string): { cid: string; value: Record<string, unknown> } | null {
       const r = q("SELECT cid, json FROM records WHERE did = ? AND collection = ? AND rkey = ?").get(did, collection, rkey) as
@@ -1303,106 +1251,6 @@ function makeStore(db: DatabaseSync, file: string) {
       }
     },
 
-    // --- read API (not yet used by pages) ----------------------------------
-
-    /** The account's list entries for one work, across every list. */
-    listItemsForShow(did: string, tmdbId: number | string): ListItemWithEpisodes[] {
-      const rows = q(
-        "SELECT * FROM list_items WHERE did = ? AND tmdb_id = ? ORDER BY added_ms DESC, rkey",
-      ).all(did, String(tmdbId)) as Record<string, unknown>[];
-      return rows.map((r) => withEpisodes(r));
-    },
-
-    /**
-     * Entries on one list type (e.g. "tv_show_watchlist",
-     * "currently_watching_tv_shows", "shared_watchlist"), newest first.
-     */
-    listItemsByType(did: string, listType: string): ListItemWithEpisodes[] {
-      const rows = q(
-        "SELECT * FROM list_items WHERE did = ? AND list_type = ? ORDER BY added_ms DESC, rkey",
-      ).all(did, listType) as Record<string, unknown>[];
-      return rows.map((r) => withEpisodes(r));
-    },
-
-    // --- reader queries (src/lib/appview/readers.ts) -----------------------
-    // Each returns the RAW record values where a page's existing transform
-    // (records.ts, watchIndex.ts) should run over them unchanged, so the
-    // index path and the PDS path produce the same objects.
-
-    /**
-     * List items (at.stim.tv.listItem only, never the shared watchlist's),
-     * by list type and/or work id, newest rkey first —
-     * the order a listRecords scan meets them in.
-     */
-    listItemRecords(did: string, by: { listType?: string; tmdbId?: number | string }): RawRecord[] {
-      const args: (string | number)[] = [did];
-      let where = `li.did = ? AND li.collection = '${LIST_ITEM}'`;
-      if (by.listType !== undefined) {
-        where += " AND li.list_type = ?";
-        args.push(by.listType);
-      }
-      if (by.tmdbId !== undefined) {
-        where += " AND li.tmdb_id = ?";
-        args.push(String(by.tmdbId));
-      }
-      return (
-        q(
-          `SELECT li.rkey AS rkey, r.cid AS cid, r.json AS json
-           FROM list_items li CROSS JOIN records r
-             ON r.did = li.did AND r.collection = li.collection AND r.rkey = li.rkey
-           WHERE ${where}`,
-        ).all(...args)
-      )
-        .map(toRaw)
-        .sort(byRkeyDesc);
-    },
-
-    /**
-     * List items that are NOT on a built-in shelf (custom-list items:
-     * src/lib/lists.ts), optionally only those on one list (its at:// URI),
-     * newest rkey first. Custom items carry no listType (list_type ''), so
-     * this is a range of list_items_by_list in practice; the NOT IN keeps an
-     * item another client gave some other listType.
-     */
-    customListItemRecords(did: string, listUri?: string): RawRecord[] {
-      const args: string[] = [did];
-      let where = `li.did = ? AND li.collection = '${LIST_ITEM}'
-        AND li.list_type NOT IN ('currently_watching_tv_shows', 'watched_tv_shows', 'tv_show_watchlist')`;
-      if (listUri !== undefined) {
-        where += " AND li.list_uri = ?";
-        args.push(listUri);
-      }
-      return (
-        q(
-          `SELECT li.rkey AS rkey, r.cid AS cid, r.json AS json
-           FROM list_items li CROSS JOIN records r
-             ON r.did = li.did AND r.collection = li.collection AND r.rkey = li.rkey
-           WHERE ${where}`,
-        ).all(...args)
-      )
-        .map(toRaw)
-        .sort(byRkeyDesc);
-    },
-
-    /**
-     * Whether the account has any at.stim.tv.list record in the index: its
-     * copy from Popfeed has finished (src/lib/atproto/listCopy.ts writes the
-     * list records last), so list readers may answer from the index.
-     */
-    hasOwnLists(did: string): boolean {
-      return !!q("SELECT 1 FROM lists WHERE did = ? LIMIT 1").get(did);
-    },
-
-    /** The account's list containers (at.stim.tv.list) as raw values, newest rkey first. */
-    listRecordsRaw(did: string): RawRecord[] {
-      return (
-        q(
-          `SELECT rkey, cid, json FROM records WHERE did = ? AND collection = '${LIST}'
-           ORDER BY rkey DESC`,
-        ).all(did)
-      ).map(toRaw);
-    },
-
     /** See `generations` above: changes whenever any of the account's records does. */
     changeGeneration(did: string): number {
       return generations.get(did) ?? 0;
@@ -1413,15 +1261,6 @@ function makeStore(db: DatabaseSync, file: string) {
       return (db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...args) as { detail: string }[]).map(
         (r) => r.detail,
       );
-    },
-
-    /** The account's list containers (at.stim.tv.list). */
-    lists(did: string): { rkey: string; listType: string; name: string; createdAt: string | null }[] {
-      return (
-        q("SELECT rkey, list_type, name, created_at FROM lists WHERE did = ? ORDER BY list_type, rkey").all(
-          did,
-        ) as { rkey: string; list_type: string; name: string; created_at: string | null }[]
-      ).map((r) => ({ rkey: r.rkey, listType: r.list_type, name: r.name, createdAt: r.created_at }));
     },
 
     // --- the Friends row's network index (schema v5; src/lib/friends) -------
@@ -2095,53 +1934,4 @@ function makeStore(db: DatabaseSync, file: string) {
          SELECT rkey FROM network_logs WHERE did = ? ORDER BY created_ms DESC, rkey DESC LIMIT -1 OFFSET ?)`,
     ).run(did, did, cap);
   }
-
-  function withEpisodes(r: Record<string, unknown>): ListItemWithEpisodes {
-    const item = toListItem(r);
-    const episodes =
-      r.collection === LIST_ITEM && item.episodeCount > 0
-        ? (
-            q(
-              `SELECT season, episode, episode_tmdb_id FROM list_item_episodes
-               WHERE did = ? AND rkey = ? ORDER BY season, episode`,
-            ).all(r.did as string, item.rkey) as { season: number; episode: number; episode_tmdb_id: string | null }[]
-          ).map((e) => ({ season: e.season, episode: e.episode, tmdbId: e.episode_tmdb_id }))
-        : [];
-    return { ...item, episodes };
-  }
-}
-
-export interface ListItemWithEpisodes {
-  collection: string;
-  rkey: string;
-  kind: string;
-  listType: string;
-  listUri: string | null;
-  creativeWorkType: string;
-  tmdbId: string;
-  imdbId: string | null;
-  title: string | null;
-  posterUrl: string | null;
-  releaseDate: string | null;
-  addedAt: string;
-  episodeCount: number;
-  episodes: { season: number; episode: number; tmdbId: string | null }[];
-}
-
-function toListItem(r: Record<string, unknown>): Omit<ListItemWithEpisodes, "episodes"> {
-  return {
-    collection: r.collection as string,
-    rkey: r.rkey as string,
-    kind: r.kind as string,
-    listType: r.list_type as string,
-    listUri: (r.list_uri as string | null) ?? null,
-    creativeWorkType: r.creative_work_type as string,
-    tmdbId: r.tmdb_id as string,
-    imdbId: (r.imdb_id as string | null) ?? null,
-    title: (r.title as string | null) ?? null,
-    posterUrl: (r.poster_url as string | null) ?? null,
-    releaseDate: (r.release_date as string | null) ?? null,
-    addedAt: r.added_at as string,
-    episodeCount: r.episode_count as number,
-  };
 }
