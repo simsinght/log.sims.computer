@@ -8,6 +8,8 @@ import { firstWatchedAt, type EpisodeWatch } from "@/lib/watchIndex";
 import { initials } from "@/lib/format";
 import { showHref } from "@/lib/routes";
 import { rowFallbackArt, seasonEpisodeCounts } from "@/lib/showPages";
+import { CloseIcon } from "@/components/ui/icons/CloseIcon";
+import { smallSectionHeading } from "@/components/ui/headings";
 
 // Same thumbnail size as a season page's rows (showPages' episodeRows).
 const ROW_STILL_SIZE = "w300";
@@ -83,8 +85,8 @@ export default function PersonEpisodes({
 
   return (
     <section className="mt-6" aria-labelledby="person-episodes-heading">
-      <div className="flex items-center gap-3 rounded-lg bg-[#141414] py-1.5 pl-2 pr-1">
-        <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-full bg-[#1c1c1c]">
+      <div className="flex items-center gap-3 rounded-lg bg-surface py-1.5 pl-2 pr-1">
+        <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-full bg-raised">
           {filter.profileUrl ? (
             <Image
               src={filter.profileUrl}
@@ -125,24 +127,14 @@ export default function PersonEpisodes({
           aria-label="Show all episodes"
           className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-gray-400 transition-colors hover:text-white active:bg-white/10"
         >
-          <svg
-            viewBox="0 0 24 24"
-            aria-hidden
-            className="h-5 w-5"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={2}
-            strokeLinecap="round"
-          >
-            <path d="M6 6l12 12M18 6L6 18" />
-          </svg>
+          <CloseIcon className="h-5 w-5" />
         </Link>
       </div>
 
       {groups.map((g) => (
         <div key={g.seasonNumber} className="mt-2">
           {groups.length > 1 && (
-            <h3 className="mb-1 mt-4 text-xs font-semibold uppercase tracking-wide text-gray-500">
+            <h3 className={`mb-1 mt-4 ${smallSectionHeading}`}>
               {g.name}
             </h3>
           )}

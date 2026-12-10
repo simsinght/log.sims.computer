@@ -1,9 +1,10 @@
-import Image from "next/image";
 import Link from "next/link";
 import { SeasonProgress } from "@/components/WatchedMarkers";
 import { seasonHref } from "@/lib/routes";
 import type { TmdbSeasonSummary } from "@/lib/tmdb";
 import type { EpisodeRef } from "@/lib/nextEpisode";
+import { ChevronRightIcon } from "@/components/ui/icons/ChevronRightIcon";
+import { Poster, THUMB_POSTER_BOX } from "@/components/ui/Poster";
 
 /**
  * The show page's seasons: one flat row per season (small poster, name,
@@ -35,17 +36,7 @@ export default function SeasonList({
             prefetch={false}
             className="group flex items-center gap-3 py-2.5"
           >
-            <div className="relative aspect-[2/3] w-10 shrink-0 overflow-hidden rounded bg-[#1c1c1c]">
-              {season.posterUrl && (
-                <Image
-                  src={season.posterUrl}
-                  alt=""
-                  fill
-                  sizes="40px"
-                  className="object-cover"
-                />
-              )}
-            </div>
+            <Poster url={season.posterUrl} sizes="40px" box={THUMB_POSTER_BOX} fallback={null} />
             <span className="min-w-0 flex-1">
               <span className="block truncate font-medium group-hover:text-white">
                 {season.name}
@@ -65,18 +56,7 @@ export default function SeasonList({
               watchedCount={watchedCounts.get(season.seasonNumber) ?? 0}
               episodeCount={season.episodeCount}
             />
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              className="h-4 w-4 shrink-0 text-gray-600"
-              aria-hidden="true"
-            >
-              <path d="m9 6 6 6-6 6" />
-            </svg>
+            <ChevronRightIcon className="h-4 w-4 shrink-0 text-gray-600" />
           </Link>
         </li>
       ))}

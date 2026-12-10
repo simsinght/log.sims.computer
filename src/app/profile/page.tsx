@@ -13,20 +13,20 @@ import ListTile from "@/components/ListTile";
 import type { Favorite } from "@/lib/favorites";
 import { listsHref } from "@/lib/routes";
 import {
+  CardRow,
+  CardRowItem,
   FavoritesSection,
   RecentRow,
-  RowEnd,
   RowSkeleton,
   SeeAll,
-  WATCHLIST_CARD_WIDTH,
   WatchlistRow,
-  rowClass,
-  sectionHeading,
 } from "@/components/ProfileRows";
 import { ownDisplayName } from "@/lib/displayNameServer";
 import ProfileHeader, { profilePageClass } from "@/components/ProfileHeader";
 import { followersOf, ownFollowing } from "@/lib/social/follow";
 import { mutuals } from "@/lib/follows";
+import { Page } from "@/components/ui/Page";
+import { sectionHeading } from "@/components/ui/headings";
 
 export const dynamic = "force-dynamic";
 
@@ -107,14 +107,13 @@ async function Lists({ agent }: { agent: Agent & { did: string } }) {
         </h2>
         <SeeAll href={listsHref()} />
       </div>
-    <ul className={rowClass}>
+    <CardRow>
       {lists.slice(0, ROW_LIMIT).map((list) => (
-        <li key={list.rkey} className={`${WATCHLIST_CARD_WIDTH} shrink-0 snap-start`}>
+        <CardRowItem key={list.rkey}>
           <ListTile list={list} />
-        </li>
+        </CardRowItem>
       ))}
-      <RowEnd />
-    </ul>
+    </CardRow>
     </section>
   );
 }
@@ -157,7 +156,7 @@ export default async function ProfilePage() {
   const tvName = await ownDisplayName(agent);
 
   return (
-    <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
+    <Page>
       <div className={profilePageClass}>
         <ProfileHeader
           handle={handle}
@@ -200,6 +199,6 @@ export default async function ProfilePage() {
           </Suspense>
         </section>
       </div>
-    </div>
+    </Page>
   );
 }

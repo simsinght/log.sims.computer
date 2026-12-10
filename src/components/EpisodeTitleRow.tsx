@@ -2,7 +2,8 @@
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import ShareButton from "@/components/ShareButton";
-import { CheckIcon, LogPill, iconsFootprint } from "@/components/WatchedMarkers";
+import { LogPill, iconsFootprint } from "@/components/WatchedMarkers";
+import { CheckIcon } from "@/components/ui/icons/CheckIcon";
 import { useEpisodeLog, type EpisodeLogProps } from "@/components/EpisodeActions";
 import FavoriteButton from "@/components/FavoriteButton";
 import type { FavoriteSubject } from "@/lib/favorites";
@@ -137,7 +138,7 @@ export default function EpisodeTitleRow({
               }`}
               aria-hidden={!isWatched}
             >
-              <CheckIcon className="h-3.5 w-3.5" />
+              <CheckIcon strokeWidth={3} className="h-3.5 w-3.5" />
               Watched
             </span>
           )}

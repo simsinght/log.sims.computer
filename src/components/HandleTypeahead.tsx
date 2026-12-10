@@ -16,7 +16,7 @@ const LIMIT = 5;
 export type { Suggestion };
 
 /** The query to search for, or null when the value shouldn't get suggestions. */
-export function typeaheadQuery(value: string): string | null {
+function typeaheadQuery(value: string): string | null {
   const q = value.trim().replace(/^@+/, "");
   if (q.length < 2) return null;
   if (/^did:/i.test(q) || /^[a-z][a-z0-9+.-]*:\/\//i.test(q)) return null;
@@ -65,7 +65,7 @@ export function SuggestionAvatar({
   return (
     <span
       aria-hidden="true"
-      className={`${box} flex shrink-0 items-center justify-center rounded-full bg-[#1c1c1c] text-sm font-semibold uppercase text-gray-400`}
+      className={`${box} flex shrink-0 items-center justify-center rounded-full bg-raised text-sm font-semibold uppercase text-gray-400`}
     >
       {(s.displayName || s.handle).charAt(0)}
     </span>
@@ -166,14 +166,14 @@ export default function HandleTypeahead({
         onBlur={() => setFocused(false)}
         readOnly={pending}
         placeholder={search ? "Open a profile by handle" : "you.bsky.social"}
-        className="w-full rounded-xl read-only:opacity-60 border border-gray-800 bg-[#141414] px-4 py-3.5 text-base text-[#ededed] placeholder-gray-600 outline-none transition-colors focus:border-gray-600"
+        className="w-full rounded-xl read-only:opacity-60 border border-gray-800 bg-surface px-4 py-3.5 text-base text-foreground placeholder-gray-600 outline-none transition-colors focus:border-gray-600"
       />
       <ul
         id={listId}
         role="listbox"
         aria-label="Accounts"
         hidden={!open}
-        className="absolute inset-x-0 top-full z-20 mt-1 bg-[#0a0a0a] pb-2"
+        className="absolute inset-x-0 top-full z-20 mt-1 bg-background pb-2"
       >
         {suggestions.map((s, i) => (
           <li

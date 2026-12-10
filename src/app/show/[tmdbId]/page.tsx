@@ -37,11 +37,13 @@ import {
   todayIso,
 } from "@/lib/showPages";
 import { requireAgent } from "@/lib/requireAuth";
+import { Page } from "@/components/ui/Page";
+import { sectionHeading } from "@/components/ui/headings";
+import { HEADER_POSTER_BOX, Poster } from "@/components/ui/Poster";
 
 export const dynamic = "force-dynamic";
 
-const sectionHeading =
-  "mb-2 text-sm font-semibold uppercase tracking-wide text-gray-500";
+const showSectionHeading = `mb-2 ${sectionHeading}`;
 
 export default async function ShowPage({
   params,
@@ -163,7 +165,7 @@ export default async function ShowPage({
   );
 
   return (
-    <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
+    <Page>
       {show.backdropUrl && (
         <div className="hero-under-header relative h-48 w-full sm:h-64">
           <Image
@@ -174,7 +176,7 @@ export default async function ShowPage({
             className="object-cover object-top opacity-40"
             priority
           />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#0a0a0a] to-transparent" />
+          <div className="absolute inset-0 bg-gradient-to-t from-background to-transparent" />
         </div>
       )}
 
@@ -182,15 +184,7 @@ export default async function ShowPage({
         <div className={show.backdropUrl ? "relative -mt-7" : "pt-8"}>
           <div className="flex gap-4">
             {show.posterUrl && (
-              <div className="relative aspect-[2/3] w-24 shrink-0 overflow-hidden rounded-md bg-gray-800 sm:w-32">
-                <Image
-                  src={show.posterUrl}
-                  alt={show.title}
-                  fill
-                  sizes="128px"
-                  className="object-cover"
-                />
-              </div>
+              <Poster url={show.posterUrl} alt={show.title} sizes="128px" box={HEADER_POSTER_BOX} />
             )}
             <div className="min-w-0">
               <h1 className="text-2xl font-bold leading-tight tracking-tight sm:text-3xl">
@@ -252,7 +246,7 @@ export default async function ShowPage({
 
         {!personGroups && onlySeason && inlineEpisodes && (
           <section className="mt-8">
-            <h2 className={sectionHeading}>Episodes</h2>
+            <h2 className={showSectionHeading}>Episodes</h2>
             <EpisodeList
               tmdbId={show.tmdbId}
               title={show.title}
@@ -272,7 +266,7 @@ export default async function ShowPage({
 
         {!personGroups && (listedSeasons.length > 0 || !onlySeason) && (
           <section className="mt-8">
-            <h2 className={sectionHeading}>
+            <h2 className={showSectionHeading}>
               {onlySeason && inlineEpisodes ? "More" : "Seasons"}
             </h2>
             {listedSeasons.length === 0 ? (
@@ -298,6 +292,6 @@ export default async function ShowPage({
           <FriendNotes tmdbId={show.tmdbId} />
         </Suspense>
       </div>
-    </div>
+    </Page>
   );
 }

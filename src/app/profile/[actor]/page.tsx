@@ -13,15 +13,15 @@ import { SLOW_DOWN_MESSAGE } from "@/lib/tiers/messages";
 import ListTile from "@/components/ListTile";
 import { memberDisplayName } from "@/lib/displayNameServer";
 import {
+  CardRow,
+  CardRowItem,
   FavoritesSection,
   RecentRow,
-  RowEnd,
   RowSkeleton,
-  WATCHLIST_CARD_WIDTH,
-  rowClass,
-  sectionHeading,
 } from "@/components/ProfileRows";
 import ProfileHeader, { profilePageClass } from "@/components/ProfileHeader";
+import { Page } from "@/components/ui/Page";
+import { sectionHeading } from "@/components/ui/headings";
 
 export const dynamic = "force-dynamic";
 
@@ -36,9 +36,9 @@ const LISTS_LIMIT = 12;
 
 function Shell({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
+    <Page>
       <div className={profilePageClass}>{children}</div>
-    </div>
+    </Page>
   );
 }
 
@@ -78,9 +78,9 @@ function ListItems({ lists, canonical }: { lists: Awaited<ReturnType<typeof frie
   return (
     <>
       {lists.slice(0, LISTS_LIMIT).map((list) => (
-        <li key={list.rkey} className={`${WATCHLIST_CARD_WIDTH} shrink-0 snap-start`}>
+        <CardRowItem key={list.rkey}>
           <ListTile list={list} href={personListHref(canonical, list.rkey)} />
-        </li>
+        </CardRowItem>
       ))}
     </>
   );
@@ -100,10 +100,9 @@ async function FriendsListsSection({ viewer, author, canonical }: { viewer: View
       <h2 id="lists-heading" className={`mb-3 ${sectionHeading}`}>
         Lists
       </h2>
-      <ul className={rowClass}>
+      <CardRow>
         <ListItems lists={lists} canonical={canonical} />
-        <RowEnd />
-      </ul>
+      </CardRow>
     </section>
   );
 }
@@ -143,13 +142,12 @@ async function Sections({ viewer, actor, canonical }: { viewer: Viewer; actor: A
           <h2 id="lists-heading" className={`mb-3 ${sectionHeading}`}>
             Lists
           </h2>
-          <ul className={rowClass}>
+          <CardRow>
             <ListItems lists={lists} canonical={canonical} />
             <Suspense fallback={null}>
               <FriendsListItems viewer={viewer} author={actor.did} canonical={canonical} />
             </Suspense>
-            <RowEnd />
-          </ul>
+          </CardRow>
         </section>
       ) : (
         friendsOnly

@@ -2,7 +2,13 @@
 
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import HistoryShows, { HistorySeasons } from "@/components/HistoryShows";
-import { NO_FILTER, filterQuery, type HistoryFilter } from "@/lib/historyFilter";
+import { NO_FILTER, filterQuery, parseHistoryFilter, type HistoryFilter } from "@/lib/historyFilter";
+import {
+  RestoreContext,
+  useKeepPage,
+  useKeepScroll,
+  useRestoreDecision,
+} from "@/lib/useHistorySnapshot";
 
 export type HistoryViewName = "episodes" | "seasons" | "shows";
 const VIEW_KEY = "tvlog.historyView";
@@ -38,17 +44,26 @@ export function useHistoryView(): Ctx {
  * for the first render (`initialFilter`), and a change here rewrites the URL
  * in place (history.replaceState: no navigation, no new history entry) while
  * each view fetches its own matching rows.
+ *
+ * Going back to /history restores it as it was left (src/lib/historySnapshot.ts):
+ * `account` is the signed-in DID (the page passes it; the loading fallback,
+ * which only ever restores, doesn't).
  */
 export function HistoryViewProvider({
   children,
   initialFilter = NO_FILTER,
+  account,
 }: {
   children: React.ReactNode;
   initialFilter?: HistoryFilter;
+  account?: string | null;
 }) {
-  const [view, setViewState] = useState<HistoryViewName | null>(null);
-  const [filter, setFilterState] = useState<HistoryFilter>(initialFilter);
+  const restore = useRestoreDecision(account);
+  const [view, setViewState] = useState<HistoryViewName | null>(restore?.view ?? null);
+  const [filter, setFilterState] = useState<HistoryFilter>(restore?.filter ?? initialFilter);
   const query = filterQuery(filter);
+  useKeepPage({ view, filter }, [view, filter]);
+  useKeepScroll(restore);
 
   const setFilter = useCallback((f: HistoryFilter) => {
     setFilterState(f);
@@ -59,12 +74,21 @@ export function HistoryViewProvider({
   }, []);
 
   useEffect(() => {
+    if (restore) return;
+    // The URL is the truth for the search/filters: a page payload the router
+    // kept from before a search was typed (history.replaceState) has none.
+    try {
+      const fromUrl = parseHistoryFilter(new URLSearchParams(window.location.search));
+      if (filterQuery(fromUrl) !== filterQuery(initialFilter)) setFilterState(fromUrl);
+    } catch {}
     let v: HistoryViewName = "episodes";
     try {
       const saved = localStorage.getItem(VIEW_KEY);
       if (saved === "shows" || saved === "seasons") v = saved;
     } catch {}
     setViewState(v);
+    // Once, on mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   function setView(v: HistoryViewName) {
@@ -75,9 +99,11 @@ export function HistoryViewProvider({
   }
 
   return (
-    <HistoryViewContext.Provider value={{ view, setView, filter, query, setFilter }}>
-      {children}
-    </HistoryViewContext.Provider>
+    <RestoreContext.Provider value={restore}>
+      <HistoryViewContext.Provider value={{ view, setView, filter, query, setFilter }}>
+        {children}
+      </HistoryViewContext.Provider>
+    </RestoreContext.Provider>
   );
 }
 
@@ -89,10 +115,11 @@ export function HistoryViewProvider({
  */
 export function HistoryPanels({ episodes }: { episodes: React.ReactNode }) {
   const { view } = useHistoryView();
-  const [opened, setOpened] = useState<{ seasons: boolean; shows: boolean }>({
-    seasons: false,
-    shows: false,
-  });
+  const restore = useContext(RestoreContext);
+  const [opened, setOpened] = useState<{ seasons: boolean; shows: boolean }>(
+    () => restore?.opened ?? { seasons: false, shows: false },
+  );
+  useKeepPage({ opened }, [opened]);
   useEffect(() => {
     if (view === "seasons" || view === "shows") {
       setOpened((o) => (o[view] ? o : { ...o, [view]: true }));

@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { CustomListDetail, ListShow } from "@/lib/lists";
@@ -18,18 +17,16 @@ import {
   type Homes,
   type ListHome,
 } from "@/components/ListVisibility";
+import { CloseIcon } from "@/components/ui/icons/CloseIcon";
+import { apiError, apiFetch } from "@/lib/client/apiFetch";
+import { Poster } from "@/components/ui/Poster";
 
 // House style (Settings): plain text controls at least 44px tall.
 const buttonBase = "inline-flex min-h-11 items-center text-sm transition-colors disabled:opacity-50";
 const textButton = `${buttonBase} text-gray-400 hover:text-white`;
 const strongButton = `${buttonBase} font-semibold text-white disabled:text-gray-600`;
 const fieldClass =
-  "min-w-0 flex-1 rounded-md bg-[#161616] px-3 py-2 text-base text-white outline-none ring-1 ring-gray-800 placeholder:text-gray-600 focus:ring-gray-500";
-
-async function errorOf(res: Response, fallback: string): Promise<string> {
-  const body = (await res.json().catch(() => ({}))) as { error?: string };
-  return body.error ?? fallback;
-}
+  "min-w-0 flex-1 rounded-md bg-sheet px-3 py-2 text-base text-white outline-none ring-1 ring-gray-800 placeholder:text-gray-600 focus:ring-gray-500";
 
 /**
  * A one-line name field with its action: "New list" on /lists (and in the
@@ -91,12 +88,8 @@ export function NewList({ homes = NO_HOMES }: { homes?: Homes }) {
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch("/api/lists", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, visibility }),
-      });
-      if (!res.ok) throw new Error(await errorOf(res, "Couldn't make the list"));
+      const res = await apiFetch("/api/lists", { method: "POST", json: { name, visibility } });
+      if (!res.ok) throw await apiError(res, "Couldn't make the list");
       setOpen(false);
       setVisibility("public");
       router.refresh();
@@ -138,22 +131,12 @@ function Card({
   return (
     <div className="relative">
       <Link href={showHref(show.tmdbId)} prefetch={false} className="block">
-        <div className="relative aspect-[2/3] w-full overflow-hidden rounded-md bg-[#1c1c1c]">
-          {show.posterUrl ? (
-            <Image
-              src={show.posterUrl}
-              alt=""
-              fill
-              sizes="(max-width: 640px) 33vw, 160px"
-              {...(priority ? { priority: true } : { loading: "lazy" as const })}
-              className={`object-cover transition-opacity ${editing ? "opacity-60" : ""}`}
-            />
-          ) : (
-            <span className="flex h-full items-center justify-center p-2 text-center text-xs text-gray-500">
-              No poster
-            </span>
-          )}
-        </div>
+        <Poster
+          url={show.posterUrl}
+          sizes="(max-width: 640px) 33vw, 160px"
+          priority={priority}
+          imageClassName={`object-cover transition-opacity ${editing ? "opacity-60" : ""}`}
+        />
         <p className="mt-2 truncate text-sm leading-5" title={show.title}>
           {show.title}
         </p>
@@ -165,17 +148,10 @@ function Card({
           aria-label={`Remove ${show.title} from this list`}
           className="absolute right-0 top-0 flex h-11 w-11 items-start justify-end p-1.5 text-white"
         >
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2.2"
-            strokeLinecap="round"
-            className="h-5 w-5 drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]"
-            aria-hidden="true"
-          >
-            <path d="M18 6 6 18M6 6l12 12" />
-          </svg>
+          <CloseIcon
+              strokeWidth={2.2}
+              className="h-5 w-5 drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]"
+            />
         </button>
       )}
     </div>
@@ -223,12 +199,8 @@ export function ListView({
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch(base, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: next }),
-      });
-      if (!res.ok) throw new Error(await errorOf(res, "Couldn't rename the list"));
+      const res = await apiFetch(base, { method: "PATCH", json: { name: next } });
+      if (!res.ok) throw await apiError(res, "Couldn't rename the list");
       const body = (await res.json()) as { name: string };
       setName(body.name);
       setDraft(body.name);
@@ -247,7 +219,7 @@ export function ListView({
     setShows((s) => s.filter((x) => x.tmdbId !== show.tmdbId));
     try {
       const res = await fetch(`${base}/items?tmdbId=${show.tmdbId}`, { method: "DELETE" });
-      if (!res.ok) throw new Error(await errorOf(res, "Couldn't remove it"));
+      if (!res.ok) throw await apiError(res, "Couldn't remove it");
       router.refresh();
     } catch (err) {
       setShows(before);
@@ -264,7 +236,7 @@ export function ListView({
     setError(null);
     try {
       const res = await fetch(base, { method: "DELETE" });
-      if (!res.ok) throw new Error(await errorOf(res, "Couldn't delete the list"));
+      if (!res.ok) throw await apiError(res, "Couldn't delete the list");
       router.replace(listsHref());
       router.refresh();
     } catch (err) {

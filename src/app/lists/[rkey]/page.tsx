@@ -5,6 +5,7 @@ import { isListRkey } from "@/lib/atproto/lists";
 import { ListView } from "@/components/ListViews";
 import { getSession } from "@/lib/session";
 import { listHomeAccess } from "@/lib/ownLists";
+import { Page } from "@/components/ui/Page";
 
 export const dynamic = "force-dynamic";
 
@@ -20,10 +21,10 @@ export default async function ListPage({ params }: { params: Promise<{ rkey: str
   if (!list) notFound();
 
   return (
-    <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
+    <Page>
       <div className="container mx-auto max-w-3xl px-4 pb-12 pt-8">
         <ListView key={list.rkey} list={list} homes={homes} />
       </div>
-    </div>
+    </Page>
   );
 }

@@ -10,13 +10,15 @@ import {
   WATCHING_IMAGE_SIZES,
 } from "@/components/watchingGrid";
 import { episodeHref } from "@/lib/routes";
-import { sectionHeading } from "@/components/ProfileRows";
 import {
   POSTER_ROW_HEADING_GAP,
   POSTER_ROW_SECTION_GAP,
 } from "@/components/PosterRow";
 import { emptyKind, emptyLine, type EmptyPart } from "@/lib/homeEmpty";
 import type { WatchingShow } from "@/lib/watching";
+import { CheckIcon } from "@/components/ui/icons/CheckIcon";
+import { Page } from "@/components/ui/Page";
+import { sectionHeading } from "@/components/ui/headings";
 
 function WatchingCard({
   show,
@@ -36,7 +38,7 @@ function WatchingCard({
     show.next.episodeNumber,
   );
   return (
-    <div className="flex flex-col overflow-hidden rounded-lg border border-gray-800 bg-[#141414]">
+    <div className="flex flex-col overflow-hidden rounded-lg border border-gray-800 bg-surface">
       <div className="relative">
         <Link
           href={href}
@@ -71,18 +73,7 @@ function WatchingCard({
           aria-label={`Log ${label}`}
           className="absolute bottom-2 right-2 z-10 flex h-10 w-10 items-center justify-center rounded-full glass-on-image text-white transition-transform active:scale-95"
         >
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            className="h-5 w-5"
-            aria-hidden="true"
-          >
-            <path d="M20 6 9 17l-5-5" />
-          </svg>
+          <CheckIcon strokeWidth={2.5} className="h-5 w-5" />
         </button>
       </div>
       <Link
@@ -152,7 +143,7 @@ export default function Watching({
   const headed = !!discover || !!friends;
 
   return (
-    <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
+    <Page>
       {/* Phones: room at the bottom so the last cards scroll clear of the
           floating profile + search buttons (AppChrome). */}
       <div className="container mx-auto max-w-3xl px-4 pb-36 pt-3 sm:pb-12">
@@ -198,6 +189,6 @@ export default function Watching({
           onLogged={() => router.refresh()}
         />
       )}
-    </div>
+    </Page>
   );
 }

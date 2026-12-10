@@ -1,23 +1,9 @@
+import { CheckIcon } from "@/components/ui/icons/CheckIcon";
+import { LogPlusIcon } from "@/components/ui/icons/LogPlusIcon";
+
 // Watched-state markers shared by the season list, episode rows and the
 // episode page (moved here from ShowSeasons unchanged). No "use client": these
 // render from server and client components alike.
-
-export function CheckIcon({ className }: { className: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="3"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-      aria-hidden="true"
-    >
-      <path d="M20 6 9 17l-5-5" />
-    </svg>
-  );
-}
 
 // "<n> of <m> watched", a green check + "Watched" when every episode is, and
 // nothing at all when none are.
@@ -32,7 +18,7 @@ export function SeasonProgress({
   if (watchedCount >= episodeCount) {
     return (
       <span className="flex shrink-0 items-center gap-1 text-xs font-medium text-green-400">
-        <CheckIcon className="h-3.5 w-3.5" />
+        <CheckIcon strokeWidth={3} className="h-3.5 w-3.5" />
         Watched
       </span>
     );
@@ -44,44 +30,21 @@ export function SeasonProgress({
   );
 }
 
-// A "+" stroke glyph (two strokes, round caps).
-export function PlusIcon({
-  className,
-  strokeWidth = 2,
-}: {
-  className: string;
-  strokeWidth?: number;
-}) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={strokeWidth}
-      strokeLinecap="round"
-      className={className}
-      aria-hidden="true"
-    >
-      <path d="M12 4v16M4 12h16" />
-    </svg>
-  );
-}
-
 // How the log "+" is drawn in episode rows: a bare plus, or a plus in a
 // 28px circle — a thin dim ring, or a solid white disc. One switch for all.
 // (The episode page has its own, wider control: LogPill below.)
-export type LogPlusVariant = "plain" | "ring" | "disc";
-export const LOG_PLUS_VARIANT: LogPlusVariant = "plain";
+type LogPlusVariant = "plain" | "ring" | "disc";
+const LOG_PLUS_VARIANT: LogPlusVariant = "plain";
 
 // The visible "+" of an episode row's log control. Decorative: the enclosing
 // button carries the accessible name.
-export function LogPlus({
+function LogPlus({
   variant = LOG_PLUS_VARIANT,
 }: {
   variant?: LogPlusVariant;
 }) {
   if (variant === "plain") {
-    return <PlusIcon className="block h-5 w-5 shrink-0 text-[#ededed]" />;
+    return <LogPlusIcon className="block h-5 w-5 shrink-0 text-foreground" />;
   }
   return (
     <span
@@ -89,10 +52,10 @@ export function LogPlus({
       className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${
         variant === "disc"
           ? "bg-white text-black"
-          : "text-[#ededed] shadow-[inset_0_0_0_1.5px_rgb(75_85_99)]"
+          : "text-foreground shadow-[inset_0_0_0_1.5px_rgb(75_85_99)]"
       }`}
     >
-      <PlusIcon className="block h-4 w-4" />
+      <LogPlusIcon className="block h-4 w-4" />
     </span>
   );
 }
@@ -142,7 +105,7 @@ export function LogPill() {
       aria-hidden="true"
       className="flex h-8 w-14 shrink-0 items-center justify-center rounded-full bg-white text-black transition-colors group-hover:bg-gray-200 group-active:bg-gray-400"
     >
-      <PlusIcon className="block h-[18px] w-[18px]" strokeWidth={2.5} />
+      <LogPlusIcon className="block h-[18px] w-[18px]" strokeWidth={2.5} />
     </span>
   );
 }

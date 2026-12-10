@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { sectionHeading } from "@/components/ui/headings";
 
 // Settings → "Who can see what": one quiet line per kind of data the account
 // keeps on tvlog, with where it lives for THIS account (the settings page
@@ -14,7 +15,7 @@ export interface PrivacyRow {
 export default function WhoCanSee({ rows }: { rows: PrivacyRow[] }) {
   return (
     <section className="py-6 first:pt-0">
-      <h2 className="text-sm font-semibold uppercase tracking-wide text-gray-500">Who can see what</h2>
+      <h2 className={sectionHeading}>Who can see what</h2>
       <dl className="mt-2 text-sm">
         {rows.map((r) => (
           <div key={r.label} className="flex items-baseline justify-between gap-4 py-1">

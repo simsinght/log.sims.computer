@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { apiFetch, readJson } from "@/lib/client/apiFetch";
 
 // Who can see a custom list (src/lib/listHomes.ts): the same three words as
 // the note editors' picker (NoteVisibility), and the quiet label lists carry
@@ -166,8 +167,8 @@ export function ListVisibilityRow({
     for (;;) {
       await new Promise((r) => setTimeout(r, 1000));
       if (!live.current) return {};
-      const res = await fetch(`/api/lists/${rkey}/visibility`, { cache: "no-store" });
-      const body = (await res.json().catch(() => ({}))) as MoveReply;
+      const res = await apiFetch(`/api/lists/${rkey}/visibility`, { cache: "no-store" });
+      const body = (await readJson<MoveReply>(res)) as MoveReply;
       if (body.state !== "running") return body;
       setLine(progressLine(body.progress));
     }
@@ -188,12 +189,8 @@ export function ListVisibilityRow({
     setBusy(true);
     setLine("Moving…");
     try {
-      const res = await fetch(`/api/lists/${rkey}/visibility`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ visibility: next }),
-      });
-      let body = (await res.json().catch(() => ({}))) as MoveReply;
+      const res = await apiFetch(`/api/lists/${rkey}/visibility`, { method: "POST", json: { visibility: next } });
+      let body = (await readJson<MoveReply>(res)) as MoveReply;
       if (!res.ok) {
         if (body.reauth === "lists") setNeedsGrant(true);
         throw new Error(body.error ?? "Couldn't change who can see this list.");

@@ -4,6 +4,7 @@ import { followersOf, ownFollowing } from "@/lib/social/follow";
 import { peopleFor } from "@/lib/social/people";
 import PeopleList from "@/components/PeopleList";
 import FindSomeone from "@/components/FindSomeone";
+import { Page, PageTitle } from "@/components/ui/Page";
 
 export const dynamic = "force-dynamic";
 
@@ -27,9 +28,9 @@ export default async function FindFriendsPage() {
   const people = await peopleFor(order, { following, followers: followerSet }, MAX_PEOPLE);
 
   return (
-    <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
+    <Page>
       <div className="container mx-auto max-w-2xl px-4 pb-12 pt-8">
-        <h1 className="text-3xl font-bold tracking-tight">Find friends</h1>
+        <PageTitle>Find friends</PageTitle>
         <div className="mt-6">
           {people.length > 0 ? (
             <PeopleList people={people} viewer={viewer} />
@@ -41,6 +42,6 @@ export default async function FindFriendsPage() {
           <FindSomeone />
         </div>
       </div>
-    </div>
+    </Page>
   );
 }

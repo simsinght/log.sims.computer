@@ -12,6 +12,7 @@ import { friendsRouteFor } from "@/lib/friendsNotes/access";
 import { friendsListFor } from "@/lib/friendsLists";
 import { ListView } from "@/components/ListViews";
 import type { CustomListDetail } from "@/lib/lists";
+import { Page } from "@/components/ui/Page";
 
 export const dynamic = "force-dynamic";
 
@@ -43,20 +44,20 @@ export default async function PersonListPage({ params }: { params: Promise<{ act
   }
   if (!list && !pub.ok) {
     return (
-      <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
+      <Page>
         <div className="container mx-auto max-w-3xl px-4 pb-12 pt-8">
           <p className="text-sm text-gray-500">
             {pub.reason === "slow-down" ? SLOW_DOWN_MESSAGE : "Couldn't load this list. Try again in a moment."}
           </p>
         </div>
-      </div>
+      </Page>
     );
   }
   if (!list) notFound();
   const name = memberDisplayName(actor.did) ?? actor.displayName ?? actor.handle ?? actor.did;
 
   return (
-    <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
+    <Page>
       <div className="container mx-auto max-w-3xl px-4 pb-12 pt-8">
         <p className="mb-2 truncate text-sm text-gray-400">
           <Link href={profileHref(actor.handle ?? actor.did)} prefetch={false} className="hover:text-gray-200">
@@ -65,6 +66,6 @@ export default async function PersonListPage({ params }: { params: Promise<{ act
         </p>
         <ListView key={list.rkey} list={list} readOnly />
       </div>
-    </div>
+    </Page>
   );
 }

@@ -276,7 +276,7 @@ export default function HistoryTitle() {
         // the right, and well left of the text, for an easy press); the text
         // stays on the column edge. Desktop: 32px each, text left.
         className={`flex w-full items-center justify-end pr-4 text-[15px] leading-5 transition-[height,color] duration-200 ease-in-out motion-reduce:transition-none sm:h-8 sm:justify-start sm:p-0 sm:pl-1 sm:text-[13px] sm:leading-4 ${
-          on ? "h-[30px] text-[#ededed]" : "h-5 text-gray-500 hover:text-gray-300"
+          on ? "h-[30px] text-foreground" : "h-5 text-gray-500 hover:text-gray-300"
         }`}
       >
         <span

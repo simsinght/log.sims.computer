@@ -7,6 +7,7 @@ import { memberDisplayName } from "@/lib/displayNameServer";
 import { profileHref } from "@/lib/routes";
 import { SLOW_DOWN_MESSAGE } from "@/lib/tiers/messages";
 import { FavoritesGrid } from "@/components/ProfileRows";
+import { Page, PageTitle } from "@/components/ui/Page";
 
 export const dynamic = "force-dynamic";
 
@@ -25,9 +26,9 @@ export default async function PersonFavoritesPage({ params }: { params: Promise<
   const r = actor ? await personData(actor.did) : null;
   const name = actor ? (memberDisplayName(actor.did) ?? actor.displayName ?? actor.handle ?? actor.did) : null;
   return (
-    <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
+    <Page>
       <div className="container mx-auto max-w-3xl px-4 pb-12 pt-8">
-        <h1 className="text-3xl font-bold tracking-tight">Favorites</h1>
+        <PageTitle>Favorites</PageTitle>
         {actor && name && (
           <p className="mt-1 truncate text-sm text-gray-400">
             <Link href={profileHref(actor.handle ?? actor.did)} prefetch={false} className="hover:text-gray-200">
@@ -49,6 +50,6 @@ export default async function PersonFavoritesPage({ params }: { params: Promise<
           )}
         </div>
       </div>
-    </div>
+    </Page>
   );
 }

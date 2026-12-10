@@ -5,6 +5,7 @@ import ListTile from "@/components/ListTile";
 import { NewList } from "@/components/ListViews";
 import { getSession } from "@/lib/session";
 import { listHomeAccess } from "@/lib/ownLists";
+import { Page, PageTitle } from "@/components/ui/Page";
 
 export const dynamic = "force-dynamic";
 
@@ -21,10 +22,10 @@ export default async function ListsPage() {
   const homes = await homesP;
 
   return (
-    <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
+    <Page>
       <div className="container mx-auto max-w-3xl px-4 pb-12 pt-8">
         <div className="mb-6 flex flex-wrap items-center justify-between gap-x-4">
-          <h1 className="text-3xl font-bold tracking-tight">Lists</h1>
+          <PageTitle>Lists</PageTitle>
           <NewList homes={homes} />
         </div>
         {lists.length === 0 ? (
@@ -39,6 +40,6 @@ export default async function ListsPage() {
           </ul>
         )}
       </div>
-    </div>
+    </Page>
   );
 }

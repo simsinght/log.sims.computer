@@ -6,6 +6,9 @@ import { useRouter } from "next/navigation";
 import SpacesSection from "@/components/SpacesSection";
 import { forgetNoteChoice } from "@/components/NoteVisibility";
 import { aboutDuration } from "@/lib/atproto/writeBudget";
+import { ChevronRightIcon } from "@/components/ui/icons/ChevronRightIcon";
+import { sectionHeading } from "@/components/ui/headings";
+import { apiFetch, readJson } from "@/lib/client/apiFetch";
 
 interface Summary {
   eventsFound: number;
@@ -78,8 +81,7 @@ interface Status {
 
 // House style (History, show pages): small grey caps headings, sections
 // separated by space and a hairline, plain text controls.
-const headingClass =
-  "text-sm font-semibold uppercase tracking-wide text-gray-500";
+const headingClass = sectionHeading;
 const sectionClass = "py-6 first:pt-0";
 // Plain text button, at least 44px tall.
 const textButtonClass =
@@ -273,17 +275,15 @@ function NotesSection({
     setBusy(true);
     setMessage(null);
     try {
-      const res = await fetch("/api/settings/notes", {
+      const res = await apiFetch("/api/settings/notes", {
         method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ visibility: next }),
+        json: { visibility: next },
       });
-      const data = (await res.json().catch(() => ({}))) as {
-        reauth?: boolean | "friends";
-        noteVisibility?: "public" | "friends" | "private";
-        message?: string;
-        error?: string;
-      };
+      const data = await readJson<{
+        reauth: boolean | "friends";
+        noteVisibility: "public" | "friends" | "private";
+        message: string;
+      }>(res);
       if (data.reauth) {
         // Off to the PDS to grant access; comes back to /settings?notes=…
         startUpgrade(data.reauth === "friends" ? "friends" : "private");
@@ -379,12 +379,11 @@ function DisplayNameField({
     setState("saving");
     setError(null);
     try {
-      const res = await fetch("/api/settings/display-name", {
+      const res = await apiFetch("/api/settings/display-name", {
         method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ displayName: next || null }),
+        json: { displayName: next || null },
       });
-      const data = (await res.json().catch(() => ({}))) as { displayName?: string | null; error?: string };
+      const data = await readJson<{ displayName: string | null }>(res);
       if (!res.ok) {
         setState("error");
         setError(data.error ?? "Couldn't save. Try again in a moment.");
@@ -435,7 +434,7 @@ function DisplayNameField({
         }}
         onBlur={() => void save()}
         readOnly={state === "saving"}
-        className="mt-1 w-full rounded-xl border border-gray-800 bg-[#141414] px-4 py-3 text-base text-[#ededed] placeholder-gray-600 outline-none transition-colors read-only:opacity-60 focus:border-gray-600"
+        className="mt-1 w-full rounded-xl border border-gray-800 bg-surface px-4 py-3 text-base text-foreground placeholder-gray-600 outline-none transition-colors read-only:opacity-60 focus:border-gray-600"
       />
       {error && <p className={`mt-2 ${errorClass}`}>{error}</p>}
     </form>
@@ -493,9 +492,7 @@ function FriendsSection() {
         className="-my-3 flex min-h-11 items-center justify-between text-sm font-medium text-gray-200 transition-colors hover:text-white"
       >
         Find friends
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4 text-gray-500" aria-hidden="true">
-          <path d="m9 6 6 6-6 6" />
-        </svg>
+        <ChevronRightIcon className="h-4 w-4 text-gray-500" />
       </Link>
     </section>
   );
@@ -672,12 +669,8 @@ function ImportSection({ sampleEnabled }: { sampleEnabled: boolean }) {
     setError(null);
     setUploading(true);
     try {
-      const res = await fetch("/api/import/start", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ scope }),
-      });
-      const data = (await res.json().catch(() => ({}))) as { error?: string; started?: boolean };
+      const res = await apiFetch("/api/import/start", { method: "POST", json: { scope } });
+      const data = await readJson<{ started: boolean }>(res);
       if (!res.ok || !data.started) {
         setError(data.error ?? "Import failed to start.");
         if (res.status === 409) setStatus(null);

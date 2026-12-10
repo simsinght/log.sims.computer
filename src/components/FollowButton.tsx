@@ -2,6 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { CheckIcon } from "@/components/ui/icons/CheckIcon";
+import { PlusIcon } from "@/components/ui/icons/PlusIcon";
+import { apiFetch, readJson } from "@/lib/client/apiFetch";
 
 // After "Sign in again": which profile's Follow to finish once back here.
 // Session storage, never the URL (a link must not be able to make anyone
@@ -57,13 +60,11 @@ export default function FollowButton({
     setError(null);
     setFollowing(follow);
     try {
-      const res = await fetch(
+      const res = await apiFetch(
         follow ? "/api/follow" : `/api/follow?did=${encodeURIComponent(subject)}`,
-        follow
-          ? { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ did: subject }) }
-          : { method: "DELETE" },
+        follow ? { method: "PUT", json: { did: subject } } : { method: "DELETE" },
       );
-      const body = (await res.json().catch(() => ({}))) as { error?: string; reauth?: boolean };
+      const body = await readJson(res);
       if (res.status === 403 && body.reauth) {
         setFollowing(!follow);
         // Straight back from signing in and still refused: don't loop.
@@ -122,18 +123,11 @@ export default function FollowButton({
           aria-label={following ? `Unfollow ${name}` : `Follow ${name}`}
           className={compact ? small(following ? filled : outlined) : following ? filled : outlined}
         >
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2.2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            className="h-3.5 w-3.5"
-            aria-hidden="true"
-          >
-            {following ? <path d="M20 6 9 17l-5-5" /> : <path d="M12 5v14M5 12h14" />}
-          </svg>
+          {following ? (
+          <CheckIcon strokeWidth={2.2} className="h-3.5 w-3.5" />
+        ) : (
+          <PlusIcon className="h-3.5 w-3.5" />
+        )}
           {label}
         </button>
         {followsYou && !following && !compact && <span className="text-sm text-gray-400">Follows you</span>}
