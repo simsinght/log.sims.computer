@@ -63,15 +63,16 @@ export default function ProfileHeader({
           </span>
         )}
       </div>
-      {/* Share: left of the handle's line, under the wordmark. A 44px
-          target whose glyph lines up with the column's left edge. On a
+      {/* Share: by the avatar, a small badge on its edge at about half
+          past seven (the page colour behind the glyph, so it reads over the
+          photo), in a 40px target that covers only the avatar's rim. On a
           phone, Settings is in the floating corner (FloatingNav); at desktop
-          widths, where there is no floating corner, it sits beside Share. */}
+          widths, where there is no floating corner, it sits at the left. */}
       <ShareButton
         title={`${name} on tvlog`}
         path={sharePath}
         label="Share profile"
-        className="pointer-events-auto absolute -left-[11px] top-11 z-50 flex h-11 w-11 items-center justify-center sm:top-1/2 sm:-translate-y-1/2"
+        className="pointer-events-auto absolute right-[35px] top-[calc(3.5rem_-_64px/3_+_34px)] z-[60] flex h-10 w-10 items-center justify-center sm:top-[34px] [&>svg]:h-[18px] [&>svg]:w-[18px] [&>svg]:rounded-full [&>svg]:bg-background [&>svg]:p-[5px] [&>svg]:box-content"
       />
       {!readOnly && (
       <Link
@@ -89,25 +90,16 @@ export default function ProfileHeader({
       >
         {name}
       </h1>
-      {name !== handle && (
-        // With a Follow chip on this line's left (phones), the handle keeps
-        // clear of it on both sides, so it stays centred.
-        <p className={`max-w-full truncate text-sm text-gray-400 ${action ? "self-stretch px-[50px] sm:px-0" : ""}`}>
-          @{handle}
-        </p>
-      )}
-      {/* Beside a Follow chip (phones) the counts keep clear of "Follows you"
-          under it, or of the chip itself when there is no handle line. */}
-      {counts && action ? (
-        <div className={`self-stretch sm:px-0 ${name !== handle ? "px-[30px]" : "px-[50px]"}`}>{counts}</div>
-      ) : (
-        counts
-      )}
-      {/* The Follow chip: on Share's line, right of it, centred on the icon
-          (phones: Share's 44px row at top-11; desktop: beside Share where
-          Settings sits on your own profile). */}
+      {name !== handle && <p className="max-w-full truncate text-sm text-gray-400">@{handle}</p>}
+      {/* Level with the Follow chip: 16px more room each side, so very large
+          counts wrap (centred) before they could reach it. */}
+      {counts && action ? <div className="self-stretch px-4 sm:px-0">{counts}</div> : counts}
+      {/* The Follow chip, alone in the left column under the wordmark, level
+          with the counts line (below the handle's line, so a long handle
+          never meets it; the counts are short and centred). "Follows you"
+          hangs under it. Desktop: at the left, vertically centred. */}
       {action && (
-        <div className="pointer-events-auto absolute left-[30px] top-11 z-50 flex h-11 items-center sm:left-[38px] sm:top-1/2 sm:-translate-y-1/2">
+        <div className="pointer-events-auto absolute left-0 top-[76px] z-50 flex h-5 items-center sm:top-1/2 sm:-translate-y-1/2">
           {action}
         </div>
       )}
