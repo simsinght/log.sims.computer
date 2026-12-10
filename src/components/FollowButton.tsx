@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { CheckIcon } from "@/components/ui/icons/CheckIcon";
 import { PlusIcon } from "@/components/ui/icons/PlusIcon";
@@ -21,7 +22,8 @@ const small = (cls: string) => cls.replace("px-4 py-1.5 text-sm", "px-3 py-1 tex
 /**
  * Follow / Following on someone's profile (styled like the show page's
  * Watchlist button), with a quiet "Follows you" when they follow the viewer;
- * both ways it reads "Friends". Optimistic, rolled back on failure.
+ * Two states (a mutual follow is Following plus "Follows you"; mutuals are
+ * what friends-only notes and lists use). Optimistic, rolled back on failure.
  *
  * A session signed in before follows existed can't write them: the API
  * answers 403 { reauth: true } (and nothing global appears). Then, right
@@ -37,6 +39,7 @@ export default function FollowButton({
   name,
   align = "center",
   compact = false,
+  header = false,
 }: {
   subject: string;
   viewer: string;
@@ -47,6 +50,10 @@ export default function FollowButton({
   align?: "center" | "start" | "end";
   // A people-list row: smaller, and the row itself says "Follows you".
   compact?: boolean;
+  // Someone's profile header, beside Share: a small text button, no icon;
+  // "Follows you" is on the counts line, and the sign-in / error line goes
+  // under the header (#follow-note, ProfileHeader's sibling).
+  header?: boolean;
 }) {
   const router = useRouter();
   const [following, setFollowing] = useState(initialFollowing);
@@ -54,6 +61,10 @@ export default function FollowButton({
   const [error, setError] = useState<string | null>(null);
   const [needsSignIn, setNeedsSignIn] = useState(false);
   const resumed = useRef(false);
+  const [note, setNote] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    if (header) setNote(document.getElementById("follow-note"));
+  }, [header]);
 
   async function send(follow: boolean, afterSignIn = false) {
     setBusy(true);
@@ -109,7 +120,39 @@ export default function FollowButton({
     window.location.href = `/api/auth/login?handle=${encodeURIComponent(viewer)}&next=${encodeURIComponent(next)}`;
   }
 
-  const label = following ? (followsYou ? "Friends" : "Following") : "Follow";
+  // Two states; a mutual follow shows as Following plus the quiet "Follows you".
+  const label = following ? "Following" : "Follow";
+  const messages = (
+    <>
+      {needsSignIn && (
+        <p className="text-xs text-gray-400">
+          Sign in again to follow.{" "}
+          <button type="button" onClick={signIn} className="font-semibold text-gray-200 underline-offset-2 hover:underline">
+            Sign in
+          </button>
+        </p>
+      )}
+      {error && <p className="text-xs text-red-300">{error}</p>}
+    </>
+  );
+  if (header) {
+    return (
+      <>
+        <button
+          type="button"
+          onClick={() => void send(!following)}
+          disabled={busy}
+          aria-pressed={following}
+          aria-label={following ? `Unfollow ${name}` : `Follow ${name}`}
+          className={`-mx-1 px-1 py-1 text-sm font-semibold transition-colors disabled:opacity-50 ${following ? "text-gray-400 hover:text-gray-200" : "text-white hover:text-gray-300"}`}
+          data-follow-control
+        >
+          {label}
+        </button>
+        {(needsSignIn || error) && (note ? createPortal(messages, note) : null)}
+      </>
+    );
+  }
   return (
     <div
       className={`flex flex-col gap-2 ${align === "center" ? "items-center" : align === "end" ? "items-end text-right" : "items-start"}`}
@@ -132,15 +175,7 @@ export default function FollowButton({
         </button>
         {followsYou && !following && !compact && <span className="text-sm text-gray-400">Follows you</span>}
       </div>
-      {needsSignIn && (
-        <p className="text-xs text-gray-400">
-          Sign in again to follow.{" "}
-          <button type="button" onClick={signIn} className="font-semibold text-gray-200 underline-offset-2 hover:underline">
-            Sign in
-          </button>
-        </p>
-      )}
-      {error && <p className="text-xs text-red-300">{error}</p>}
+      {messages}
     </div>
   );
 }

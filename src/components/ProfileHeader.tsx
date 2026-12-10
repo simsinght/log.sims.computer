@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import ShareButton from "@/components/ShareButton";
@@ -32,6 +33,8 @@ export default function ProfileHeader({
   avatar,
   sharePath = "/profile",
   readOnly = false,
+  counts,
+  action,
 }: {
   handle: string;
   displayName?: string;
@@ -40,6 +43,10 @@ export default function ProfileHeader({
   sharePath?: string;
   // Someone else's profile: no Settings beside Share.
   readOnly?: boolean;
+  // Right under the @handle line: "Following N · Followers N" (FollowCounts).
+  counts?: ReactNode;
+  // Someone else's profile: the small Follow control, beside Share.
+  action?: ReactNode;
 }) {
   const name = displayName?.trim() || handle;
   return (
@@ -84,6 +91,14 @@ export default function ProfileHeader({
       </h1>
       {name !== handle && (
         <p className="max-w-full truncate text-sm text-gray-400">@{handle}</p>
+      )}
+      {counts}
+      {/* The left column under Share (phones), or right of Share (desktop,
+          where Settings sits on your own profile). */}
+      {action && (
+        <div className="pointer-events-auto absolute left-0 top-[5.5rem] z-50 flex h-6 items-center sm:left-[44px] sm:top-1/2 sm:-translate-y-1/2">
+          {action}
+        </div>
       )}
     </div>
   );

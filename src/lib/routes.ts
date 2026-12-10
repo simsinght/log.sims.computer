@@ -69,3 +69,8 @@ export function profileHref(actor: string): string {
 export function personListHref(actor: string, rkey: string): string {
   return `${profileHref(actor)}/lists/${rkey}`;
 }
+
+// Whom someone follows on tvlog and who follows them (read-only).
+export function personFollowingHref(actor: string): string {
+  return `${profileHref(actor)}/following`;
+}

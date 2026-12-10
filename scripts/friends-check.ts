@@ -744,7 +744,7 @@ console.log("who the row follows: tvlog follows only (core.ts, the one place)");
   h.store.setBskySuggest(V, true, h.clock.t);
   await h.f.refreshFollows(V);
   check("opted in: one Bluesky read", h.calls.follows === 1);
-  check("...A is now a suggestion candidate (tracked), still not in the row's set", h.store.isFollowed(A) && !h.store.hasRowFollows(V));
+  check("...A is a suggestion only: not tracked (no logs stored), not in the row's set", !h.store.isFollowed(A) && !h.store.hasRowFollows(V));
   check("health counts tvlog follows (a number)", typeof h.f.health().tvlogFollows === "number");
 }
 
@@ -793,12 +793,12 @@ console.log("Bluesky suggestions: opt-in, refresh, opt-out deletes, in-flight re
   check("home: no follows read of its own (only via the opt-in-gated core)", !/getFollows|fetchFollowsPage|refreshFollows/.test(src));
 }
 
-console.log("People you know: followers + opted-in Bluesky follows on tvlog, minus followed and dismissed");
+console.log("suggested people: followers + opted-in Bluesky follows on tvlog, minus followed and hidden; person only");
 {
   const h = harness();
   const V = did(7300);
   const F = did(7301); // follows V on tvlog
-  const A = did(7302); // V's Bluesky follow, on tvlog, with logs
+  const A = did(7302); // V's Bluesky follow, on tvlog, with logs (never shown)
   const B = did(7303); // V's Bluesky follow, on tvlog, already followed by V
   const N = did(7304); // V's Bluesky follow, not on tvlog
   tvFollow(h, F, [V]);
@@ -812,32 +812,66 @@ console.log("People you know: followers + opted-in Bluesky follows on tvlog, min
   await h.f.settle();
   emit(h, commit(A, rk(1), "create", rec({ tmdbId: "500", created: T0 - MIN })));
   emit(h, commit(A, rk(2), "create", rec({ tmdbId: "500", episode: 2, created: T0 - 30 * 1000 })));
-  check("an opted-in viewer's Bluesky candidate's logs are stored (tracked)", rowsOf(h.store, A) === 2);
+  check("a suggested person's logs are not stored (activity shows only once followed)", rowsOf(h.store, A) === 0 && !h.store.isFollowed(A));
   s = await h.f.suggestionsWithin(V, 1000);
-  check("opted in: A (with what they watched) first, then F; not B (followed), not N (not here)", s.length === 2 && s[0].did === A && s[1].did === F, s.map((x) => x.did));
-  check("A's card: collapsed like the row (2 eps of the show)", s[0].item?.tmdbId === 500 && s[0].item?.episodes === 2, s[0].item);
-  check("F's card has no log (none stored)", s[1].item === null);
+  check("opted in: A (joined, known) then F (join time unknown); not B (followed), not N (not here)", s.length === 2 && s[0].did === A && s[1].did === F, s.map((x) => x.did));
+  check("a suggestion carries the person only (no activity)", !("item" in s[0]) && s[0].name.length > 0 && s[0].joinedAt === T0);
   h.store.dismissSuggestion(V, A, T0);
   s = await h.f.suggestionsWithin(V, 1000);
-  check("dismissed: A is gone for good", s.length === 1 && s[0].did === F);
+  check("pressed: A is gone for good", s.length === 1 && s[0].did === F);
   const NEW = did(7305);
-  h.store.networkAccountSeen(NEW, T0);
+  h.store.networkAccountSeen(NEW, T0 + HOUR);
   h.follows.set(V, [A, B, N, NEW]);
   h.clock.t += 6 * HOUR + 1;
   h.f.followsState(V);
   await h.f.settle();
   s = await h.f.suggestionsWithin(V, 1000);
-  check("a NEW person joining later appears on its own; dismissed ones stay hidden", s.some((x) => x.did === NEW) && !s.some((x) => x.did === A), s.map((x) => x.did));
+  check("a NEW person joining later appears on its own, first (newest joined); hidden ones stay hidden", s[0]?.did === NEW && !s.some((x) => x.did === A), s.map((x) => x.did));
   tvFollow(h, V, [B, NEW]);
   s = await h.f.suggestionsWithin(V, 1000);
   check("following them moves them out of suggestions", !s.some((x) => x.did === NEW));
-  check("capped at 10", (await h.f.suggestionsWithin(V, 0, 10)).length <= 10);
+  for (let i = 0; i < 8; i++) tvFollow(h, did(7400 + i), [V]);
+  check("capped at 5 by default", (await h.f.suggestionsWithin(V, 1000)).length === 5);
+  for (let i = 0; i < 8; i++) tvFollow(h, did(7400 + i), []);
   h.store.setBskySuggest(V, false, h.clock.t);
   s = await h.f.suggestionsWithin(V, 1000);
   check("opted out: back to followers only", s.length === 1 && s[0].did === F);
   check("dismissals survive opting out", h.store.dismissedSuggestions(V).has(A));
   const hh = h.f.health();
   check("health: opt-ins and dismissals as counts", hh.bskySuggestOn === 0 && hh.dismissedSuggestions === 1);
+  // One-shot: a square expires 7 days after it was first shown.
+  h.clock.t = T0 + 7 * DAY - MIN;
+  check("still shown just under 7 days after first shown", (await h.f.suggestionsWithin(V, 1000)).some((x) => x.did === F));
+  h.clock.t = T0 + 7 * DAY + MIN;
+  check("gone 7 days after it was first shown", !(await h.f.suggestionsWithin(V, 1000)).some((x) => x.did === F));
+  const G = did(7600);
+  tvFollow(h, G, [V]);
+  check("a newly arrived follower still gets their square", (await h.f.suggestionsWithin(V, 1000)).some((x) => x.did === G));
+  h.store.dismissSuggestion(V, G, h.clock.t);
+  check("pressing a square (open / Follow / x) ends it", !(await h.f.suggestionsWithin(V, 1000)).some((x) => x.did === G));
+}
+
+console.log("network follows (socket #2): edges touching a tvlog member, from accounts not indexed here");
+{
+  const h = harness();
+  const M = did(7500); // a member (signed in here)
+  const S = did(7501); // a stranger, never signed in here
+  const X = did(7502); // another stranger
+  h.store.upsertAccount({ did: M, handle: null, pds: null, routing: "public", diarySpace: null, watchlistSpace: null });
+  const fcommit = (who: string, subject: string, op: "create" | "delete" = "create", rkey = subject): JetEvent => ({
+    kind: "commit",
+    commit: { did: who, seq: 0, timeUs: T0 * 1000, operation: op, collection: "at.stim.tv.follow", rkey, cid: "bafyf", record: op === "delete" ? null : { $type: "at.stim.tv.follow", subject, createdAt: iso(T0) } },
+  });
+  h.f.onEvent(fcommit(S, M));
+  check("a stranger following a member is counted", h.store.tvFollowers(M, 10).some((f) => f.did === S));
+  h.f.onEvent(fcommit(S, X));
+  check("a follow between two non-members is not stored", !h.store.tvFollows(S, X));
+  h.f.onEvent(fcommit(S, M, "create", X));
+  check("a record whose key isn't its subject is refused", h.store.tvFollowers(X, 10).length === 0);
+  h.f.onEvent(fcommit(M, S));
+  check("an indexed account's follows are left to its own index (not taken from socket #2)", !h.store.tvFollows(M, S));
+  h.f.onEvent(fcommit(S, M, "delete"));
+  check("an unfollow on the feed removes the edge", !h.store.tvFollows(S, M));
 }
 
 console.log("migration v10 -> v11: Bluesky-derived rows wiped, tvlog follows kept");

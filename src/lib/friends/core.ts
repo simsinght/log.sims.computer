@@ -1,5 +1,5 @@
 /**
- * The home's Following row and "People you know" suggestions: the network
+ * The home's Following row (and the suggested people at its start): the network
  * log index (the last month of public at.stim.tv.log records of TRACKED
  * accounts, kept lean), the Bluesky follow lists of viewers who asked for
  * suggestions, the cached profiles, and the queries that turn them into
@@ -9,8 +9,7 @@
  *
  * Light by construction (the server's compute is offered to every user):
  *  - only tracked accounts have rows (store.ts TRACKED: followed on tvlog
- *    by a viewer here, in an opted-in viewer's Bluesky follows, or following
- *    someone on tvlog); any other account
+ *    by some viewer here); any other account
  *    on the feed costs one `network_accounts` row (that it exists) and
  *    nothing else. When a viewer follows it later, a lazy catch-up covers it;
  *  - a catch-up is ONE page of an account's newest 20 records (only those
@@ -39,7 +38,7 @@
  * Who the Following row shows (THE decision, here and nowhere else): the
  * viewer's follows on tvlog (at.stim.tv.follow records in the appview index,
  * kept in step in the `follows` table by syncTvlogFollows), nothing else.
- * Bluesky follows never put anyone in it: they only feed "People you know"
+ * Bluesky follows never put anyone in it: they only feed the suggestion squares
  * (suggestions), and only for a viewer who asked. A tvlog-followed account
  * is always tracked: it gets a network_accounts row and its catch-up,
  * whether or not relay discovery has seen it.
@@ -53,6 +52,7 @@ import type { Store } from "../appview/store.ts";
 import type { JetEvent } from "../appview/jetstream.ts";
 import { addMsSince, count } from "../metrics/counters.ts";
 import { cleanDisplayName } from "../displayName.ts";
+import { FOLLOW_COLLECTION, toFollow } from "../follows.ts";
 import {
   COLLAPSE_SPAN_MS,
   FRIENDS_MAX,
@@ -108,8 +108,12 @@ export const LIMITS = {
   housekeepEveryMs: HOUR,
   /** A viewer's tvlog follows taken into the row's follow set, at most. */
   tvFollowsMax: 5_000,
-  /** "People you know": candidates considered per query (followers + Bluesky follows on tvlog). */
+  /** Suggestions: candidates considered per query (followers + Bluesky follows on tvlog). */
   suggestCandidates: 200,
+  /** ...and shown at most (square tiles at the start of the home row). */
+  suggestMax: 5,
+  /** A square is shown for at most this long after it first rendered for a viewer. */
+  suggestTtlMs: 7 * 24 * HOUR,
   /** Members' settings records read per directory refresh (one at a time). */
   tvNameBatch: 100,
   tvNamePauseMs: 1_000,
@@ -142,7 +146,7 @@ export interface FriendsDeps {
   limits?: Partial<typeof LIMITS>;
 }
 
-/** A "People you know" card: the person, and their newest public log item when the index has one. */
+/** A suggested person (a square tile in the home row): who they are, never what they watch. */
 export interface Suggestion {
   did: string;
   name: string;
@@ -150,7 +154,8 @@ export interface Suggestion {
   avatar: string | null;
   /** They follow the viewer on tvlog. */
   followsYou: boolean;
-  item: FriendsItem | null;
+  /** When they joined tvlog as far as this server knows (newest first). */
+  joinedAt: number | null;
 }
 
 export interface RowItem extends FriendsItem {
@@ -211,9 +216,47 @@ export function createFriends(deps: FriendsDeps) {
     if (force || now() - cursorSavedAt >= L.cursorSaveEveryMs) flushCursor();
   }
 
+  /**
+   * A follow on the network feed (at.stim.tv.follow, any account): stored
+   * as a follow edge (store.networkFollowApply) only for an account the index
+   * doesn't hold and only when the follower or the subject is a tvlog
+   * member, so follower counts include people who never signed in here.
+   * Same hostile-input rules as logs: DIDs and the record checked
+   * (toFollow: the key IS the subject), nothing else kept.
+   */
+  function onFollowEvent(c: Extract<JetEvent, { kind: "commit" }>["commit"]): void {
+    if (!isPlausibleDid(c.did) || typeof c.rkey !== "string" || c.rkey.length > 300) {
+      count("network.invalid");
+      return;
+    }
+    try {
+      if (c.operation === "delete") {
+        count(store.networkFollowApply(c.did, c.rkey, null, 0) ? "network.applied" : "network.ignored");
+        return;
+      }
+      const f = toFollow(c.rkey, c.record);
+      if (!f) {
+        count("network.invalid");
+        return;
+      }
+      if (f.subject === c.did) {
+        count("network.ignored");
+        return;
+      }
+      count(store.networkFollowApply(c.did, c.rkey, f.subject, f.createdMs) ? "network.applied" : "network.ignored");
+    } catch (err) {
+      count("network.handlerErrors");
+      log("warn", "network follow apply failed", { error: errCode(err) });
+    }
+  }
+
   /** One Jetstream event from the collection-only socket. Never throws. */
   function onEvent(e: JetEvent): void {
     lastMessageAt = now();
+    if (e.kind === "commit" && e.commit.collection === FOLLOW_COLLECTION) {
+      onFollowEvent(e.commit);
+      return;
+    }
     if (e.kind !== "commit" || e.commit.collection !== NETWORK_COLLECTION) {
       count("network.ignored");
       return;
@@ -434,8 +477,6 @@ export function createFriends(deps: FriendsDeps) {
         // Written only if still on (store.replaceFollows checks, in its transaction).
         if (!store.replaceFollows(viewer, [...dids], !!cursor, now())) return false;
         followsFailedAt.delete(viewer);
-        // Suggestion candidates on tvlog never caught up: their recent logs.
-        if (store.queueFollowedCatchups(viewer)) void kickCatchups();
         return true;
       } catch (err) {
         count("friends.followsFailures");
@@ -777,16 +818,19 @@ export function createFriends(deps: FriendsDeps) {
   }
 
   /**
-   * "People you know" for `viewer`: accounts on tvlog they don't follow on
-   * tvlog and haven't dismissed, from two sources: people who follow them on
+   * Suggested people for `viewer` (square tiles at the start of the home's
+   * Following row): accounts on tvlog they don't follow on tvlog, whose
+   * square they haven't pressed (opened, followed, hidden) and that was
+   * first shown to them under 7 days ago (rendering marks it shown), from
+   * two sources: people who follow them on
    * tvlog (no Bluesky involved), and, only when they turned Bluesky
-   * suggestions on, their Bluesky follows who are on tvlog. Each with what
-   * they've been watching lately when the network index has public logs of
-   * theirs (the Following row's item, collapsed the same way), those first,
-   * newest first; then the rest. At most `max` (FRIENDS_MAX). Waits up to
-   * `waitMs` for a first Bluesky read and for missing profiles. Never rejects.
+   * suggestions on, their Bluesky follows who are on tvlog. The person only
+   * (name, handle, avatar), never their activity: that shows once they are
+   * followed. Newest-joined first (store.joinedAt), at most `max`. Waits up
+   * to `waitMs` for a first Bluesky read and for missing profiles. Never
+   * rejects.
    */
-  async function suggestionsWithin(viewer: string, waitMs: number, max: number = FRIENDS_MAX): Promise<Suggestion[]> {
+  async function suggestionsWithin(viewer: string, waitMs: number, max: number = L.suggestMax): Promise<Suggestion[]> {
     const deadline = now() + waitMs;
     try {
       const on = followsState(viewer) !== "off";
@@ -797,23 +841,16 @@ export function createFriends(deps: FriendsDeps) {
       const followers = store.tvFollowers(viewer, L.suggestCandidates).map((f) => f.did);
       const bsky = on ? store.blueskyFollowsOnTvlog(viewer, L.suggestCandidates) : [];
       const skip = new Set(store.tvFollowing(viewer, L.tvFollowsMax).map((f) => f.did));
-      for (const d of store.dismissedSuggestions(viewer)) skip.add(d);
+      // A square is a one-shot nudge: gone once pressed, or suggestTtlMs after it was first shown.
+      for (const d of store.dismissedSuggestions(viewer, now() - L.suggestTtlMs)) skip.add(d);
       skip.add(viewer);
       const followerSet = new Set(followers);
       const candidates = [...new Set([...followers, ...bsky])]
         .filter((d) => !skip.has(d) && isPlausibleDid(d))
         .slice(0, L.suggestCandidates);
       if (candidates.length === 0) return [];
-      const t = now();
-      // One item per person: their newest (collapsed) one.
-      const latest = new Map<string, FriendsItem>();
-      for (const it of collapseFriendsItems(store.networkLogsOf(candidates, t - RETENTION_MS, PER_ACCOUNT_CAP), Infinity)) {
-        if (!latest.has(it.did)) latest.set(it.did, it);
-      }
-      const ordered = [
-        ...candidates.filter((d) => latest.has(d)).sort((a, b) => latest.get(b)!.createdMs - latest.get(a)!.createdMs),
-        ...candidates.filter((d) => !latest.has(d)),
-      ];
+      const joined = store.joinedAt(candidates);
+      const ordered = [...candidates].sort((a, b) => (joined.get(b) ?? 0) - (joined.get(a) ?? 0));
       // Profiles for a few more than needed (some may have no name).
       const top = ordered.slice(0, max * 2);
       const profiles = await profilesWithin(top, Math.max(0, deadline - now()));
@@ -824,9 +861,10 @@ export function createFriends(deps: FriendsDeps) {
         const handle = p?.handle ?? store.getAccount(d)?.handle ?? null;
         const name = friendName(p) || handle;
         if (!name) continue;
-        out.push({ did: d, name, handle, avatar: p?.avatar ?? null, followsYou: followerSet.has(d), item: latest.get(d) ?? null });
+        out.push({ did: d, name, handle, avatar: p?.avatar ?? null, followsYou: followerSet.has(d), joinedAt: joined.get(d) ?? null });
         if (out.length >= max) break;
       }
+      store.markSuggestionsShown(viewer, out.map((x) => x.did), now());
       count("friends.suggestionQueries");
       return out;
     } catch (err) {

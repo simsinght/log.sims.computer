@@ -1,0 +1,38 @@
+import Link from "next/link";
+
+/**
+ * The quiet line under a profile's @handle: "Following N · Followers N"
+ * (plus "Friends N" on your own profile), each part a link to that person's
+ * list page, each only when above zero; nothing at all when every part is
+ * zero. `followsYou` (someone else's profile) adds a quiet "Follows you".
+ */
+export default function FollowCounts({
+  parts,
+  followsYou = false,
+}: {
+  parts: { label: string; n: number; href: string }[];
+  followsYou?: boolean;
+}) {
+  const shown = parts.filter((p) => p.n > 0);
+  if (shown.length === 0 && !followsYou) return null;
+  return (
+    <p className="max-w-full text-balance text-[13px] leading-5 text-gray-500" data-follow-counts>
+      {shown.map((p, i) => (
+        <span key={p.label} className="whitespace-nowrap">
+          {i > 0 && <span aria-hidden> · </span>}
+          <Link href={p.href} prefetch={false} className="hover:text-gray-300">
+            {p.label} <span className="font-semibold text-gray-300">{p.n.toLocaleString("en-US")}</span>
+          </Link>
+        </span>
+      ))}
+      {followsYou && (
+        <>
+          <span className="whitespace-nowrap">
+            {shown.length > 0 && <span aria-hidden> · </span>}
+            Follows you
+          </span>
+        </>
+      )}
+    </p>
+  );
+}

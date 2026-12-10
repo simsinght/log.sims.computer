@@ -32,6 +32,10 @@ export default function PeopleList({ people, viewer }: { people: Person[]; viewe
               </span>
             </span>
           </Link>
+          {p.did === viewer ? (
+            // You, in someone else's list: no button.
+            <span className="shrink-0 text-sm text-gray-500">You</span>
+          ) : (
           <div className="shrink-0">
             <FollowButton
               subject={p.did}
@@ -43,6 +47,7 @@ export default function PeopleList({ people, viewer }: { people: Person[]; viewe
               compact
             />
           </div>
+          )}
         </li>
       ))}
     </ul>

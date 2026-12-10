@@ -3,9 +3,10 @@ import { redirect } from "next/navigation";
 import { requireAgent } from "@/lib/requireAuth";
 import { parseActor, resolveActor, type Actor } from "@/lib/social/actor";
 import { personView } from "@/lib/social/person";
-import { followState } from "@/lib/social/follow";
+import { followersOf, followState, theirFollowing } from "@/lib/social/follow";
+import FollowCounts from "@/components/FollowCounts";
 import FollowButton from "@/components/FollowButton";
-import { personListHref, profileHref } from "@/lib/routes";
+import { personFollowingHref, personListHref, profileHref } from "@/lib/routes";
 import { getSession } from "@/lib/session";
 import { friendsRouteFor } from "@/lib/friendsNotes/access";
 import { friendsListsFor } from "@/lib/friendsLists";
@@ -46,20 +47,39 @@ function Quiet({ children }: { children: React.ReactNode }) {
   return <p className="mt-10 text-center text-sm text-gray-500">{children}</p>;
 }
 
-// The Follow button under the header, once the follow state is known (the
-// index, or one bounded read of their follows); a same-height gap until then.
+// The small Follow control beside Share, once the follow state is known
+// (the index, or one bounded read of their follows): Follow / Following /
+// Friends (you follow each other).
 async function Follow({ agent, actor, name }: { agent: Awaited<ReturnType<typeof requireAgent>>; actor: Actor; name: string }) {
   const state = await followState(agent, actor.did);
   return (
-    <div className="mt-4 sm:mt-5">
-      <FollowButton
-        subject={actor.did}
-        viewer={agent.did}
-        initialFollowing={state.iFollow}
-        followsYou={state.followsMe}
-        name={name}
-      />
-    </div>
+    <FollowButton
+      subject={actor.did}
+      viewer={agent.did}
+      initialFollowing={state.iFollow}
+      followsYou={state.followsMe}
+      name={name}
+      header
+    />
+  );
+}
+
+// "Following N · Followers N" under their handle (each only when above
+// zero), linking to /profile/<handle>/following, then a quiet "Follows you".
+// Following: the index when it holds them, else one bounded read of their
+// follows (absent when that fails). Followers: the index (see
+// docs/architecture.md: who can be missing).
+async function Counts({ agent, actor, canonical }: { agent: Awaited<ReturnType<typeof requireAgent>>; actor: Actor; canonical: string }) {
+  const [state, following] = await Promise.all([followState(agent, actor.did), theirFollowing(actor.did)]);
+  const href = personFollowingHref(canonical);
+  return (
+    <FollowCounts
+      parts={[
+        { label: "Following", n: following?.length ?? 0, href },
+        { label: "Followers", n: followersOf(actor.did).length, href: `${href}#followers` },
+      ]}
+      followsYou={state.followsMe}
+    />
   );
 }
 
@@ -198,10 +218,19 @@ export default async function PersonPage({ params }: { params: Promise<{ actor: 
         avatar={actor.avatar ?? undefined}
         sharePath={profileHref(canonical)}
         readOnly
+        counts={
+          <Suspense fallback={null}>
+            <Counts agent={agent} actor={actor} canonical={canonical} />
+          </Suspense>
+        }
+        action={
+          <Suspense fallback={null}>
+            <Follow agent={agent} actor={actor} name={name} />
+          </Suspense>
+        }
       />
-      <Suspense fallback={<div className="mt-4 h-8 sm:mt-5" />}>
-        <Follow agent={agent} actor={actor} name={name} />
-      </Suspense>
+      {/* The Follow control's sign-in / error line, when there is one. */}
+      <div id="follow-note" className="mt-2 text-center empty:hidden" />
       <Suspense fallback={<SectionsSkeleton />}>
         <Sections viewer={agent} actor={actor} canonical={canonical} />
       </Suspense>

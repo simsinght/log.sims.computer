@@ -26,6 +26,7 @@ import { createFriends, type Friends, type RowItem, type Suggestion } from "./co
 import type { FriendsItem } from "./feed";
 import { count } from "@/lib/metrics/counters";
 import { NETWORK_COLLECTION, isPlausibleDid, type FriendProfile } from "./feed";
+import { FOLLOW_COLLECTION } from "@/lib/follows";
 import { guardedGetJson, vetUrl } from "@/lib/net/safeFetch";
 import { getPublicRecord } from "@/lib/social/remote";
 import { SETTINGS_COLLECTION, SETTINGS_RKEY } from "@/lib/atproto/diaryMode";
@@ -182,7 +183,7 @@ export function startFriends(): void {
     const hosts = jetstreamHosts();
     S.jet = createJetstream({
       hosts,
-      collections: [NETWORK_COLLECTION],
+      collections: [NETWORK_COLLECTION, FOLLOW_COLLECTION],
       dids: null,
       kinds: ["commit"],
       counters: {
@@ -218,6 +219,7 @@ export interface ItemArt {
 }
 
 export type FriendsRowItem = RowItem & ItemArt;
+export type { Suggestion };
 
 // Stills ~145pt wide at 3x: the Next up cards' size.
 const STILL_SIZE = "w780";
@@ -298,32 +300,17 @@ export async function friendsRowFor(viewer: string, waitMs: number = FRIENDS_WAI
   }
 }
 
-/** A "People you know" card: the person, and what they've been watching when known (with its art). */
-export interface SuggestionCard extends Omit<Suggestion, "item"> {
-  item: (FriendsItem & ItemArt) | null;
-}
-
 /**
- * The home's "People you know" (core.ts suggestionsWithin), with art for
- * the ones that have recent public logs. A person whose show can't be named
- * in time is still shown, without the log. [] when off. Never rejects.
+ * Suggested people for the home row's square tiles (core.ts
+ * suggestionsWithin): the person only, never their activity. [] when off.
+ * Never rejects.
  */
-export async function suggestionsFor(viewer: string, waitMs: number = FRIENDS_WAIT_MS): Promise<SuggestionCard[]> {
+export async function suggestionsFor(viewer: string, waitMs: number = FRIENDS_WAIT_MS): Promise<Suggestion[]> {
   const f = friends();
   if (!f) return [];
-  const deadline = Date.now() + waitMs;
   try {
-    const people = await by(f.suggestionsWithin(viewer, Math.max(0, waitMs - 500)), deadline - 400, []);
-    const withItems = people.filter((p) => p.item);
-    const arts = decorate(withItems.map((p) => p.item!), deadline);
-    const art = new Map<string, FriendsItem & ItemArt>();
-    for (let i = 0; i < withItems.length; i++) {
-      const a = await arts[i];
-      if (a) art.set(withItems[i].did, a);
-    }
-    return people.map((p) => ({ ...p, item: art.get(p.did) ?? null }));
-  } catch (err) {
-    console.warn("[friends] suggestions failed; leaving them out", { error: (err as { name?: string })?.name ?? "unknown" });
+    return await by(f.suggestionsWithin(viewer, Math.max(0, waitMs - 500)), Date.now() + waitMs - 400, []);
+  } catch {
     return [];
   }
 }
@@ -364,7 +351,7 @@ export async function setBlueskySuggest(
   return { ok: true, found: store.blueskyFollowsOnTvlog(viewer, 200).filter((d) => !following.has(d)).length };
 }
 
-/** Hides `did` from the viewer's "People you know" for good. */
+/** The viewer pressed `did`'s suggestion square (opened, followed, hid): never shown again. */
 export function dismissSuggestion(viewer: string, did: string): boolean {
   const store = getStore();
   if (!store || !isPlausibleDid(did)) return false;

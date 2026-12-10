@@ -42,7 +42,7 @@ export function BlueskyPrompt({ first = false }: { first?: boolean }) {
         setGone(true);
         return;
       }
-      // Found some: the page now has "People you know". None: say so here.
+      // Found some: the Following row now starts with their squares. None: say so here.
       if (found > 0) router.refresh();
       else setDone("none");
     } catch (err) {

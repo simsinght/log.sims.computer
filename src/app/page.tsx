@@ -10,14 +10,13 @@ import { watching as readWatching } from "@/lib/appview/readers";
 import Watching from "@/components/Watching";
 import DiscoverRow from "@/components/DiscoverRow";
 import FriendsRow from "@/components/FriendsRow";
-import PeopleYouKnowRow from "@/components/PeopleYouKnowRow";
 import { BlueskyPrompt } from "@/components/BlueskySuggest";
 import {
   blueskySuggestState,
   friendsRowFor,
   suggestionsFor,
   type FriendsRowItem,
-  type SuggestionCard,
+  type Suggestion,
 } from "@/lib/friends/server";
 import { getTrendingTv } from "@/lib/tmdb";
 import {
@@ -55,9 +54,9 @@ export default async function Home() {
     console.warn("[home] trending unavailable; no Discover row", errFields(err)),
   );
 
-  // The Following row (the viewer's tvlog follows) and People you know:
-  // local queries (plus cached show details), bounded the same way; never a
-  // per-person network call. Bluesky follows are read only for a viewer who
+  // The Following row (the viewer's tvlog follows' activity, after square
+  // tiles of suggested people): local queries (plus cached show details),
+  // bounded the same way; never a per-person network call. Bluesky follows are read only for a viewer who
   // said yes to "See who you know on tvlog?" (asked here once).
   const friends = friendsRowFor(session.did);
   const people = suggestionsFor(session.did);
@@ -101,25 +100,26 @@ function HomeView({
   watching: WatchingResult;
   trending: TrendingShow[];
   friends: FriendsRowItem[];
-  people: SuggestionCard[];
+  people: Suggestion[];
   askBluesky: boolean;
 }) {
   const known = watching.knownTmdbIds ?? [];
   const discover = pickDiscover(trending, known);
-  // Under Discover: the one-time question, Following, People you know. The
+  // Under Discover: the one-time question, then the one social row
+  // (suggested people first, then the activity of people followed). The
   // first one present sits at the top when there is no Discover row.
-  const slots = [
-    askBluesky ? "ask" : null,
-    friends.length > 0 ? "following" : null,
-    people.length > 0 ? "people" : null,
-  ].filter(Boolean);
-  const first = (k: string) => discover.length === 0 && slots[0] === k;
+  const row = friends.length > 0 || people.length > 0;
   const social =
-    slots.length === 0 ? null : (
+    !askBluesky && !row ? null : (
       <>
-        {askBluesky && <BlueskyPrompt first={first("ask")} />}
-        {friends.length > 0 && <FriendsRow items={friends} first={first("following")} />}
-        {people.length > 0 && <PeopleYouKnowRow people={people} first={first("people")} />}
+        {askBluesky && <BlueskyPrompt first={discover.length === 0} />}
+        {row && (
+          <FriendsRow
+            items={friends}
+            people={people}
+            first={discover.length === 0 && !askBluesky}
+          />
+        )}
       </>
     );
   return (

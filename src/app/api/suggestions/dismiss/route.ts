@@ -4,7 +4,7 @@ import { dismissSuggestion } from "@/lib/friends/server";
 
 export const runtime = "nodejs";
 
-/** POST { did }: hides that person from the viewer's "People you know" for good (appview only). */
+/** POST { did }: the viewer pressed that person's suggestion square (opened, followed, x): never shown again (appview only). */
 export const POST = withAuth(async (agent, request) => {
   const body = await readJsonObject(request);
   if (body instanceof Response) return body;
