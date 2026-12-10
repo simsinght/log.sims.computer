@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import EpisodeArt from "@/components/EpisodeArt";
 import type { HistoryEntry, HistoryPage } from "@/lib/history";
@@ -8,6 +8,7 @@ import { episodeHref } from "@/lib/routes";
 import { UNDATED_LABEL, groupByTimeBucket } from "@/lib/timeBuckets";
 import { useHistoryView } from "@/components/HistoryView";
 import { smallSectionHeading } from "@/components/ui/Page";
+import { FilterStatus, PagedEmpty, PagedRows, listTop, usePagedLoad } from "@/components/HistoryPaging";
 
 // Newest watchedAt first; undated logs ("" — date unknown) sort last. PDS pages arrive in rkey (creation-time) order, so a
 // backdated log or an imported watch on a later page can belong above rows
@@ -54,52 +55,6 @@ function RowBody({ entry, time }: { entry: HistoryEntry; time: string }) {
 
 const rowClass = "flex min-h-14 items-center gap-3 py-2";
 
-// After this long waiting on a new search/filter, say what's happening (a
-// cold TMDB cache can take seconds: every watched season's listing).
-const SLOW_FILTER_MS = 1500;
-
-/**
- * The line above a view's rows while its page for a new search/filter is
- * on the way (after SLOW_FILTER_MS), or when that page failed.
- */
-export function FilterStatus({
-  stale,
-  failed,
-  onRetry,
-}: {
-  stale: boolean;
-  failed: boolean;
-  onRetry: () => void;
-}) {
-  const [slow, setSlow] = useState(false);
-  useEffect(() => {
-    setSlow(false);
-    if (!stale) return;
-    const id = setTimeout(() => setSlow(true), SLOW_FILTER_MS);
-    return () => clearTimeout(id);
-  }, [stale]);
-  if (!stale || (!failed && !slow)) return null;
-  return (
-    <p role="status" className="-mt-1 mb-3 text-sm text-gray-500">
-      {failed ? (
-        <>
-          Couldn’t search your history.{" "}
-          <button type="button" onClick={onRetry} className="text-gray-300 hover:text-white">
-            Try again
-          </button>
-        </>
-      ) : (
-        "Looking through everything you’ve watched…"
-      )}
-    </p>
-  );
-}
-// Phones: the "History" title sits in the app header's row (HistoryTitle) and
-// its three-label switch hangs 27px below that row at the right, so the list
-// starts a little lower (the first heading sits beside the lowest label, and
-// the first row starts just under the switch).
-const listTop = "pt-3 sm:pt-0";
-
 export function HistorySkeleton({ rows = 8 }: { rows?: number }) {
   return (
     <div aria-hidden className={`${listTop} animate-pulse`}>
@@ -142,36 +97,17 @@ export default function HistoryList({
   const [cursor, setCursor] = useState(initial.cursor);
   // The query the rows on screen are for.
   const [shownQuery, setShownQuery] = useState(initialQuery);
-  const [loading, setLoading] = useState(false);
-  const [failed, setFailed] = useState(false);
   const [mounted, setMounted] = useState(false);
-  // Only the newest request may land.
-  const seq = useRef(0);
+  const land = useCallback((body: unknown, q: string, from?: string) => {
+    const page = body as HistoryPage;
+    setEntries((have) => (from ? merge(have, page) : merge([], page)));
+    setShownQuery(q);
+    setCursor(page.cursor);
+  }, []);
+  const { load, loading, failed } = usePagedLoad("/api/history", land);
 
   // Days are the viewer's (timezone), so the list renders after mount.
   useEffect(() => setMounted(true), []);
-
-  async function load(q: string, from?: string) {
-    const mine = ++seq.current;
-    setLoading(true);
-    setFailed(false);
-    try {
-      const params = new URLSearchParams(q);
-      if (from) params.set("cursor", from);
-      const qs = params.toString();
-      const res = await fetch(`/api/history${qs ? `?${qs}` : ""}`);
-      if (!res.ok) throw new Error(String(res.status));
-      const page = (await res.json()) as HistoryPage;
-      if (mine !== seq.current) return;
-      setEntries((have) => (from ? merge(have, page) : merge([], page)));
-      setShownQuery(q);
-      setCursor(page.cursor);
-    } catch {
-      if (mine === seq.current) setFailed(true);
-    } finally {
-      if (mine === seq.current) setLoading(false);
-    }
-  }
 
   useEffect(() => {
     if (query !== shownQuery) void load(query);
@@ -188,12 +124,9 @@ export default function HistoryList({
   const status = <FilterStatus stale={stale} failed={failed} onRetry={() => void load(query)} />;
   if (entries.length === 0 && !cursor) {
     return (
-      <div className={listTop}>
-        {status}
-        <p className={`text-sm text-gray-500 ${stale ? "opacity-50" : ""}`}>
-          {shownQuery ? "No episodes match." : "Nothing watched yet."}
-        </p>
-      </div>
+      <PagedEmpty status={status} stale={stale}>
+        {shownQuery ? "No episodes match." : "Nothing watched yet."}
+      </PagedEmpty>
     );
   }
   if (!mounted) return <HistorySkeleton />;
@@ -205,52 +138,34 @@ export default function HistoryList({
   // "Mar 2019" / "2019" (timeBuckets.coarseTimeBucket).
   const groups = groupByTimeBucket(entries, (e) => e, new Date(), UNDATED_LABEL);
   return (
-    <div className={listTop}>
-      {status}
-      <div className={`transition-opacity ${stale ? "opacity-50" : ""}`} aria-busy={stale}>
-        {groups.map(({ bucket, rows }) => (
-          <section key={bucket.key} className="mt-6 first:mt-0">
-            <div className="flex items-center justify-between">
-              <h2 className={smallSectionHeading}>{bucket.label}</h2>
-            </div>
-            <ul className="mt-1 divide-y divide-gray-900">
-              {rows.map(({ item: entry, stamp: time }) => (
-                <li key={entry.uri}>
-                  <Link
-                    href={episodeHref(entry.tmdbId, entry.season, entry.episode)}
-                    prefetch={false}
-                    className={rowClass}
-                  >
-                    <RowBody entry={entry} time={time} />
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </section>
-        ))}
-
-        <div className="mt-8">
-          {cursor ? (
-            <>
-              <button
-                type="button"
-                onClick={loadMore}
-                disabled={loading || stale}
-                className="flex min-h-11 w-full items-center justify-center rounded-full border border-gray-800 bg-surface text-sm font-medium text-gray-200 transition-colors hover:bg-gray-800 disabled:opacity-60"
-              >
-                {loading ? "Loading…" : "Load more"}
-              </button>
-              {failed && !stale && (
-                <p role="status" className="mt-3 text-center text-sm text-gray-500">
-                  Couldn’t load more. Try again.
-                </p>
-              )}
-            </>
-          ) : (
-            <p className="text-center text-sm text-gray-600">That’s everything.</p>
-          )}
-        </div>
-      </div>
-    </div>
+    <PagedRows
+      status={status}
+      stale={stale}
+      cursor={cursor}
+      loading={loading}
+      failed={failed}
+      onMore={loadMore}
+    >
+      {groups.map(({ bucket, rows }) => (
+        <section key={bucket.key} className="mt-6 first:mt-0">
+          <div className="flex items-center justify-between">
+            <h2 className={smallSectionHeading}>{bucket.label}</h2>
+          </div>
+          <ul className="mt-1 divide-y divide-gray-900">
+            {rows.map(({ item: entry, stamp: time }) => (
+              <li key={entry.uri}>
+                <Link
+                  href={episodeHref(entry.tmdbId, entry.season, entry.episode)}
+                  prefetch={false}
+                  className={rowClass}
+                >
+                  <RowBody entry={entry} time={time} />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+    </PagedRows>
   );
 }
