@@ -43,7 +43,7 @@ but new accounts are capped, and things change often.
 - **Shelves and lists**: Watching, Watched, Watchlist, Favorites, and lists you make yourself.
   Each list you make can be public, friends-only (your tvlog mutuals) or private.
 - **History, stats and badges** (binges, pace) worked out from your logs.
-- **People**: profiles, follow on tvlog, a Following row of what the people you follow are watching (plus a one-time nudge for people who follow you, or your Bluesky follows who are here, only if you ask), follower counts on every profile, Find friends
+- **People**: profiles, follow on tvlog, a Activity row of what the people you follow are watching (plus a one-time nudge for people who follow you, or your Bluesky follows who are here, only if you ask), follower counts on every profile, Find friends
   showing what the people you follow are watching.
 - **Notes can be public, friends-only or private.** Friends-only notes are readable only by your
   mutual follows on tvlog; private notes only by you.
@@ -98,7 +98,7 @@ flowchart LR
   to tvlog; tvlog talks to PDSes and TMDB, so the TMDB key stays on the server.
 - Your PDS is the source of truth. Writes always go there.
 - A small SQLite index (the "appview") keeps a copy of signed-in accounts' records, fed by backfill,
-  Jetstream and tvlog's own writes, so pages and the Following row are fast. It can be thrown away and
+  Jetstream and tvlog's own writes, so pages and the Activity row are fast. It can be thrown away and
   rebuilt from the PDSes.
 - Records store TMDB ids, not metadata; titles and posters come from TMDB, cached on disk.
 - Private and friends-only notes use atproto spaces; for friends' notes the server stores only

@@ -33,7 +33,7 @@ async function write(did: unknown, op: "put" | "delete"): Promise<Response> {
     return followErrorResponse(err);
   }
   forgetFollowState(agent.did);
-  // The Following row is tvlog follows: take this one in now.
+  // The Activity row is tvlog follows: take this one in now.
   syncFollowsFor(agent.did);
   return NextResponse.json({ following: op === "put" });
 }

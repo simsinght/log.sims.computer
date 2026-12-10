@@ -17,6 +17,8 @@ export default {
         surface: "#141414", // cards, fields, popovers
         raised: "#1c1c1c", // artwork placeholders, skeleton bars, avatars
         sheet: "#161616", // bottom sheets / dialogs
+        // The Follow chip once you follow someone: 11.3:1 on `background`.
+        following: "#4ade80",
       },
     },
   },

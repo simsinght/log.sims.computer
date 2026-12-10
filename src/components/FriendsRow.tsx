@@ -1,8 +1,10 @@
 "use client";
 
+import { useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { PosterRowSection, POSTER_ROW_SECTION_GAP, type PosterRowItem } from "@/components/PosterRow";
+import { CloseIcon } from "@/components/ui/icons/CloseIcon";
 import { friendsWhat } from "@/lib/friends/feed";
 import { apiFetch } from "@/lib/client/apiFetch";
 import { episodeHref, profileHref, showHref } from "@/lib/routes";
@@ -48,20 +50,21 @@ function captionFor(p: Suggestion): string {
 }
 
 /**
- * The home's one social row, "Following" (src/lib/friends). First, small
+ * The home's one social row, "Activity" (src/lib/friends). First, small
  * round tiles announcing people on tvlog the viewer doesn't follow yet (who
  * follow them on tvlog, and, only if they said yes, their Bluesky follows):
  * the avatar, the name and a quiet "Just joined" / "On tvlog" / "Follows
- * you"; the whole tile opens their profile (where the Follow control is);
- * never their activity. A tile is a one-shot announcement: opened, it is
- * gone for good, and it expires 7 days after it was first shown (Find
+ * you"; the whole tile opens their profile (where the Follow control is), a
+ * small x hides it; never their activity. A tile is a one-shot announcement:
+ * opened or hidden, it is gone for good, and it expires 7 days after it was first shown (Find
  * friends still lists everyone). Then recent logs by people the viewer
  * follows on tvlog (not Bluesky): the episode's still (backdrop or poster
  * when there is none; a run shows its newest episode's), the author (avatar
  * + name, to their profile) and what ("S1E4 Severance", "3 eps Severance");
  * one episode opens that episode, a run the show.
  *
- * One heading, "Following", whatever the row holds. Nothing to show: no
+ * One heading, "Activity", whatever the row holds (new people and what the
+ * people you follow are watching). Nothing to show: no
  * section at all.
  */
 export default function FriendsRow({
@@ -80,13 +83,33 @@ export default function FriendsRow({
     void apiFetch("/api/suggestions/dismiss", { method: "POST", json: { did }, keepalive: true }).catch(() => {});
   }
 
-  const tiles: PosterRowItem[] = people.map((p) => ({
+  const [hidden, setHidden] = useState<Set<string>>(new Set());
+  function hide(did: string) {
+    setHidden((s) => new Set(s).add(did));
+    pressed(did);
+  }
+
+  const tiles: PosterRowItem[] = people.filter((p) => !hidden.has(p.did)).map((p) => ({
     key: `person-${p.did}`,
     href: profileHref(p.handle ?? p.did),
     posterUrl: null,
     label: `${p.name}, ${captionFor(p)}`,
     width: TILE_WIDTH,
     onOpen: () => pressed(p.did),
+    // Hide without opening: a 20px x on the circle's top-right edge, in a
+    // 32px target that sits mostly outside the circle (the avatar stays the link).
+    overlay: (
+      <button
+        type="button"
+        onClick={() => hide(p.did)}
+        aria-label={`Hide ${p.name}`}
+        className="absolute left-[58px] top-0 z-10 flex h-8 w-8 items-center justify-center"
+      >
+        <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#2a2a2a] text-gray-300 ring-2 ring-background">
+          <CloseIcon className="h-3 w-3" strokeWidth={2.5} />
+        </span>
+      </button>
+    ),
     // A circle, centred in the stills' 82px image band so the row holds.
     art: (
       <span className="flex h-[82px] items-center justify-center">
@@ -136,12 +159,12 @@ export default function FriendsRow({
 
   return (
     <PosterRowSection
-      id="following"
-      heading="Following"
+      id="activity"
+      heading="Activity"
       shape="still"
       eager={3}
       className={first ? "" : POSTER_ROW_SECTION_GAP}
-      data-following
+      data-activity
       items={[...tiles, ...cards]}
     />
   );

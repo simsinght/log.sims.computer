@@ -54,7 +54,7 @@ export default async function Home() {
     console.warn("[home] trending unavailable; no Discover row", errFields(err)),
   );
 
-  // The Following row (the viewer's tvlog follows' activity, after round
+  // The Activity row (the viewer's tvlog follows' activity, after round
   // tiles of suggested people): local queries (plus cached show details),
   // bounded the same way; never a per-person network call. Bluesky follows are read only for a viewer who
   // said yes to "See who you know on tvlog?" (asked here once).

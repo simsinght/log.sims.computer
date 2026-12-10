@@ -472,7 +472,7 @@ const MIGRATIONS: string[] = [
 /**
  * Accounts whose public logs the network index keeps (`col` names the DID
  * column): those some viewer here follows on tvlog (the `follows` table, the
- * Following row's set). Suggestions ("people you know") show no activity, so
+ * Activity row's set). Suggestions ("people you know") show no activity, so
  * they add nothing here.
  */
 const TRACKED = (col: string) => `EXISTS (SELECT 1 FROM follows f WHERE f.did = ${col})`;
@@ -2256,7 +2256,7 @@ function makeStore(db: DatabaseSync, file: string) {
     },
 
     /**
-     * Sets the viewer's tvlog follows in the Following row's follow set
+     * Sets the viewer's tvlog follows in the Activity row's follow set
      * (via = 2; since v11 the set holds nothing else) to exactly `dids`.
      * Returns how many rows changed.
      */
@@ -2286,7 +2286,7 @@ function makeStore(db: DatabaseSync, file: string) {
       });
     },
 
-    /** Whether the viewer has any follow in the Following row's set. */
+    /** Whether the viewer has any follow in the Activity row's set. */
     hasRowFollows(viewer: string): boolean {
       return q("SELECT 1 FROM follows WHERE viewer = ? LIMIT 1").get(viewer) !== undefined;
     },

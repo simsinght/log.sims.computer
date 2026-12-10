@@ -27,8 +27,9 @@ export default function PeopleList({ people, viewer }: { people: Person[]; viewe
               <span className="block truncate text-[15px] text-gray-100">{p.name}</span>
               <span className="block truncate text-sm text-gray-500">
                 {p.handle && p.handle !== p.name ? `@${p.handle}` : null}
-                {p.handle && p.handle !== p.name && p.followsYou ? " · " : null}
-                {p.followsYou ? "Follows you" : null}
+                {/* Mutual: the chip says FRIENDS, so no "Follows you". */}
+                {p.handle && p.handle !== p.name && p.followsYou && !p.iFollow ? " · " : null}
+                {p.followsYou && !p.iFollow ? "Follows you" : null}
               </span>
             </span>
           </Link>

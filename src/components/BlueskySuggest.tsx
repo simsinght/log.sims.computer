@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { apiJson } from "@/lib/client/apiFetch";
 import { POSTER_ROW_SECTION_GAP } from "@/components/PosterRow";
+import { followChipClass } from "@/components/FollowButton";
 
 const outlined =
   "inline-flex items-center rounded-full border border-gray-700 px-4 py-1.5 text-sm font-semibold text-gray-200 transition-colors hover:border-gray-500 hover:text-white disabled:opacity-50";
@@ -42,7 +43,7 @@ export function BlueskyPrompt({ first = false }: { first?: boolean }) {
         setGone(true);
         return;
       }
-      // Found some: the Following row now starts with their tiles. None: say so here.
+      // Found some: the Activity row now starts with their tiles. None: say so here.
       if (found > 0) router.refresh();
       else setDone("none");
     } catch (err) {
@@ -158,7 +159,7 @@ export function FollowAll({ dids }: { dids: string[] }) {
       <button
         type="button"
         disabled={busy}
-        className={outlined.replace("px-4 py-1.5 text-sm", "px-3 py-1 text-xs")}
+        className={`${followChipClass} border-gray-600 text-gray-200 hover:border-gray-400 hover:text-white`}
         onClick={async () => {
           setBusy(true);
           setError(null);

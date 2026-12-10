@@ -65,12 +65,13 @@ async function Follow({ agent, actor, name }: { agent: Awaited<ReturnType<typeof
 }
 
 // "Following N · Followers N" under their handle (each only when above
-// zero), linking to /profile/<handle>/following, then a quiet "Follows you".
+// zero), linking to /profile/<handle>/following. ("Follows you" sits under
+// the Follow chip.)
 // Following: the index when it holds them, else one bounded read of their
 // follows (absent when that fails). Followers: the index (see
 // docs/architecture.md: who can be missing).
-async function Counts({ agent, actor, canonical }: { agent: Awaited<ReturnType<typeof requireAgent>>; actor: Actor; canonical: string }) {
-  const [state, following] = await Promise.all([followState(agent, actor.did), theirFollowing(actor.did)]);
+async function Counts({ actor, canonical }: { actor: Actor; canonical: string }) {
+  const following = await theirFollowing(actor.did);
   const href = personFollowingHref(canonical);
   return (
     <FollowCounts
@@ -78,7 +79,6 @@ async function Counts({ agent, actor, canonical }: { agent: Awaited<ReturnType<t
         { label: "Following", n: following?.length ?? 0, href },
         { label: "Followers", n: followersOf(actor.did).length, href: `${href}#followers` },
       ]}
-      followsYou={state.followsMe}
     />
   );
 }
@@ -220,7 +220,7 @@ export default async function PersonPage({ params }: { params: Promise<{ actor: 
         readOnly
         counts={
           <Suspense fallback={null}>
-            <Counts agent={agent} actor={actor} canonical={canonical} />
+            <Counts actor={actor} canonical={canonical} />
           </Suspense>
         }
         action={

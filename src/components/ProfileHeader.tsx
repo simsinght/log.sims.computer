@@ -90,13 +90,24 @@ export default function ProfileHeader({
         {name}
       </h1>
       {name !== handle && (
-        <p className="max-w-full truncate text-sm text-gray-400">@{handle}</p>
+        // With a Follow chip on this line's left (phones), the handle keeps
+        // clear of it on both sides, so it stays centred.
+        <p className={`max-w-full truncate text-sm text-gray-400 ${action ? "self-stretch px-[50px] sm:px-0" : ""}`}>
+          @{handle}
+        </p>
       )}
-      {counts}
-      {/* The left column under Share (phones), or right of Share (desktop,
-          where Settings sits on your own profile). */}
+      {/* Beside a Follow chip (phones) the counts keep clear of "Follows you"
+          under it, or of the chip itself when there is no handle line. */}
+      {counts && action ? (
+        <div className={`self-stretch sm:px-0 ${name !== handle ? "px-[30px]" : "px-[50px]"}`}>{counts}</div>
+      ) : (
+        counts
+      )}
+      {/* The Follow chip: on Share's line, right of it, centred on the icon
+          (phones: Share's 44px row at top-11; desktop: beside Share where
+          Settings sits on your own profile). */}
       {action && (
-        <div className="pointer-events-auto absolute left-0 top-[5.5rem] z-50 flex h-6 items-center sm:left-[44px] sm:top-1/2 sm:-translate-y-1/2">
+        <div className="pointer-events-auto absolute left-[30px] top-11 z-50 flex h-11 items-center sm:left-[38px] sm:top-1/2 sm:-translate-y-1/2">
           {action}
         </div>
       )}

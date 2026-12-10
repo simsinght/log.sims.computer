@@ -41,10 +41,10 @@ export interface PosterRowItem {
   // The link's accessible name (the show's title); never drawn.
   label: string;
   // Optional lines under the poster (Discover has none). Kept short: the
-  // Following row's budget is two text-xs lines (32px).
+  // Activity row's budget is two text-xs lines (32px).
   caption?: ReactNode;
   // A line between the art and the caption that is its own link (the
-  // Following row's author, to their profile). With one, the art and the
+  // Activity row's author, to their profile). With one, the art and the
   // caption are two links to `href` (the caption's hidden from assistive
   // tech and the tab order: the art's link already names the item).
   byline?: ReactNode;
@@ -58,6 +58,8 @@ export interface PosterRowItem {
   width?: string;
   // Called when the item's link is followed (a person tile: pressed).
   onOpen?: () => void;
+  // Drawn over the item, outside its link (a person tile's hide button).
+  overlay?: ReactNode;
 }
 
 /** A section heading + row; renders nothing when there are no items. */
@@ -114,7 +116,7 @@ function PosterRow({
       className={`${posterRowClass} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/40`}
     >
       {items.map((item, i) => (
-        <li key={item.key} className={`${item.width ?? (still ? POSTER_ROW_STILL_WIDTH : POSTER_ROW_CARD_WIDTH)} shrink-0 snap-start`}>
+        <li key={item.key} className={`${item.width ?? (still ? POSTER_ROW_STILL_WIDTH : POSTER_ROW_CARD_WIDTH)} relative shrink-0 snap-start`}>
           <Link
             href={item.href}
             prefetch={false}
@@ -138,6 +140,7 @@ function PosterRow({
             )}
             {!item.byline && item.caption && <div className="mt-1">{item.caption}</div>}
           </Link>
+          {item.overlay}
           {item.byline && <div className="mt-1">{item.byline}</div>}
           {item.byline && item.caption && (
             <Link href={item.href} prefetch={false} tabIndex={-1} aria-hidden className="block">

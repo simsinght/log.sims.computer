@@ -165,7 +165,7 @@ console.log("the index: derive, backfill plan, stream, write-through, queries");
   check("a backfill that read follows sets followsIndexedAt and replaces the rows", s.getAccount(C)?.followsIndexedAt === 1234 && s.tvFollows(C, B) && !s.tvFollows(C, D));
   check("an account never read has followsIndexedAt null", s.getAccount(D)?.followsIndexedAt === null);
   check("table counts carry follows (metrics)", s.tableCounts().follows === s.tvFollowTotal());
-  // The Following row's follow set: tvlog follows only (v11). A Bluesky
+  // The Activity row's follow set: tvlog follows only (v11). A Bluesky
   // list is stored only for a viewer who turned suggestions on, apart.
   const V = "did:plc:viewerzzzzzzzzzzzzzzzzzz";
   check("a Bluesky list without opting in is not stored", s.replaceFollows(V, [B], false, 1) === false && s.followList(V) === null);

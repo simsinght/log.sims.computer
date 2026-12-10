@@ -1,5 +1,5 @@
 /**
- * The home's Following row (and the suggested people at its start): the network
+ * The home's Activity row (and the suggested people at its start): the network
  * log index (the last month of public at.stim.tv.log records of TRACKED
  * accounts, kept lean), the Bluesky follow lists of viewers who asked for
  * suggestions, the cached profiles, and the queries that turn them into
@@ -35,7 +35,7 @@
  *    renders (and a Members search may start the directory's refresh).
  * Nothing here runs during a page render except the one local query.
  *
- * Who the Following row shows (THE decision, here and nowhere else): the
+ * Who the Activity row shows (THE decision, here and nowhere else): the
  * viewer's follows on tvlog (at.stim.tv.follow records in the appview index,
  * kept in step in the `follows` table by syncTvlogFollows), nothing else.
  * Bluesky follows never put anyone in it: they only feed the suggestion tiles
@@ -680,7 +680,7 @@ export function createFriends(deps: FriendsDeps) {
   // --- the row ----------------------------------------------------------------------
 
   /**
-   * The viewer's Following row from what is cached, right now: one local
+   * The viewer's Activity row from what is cached, right now: one local
    * query, no network. Items whose author has no cached profile yet are left
    * out (and the profile fetched in the background); stale profiles are
    * shown and refreshed. [] when they follow nobody on tvlog.
@@ -823,7 +823,7 @@ export function createFriends(deps: FriendsDeps) {
 
   /**
    * Suggested people for `viewer` (round tiles at the start of the home's
-   * Following row): accounts on tvlog they don't follow on tvlog, whose
+   * Activity row): accounts on tvlog they don't follow on tvlog, whose
    * tile they haven't opened and that was
    * first shown to them under 7 days ago (rendering marks it shown), from
    * two sources: people who follow them on

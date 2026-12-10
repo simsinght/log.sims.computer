@@ -3,8 +3,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
-import { CheckIcon } from "@/components/ui/icons/CheckIcon";
-import { PlusIcon } from "@/components/ui/icons/PlusIcon";
 import { apiFetch, readJson } from "@/lib/client/apiFetch";
 
 // After "Sign in again": which profile's Follow to finish once back here.
@@ -12,18 +10,19 @@ import { apiFetch, readJson } from "@/lib/client/apiFetch";
 // follow anyone).
 const PENDING_KEY = "tvlog.pendingFollow";
 
-const outlined =
-  "inline-flex items-center gap-1.5 rounded-full border border-gray-700 px-4 py-1.5 text-sm font-semibold text-gray-200 transition-colors hover:border-gray-500 hover:text-white disabled:opacity-50";
-const filled =
-  "inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-1.5 text-sm font-semibold text-black transition-colors hover:bg-gray-200 disabled:opacity-50";
-// In a people list: the same two looks, a size down.
-const small = (cls: string) => cls.replace("px-4 py-1.5 text-sm", "px-3 py-1 text-xs");
+// The one Follow control in the app: a tiny outlined, letter-spaced chip.
+// FOLLOW in the neutral outline; FOLLOWING in green (`following`). Also used
+// by Find friends' "Follow all" (followChipClass).
+export const followChipClass =
+  "inline-flex items-center rounded-[4px] border bg-transparent px-[7px] py-[3px] text-[11px] font-semibold uppercase leading-[13px] tracking-[0.08em] transition-colors disabled:opacity-50";
+const chipOff = "border-gray-600 text-gray-200 hover:border-gray-400 hover:text-white";
+const chipOn = "border-following text-following hover:opacity-80";
 
 /**
- * Follow / Following on someone's profile (styled like the show page's
- * Watchlist button), with a quiet "Follows you" when they follow the viewer;
- * Two states (a mutual follow is Following plus "Follows you"; mutuals are
- * what friends-only notes and lists use). Optimistic, rolled back on failure.
+ * Follow / Following: the tiny chip (followChipClass) on profiles, beside
+ * Share, and in every people list. FOLLOW (neutral; "Follows you" under it
+ * on a profile when they follow you), FOLLOWING (green), FRIENDS (green: you
+ * follow each other, as friends-only notes and lists mean it). Optimistic, rolled back on failure.
  *
  * A session signed in before follows existed can't write them: the API
  * answers 403 { reauth: true } (and nothing global appears). Then, right
@@ -38,7 +37,6 @@ export default function FollowButton({
   followsYou,
   name,
   align = "center",
-  compact = false,
   header = false,
 }: {
   subject: string;
@@ -48,11 +46,11 @@ export default function FollowButton({
   // The person's name, for the button's accessible label.
   name: string;
   align?: "center" | "start" | "end";
-  // A people-list row: smaller, and the row itself says "Follows you".
+  // A people-list row (the row itself says "Follows you"). Same chip.
   compact?: boolean;
-  // Someone's profile header, beside Share: a small text button, no icon;
-  // "Follows you" is on the counts line, and the sign-in / error line goes
-  // under the header (#follow-note, ProfileHeader's sibling).
+  // Someone's profile header, beside Share: "Follows you" quietly under the
+  // chip, and the sign-in / error line under the header (#follow-note,
+  // ProfileHeader's sibling).
   header?: boolean;
 }) {
   const router = useRouter();
@@ -121,7 +119,11 @@ export default function FollowButton({
   }
 
   // Two states; a mutual follow shows as Following plus the quiet "Follows you".
-  const label = following ? "Following" : "Follow";
+  // Three states, drawn uppercase: FOLLOW, FOLLOWING (green), FRIENDS (green:
+  // you follow each other, as friends-only notes and lists mean it). "Follows
+  // you" shows only under FOLLOW.
+  const mutual = following && followsYou;
+  const label = mutual ? "Friends" : following ? "Following" : "Follow";
   const messages = (
     <>
       {needsSignIn && (
@@ -135,20 +137,33 @@ export default function FollowButton({
       {error && <p className="text-xs text-red-300">{error}</p>}
     </>
   );
+  const chip = (
+    <button
+      type="button"
+      onClick={() => void send(!following)}
+      disabled={busy}
+      aria-pressed={following}
+      aria-label={following ? `Unfollow ${name}` : `Follow ${name}`}
+      title={mutual ? "You follow each other" : undefined}
+      className={`${followChipClass} ${following ? chipOn : chipOff}`}
+      data-follow-control
+    >
+      {label}
+    </button>
+  );
   if (header) {
+    // Beside Share; "Follows you" quietly under the chip (out of flow, so the
+    // chip stays centred on the Share icon); messages under the header.
     return (
       <>
-        <button
-          type="button"
-          onClick={() => void send(!following)}
-          disabled={busy}
-          aria-pressed={following}
-          aria-label={following ? `Unfollow ${name}` : `Follow ${name}`}
-          className={`-mx-1 px-1 py-1 text-sm font-semibold transition-colors disabled:opacity-50 ${following ? "text-gray-400 hover:text-gray-200" : "text-white hover:text-gray-300"}`}
-          data-follow-control
-        >
-          {label}
-        </button>
+        <span className="relative inline-flex">
+          {chip}
+          {followsYou && !following && (
+            <span className="absolute left-0 top-full mt-1 whitespace-nowrap text-[11px] leading-[13px] text-gray-500">
+              Follows you
+            </span>
+          )}
+        </span>
         {(needsSignIn || error) && (note ? createPortal(messages, note) : null)}
       </>
     );
@@ -157,24 +172,7 @@ export default function FollowButton({
     <div
       className={`flex flex-col gap-2 ${align === "center" ? "items-center" : align === "end" ? "items-end text-right" : "items-start"}`}
     >
-      <div className="flex items-center gap-4">
-        <button
-          type="button"
-          onClick={() => void send(!following)}
-          disabled={busy}
-          aria-pressed={following}
-          aria-label={following ? `Unfollow ${name}` : `Follow ${name}`}
-          className={compact ? small(following ? filled : outlined) : following ? filled : outlined}
-        >
-          {following ? (
-          <CheckIcon strokeWidth={2.2} className="h-3.5 w-3.5" />
-        ) : (
-          <PlusIcon className="h-3.5 w-3.5" />
-        )}
-          {label}
-        </button>
-        {followsYou && !following && !compact && <span className="text-sm text-gray-400">Follows you</span>}
-      </div>
+      {chip}
       {messages}
     </div>
   );

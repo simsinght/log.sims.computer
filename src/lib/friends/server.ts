@@ -277,7 +277,7 @@ function decorate<T extends FriendsItem>(items: T[], deadline: number): Promise<
 }
 
 /**
- * The home's Following row for `viewer` (their tvlog follows' recent logs):
+ * The home's Activity row for `viewer` (their tvlog follows' recent logs):
  * one local query, then cached TMDB data for at most ten items. [] when off.
  * Never rejects; done within `waitMs`.
  */
