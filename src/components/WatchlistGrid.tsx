@@ -1,11 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { WatchlistShow } from "@/lib/atproto/records";
 import { CloseIcon } from "@/components/ui/icons";
+import { GRID_POSTER_BOX, Poster } from "@/components/ui/Poster";
 
 function Card({
   show,
@@ -36,21 +36,12 @@ function Card({
   return (
     <div className="group relative">
       <Link href={`/show/${show.tmdbId}`} prefetch={false} className="block">
-        <div className="relative aspect-[2/3] w-full overflow-hidden rounded-md bg-gray-800">
-          {show.posterUrl ? (
-            <Image
-              src={show.posterUrl}
-              alt={show.title}
-              fill
-              sizes="(max-width: 640px) 33vw, (max-width: 1024px) 20vw, 160px"
-              className="object-cover"
-            />
-          ) : (
-            <div className="flex h-full items-center justify-center p-2 text-center text-xs text-gray-500">
-              No poster
-            </div>
-          )}
-        </div>
+        <Poster
+          url={show.posterUrl}
+          alt={show.title}
+          sizes="(max-width: 640px) 33vw, (max-width: 1024px) 20vw, 160px"
+          box={GRID_POSTER_BOX}
+        />
         <div className="mt-2">
           <p className="truncate text-sm font-medium" title={show.title}>
             {show.title}

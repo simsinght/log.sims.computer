@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Poster } from "@/components/ProfileRows";
+import { Poster } from "@/components/ui/Poster";
 import type { CustomList } from "@/lib/lists";
 import { listHref } from "@/lib/routes";
 

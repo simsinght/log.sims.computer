@@ -26,6 +26,7 @@ import {
 } from "@/lib/searchScope";
 import { CloseIcon, MenuCheckIcon, ScopeIcon, SearchIcon } from "@/components/ui/icons";
 import { apiError } from "@/lib/client/apiFetch";
+import { GRID_POSTER_BOX, Poster } from "@/components/ui/Poster";
 
 interface SearchResult {
   tmdbId: number;
@@ -45,21 +46,12 @@ function PosterCard({ result }: { result: SearchResult }) {
       prefetch={false}
       className="group block rounded-md outline-none focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-offset-2 focus-visible:ring-offset-background"
     >
-      <div className="relative aspect-[2/3] w-full overflow-hidden rounded-md bg-gray-800">
-        {result.posterPath ? (
-          <Image
-            src={`${POSTER_BASE}${result.posterPath}`}
-            alt={result.title}
-            fill
-            sizes="(max-width: 640px) 33vw, (max-width: 768px) 25vw, 160px"
-            className="object-cover"
-          />
-        ) : (
-          <div className="flex h-full items-center justify-center p-2 text-center text-xs text-gray-500">
-            No poster
-          </div>
-        )}
-      </div>
+      <Poster
+        url={result.posterPath && `${POSTER_BASE}${result.posterPath}`}
+        alt={result.title}
+        sizes="(max-width: 640px) 33vw, (max-width: 768px) 25vw, 160px"
+        box={GRID_POSTER_BOX}
+      />
       <div className="mt-2">
         <p className="truncate text-sm font-medium" title={result.title}>
           {result.title}

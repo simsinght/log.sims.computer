@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { Poster } from "@/components/ProfileRows";
+import { Poster } from "@/components/ui/Poster";
 import EpisodeArt from "@/components/EpisodeArt";
 import { sectionHeading } from "@/components/ui/Page";
 

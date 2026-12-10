@@ -13,14 +13,13 @@ import ListTile from "@/components/ListTile";
 import type { Favorite } from "@/lib/favorites";
 import { listsHref } from "@/lib/routes";
 import {
+  CardRow,
+  CardRowItem,
   FavoritesSection,
   RecentRow,
-  RowEnd,
   RowSkeleton,
   SeeAll,
-  WATCHLIST_CARD_WIDTH,
   WatchlistRow,
-  rowClass,
 } from "@/components/ProfileRows";
 import { ownDisplayName } from "@/lib/displayNameServer";
 import ProfileHeader, { profilePageClass } from "@/components/ProfileHeader";
@@ -107,14 +106,13 @@ async function Lists({ agent }: { agent: Agent & { did: string } }) {
         </h2>
         <SeeAll href={listsHref()} />
       </div>
-    <ul className={rowClass}>
+    <CardRow>
       {lists.slice(0, ROW_LIMIT).map((list) => (
-        <li key={list.rkey} className={`${WATCHLIST_CARD_WIDTH} shrink-0 snap-start`}>
+        <CardRowItem key={list.rkey}>
           <ListTile list={list} />
-        </li>
+        </CardRowItem>
       ))}
-      <RowEnd />
-    </ul>
+    </CardRow>
     </section>
   );
 }

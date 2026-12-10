@@ -13,6 +13,7 @@ import { requireAgent } from "@/lib/requireAuth";
 import PeopleRow from "@/components/PeopleRow";
 import LetterboxdLink from "@/components/LetterboxdLink";
 import { Page } from "@/components/ui/Page";
+import { HEADER_POSTER_BOX, Poster } from "@/components/ui/Poster";
 
 export const dynamic = "force-dynamic";
 
@@ -65,15 +66,7 @@ export default async function MoviePage({
         <div className={movie.backdropUrl ? "relative -mt-7" : "pt-8"}>
           <div className="flex gap-4">
             {movie.posterUrl && (
-              <div className="relative aspect-[2/3] w-24 shrink-0 overflow-hidden rounded-md bg-gray-800 sm:w-32">
-                <Image
-                  src={movie.posterUrl}
-                  alt={movie.title}
-                  fill
-                  sizes="128px"
-                  className="object-cover"
-                />
-              </div>
+              <Poster url={movie.posterUrl} alt={movie.title} sizes="128px" box={HEADER_POSTER_BOX} />
             )}
             <div className="min-w-0">
               <h1 className="text-2xl font-bold leading-tight tracking-tight sm:text-3xl">

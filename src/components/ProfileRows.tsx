@@ -1,4 +1,4 @@
-import Image from "next/image";
+import type { ReactNode } from "react";
 import Link from "next/link";
 import WatchedAgo from "@/components/WatchedAgo";
 import type { RecentSeason } from "@/lib/recentWatches";
@@ -7,6 +7,7 @@ import { byNewest, type Favorite } from "@/lib/favorites";
 import { seasonHref, showHref } from "@/lib/routes";
 import { favoriteLink } from "@/components/favoriteItem";
 import { sectionHeading } from "@/components/ui/Page";
+import { Poster } from "@/components/ui/Poster";
 
 // The horizontal scroller PeopleRow uses: bleeds out of the page's 16px side
 // padding and puts it back as padding + scroll padding, so the first card
@@ -23,37 +24,36 @@ export function RowEnd() {
 export const WATCHLIST_CARD_WIDTH = "w-24";
 
 /**
- * The 2:3 poster tile the poster rows share ("No poster" when missing). The
- * image is decorative (alt ""): every row puts the title as text in the same
- * link, which names it. `priority` for posters in the first screenful.
+ * A horizontal row of 96px cards (the profile's Recently watched, Watchlist,
+ * Favorites and Lists rows, a person's credits): `rowClass` plus the end
+ * spacer. With `label`, the row is focusable (arrow keys scroll it) and
+ * named by it.
  */
-export function Poster({
-  url,
-  sizes = "96px",
-  priority = false,
-}: {
-  url: string | null;
-  sizes?: string;
-  priority?: boolean;
-}) {
+export function CardRow({ label, children }: { label?: string; children: ReactNode }) {
+  if (label === undefined) {
+    return (
+      <ul className={rowClass}>
+        {children}
+        <RowEnd />
+      </ul>
+    );
+  }
   return (
-    <div className="relative aspect-[2/3] w-full overflow-hidden rounded-md bg-raised">
-      {url ? (
-        <Image
-          src={url}
-          alt=""
-          fill
-          sizes={sizes}
-          {...(priority ? { priority: true } : { loading: "lazy" as const })}
-          className="object-cover"
-        />
-      ) : (
-        <span className="flex h-full items-center justify-center p-2 text-center text-xs text-gray-500">
-          No poster
-        </span>
-      )}
-    </div>
+    <ul
+      // Focusable so the row can be scrolled with the arrow keys.
+      tabIndex={0}
+      aria-label={label}
+      className={`${rowClass} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/40`}
+    >
+      {children}
+      <RowEnd />
+    </ul>
   );
+}
+
+/** One card in a CardRow. */
+export function CardRowItem({ children }: { children: ReactNode }) {
+  return <li className={`${WATCHLIST_CARD_WIDTH} shrink-0 snap-start`}>{children}</li>;
 }
 
 function seasonLabel(season: number): string {
@@ -65,14 +65,11 @@ export function RecentRow({ seasons }: { seasons: RecentSeason[] }) {
     return <p className="text-sm text-gray-500">Nothing watched yet.</p>;
   }
   return (
-    <ul className={rowClass}>
+    <CardRow>
       {seasons.map((s) => {
         const label = seasonLabel(s.season);
         return (
-          <li
-            key={`${s.tmdbId}:${s.season}`}
-            className={`${WATCHLIST_CARD_WIDTH} shrink-0 snap-start`}
-          >
+          <CardRowItem key={`${s.tmdbId}:${s.season}`}>
             <Link
               href={seasonHref(s.tmdbId, s.season)}
               prefetch={false}
@@ -92,11 +89,10 @@ export function RecentRow({ seasons }: { seasons: RecentSeason[] }) {
                 <WatchedAgo iso={s.watchedAt} precision={s.watchedAtPrecision} />
               </p>
             </Link>
-          </li>
+          </CardRowItem>
         );
       })}
-      <RowEnd />
-    </ul>
+    </CardRow>
   );
 }
 
@@ -107,22 +103,18 @@ export function WatchlistRow({ shows }: { shows: WatchlistShow[] }) {
     );
   }
   return (
-    <ul className={rowClass}>
+    <CardRow>
       {shows.map((show) => (
-        <li
-          key={show.tmdbId}
-          className={`${WATCHLIST_CARD_WIDTH} shrink-0 snap-start`}
-        >
+        <CardRowItem key={show.tmdbId}>
           <Link href={showHref(show.tmdbId)} prefetch={false} className="block">
             <Poster url={show.posterUrl} />
             <p className="mt-2 line-clamp-2 h-10 text-sm leading-5">
               {show.title}
             </p>
           </Link>
-        </li>
+        </CardRowItem>
       ))}
-      <RowEnd />
-    </ul>
+    </CardRow>
   );
 }
 
@@ -176,14 +168,13 @@ export function FavoritesSection({ favorites, seeAllHref }: { favorites: Favorit
         </h2>
         {favorites.length > shown.length && <SeeAll href={seeAllHref} />}
       </div>
-      <ul className={rowClass}>
+      <CardRow>
         {shown.map((f) => (
-          <li key={f.rkey} className={`${WATCHLIST_CARD_WIDTH} shrink-0 snap-start`}>
+          <CardRowItem key={f.rkey}>
             <FavoriteCard favorite={f} />
-          </li>
+          </CardRowItem>
         ))}
-        <RowEnd />
-      </ul>
+      </CardRow>
     </section>
   );
 }

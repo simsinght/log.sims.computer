@@ -1,10 +1,10 @@
-import Image from "next/image";
 import Link from "next/link";
 import { SeasonProgress } from "@/components/WatchedMarkers";
 import { seasonHref } from "@/lib/routes";
 import type { TmdbSeasonSummary } from "@/lib/tmdb";
 import type { EpisodeRef } from "@/lib/nextEpisode";
 import { ChevronRightIcon } from "@/components/ui/icons";
+import { Poster, THUMB_POSTER_BOX } from "@/components/ui/Poster";
 
 /**
  * The show page's seasons: one flat row per season (small poster, name,
@@ -36,17 +36,7 @@ export default function SeasonList({
             prefetch={false}
             className="group flex items-center gap-3 py-2.5"
           >
-            <div className="relative aspect-[2/3] w-10 shrink-0 overflow-hidden rounded bg-raised">
-              {season.posterUrl && (
-                <Image
-                  src={season.posterUrl}
-                  alt=""
-                  fill
-                  sizes="40px"
-                  className="object-cover"
-                />
-              )}
-            </div>
+            <Poster url={season.posterUrl} sizes="40px" box={THUMB_POSTER_BOX} fallback={null} />
             <span className="min-w-0 flex-1">
               <span className="block truncate font-medium group-hover:text-white">
                 {season.name}

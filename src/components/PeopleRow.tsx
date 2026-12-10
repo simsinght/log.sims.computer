@@ -1,12 +1,12 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
 import { personHref } from "@/lib/routes";
 import { initials } from "@/lib/format";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { TmdbPerson } from "@/lib/tmdb";
 import { sectionHeading } from "@/components/ui/Page";
+import { Poster } from "@/components/ui/Poster";
 
 export interface PeopleGroup {
   id: string;
@@ -24,25 +24,17 @@ function PersonCard({
   return (
     <li className="w-24 shrink-0 snap-start">
       <Link href={personHref(person.id)} prefetch={false} className="block">
-        <div className="relative aspect-[2/3] w-full overflow-hidden rounded-md bg-raised">
-          {person.profileUrl ? (
-            <Image
-              src={person.profileUrl}
-              alt=""
-              fill
-              sizes="96px"
-              loading="lazy"
-              className="object-cover"
-            />
-          ) : (
+        <Poster
+          url={person.profileUrl}
+          fallback={
             <span
               aria-hidden
               className="flex h-full items-center justify-center text-xl font-medium text-gray-500"
             >
               {initials(person.name)}
             </span>
-          )}
-        </div>
+          }
+        />
         {/* Fixed-height text blocks keep every card the same height. */}
         <p className="mt-2 line-clamp-2 h-10 text-sm leading-5">
           {person.name}

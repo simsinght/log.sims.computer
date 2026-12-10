@@ -1,12 +1,11 @@
-import Image from "next/image";
 import Link from "next/link";
 import type { PersonCredit } from "@/lib/tmdb";
 import { movieHref, showWithPersonHref } from "@/lib/routes";
 import {
-  RowEnd,
-  WATCHLIST_CARD_WIDTH,
-  rowClass,
+  CardRow,
+  CardRowItem,
 } from "@/components/ProfileRows";
+import { Poster } from "@/components/ui/Poster";
 
 // The dim bottom line: episodes for a show ("62 episodes"), else the year.
 function meta(credit: PersonCredit): string {
@@ -33,17 +32,9 @@ export default function CreditRow({
   personId: number;
 }) {
   return (
-    <ul
-      // Focusable so the row can be scrolled with the arrow keys.
-      tabIndex={0}
-      aria-label={label}
-      className={`${rowClass} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/40`}
-    >
+    <CardRow label={label}>
       {credits.map((c) => (
-        <li
-          key={`${c.mediaType}-${c.tmdbId}`}
-          className={`${WATCHLIST_CARD_WIDTH} shrink-0 snap-start`}
-        >
+        <CardRowItem key={`${c.mediaType}-${c.tmdbId}`}>
           <Link
             href={
               c.mediaType === "tv"
@@ -53,22 +44,7 @@ export default function CreditRow({
             prefetch={false}
             className="block"
           >
-            <div className="relative aspect-[2/3] w-full overflow-hidden rounded-md bg-raised">
-              {c.posterUrl ? (
-                <Image
-                  src={c.posterUrl}
-                  alt=""
-                  fill
-                  sizes="96px"
-                  loading="lazy"
-                  className="object-cover"
-                />
-              ) : (
-                <span className="flex h-full items-center justify-center p-2 text-center text-xs text-gray-500">
-                  No poster
-                </span>
-              )}
-            </div>
+            <Poster url={c.posterUrl} />
             {/* Fixed-height text blocks keep every card the same height. */}
             <p className="mt-2 line-clamp-2 h-10 text-sm leading-5">
               {c.title}
@@ -80,9 +56,8 @@ export default function CreditRow({
               {meta(c)}
             </p>
           </Link>
-        </li>
+        </CardRowItem>
       ))}
-      <RowEnd />
-    </ul>
+    </CardRow>
   );
 }

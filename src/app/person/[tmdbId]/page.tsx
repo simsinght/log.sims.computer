@@ -1,4 +1,3 @@
-import Image from "next/image";
 import { notFound } from "next/navigation";
 import { getPersonDetail, isConfigured, isSlowDown, type PersonDetail } from "@/lib/tmdb";
 import SlowDown from "@/components/SlowDown";
@@ -8,6 +7,7 @@ import { requireAgent } from "@/lib/requireAuth";
 import ClampedText from "@/components/ClampedText";
 import CreditRow from "@/components/CreditRow";
 import { Page, sectionHeading } from "@/components/ui/Page";
+import { Poster } from "@/components/ui/Poster";
 
 export const dynamic = "force-dynamic";
 
@@ -72,25 +72,19 @@ export default async function PersonPage({
     <Page>
       <div className="container mx-auto max-w-3xl px-4 pb-12 pt-6">
         <div className="flex gap-4">
-          <div className="relative aspect-[2/3] w-24 shrink-0 overflow-hidden rounded-md bg-raised">
-            {person.profileUrl ? (
-              <Image
-                src={person.profileUrl}
-                alt=""
-                fill
-                sizes="96px"
-                className="object-cover"
-                priority
-              />
-            ) : (
+          <Poster
+            url={person.profileUrl}
+            priority
+            box="relative aspect-[2/3] w-24 shrink-0 overflow-hidden rounded-md bg-raised"
+            fallback={
               <span
                 aria-hidden
                 className="flex h-full items-center justify-center text-2xl font-medium text-gray-500"
               >
                 {initials(person.name)}
               </span>
-            )}
-          </div>
+            }
+          />
           <div className="min-w-0 self-end pb-1">
             <h1 className="break-words text-2xl font-bold leading-tight tracking-tight">
               {person.name}

@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { CustomListDetail, ListShow } from "@/lib/lists";
@@ -11,6 +10,7 @@ import { showToast } from "@/components/Toaster";
 import { countLabel } from "@/components/ListTile";
 import { CloseIcon } from "@/components/ui/icons";
 import { apiError, apiFetch } from "@/lib/client/apiFetch";
+import { Poster } from "@/components/ui/Poster";
 
 // House style (Settings): plain text controls at least 44px tall.
 const buttonBase = "inline-flex min-h-11 items-center text-sm transition-colors disabled:opacity-50";
@@ -118,22 +118,12 @@ function Card({
   return (
     <div className="relative">
       <Link href={showHref(show.tmdbId)} prefetch={false} className="block">
-        <div className="relative aspect-[2/3] w-full overflow-hidden rounded-md bg-raised">
-          {show.posterUrl ? (
-            <Image
-              src={show.posterUrl}
-              alt=""
-              fill
-              sizes="(max-width: 640px) 33vw, 160px"
-              {...(priority ? { priority: true } : { loading: "lazy" as const })}
-              className={`object-cover transition-opacity ${editing ? "opacity-60" : ""}`}
-            />
-          ) : (
-            <span className="flex h-full items-center justify-center p-2 text-center text-xs text-gray-500">
-              No poster
-            </span>
-          )}
-        </div>
+        <Poster
+          url={show.posterUrl}
+          sizes="(max-width: 640px) 33vw, 160px"
+          priority={priority}
+          imageClassName={`object-cover transition-opacity ${editing ? "opacity-60" : ""}`}
+        />
         <p className="mt-2 truncate text-sm leading-5" title={show.title}>
           {show.title}
         </p>
