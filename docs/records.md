@@ -49,6 +49,10 @@ Following someone on tvlog is an `at.stim.tv.follow` record in the follower's pu
 
 Liking someone's note is an `at.stim.tv.like` record: `subject` (a strong ref to the liked note's public `at.stim.tv.log`: a log has at most one note) and `createdAt`, at a record key derived from the subject (base32 of SHA-256 of its at-uri, 26 characters), so liking is a put and unliking a delete. A public note's like is in the liker's public repo; a friends-only note's like is in the liker's own friends space, never public. Details: [lexicons §17](./lexicons.md#17-likes-on-notes-december-2026).
 
+## Replies
+
+Replying to a note is an `at.stim.tv.reply` record (TID key): `subject` (a strong ref to the note's public `at.stim.tv.log`, as for a like), `text` (plain text, 1–1000 graphemes) and `createdAt`. Flat: every reply attaches to the note. A public note's reply is in the replier's public repo; a friends-only note's reply is in the replier's own friends space, never public. Deleting the note leaves the repliers' records in place (orphans; tvlog stops showing them). Details: [lexicons §18](./lexicons.md#18-replies-on-notes-december-2026).
+
 ## Display name
 
 `displayName` in the public `at.stim.tv.settings/self` record is the name tvlog shows for the account (≤64 graphemes), in place of the Bluesky display name; absent, the Bluesky name (else the handle) is shown. It is the only person-describing field tvlog writes; avatars stay Bluesky's. See [Lexicons §14](./lexicons.md#14-tvlog-display-name-december-2026).

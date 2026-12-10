@@ -91,6 +91,7 @@ Invariants worth knowing without reading code:
 - [TMDB cache](#tmdb-cache), below
 - [Profiles and follows — other people's pages, following on tvlog, Find friends](#profiles-and-follows), below
 - [Likes on notes and notifications — hearts on notes, the bell and /notifications](#likes-on-notes), below
+- [Replies on notes — flat threads under a note](#replies-on-notes), below
 - [Friends and guests — who gets what (the owner-tier friend list; not the tvlog graph)](#friends-and-guests), below
 - [Resource metrics — where the server's time and memory go](#resource-metrics), below
 - [Hosts — one instance on several domains](#hosts), below
@@ -316,9 +317,33 @@ flowchart LR
 - **Cascades.** Unlike deletes the record and the row and retracts the notification. A deleted log (write-through, the DID-filtered stream, the network socket) or a note emptied by its author (`PUT /api/log/note`, `PUT /api/log/watch`) deletes the note's likes and their notifications from the index; the likers' records stay in their repos (theirs to keep), and nothing shows them for a missing note.
 - Checks: `node scripts/likes-check.ts`.
 
+### Replies on notes
+
+A small speech bubble beside the heart on a note row (your own notes on episode, season and show pages and `/profile/notes`; friends' notes; `/activity` notes once shown), with the count of replies you may see. Tapping it opens the thread **inline under the note**: replies oldest first (small avatar, name to the profile, relative time, the text as plain text), your own with a quiet "Delete", then a one-line composer ("Reply…", grows to a few lines, Send as a text action, a counter from 900 of 1000 characters). Indentation and a hairline, no cards. A friends-only note's thread says "Friends" once, quietly. Record design, homes and permissions: [lexicons §18](./lexicons.md#18-replies-on-notes-december-2026). Code: `src/lib/replies.ts` (pure: record, validation, who reads what, limits), `src/lib/atproto/replies.ts` (the writes), `src/lib/repliesServer.ts` (send / delete / counts / threads), `src/app/api/replies/route.ts`, `src/components/NoteReplies.tsx`.
+
+```mermaid
+flowchart LR
+  C["composer under a note"] --> API["POST /api/replies"]
+  API -->|"public note"| PUB[("replier's public repo")]
+  API -->|"friends-only note"| FS[("replier's friends space")]
+  API -->|"write-through"| IDX[("note_replies · notifications")]
+  JS2["network socket #2<br/>public replies"] --> IDX
+  T["open a thread"] --> IDX
+  T -->|"friends replies' text, viewer's credential"| FS
+```
+
+- **Who can reply.** Anyone who can read the note: a public note (index, else one read of the log), or a friends-only note that is your own or a current mutual's that your own credential read. Authors may reply on their own notes. Not private notes.
+- **Who reads which reply**: the table in [lexicons §18](./lexicons.md#18-replies-on-notes-december-2026). Counts follow the same rule (no count of replies you can't read).
+- **What is stored** (schema v15, `note_replies` in `src/lib/appview/socialStore.ts`): one row per reply: replier, home (public | friends), the reply's key, the note's author and log rkey, created, indexed. **A public reply's text is stored** (it is a public record; capped at 10,000 code units, and only for replies where the replier or the note's author is a tvlog member), so a thread renders without a call per reply. **A friends reply's text is never stored**: a `CHECK` in the table refuses it and the write path drops it; it is read live with the viewer's own credential and held in memory 5 minutes. Retention: as long as the record exists; a delete (here, or a public one on the socket) removes the row.
+- **Limits.** ≤ **200** replies kept per note (later ones aren't indexed); per replier through tvlog **30 an hour** and **5 per note an hour** (429 with a plain message; counted on send, so delete-and-resend doesn't reset it); ≤ 2,000 per replier seen only on the socket; the PDS write budget as for every write. Text: trimmed, control characters and bidi overrides stripped, at most three line breaks in a row, 1–1000 graphemes, rendered as text only (never HTML, no auto-links). The socket validates every record as hostile input (DID, TID key, subject, CID, text). **No blocking or muting** in this pass.
+- **Notifications.** Kind `reply`, to the **note's author only** (never for your own reply): "Sam Rivera replied to your note on Severance S2E9", linking to the page at `#replies-<rkey>`, which opens that thread. Each reply is its own row, except that replies by the same person on the same note within **10 minutes** update one row (its time moves, unread again). Deleting a reply retracts that person's reply notifications on the note only when they have no reply left there. The hourly per-actor cap (30) applies. Other participants on the thread are not notified in v1 (the kind takes any recipient, so it can be added).
+- **Cascades.** A deleted log (write-through, stream, network socket) or a note emptied by its author drops its replies and their notifications from the index; the repliers' records stay theirs (orphans). The replier's own friends replies are re-read during the friends reconcile (`relistOwn`), so the index learns of ones made or deleted elsewhere.
+- **Not seen**: friends replies made by another client until the replier's next reconcile; public replies made while the socket was down past Jetstream's replay window; an index rebuilt from scratch has no public replies until new ones arrive (not backfilled).
+- Checks: `node scripts/replies-check.ts`.
+
 ### Notifications (v1, in-app only)
 
-Two kinds, through one switch (`src/lib/notifications/core.ts`): **someone followed you** and **someone liked your note** (public or friends-only). No push, no email, no preferences, no grouping. Replies would be a third kind.
+Three kinds, through one switch (`src/lib/notifications/core.ts`): **someone followed you**, **someone liked your note** (public or friends-only) and **someone replied to your note** ([Replies on notes](#replies-on-notes)). No push, no email, no preferences; grouping only for a burst of replies.
 
 - **Where.** A **bell** in the header (`src/components/NotificationsBell.tsx`, `BellIcon`, a 44px target): on a phone at the right end of the home screen's wordmark row only; at desktop widths on every page, beside the profile icon (the desktop header is global). Always there when signed in; a small rose dot on it while anything is unread (`GET /api/notifications/unread`, asked on each route change), no number. It opens **`/notifications`** (`src/components/NotificationsList.tsx`): newest first, avatar, "Sam Rivera followed you" with the Follow chip to follow back, "Sam Rivera liked your note on Severance S2E9" (to the episode page's notes), the time, a small dot on rows that were new; 30 a page. **Unread** = newer than the last visit (`notifications_seen`); opening the page marks all seen (`POST /api/notifications/seen`). Activity stays the feed of people you follow. The home's "Follows you" circles stay as they are; the list is the durable record. Collisions checked at 402pt: the install prompt sits at the bottom; the "tvlog was updated" reauth card and the offline pill are fixed overlays at the top and cover the row (the bell included) while shown, as they already did the wordmark.
 - **Stored** (schema v14): `notifications` (recipient, kind, actor, subject = "" for a follow or the log rkey for a like, created, retracted), one row per (recipient, kind, actor, subject). Undo (unfollow, unlike) retracts it (hidden at once, a tombstone for 7 days), and redoing it brings back the same row with its first date and seen state, so follow → unfollow → follow can't spam. Only recipients **signed in here**; never about yourself; one actor creates at most **30 an hour** (anything past that is not recorded). Retention: **90 days**, **≤ 500 per recipient** (oldest out), recipients no longer in the index dropped; pruned hourly on reads.
