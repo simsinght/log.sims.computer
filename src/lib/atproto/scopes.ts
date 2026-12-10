@@ -292,6 +292,44 @@ export function scopeHasFriendsGrant(scope: string | undefined | null, did: stri
   );
 }
 
+// --- per-list visibility (December 2026) ---------------------------------------
+//
+// A custom list (at.stim.tv.list + its at.stim.tv.listItem records) lives in
+// the public repo, the friends space (Friends) or the diary space (Private);
+// src/lib/listHomes.ts. Both space entries of the permission set gained the
+// two list collections; a token consented before that lacks them (no client
+// scope string changed), and scopeCanKeepListsIn says so without a network
+// call. Such a session is asked to sign in again only when it picks Friends
+// or Private for a list.
+export const DIARY_SPACE_TYPE = "at.stim.tv.diary";
+export const DIARY_SPACE_KEY = "diary";
+export const LIST_SPACE_COLLECTIONS = ["at.stim.tv.list", "at.stim.tv.listItem"] as const;
+
+/**
+ * Whether a granted scope lets tvlog keep this account's lists in a space
+ * home: create, update and delete on both list collections in the
+ * account's own friends space ("friends") or diary space ("private"),
+ * reading it, and creating it. Friends also needs what friends-only notes
+ * need to keep the member list (scopeHasFriendsGrant). True for
+ * transition:generic.
+ */
+export function scopeCanKeepListsIn(
+  scope: string | undefined | null,
+  did: string,
+  home: "friends" | "private",
+): boolean {
+  const target =
+    home === "friends"
+      ? { spaceType: FRIENDS_SPACE_TYPE, authority: did, skey: FRIENDS_SPACE_KEY }
+      : { spaceType: DIARY_SPACE_TYPE, authority: did, skey: DIARY_SPACE_KEY };
+  const writes = LIST_SPACE_COLLECTIONS.every((c) =>
+    (["create", "update", "delete"] as const).every((a) => scopeAllowsSpace(scope, { ...target, action: a, collection: c })),
+  );
+  if (!writes || !scopeAllowsSpace(scope, { ...target, action: "read" })) return false;
+  if (!scopeAllowsSpace(scope, { ...target, manage: "create" })) return false;
+  return home === "friends" ? scopeHasFriendsGrant(scope, did) : true;
+}
+
 /**
  * A write this session's token can't make: it was granted before tvlog's
  * lists moved to at.stim.tv.list / .listItem. API routes answer it with 403

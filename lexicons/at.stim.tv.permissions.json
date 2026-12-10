@@ -5,7 +5,7 @@
     "main": {
       "type": "permission-set",
       "title": "tvlog",
-      "detail": "Read and write your tvlog diary, friends-only notes and shared watchlists",
+      "detail": "Read and write your tvlog diary, friends-only and private notes and lists, and shared watchlists",
       "permissions": [
         {
           "type": "permission",
@@ -13,7 +13,7 @@
           "spaceType": "at.stim.tv.diary",
           "authority": "*",
           "skey": "diary",
-          "collection": ["at.stim.tv.log", "at.stim.tv.note"],
+          "collection": ["at.stim.tv.log", "at.stim.tv.note", "at.stim.tv.list", "at.stim.tv.listItem"],
           "action": ["read", "create", "update", "delete"],
           "manage": ["create", "update", "delete"]
         },
@@ -23,7 +23,7 @@
           "spaceType": "at.stim.tv.friends",
           "authority": "*",
           "skey": "friends",
-          "collection": ["at.stim.tv.note"],
+          "collection": ["at.stim.tv.note", "at.stim.tv.list", "at.stim.tv.listItem"],
           "action": ["read", "create", "update", "delete"],
           "manage": ["create", "update", "delete"]
         },
