@@ -14,7 +14,7 @@
  * their public profiles), a DID per catch-up to that account's PDS, and a
  * DID per settings read (a member's tvlog name) to that account's PDS. A
  * stranger's DID document names its PDS, so that URL is untrusted: every
- * stranger-chosen fetch goes through ./safeFetch (https only, one lookup,
+ * stranger-chosen fetch goes through @/lib/net/safeFetch (https only, one lookup,
  * public addresses only, connection pinned to the vetted address, no
  * redirects, timeout and size cap; the server sits on a home network).
  */
@@ -24,7 +24,7 @@ import { FOLLOWS_API } from "@/lib/tiers/limits";
 import { getSeasonEpisodesShared, getShowDetailShared, type ShowDetail, type TmdbEpisode } from "@/lib/tmdb";
 import { createFriends, type Friends, type RowItem } from "./core";
 import { NETWORK_COLLECTION, friendsEnabled, isPlausibleDid, type FriendProfile } from "./feed";
-import { guardedGetJson, vetUrl } from "./safeFetch";
+import { guardedGetJson, vetUrl } from "@/lib/net/safeFetch";
 import { getPublicRecord } from "@/lib/social/remote";
 import { SETTINGS_COLLECTION, SETTINGS_RKEY } from "@/lib/atproto/diaryMode";
 

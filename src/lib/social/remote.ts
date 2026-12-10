@@ -2,7 +2,7 @@
  * Reads of SOMEONE ELSE's public repo, for the other-person profile page and
  * the follow checks. Their DID document names their PDS, so every host here
  * is stranger-supplied, and every fetch goes through
- * src/lib/friends/safeFetch.ts exactly as the Friends row's catch-up does
+ * src/lib/net/safeFetch.ts exactly as the Friends row's catch-up does
  * (https on the default port only, one DNS lookup, public addresses only,
  * the connection pinned to the vetted address, no redirects, a timeout and a
  * body cap). did:plc documents come only from the fixed plc.directory host.
@@ -12,7 +12,7 @@
  * the collection (never who is asking). Errors carry a name and a status
  * only.
  */
-import { guardedGetJson, vetUrl } from "@/lib/friends/safeFetch";
+import { guardedGetJson, vetUrl } from "@/lib/net/safeFetch";
 import { isPlausibleDid } from "@/lib/friends/feed";
 
 const PLC_DIRECTORY = "https://plc.directory";

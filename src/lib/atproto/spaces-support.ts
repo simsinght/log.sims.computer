@@ -15,8 +15,11 @@
  * is "unknown": Settings still offers Private notes, and the consent
  * plus the authenticated probe (detectSpacesCapability) decide.
  *
- * Standalone-loadable (no imports) for scripts/private-notes-check.ts.
+ * Standalone-loadable (one relative import, Node built-ins only behind it)
+ * for scripts/private-notes-check.ts. The PDS is the account's, so a stranger
+ * can choose it: the probe goes through the SSRF guard (guardedFetch).
  */
+import { guardedFetch } from "../net/safeFetch.ts";
 
 export type SpacesSupport = "supported" | "unsupported" | "unknown";
 
@@ -46,7 +49,7 @@ type FetchLike = (
 
 export async function probeSpacesSupport(
   pdsUrl: string,
-  fetchImpl: FetchLike = fetch as unknown as FetchLike,
+  fetchImpl: FetchLike = guardedFetch as unknown as FetchLike,
   timeoutMs = 5000,
 ): Promise<SpacesSupport> {
   try {

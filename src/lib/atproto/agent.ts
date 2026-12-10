@@ -1,6 +1,7 @@
 import { cache } from "react";
 import { Agent, AtpAgent } from "@atproto/api";
 import { getSession } from "@/lib/session";
+import { guardedFetch } from "@/lib/net/safeFetch";
 import { getSessionOAuthClient } from "@/lib/atproto/oauth";
 import { errFields } from "@/lib/atproto/spaces";
 import {
@@ -49,6 +50,7 @@ export const getAuthedAgent = cache(async function getAuthedAgent(): Promise<Age
     // newest tokens server-side (./passwordTokens) and resume from them.
     const agent = new AtpAgent({
       service: session.pdsUrl,
+      fetch: guardedFetch,
       persistSession: (evt, data) => {
         if ((evt === "create" || evt === "update") && data?.did === did) {
           savePasswordSession(data);

@@ -145,6 +145,9 @@ function apiBase(): string {
  * TMDB_LOG_REQUESTS=1), times out. The only place the key meets a URL for the
  * cached calls; the cache sees paths only.
  */
+// A search the user is waiting on; the other reads pass their own timeout.
+const SEARCH_TIMEOUT_MS = 8_000;
+
 async function fetchTmdbJson(path: string, timeoutMs: number): Promise<unknown> {
   const key = apiKey();
   if (!key) throw new TmdbError("TMDB_API_KEY not configured", 503);
@@ -264,7 +267,16 @@ async function tmdbFetch(
   logRequest(path);
 
   return countedUpstream(path, async () => {
-    const res = await fetch(url, { headers: { Accept: "application/json" } });
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(SEARCH_TIMEOUT_MS),
+      });
+    } catch (err) {
+      const timedOut = (err as { name?: string })?.name === "TimeoutError";
+      throw new TmdbError(`TMDB request failed (${timedOut ? "timeout" : "network"})`, 503);
+    }
     if (!res.ok) {
       throw new TmdbError(`TMDB request failed (${res.status})`, 503);
     }

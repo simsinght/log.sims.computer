@@ -30,6 +30,7 @@
  */
 import { isSpacesPdsUrl } from "./spaces-hosts.ts";
 import { resolveIdentity } from "./identity.ts";
+import { guardedFetch } from "../net/safeFetch.ts";
 
 export const SETTINGS_COLLECTION = "at.stim.tv.settings";
 export const SETTINGS_RKEY = "self";
@@ -139,7 +140,7 @@ type FetchLike = (
 export async function readSettingsRecord(
   pdsUrl: string,
   did: string,
-  fetchImpl: FetchLike = fetch as unknown as FetchLike,
+  fetchImpl: FetchLike = guardedFetch as unknown as FetchLike,
   timeoutMs = READ_TIMEOUT_MS,
 ): Promise<SettingsRead> {
   try {

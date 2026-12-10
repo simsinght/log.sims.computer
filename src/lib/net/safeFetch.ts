@@ -1,24 +1,31 @@
 /**
- * A GET for URLs a stranger chose (the PDS a DID document names, a did:web
- * host). The server sits on a home network (and a tailnet), so a hostile
- * account must not be able to point it at anything inside:
+ * Requests to URLs a stranger chose (the PDS a DID document names, a did:web
+ * host, an OAuth authorization server). The server sits on a home network
+ * (and a tailnet), so a hostile account must not be able to point it at
+ * anything inside. Three entry points share the rules: guardedGetJson /
+ * guardedRequestJson (one JSON request) and guardedFetch (a drop-in `fetch`
+ * for SDKs: the OAuth client, AtpAgent). The rules:
  *
  *  - https only, default port, no credentials, no IP literals, no local
  *    names (.local, .internal, .lan, .home.arpa, …);
  *  - the name is resolved ONCE, and every address it returns must be public
  *    (isPrivateAddress); the connection then goes to the first of those exact
  *    addresses, with the original name for SNI, certificate checking and the
- *    Host header, so no second resolution (DNS rebinding) can happen;
+ *    Host header, so no second resolution (DNS rebinding) can happen
+ *    (guardedFetch: the vetted answer is the one its pooled keep-alive
+ *    connection is opened to; every new connection is vetted again);
  *  - redirects are not followed (any 3xx is an error), a timeout covers the
  *    whole request, and the body is capped.
  *
- * Errors carry a name and a status only (no URL). Relative imports only (with
- * .ts), so scripts/friends-check.ts loads it under Node's strip-types; the
- * lookup, the address rule and the CA are injectable for that check.
+ * Errors carry a name and a status only (no URL). Node built-ins only, so
+ * the checks (scripts/friends-check.ts, scripts/identity-check.ts) load it
+ * under Node's strip-types; the lookup, the address rule and the CA are
+ * injectable for them.
  */
 import dns from "node:dns/promises";
 import https from "node:https";
 import net from "node:net";
+import zlib from "node:zlib";
 
 export interface GuardedOptions {
   /** One DNS resolution of `host` (all addresses). Default: dns.lookup(all). */
@@ -257,3 +264,181 @@ async function request(
     req.end(payload);
   });
 }
+
+type LookupCallback = (
+  e: Error | null,
+  address?: string | { address: string; family: number }[],
+  family?: number,
+) => void;
+
+const GUARD_ERRORS = new Set(["UnsafeHost", "UnresolvedHost"]);
+export const GUARDED_FETCH_TIMEOUT_MS = 30_000;
+export const GUARDED_FETCH_MAX_BYTES = 10 * 1024 * 1024;
+
+/**
+ * A drop-in `fetch` under the rules above, for SDKs that take one: the OAuth
+ * client (identity resolution, PDS and authorization-server metadata, PAR,
+ * tokens, and every request of an OAuth session) and AtpAgent (app-password
+ * sessions, bare PDS reads). Unlike the platform fetch: https to a public
+ * address on the default port only (UnsafeHost before anything is sent); a
+ * 3xx is an error and is never followed, whatever `init.redirect` says; one
+ * timeout covers the whole exchange, body included (the caller's signal
+ * still applies); the response body is capped after decompression; and
+ * Next's fetch cache is never involved. Connections are kept alive per host;
+ * each new connection's DNS answer is vetted, and it connects only to
+ * addresses from that vetted answer.
+ */
+export function createGuardedFetch(opts: GuardedOptions = {}): typeof fetch {
+  const name = opts.name ?? "Guarded";
+  const allow = opts.allowAddress ?? ((ip: string) => !isPrivateAddress(ip));
+  const lookupAll = opts.lookup ?? ((h: string) => dns.lookup(h, { all: true, verbatim: true }));
+  const timeoutMs = opts.timeoutMs ?? GUARDED_FETCH_TIMEOUT_MS;
+  const maxBytes = opts.maxBytes ?? GUARDED_FETCH_MAX_BYTES;
+  const agent = new https.Agent({ keepAlive: true, ca: opts.ca });
+
+  // Called by Node for every new connection (a pooled one is reused as is).
+  const vettedLookup = (host: string, options: unknown, cb: LookupCallback) => {
+    const o = (typeof options === "object" && options ? options : {}) as { all?: boolean; family?: number };
+    lookupAll(host).then(
+      (addrs) => {
+        if (!addrs.length || addrs.some((a) => !allow(a.address))) return cb(err("UnsafeHost"));
+        const fam = o.family === 4 || o.family === 6 ? addrs.filter((a) => a.family === o.family) : addrs;
+        if (!fam.length) return cb(err("UnresolvedHost"));
+        if (o.all) cb(null, fam.map((a) => ({ address: a.address, family: a.family })));
+        else cb(null, fam[0].address, fam[0].family);
+      },
+      () => cb(err("UnresolvedHost")),
+    );
+  };
+
+  async function guardedFetchImpl(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+    const request = new Request(input, init);
+    const u = vetUrl(request.url, opts.ports);
+    const signal = request.signal;
+    signal.throwIfAborted();
+    const payload =
+      request.method === "GET" || request.method === "HEAD" ? undefined : Buffer.from(await request.arrayBuffer());
+    const headers: Record<string, string> = {};
+    request.headers.forEach((v, k) => {
+      headers[k] = v;
+    });
+    headers["accept"] ??= "*/*";
+    headers["user-agent"] ??= "tvlog";
+    headers["accept-encoding"] = "gzip, deflate, br";
+    if (payload) headers["content-length"] = String(payload.length);
+
+    return new Promise<Response>((resolve, reject) => {
+      let settled = false;
+      let res: import("node:http").IncomingMessage | undefined;
+      let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
+      const done = () => {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", onAbort);
+      };
+      const fail = (e: unknown) => {
+        done();
+        req.destroy();
+        res?.destroy();
+        if (!settled) {
+          settled = true;
+          reject(e);
+        } else {
+          try {
+            stream?.error(e);
+          } catch {
+            // already closed or errored
+          }
+        }
+      };
+      const onAbort = () => fail(signal.reason);
+      signal.addEventListener("abort", onAbort, { once: true });
+      const timer = setTimeout(() => fail(err(`${name}Timeout`)), timeoutMs);
+
+      const req = https.request({
+        method: request.method,
+        // The name, not an address: Node resolves it through vettedLookup and
+        // uses it for SNI, the certificate check and Host.
+        host: u.hostname,
+        port: u.port ? Number(u.port) : 443,
+        path: `${u.pathname}${u.search}`,
+        headers,
+        agent,
+        lookup: vettedLookup as never,
+      });
+      req.on("error", (e) => fail(GUARD_ERRORS.has(e?.name) ? err(e.name) : err(name)));
+      req.on("response", (r) => {
+        res = r;
+        const status = r.statusCode ?? 0;
+        if (status >= 300 && status < 400) return fail(err(`${name}Redirect`, status));
+        if (status < 200 || status > 599) return fail(err(name, status));
+        if (Number(r.headers["content-length"] ?? 0) > maxBytes) return fail(err(`${name}TooLarge`));
+        const enc = String(r.headers["content-encoding"] ?? "").trim().toLowerCase();
+        const decoder =
+          enc === "gzip" || enc === "x-gzip"
+            ? zlib.createGunzip()
+            : enc === "deflate"
+              ? zlib.createInflate()
+              : enc === "br"
+                ? zlib.createBrotliDecompress()
+                : null;
+        const out = new Headers();
+        for (let i = 0; i + 1 < r.rawHeaders.length; i += 2) {
+          const k = r.rawHeaders[i].toLowerCase();
+          if (decoder && (k === "content-encoding" || k === "content-length")) continue;
+          try {
+            out.append(r.rawHeaders[i], r.rawHeaders[i + 1]);
+          } catch {
+            // a header the Headers class refuses: dropped
+          }
+        }
+        const noBody = request.method === "HEAD" || status === 204 || status === 205 || status === 304;
+        let body: ReadableStream<Uint8Array> | null = null;
+        if (noBody) {
+          done();
+          r.resume();
+        } else {
+          const src: NodeJS.ReadableStream = decoder ? r.pipe(decoder) : r;
+          let size = 0;
+          body = new ReadableStream<Uint8Array>({
+            start(controller) {
+              stream = controller;
+              src.on("data", (c: Buffer) => {
+                size += c.length;
+                if (size > maxBytes) return fail(err(`${name}TooLarge`));
+                controller.enqueue(new Uint8Array(c.buffer, c.byteOffset, c.byteLength));
+              });
+              src.on("end", () => {
+                done();
+                try {
+                  controller.close();
+                } catch {
+                  // errored meanwhile
+                }
+              });
+              src.on("error", () => fail(err(name)));
+            },
+            cancel() {
+              done();
+              req.destroy();
+              r.destroy();
+            },
+          });
+        }
+        let response: Response;
+        try {
+          response = new Response(body, { status, statusText: r.statusMessage ?? "", headers: out });
+        } catch {
+          return fail(err(name, status));
+        }
+        Object.defineProperty(response, "url", { value: request.url });
+        settled = true;
+        resolve(response);
+      });
+      req.end(payload);
+    });
+  }
+  return guardedFetchImpl as typeof fetch;
+}
+
+/** The shared guarded fetch (30 s, 10 MB). */
+export const guardedFetch: typeof fetch = createGuardedFetch();

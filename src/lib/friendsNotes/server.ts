@@ -18,7 +18,7 @@
  *    is still cached.
  *  - Every failure degrades to "no friends' notes shown".
  *  - Stranger-chosen hosts (the author's PDS from their DID document) are
- *    reached only through src/lib/friends/safeFetch.ts.
+ *    reached only through src/lib/net/safeFetch.ts.
  */
 import { Agent, AtpAgent } from "@atproto/api";
 import { getStore } from "@/lib/appview/service";
@@ -44,7 +44,7 @@ import { SpaceCredentialManager, type SpaceTransport } from "@/lib/atproto/space
 import { grantedScope } from "@/lib/atproto/listCopy";
 import { scopeHasFriendsGrant } from "@/lib/atproto/scopes";
 import { didDocInfo } from "@/lib/social/remote";
-import { guardedRequestJson } from "@/lib/friends/safeFetch";
+import { guardedFetch, guardedRequestJson } from "@/lib/net/safeFetch";
 import { profilesFor } from "@/lib/friends/server";
 import { friendName } from "@/lib/friends/feed";
 import { count, addMsSince } from "@/lib/metrics/counters";
@@ -165,6 +165,7 @@ async function agentForDid(did: string): Promise<Agent | null> {
     const { pdsUrl } = await resolveIdentity(did);
     const agent = new AtpAgent({
       service: pdsUrl,
+      fetch: guardedFetch,
       persistSession: (evt, data) => {
         if ((evt === "create" || evt === "update") && data?.did === did) savePasswordSession(data);
         else if (evt === "expired") forgetPasswordSession(did);

@@ -47,7 +47,11 @@ async function tmdbJson(path: string): Promise<Record<string, unknown>> {
   url.searchParams.set("api_key", key);
   for (let attempt = 0; attempt < 6; attempt++) {
     count("tmdb.upstream.import");
-    const res = await fetch(url, { headers: { Accept: "application/json" } });
+    // A hung request must not stall a background import forever.
+    const res = await fetch(url, {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(15_000),
+    });
     if (res.status === 429) {
       count("tmdb.upstreamFailures");
       const retry = Number(res.headers.get("retry-after") ?? "1");

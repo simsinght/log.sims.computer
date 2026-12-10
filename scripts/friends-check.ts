@@ -30,7 +30,7 @@ import { openStore, type Store } from "../src/lib/appview/store.ts";
 import { createJetstream, type JetEvent } from "../src/lib/appview/jetstream.ts";
 import { counterTotals, resetCounters } from "../src/lib/metrics/counters.ts";
 import { findIdentifiers, makeSample } from "../src/lib/metrics/core.ts";
-import { guardedGetJson, isPrivateAddress, vetUrl } from "../src/lib/friends/safeFetch.ts";
+import { guardedGetJson, isPrivateAddress, vetUrl } from "../src/lib/net/safeFetch.ts";
 import https from "node:https";
 import { execFileSync } from "node:child_process";
 
