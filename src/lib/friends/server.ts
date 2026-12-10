@@ -25,7 +25,14 @@ import { getSeasonEpisodesShared, getShowDetailShared, type ShowDetail, type Tmd
 import { createFriends, type Friends, type RowItem, type Suggestion } from "./core";
 import type { FriendsItem } from "./feed";
 import { count } from "@/lib/metrics/counters";
-import { NETWORK_COLLECTION, friendName, isPlausibleDid, type FriendProfile } from "./feed";
+import {
+  FAVORITE_COLLECTION_NSID,
+  LIST_ITEM_COLLECTION_NSID,
+  NETWORK_COLLECTION,
+  friendName,
+  isPlausibleDid,
+  type FriendProfile,
+} from "./feed";
 import { FOLLOW_COLLECTION } from "@/lib/follows";
 import { guardedGetJson, vetUrl } from "@/lib/net/safeFetch";
 import { getPublicRecord } from "@/lib/social/remote";
@@ -98,10 +105,15 @@ async function pdsFor(did: string): Promise<URL> {
 // --- fetchers ---------------------------------------------------------------------
 
 async function listRecentLogs(did: string, limit: number) {
+  return listRecent(did, NETWORK_COLLECTION, limit);
+}
+
+/** One page of an account's newest records of `collection` (logs, favorites, list items). */
+async function listRecent(did: string, collection: string, limit: number) {
   const pds = await pdsFor(did);
   const url = new URL("/xrpc/com.atproto.repo.listRecords", pds);
   url.searchParams.set("repo", did);
-  url.searchParams.set("collection", NETWORK_COLLECTION);
+  url.searchParams.set("collection", collection);
   url.searchParams.set("limit", String(limit));
   const body = (await inRoot(() => guardedGetJson(url, { name: "CatchUp" }))) as { records?: unknown; cursor?: unknown };
   const list = Array.isArray(body.records) ? body.records : [];
@@ -110,7 +122,7 @@ async function listRecentLogs(did: string, limit: number) {
     if (typeof r?.uri !== "string") continue;
     const parts = r.uri.split("/");
     // at://<did>/<collection>/<rkey>, and only this account's.
-    if (parts.length !== 5 || parts[2] !== did || parts[3] !== NETWORK_COLLECTION) continue;
+    if (parts.length !== 5 || parts[2] !== did || parts[3] !== collection) continue;
     records.push({ rkey: parts[4], value: r.value });
   }
   // Fewer than asked for: that was the whole collection.
@@ -165,6 +177,7 @@ function friends(): Friends | null {
   S.friends = createFriends({
     store,
     listRecentLogs: (did, limit) => inRoot(() => listRecentLogs(did, limit)),
+    listRecent: (did, collection, limit) => inRoot(() => listRecent(did, collection, limit)),
     listReposByCollection: (c) => inRoot(() => listReposByCollection(c)),
     fetchFollowsPage: (v, c) => inRoot(() => fetchFollowsPage(v, c)),
     fetchProfiles: (d) => inRoot(() => fetchProfiles(d)),
@@ -183,7 +196,7 @@ export function startFriends(): void {
     const hosts = jetstreamHosts();
     S.jet = createJetstream({
       hosts,
-      collections: [NETWORK_COLLECTION, FOLLOW_COLLECTION],
+      collections: [NETWORK_COLLECTION, FOLLOW_COLLECTION, FAVORITE_COLLECTION_NSID, LIST_ITEM_COLLECTION_NSID],
       dids: null,
       kinds: ["commit"],
       counters: {
@@ -284,28 +297,122 @@ function decorate<T extends FriendsItem>(items: T[], deadline: number): Promise<
  * one local query, then cached TMDB data for at most ten items. [] when off.
  * Never rejects; done within `waitMs`.
  */
-export async function friendsRowFor(viewer: string, waitMs: number = FRIENDS_WAIT_MS): Promise<FriendsRowItem[]> {
+export async function friendsRowFor(viewer: string, waitMs: number = FRIENDS_WAIT_MS): Promise<HomeRowItem[]> {
   const f = friends();
-  if (!f) return [];
+  const store = getStore();
+  if (!f || !store) return [];
   const deadline = Date.now() + waitMs;
   try {
     const items = await by(f.rowWithin(viewer, Math.max(0, waitMs - 500)), deadline - 400, []);
-    if (items.length === 0) return [];
-    const out: FriendsRowItem[] = [];
+    // Favorites as cards too (Watchlist adds are /activity only); the row's
+    // cap holds across both, newest first.
+    const favs = f.rowFavorites(viewer);
+    const favDids = [...new Set(favs.map((e) => e.did))];
+    const favProfiles = favDids.length ? store.networkProfiles(favDids) : new Map<string, FriendProfile>();
+    const out: HomeRowItem[] = [];
     for (const p of decorate(items, deadline)) {
       const it = await p;
       if (!it) continue;
-      // The row needs no per-log members (only /activity's notes do).
+      const flags = glyphsFor(viewer, it);
       const { members: _members, ...rest } = it;
       void _members;
-      out.push(rest);
+      out.push({ ...rest, kind: "log", flags });
     }
-    return out;
+    for (const e of favs) {
+      const prof = favProfiles.get(e.did);
+      const handle = prof?.handle ?? store.getAccount(e.did)?.handle ?? null;
+      const name = friendName(prof) || handle;
+      if (!name) continue;
+      const subjects = await subjectsArt(e.subjects.slice(0, 1), deadline);
+      if (subjects.length === 0) continue;
+      out.push({ kind: "favorite", did: e.did, createdMs: e.createdMs, key: e.key, name, handle, avatar: prof?.avatar ?? null, count: e.subjects.length, subject: subjects[0] });
+    }
+    out.sort((a, b) => b.createdMs - a.createdMs);
+    return out.slice(0, 10);
   } catch (err) {
     console.warn("[friends] row failed; leaving it out", { error: (err as { name?: string })?.name ?? "unknown" });
     return [];
   }
 }
+
+/** Glyphs for a log item, from what the index knows (no text is fetched). */
+export interface Glyphs {
+  /** A note the viewer may read: public, or friends-only by a current mutual. */
+  note: boolean;
+  rewatch: boolean;
+  /** The person favorited this show, season or one of these episodes. */
+  heart: boolean;
+}
+
+function glyphsFor(viewer: string, it: FriendsItem & { did: string }): Glyphs {
+  const store = getStore();
+  const members = it.members ?? [];
+  if (!store || members.length === 0) return { note: false, rewatch: false, heart: false };
+  try {
+    const flags = store.itemFlags(
+      it.did,
+      members.map((m) => m.rkey),
+      it.tmdbId,
+      members.map((m) => ({ season: m.season, episode: m.episode })),
+    );
+    const friendsNote = !flags.note && store.friendNotesForLogs(viewer, members.map((m) => ({ did: it.did, rkey: m.rkey }))).length > 0;
+    return { ...flags, note: flags.note || friendsNote };
+  } catch {
+    return { note: false, rewatch: false, heart: false };
+  }
+}
+
+/** A favorite / Watchlist subject with its show name and art (TMDB, `shared`, bounded). */
+export interface SubjectArt {
+  tmdbId: number;
+  season: number | null;
+  episode: number | null;
+  title: string;
+  episodeTitle: string | null;
+  stillUrl: string | null;
+  backdropUrl: string | null;
+  posterUrl: string | null;
+}
+
+async function subjectsArt(subjects: { tmdbId: number; season: number | null; episode: number | null }[], deadline: number): Promise<SubjectArt[]> {
+  const out = await Promise.all(
+    subjects.map(async (sj): Promise<SubjectArt | null> => {
+      const d = await by(getShowDetailShared(sj.tmdbId).then((x) => x as ShowDetail | null), deadline, null);
+      if (!d?.title) return null;
+      let ep: TmdbEpisode | undefined;
+      if (sj.season !== null && sj.episode !== null) {
+        const eps = await by(getSeasonEpisodesShared(sj.tmdbId, sj.season).then((x) => x as TmdbEpisode[] | null), deadline, null);
+        ep = eps?.find((e) => e.episodeNumber === sj.episode);
+      }
+      return {
+        ...sj,
+        title: d.title,
+        episodeTitle: ep?.name?.trim() || null,
+        stillUrl: imageUrl(ep?.stillPath, STILL_SIZE),
+        backdropUrl: imageUrl(d.backdropPath, BACKDROP_SIZE),
+        posterUrl: imageUrl(d.posterPath, POSTER_SIZE),
+      };
+    }),
+  );
+  return out.filter((x): x is SubjectArt => x !== null);
+}
+
+/** A home row card: a (collapsed) log with its glyphs, or a (collapsed) favorite. */
+export type HomeRowItem =
+  | ({ kind: "log"; flags: Glyphs } & FriendsRowItem)
+  | {
+      kind: "favorite";
+      did: string;
+      createdMs: number;
+      key: string;
+      name: string;
+      handle: string | null;
+      avatar: string | null;
+      /** How many things in this (collapsed) favorite. */
+      count: number;
+      /** The newest, with art. */
+      subject: SubjectArt;
+    };
 
 /**
  * Suggested people for the home row's round tiles (core.ts
@@ -335,8 +442,19 @@ export interface ActivityNote {
   watched: boolean;
 }
 
-/** One /activity item. `kind` leaves room for other events later (none yet but logs). */
-export type ActivityItem = { kind: "log"; notes: ActivityNote[] } & FriendsRowItem;
+/** One /activity item, through a kind switch: a log (with its notes and glyphs), or a favorite / Watchlist add. */
+export type ActivityItem =
+  | ({ kind: "log"; notes: ActivityNote[]; flags: Glyphs } & FriendsRowItem)
+  | {
+      kind: "favorite" | "watchlist";
+      did: string;
+      createdMs: number;
+      key: string;
+      name: string;
+      handle: string | null;
+      avatar: string | null;
+      subjects: SubjectArt[];
+    };
 
 /** /activity's page size. */
 export const ACTIVITY_PAGE = 30;
@@ -367,12 +485,17 @@ export async function activityFor(
     if (page.items.length === 0) return { items: [], next: page.next };
     const dids = [...new Set(page.items.map((i) => i.did))];
     const profiles = await by(f.profilesWithin(dids, Math.max(0, waitMs - 800)), deadline - 600, new Map<string, FriendProfile>());
+    const who = (did: string) => {
+      const p = profiles.get(did);
+      const handle = p?.handle ?? store.getAccount(did)?.handle ?? null;
+      const name = friendName(p) || handle;
+      return name ? { name, handle, avatar: p?.avatar ?? null } : null;
+    };
     const named: RowItem[] = [];
     for (const it of page.items) {
-      const p = profiles.get(it.did);
-      const handle = p?.handle ?? store.getAccount(it.did)?.handle ?? null;
-      const name = friendName(p) || handle;
-      if (name) named.push({ ...it, name, handle, avatar: p?.avatar ?? null });
+      if (it.kind !== "log") continue;
+      const w = who(it.did);
+      if (w) named.push({ ...it, ...w });
     }
     // Notes: public ones from the index (followed accounts' logs keep their
     // note), friends-only ones through the viewer's own credential, in
@@ -383,8 +506,10 @@ export async function activityFor(
       : Promise.resolve(new Map<string, string>());
     const pub = store.networkNotes(keys);
     const arts = decorate(named, deadline);
+    const eventArts = new Map<string, Promise<SubjectArt[]>>();
+    for (const it of page.items) if (it.kind !== "log") eventArts.set(it.key, subjectsArt(it.subjects.slice(0, 6), deadline));
     const friendsTexts = await friendsP;
-    const items: ActivityItem[] = [];
+    const logs = new Map<string, ActivityItem>();
     for (let i = 0; i < named.length; i++) {
       const it = await arts[i];
       if (!it) continue;
@@ -402,9 +527,22 @@ export async function activityFor(
           watched: store.hasWatchedEpisode(viewer, it.tmdbId, m.season, m.episode),
         });
       }
+      const flags = glyphsFor(viewer, it);
       const { members: _members, ...rest } = it;
       void _members;
-      items.push({ kind: "log", notes, ...rest });
+      logs.set(it.key, { kind: "log", notes, flags, ...rest });
+    }
+    // In the page's order (logs and events interleaved by time).
+    const items: ActivityItem[] = [];
+    for (const it of page.items) {
+      if (it.kind === "log") {
+        const l = logs.get(it.key);
+        if (l) items.push(l);
+        continue;
+      }
+      const w = who(it.did);
+      const subjects = await (eventArts.get(it.key) ?? Promise.resolve([]));
+      if (w && subjects.length) items.push({ kind: it.kind, did: it.did, createdMs: it.createdMs, key: it.key, ...w, subjects });
     }
     return { items, next: page.next };
   } catch (err) {

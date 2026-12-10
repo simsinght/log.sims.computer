@@ -54,6 +54,14 @@ import { addMsSince, count } from "../metrics/counters.ts";
 import { cleanDisplayName } from "../displayName.ts";
 import { FOLLOW_COLLECTION, toFollow } from "../follows.ts";
 import {
+  FAVORITE_COLLECTION_NSID,
+  LIST_ITEM_COLLECTION_NSID,
+  collapseEvents,
+  createBurstGate,
+  deriveNetworkEvent,
+  dropBursts,
+  type EventItem,
+  type NetworkEvent,
   COLLAPSE_SPAN_MS,
   FRIENDS_MAX,
   NETWORK_COLLECTION,
@@ -138,6 +146,8 @@ export interface FriendsDeps {
   sleep?: (ms: number) => Promise<void>;
   /** The account's newest at.stim.tv.log records from its PDS (newest first). Throws on failure. */
   listRecentLogs: (did: string, limit: number) => Promise<{ records: { rkey: string; value: unknown }[]; complete: boolean }>;
+  /** The account's newest records of another collection (favorites, list items), newest first. Throws on failure. */
+  listRecent?: (did: string, collection: string, limit: number) => Promise<{ records: { rkey: string; value: unknown }[] }>;
   /** One page of the relay's accounts with at.stim.tv.log records. Throws on failure / when unsupported. */
   listReposByCollection?: (cursor: string | undefined) => Promise<{ dids: string[]; cursor?: string }>;
   /** One page of `viewer`'s public Bluesky follows (called only for an opted-in viewer). Throws on failure. */
@@ -163,6 +173,9 @@ export interface Suggestion {
   /** Joined within justJoinedMs (the tile says "Just joined", else "On tvlog"). */
   justJoined: boolean;
 }
+
+/** An /activity item: a (collapsed) log, or a (collapsed) favorite / Watchlist add. */
+export type ActivityCoreItem = ({ kind: "log" } & FriendsItem) | EventItem;
 
 export interface RowItem extends FriendsItem {
   name: string;
@@ -256,11 +269,76 @@ export function createFriends(deps: FriendsDeps) {
     }
   }
 
+  const bursts = createBurstGate();
+
+  /**
+   * A favorite or list item on the network feed (only tracked accounts'
+   * are kept): a create of a recent favorite / public Watchlist add is
+   * stored unless the account is sending a burst of them (an import or bulk
+   * action: dropped, with the ones that got in during the window); an
+   * update keeps an existing event in step (a list item moved off the
+   * Watchlist drops it; moving onto it is not an "add"); a delete removes
+   * it. Identifiers and dates only.
+   */
+  function onEventRecord(c: Extract<JetEvent, { kind: "commit" }>["commit"]): void {
+    if (!isPlausibleDid(c.did) || !isPlausibleRkey(c.rkey)) {
+      count("network.invalid");
+      return;
+    }
+    try {
+      if (!store.isFollowed(c.did)) {
+        count("network.ignored");
+        return;
+      }
+      if (c.operation === "delete") {
+        count(store.networkEventDelete(c.did, c.collection, c.rkey) ? "network.applied" : "network.ignored");
+        return;
+      }
+      const seen = Math.floor(c.timeUs / 1000);
+      const v = deriveNetworkEvent(c.collection, c.rkey, c.record, seen);
+      if (!v.ok) {
+        const removed = store.networkEventDelete(c.did, c.collection, c.rkey);
+        count(v.reason === "invalid" ? "network.invalid" : removed ? "network.applied" : "network.ignored");
+        return;
+      }
+      if (c.operation === "update") {
+        if (!store.networkEventHas(c.did, c.collection, c.rkey)) {
+          count("network.ignored");
+          return;
+        }
+        store.networkEventUpsert(c.did, c.collection, v.row, now());
+        count("network.applied");
+        return;
+      }
+      const b = bursts.note(c.did, v.row.kind, seen, `${c.collection} ${c.rkey}`);
+      if (b.burst) {
+        // The first time: the ones that got in during the window go too.
+        if (b.first) {
+          for (const ref of b.earlier) {
+            const [collection, rkey] = ref.split(" ");
+            store.networkEventDelete(c.did, collection, rkey);
+          }
+        }
+        count("network.ignored");
+        return;
+      }
+      store.networkEventUpsert(c.did, c.collection, v.row, now());
+      count("network.applied");
+    } catch (err) {
+      count("network.handlerErrors");
+      log("warn", "network event apply failed", { error: errCode(err) });
+    }
+  }
+
   /** One Jetstream event from the collection-only socket. Never throws. */
   function onEvent(e: JetEvent): void {
     lastMessageAt = now();
     if (e.kind === "commit" && e.commit.collection === FOLLOW_COLLECTION) {
       onFollowEvent(e.commit);
+      return;
+    }
+    if (e.kind === "commit" && (e.commit.collection === FAVORITE_COLLECTION_NSID || e.commit.collection === LIST_ITEM_COLLECTION_NSID)) {
+      onEventRecord(e.commit);
       return;
     }
     if (e.kind !== "commit" || e.commit.collection !== NETWORK_COLLECTION) {
@@ -374,6 +452,18 @@ export function createFriends(deps: FriendsDeps) {
         if (v.ok) rows.push(v.row);
       }
       store.networkCatchUp(did, rows, seen, read.complete, seenAt, PER_ACCOUNT_CAP);
+      // Favorites and Watchlist adds: one page each, recent and not a burst.
+      if (deps.listRecent) {
+        for (const collection of [FAVORITE_COLLECTION_NSID, LIST_ITEM_COLLECTION_NSID]) {
+          const page = await deps.listRecent(did, collection, L.catchupRecords);
+          const evs: NetworkEvent[] = [];
+          for (const r of page.records.slice(0, L.catchupRecords)) {
+            const v = deriveNetworkEvent(collection, r.rkey, r.value, seenAt);
+            if (v.ok) evs.push(v.row);
+          }
+          store.networkEventsReplace(did, collection, dropBursts(evs), seenAt);
+        }
+      }
       store.markNetworkCatchup(did, true, seenAt);
       // It has tvlog records (old ones count): a member of the directory.
       if (seen.length > 0) store.networkAccountSeen(did, seenAt, true);
@@ -823,6 +913,17 @@ export function createFriends(deps: FriendsDeps) {
     }
   }
 
+  /** The home row's favorite cards: followed people's recent favorites, collapsed like the page's. */
+  function rowFavorites(viewer: string, max: number = FRIENDS_MAX): EventItem[] {
+    try {
+      const events = store.friendsEvents(viewer, now() - RETENTION_MS, 200).filter((e) => e.kind === "favorite");
+      return collapseEvents(events).slice(0, max);
+    } catch (err) {
+      log("warn", "row favorites failed", { error: errCode(err) });
+      return [];
+    }
+  }
+
   /**
    * One page of `/activity`: the same collapsed items as the row (a
    * person's consecutive logs of one show within a day = one item), but all
@@ -837,12 +938,16 @@ export function createFriends(deps: FriendsDeps) {
     viewer: string,
     cursor: string | null,
     limit: number,
-  ): { items: FriendsItem[]; next: string | null } {
+  ): { items: ActivityCoreItem[]; next: string | null } {
     try {
       syncTvlogFollows(viewer);
       if (!store.hasRowFollows(viewer)) return { items: [], next: null };
       const logs = store.friendsCandidates(viewer, now() - RETENTION_MS, L.activityCandidates);
-      const all = collapseFriendsItems(logs, Number.POSITIVE_INFINITY);
+      const events = store.friendsEvents(viewer, now() - RETENTION_MS, L.activityCandidates);
+      const all: ActivityCoreItem[] = [
+        ...collapseFriendsItems(logs, Number.POSITIVE_INFINITY).map((i) => ({ ...i, kind: "log" as const })),
+        ...collapseEvents(events),
+      ].sort((a, b) => b.createdMs - a.createdMs || (a.key < b.key ? 1 : a.key > b.key ? -1 : 0));
       let start = 0;
       if (cursor) {
         const sep = cursor.indexOf("~");
@@ -962,6 +1067,7 @@ export function createFriends(deps: FriendsDeps) {
     blueskyFollowsOnTvlog,
     suggestionsWithin,
     activityPage,
+    rowFavorites,
     refreshDirectory,
     directoryWithin,
     wantTvNames,

@@ -38,7 +38,7 @@ import {
 } from "./derive.ts";
 import { addMsSince, count } from "../metrics/counters.ts";
 import type { Favorite } from "../favorites.ts";
-import type { FriendLog, FriendProfile, NetworkLog } from "../friends/feed.ts";
+import type { FriendLog, FriendProfile, NetworkEvent, NetworkLog } from "../friends/feed.ts";
 import { searchFold } from "../displayName.ts";
 
 export const DRIVER = "node:sqlite";
@@ -469,6 +469,29 @@ const MIGRATIONS: string[] = [
   UPDATE network_accounts SET catchup_state = 'idle', catchup_attempts = 0
     WHERE catchup_state != 'idle'
       AND NOT EXISTS (SELECT 1 FROM follows f WHERE f.did = network_accounts.did);
+  `,
+  // 12: Activity glyphs and kinds (src/lib/friends). network_logs.rewatch:
+  // the log's rewatch flag (the rewatch glyph). network_events: followed
+  // accounts' recent favorites (at.stim.tv.favorite) and public Watchlist
+  // adds (at.stim.tv.listItem, tv_show_watchlist only), as identifiers and
+  // dates only, under the same bounds as the logs (30 days, ≤ 30 per
+  // account and kind, gone with the record or when nobody follows them).
+  `
+  ALTER TABLE network_logs ADD COLUMN rewatch INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE network_events (
+    did TEXT NOT NULL,
+    collection TEXT NOT NULL,
+    rkey TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    tmdb_id INTEGER NOT NULL,
+    season INTEGER,
+    episode INTEGER,
+    created_ms INTEGER NOT NULL,
+    indexed_at INTEGER NOT NULL,
+    PRIMARY KEY (did, collection, rkey)
+  ) WITHOUT ROWID;
+  CREATE INDEX network_events_by_did_time ON network_events (did, created_ms DESC);
+  CREATE INDEX network_events_by_time ON network_events (created_ms);
   `,
 ];
 
@@ -2003,7 +2026,7 @@ function makeStore(db: DatabaseSync, file: string) {
     networkUpsert(did: string, row: NetworkLog, now: number, cap: number, slack = 20): "inserted" | "updated" | "unchanged" {
       return tx(() => {
         const prev = q(
-          `SELECT tmdb_id, season, episode, watched_ms, watched_precision, created_ms, note
+          `SELECT tmdb_id, season, episode, watched_ms, watched_precision, created_ms, note, rewatch
            FROM network_logs WHERE did = ? AND rkey = ?`,
         ).get(did, row.rkey) as Record<string, unknown> | undefined;
         if (
@@ -2014,7 +2037,8 @@ function makeStore(db: DatabaseSync, file: string) {
           prev.watched_ms === row.watchedMs &&
           (prev.watched_precision ?? null) === row.watchedAtPrecision &&
           prev.created_ms === row.createdMs &&
-          (prev.note ?? null) === (row.note ?? null)
+          (prev.note ?? null) === (row.note ?? null) &&
+          prev.rewatch === (row.rewatch ? 1 : 0)
         ) {
           return "unchanged";
         }
@@ -2086,6 +2110,18 @@ function makeStore(db: DatabaseSync, file: string) {
                SELECT did, rkey FROM (
                  SELECT did, rkey, ROW_NUMBER() OVER (PARTITION BY did ORDER BY created_ms DESC, rkey DESC) AS rn
                  FROM network_logs)
+               WHERE rn > ?)`,
+          ).run(cap).changes,
+        );
+        // Favorites and Watchlist adds: the same window, tracking and cap (per kind).
+        n += Number(q("DELETE FROM network_events WHERE created_ms < ?").run(minCreatedMs).changes);
+        n += Number(q(`DELETE FROM network_events WHERE NOT ${TRACKED("network_events.did")}`).run().changes);
+        n += Number(
+          q(
+            `DELETE FROM network_events WHERE (did, collection, rkey) IN (
+               SELECT did, collection, rkey FROM (
+                 SELECT did, collection, rkey, ROW_NUMBER() OVER (PARTITION BY did, kind ORDER BY created_ms DESC, rkey DESC) AS rn
+                 FROM network_events)
                WHERE rn > ?)`,
           ).run(cap).changes,
         );
@@ -2373,6 +2409,98 @@ function makeStore(db: DatabaseSync, file: string) {
          ON CONFLICT (did, rkey) DO UPDATE SET subject = excluded.subject, created_ms = excluded.created_ms`,
       ).run(did, rkey, subject, createdMs);
       return true;
+    },
+
+    /** One favorite / Watchlist add of a followed account (a create or an update). */
+    networkEventUpsert(did: string, collection: string, row: NetworkEvent, now: number): void {
+      q(
+        `INSERT INTO network_events (did, collection, rkey, kind, tmdb_id, season, episode, created_ms, indexed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (did, collection, rkey) DO UPDATE SET kind = excluded.kind, tmdb_id = excluded.tmdb_id,
+           season = excluded.season, episode = excluded.episode, created_ms = excluded.created_ms, indexed_at = excluded.indexed_at`,
+      ).run(did, collection, row.rkey, row.kind, row.tmdbId, row.season, row.episode, row.createdMs, now);
+    },
+
+    networkEventHas(did: string, collection: string, rkey: string): boolean {
+      return q("SELECT 1 FROM network_events WHERE did = ? AND collection = ? AND rkey = ?").get(did, collection, rkey) !== undefined;
+    },
+
+    networkEventDelete(did: string, collection: string, rkey: string): boolean {
+      return Number(q("DELETE FROM network_events WHERE did = ? AND collection = ? AND rkey = ?").run(did, collection, rkey).changes) > 0;
+    },
+
+    /** A catch-up page of one collection: exactly these events kept for it (recent, not a burst). */
+    networkEventsReplace(did: string, collection: string, rows: NetworkEvent[], now: number): void {
+      tx(() => {
+        q("DELETE FROM network_events WHERE did = ? AND collection = ?").run(did, collection);
+        const ins = q(
+          `INSERT OR REPLACE INTO network_events (did, collection, rkey, kind, tmdb_id, season, episode, created_ms, indexed_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        );
+        for (const r of rows) ins.run(did, collection, r.rkey, r.kind, r.tmdbId, r.season, r.episode, r.createdMs, now);
+      });
+    },
+
+    /** The events of accounts `viewer` follows (the row's set), newest first. */
+    friendsEvents(viewer: string, minCreatedMs: number, limit: number): (NetworkEvent & { did: string })[] {
+      return (
+        q(
+          `SELECT e.did, e.rkey, e.kind, e.tmdb_id, e.season, e.episode, e.created_ms
+           FROM follows f CROSS JOIN network_events e ON e.did = f.did
+           WHERE f.viewer = ? AND f.did != ? AND e.created_ms >= ?
+           ORDER BY e.created_ms DESC, e.rkey DESC LIMIT ?`,
+        ).all(viewer, viewer, minCreatedMs, limit) as {
+          did: string;
+          rkey: string;
+          kind: string;
+          tmdb_id: number;
+          season: number | null;
+          episode: number | null;
+          created_ms: number;
+        }[]
+      ).map((r) => ({
+        did: r.did,
+        rkey: r.rkey,
+        kind: r.kind === "watchlist" ? ("watchlist" as const) : ("favorite" as const),
+        tmdbId: r.tmdb_id,
+        season: r.season,
+        episode: r.episode,
+        createdMs: r.created_ms,
+      }));
+    },
+
+    /**
+     * Glyphs for an item without fetching any text: has any of these logs a
+     * public note, is any a rewatch (network_logs), and has `did` favorited
+     * the show, this season, or one of these episodes (their full favorites
+     * when the index holds them, else the recent ones on the network feed).
+     */
+    itemFlags(
+      did: string,
+      rkeys: string[],
+      tmdbId: number,
+      episodes: { season: number; episode: number }[],
+    ): { note: boolean; rewatch: boolean; heart: boolean } {
+      let note = false;
+      let rewatch = false;
+      const st = q("SELECT note IS NOT NULL AS n, rewatch FROM network_logs WHERE did = ? AND rkey = ?");
+      for (const k of rkeys) {
+        const r = st.get(did, k) as { n: number; rewatch: number } | undefined;
+        if (r?.n) note = true;
+        if (r?.rewatch) rewatch = true;
+      }
+      const fav = (table: string) =>
+        (
+          q(`SELECT season, episode FROM ${table} WHERE did = ? AND tmdb_id = ?${table === "network_events" ? " AND kind = 'favorite'" : ""}`).all(
+            did,
+            tmdbId,
+          ) as { season: number | null; episode: number | null }[]
+        ).some(
+          (f) =>
+            f.season === null ||
+            episodes.some((e) => e.season === f.season && (f.episode === null || f.episode === e.episode)),
+        );
+      return { note, rewatch, heart: fav("favorites") || fav("network_events") };
     },
 
     /** Public notes of these kept logs (`did/rkey` → text), those that have one. */
@@ -2676,13 +2804,13 @@ function makeStore(db: DatabaseSync, file: string) {
 
   function upsertNetworkRow(did: string, row: NetworkLog, now: number): void {
     q(
-      `INSERT INTO network_logs (did, rkey, tmdb_id, season, episode, watched_ms, watched_precision, created_ms, indexed_at, note)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO network_logs (did, rkey, tmdb_id, season, episode, watched_ms, watched_precision, created_ms, indexed_at, note, rewatch)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (did, rkey) DO UPDATE SET tmdb_id = excluded.tmdb_id, season = excluded.season,
          episode = excluded.episode, watched_ms = excluded.watched_ms,
          watched_precision = excluded.watched_precision, created_ms = excluded.created_ms,
-         indexed_at = excluded.indexed_at, note = excluded.note`,
-    ).run(did, row.rkey, row.tmdbId, row.season, row.episode, row.watchedMs, row.watchedAtPrecision, row.createdMs, now, row.note ?? null);
+         indexed_at = excluded.indexed_at, note = excluded.note, rewatch = excluded.rewatch`,
+    ).run(did, row.rkey, row.tmdbId, row.season, row.episode, row.watchedMs, row.watchedAtPrecision, row.createdMs, now, row.note ?? null, row.rewatch ? 1 : 0);
   }
 
   // Keeps the account's newest `cap` rows once it is more than `slack` over.

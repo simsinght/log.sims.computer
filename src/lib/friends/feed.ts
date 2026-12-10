@@ -67,6 +67,8 @@ export interface NetworkLog {
    * rendered as text, never logged or counted.
    */
   note: string | null;
+  /** The log is a rewatch (the rewatch glyph). */
+  rewatch?: boolean;
   tmdbId: number;
   season: number;
   episode: number;
@@ -155,6 +157,7 @@ export function deriveNetworkLog(rkey: unknown, value: unknown, seenMs: number):
       watchedAtPrecision: precision === "day" ? "day" : null,
       createdMs,
       note: cleanNote(value.note),
+      rewatch: value.rewatch === true,
     },
   };
 }
@@ -296,4 +299,155 @@ export function deriveProfile(raw: unknown): FriendProfile | null {
  */
 export function friendName(p: FriendProfile | null | undefined): string | null {
   return p?.tvDisplayName || p?.displayName || p?.handle || null;
+}
+
+// --- favorites and Watchlist adds (Activity kinds) ------------------------------
+
+export const FAVORITE_COLLECTION_NSID = "at.stim.tv.favorite";
+export const LIST_ITEM_COLLECTION_NSID = "at.stim.tv.listItem";
+/** The public Watchlist shelf's listType (never custom or friends/private lists). */
+export const WATCHLIST_LIST_TYPE = "tv_show_watchlist";
+
+/**
+ * An event is kept only when its own date (createdAt / addedAt) is this
+ * close to when it was seen: imports and the one-time list copy carry old
+ * dates (the original add), so they never reach the feed.
+ */
+export const EVENT_RECENT_MS = 2 * DAY;
+
+/** More than this many events of one kind from one account within EVENT_BURST_WINDOW_MS: an import / bulk action, dropped. */
+export const EVENT_BURST_MAX = 5;
+export const EVENT_BURST_WINDOW_MS = 60_000;
+
+export interface NetworkEvent {
+  rkey: string;
+  kind: "favorite" | "watchlist";
+  tmdbId: number;
+  season: number | null;
+  episode: number | null;
+  createdMs: number;
+}
+
+function smallId(v: unknown): number | null {
+  const t = typeof v === "number" ? String(v) : typeof v === "string" ? v : "";
+  if (t.length === 0 || t.length > MAX_TMDB_ID || !/^\d+$/.test(t)) return null;
+  const n = Number(t);
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+/**
+ * A favorite or listItem record from a stranger → the event the feed shows,
+ * or why not. Favorites: the favorites lexicon's rules (tv only; the key IS
+ * the subject; season/episode optional). List items: only the public
+ * Watchlist shelf (tv_show_watchlist, a TV show), never custom lists. Both:
+ * the record's own date must be recent (`seenMs` - EVENT_RECENT_MS); nothing
+ * but identifiers and the date is kept.
+ */
+export function deriveNetworkEvent(
+  collection: string,
+  rkey: unknown,
+  value: unknown,
+  seenMs: number,
+): { ok: true; row: NetworkEvent } | { ok: false; reason: "invalid" | "not-shown" | "not-recent" } {
+  if (!isPlausibleRkey(rkey) || !isObj(value)) return { ok: false, reason: "invalid" };
+  let row: NetworkEvent;
+  if (collection === FAVORITE_COLLECTION_NSID) {
+    if (value.mediaType !== undefined && value.mediaType !== "tv") return { ok: false, reason: "not-shown" };
+    const tmdbId = smallId(value.tmdbId);
+    if (tmdbId === null) return { ok: false, reason: "invalid" };
+    const season = value.season === undefined ? null : smallInt(value.season, 0, 1000);
+    const episode = value.episode === undefined ? null : smallInt(value.episode, 0, 100000);
+    if ((value.season !== undefined && season === null) || (value.episode !== undefined && episode === null)) {
+      return { ok: false, reason: "invalid" };
+    }
+    if (episode !== null && season === null) return { ok: false, reason: "invalid" };
+    const createdMs = dateMs(value.createdAt);
+    if (createdMs === null) return { ok: false, reason: "invalid" };
+    row = { rkey, kind: "favorite", tmdbId, season, episode, createdMs };
+  } else if (collection === LIST_ITEM_COLLECTION_NSID) {
+    if (value.listType !== WATCHLIST_LIST_TYPE) return { ok: false, reason: "not-shown" };
+    if (value.creativeWorkType !== undefined && value.creativeWorkType !== "tv_show") return { ok: false, reason: "not-shown" };
+    const ids = isObj(value.identifiers) ? value.identifiers : {};
+    const tmdbId = smallId(ids.tmdbId ?? ids.tmdbTvSeriesId);
+    if (tmdbId === null) return { ok: false, reason: "invalid" };
+    const createdMs = dateMs(value.addedAt);
+    if (createdMs === null) return { ok: false, reason: "invalid" };
+    row = { rkey, kind: "watchlist", tmdbId, season: null, episode: null, createdMs };
+  } else {
+    return { ok: false, reason: "invalid" };
+  }
+  if (row.createdMs > seenMs + FUTURE_SLACK_MS) row.createdMs = seenMs;
+  if (seenMs - row.createdMs > EVENT_RECENT_MS) return { ok: false, reason: "not-recent" };
+  return { ok: true, row };
+}
+
+/**
+ * Burst detection for the live feed: note(did, kind, t) counts an event at
+ * `t`; true when this account has sent more than `max` of that kind within
+ * `windowMs` (an import or a bulk action): the caller drops it, and the
+ * first time also the ones that got in during the window. Bounded memory.
+ */
+export function createBurstGate(max: number = EVENT_BURST_MAX, windowMs: number = EVENT_BURST_WINDOW_MS, cap = 5_000) {
+  const seen = new Map<string, { t: number; ref: string }[]>();
+  return {
+    /** `ref` identifies the event (collection/rkey); `earlier`: the refs in the window before this one, to drop on the first burst. */
+    note(did: string, kind: string, t: number, ref = ""): { burst: boolean; first: boolean; earlier: string[] } {
+      const k = `${did} ${kind}`;
+      const ts = (seen.get(k) ?? []).filter((x) => t - x.t < windowMs);
+      const earlier = ts.map((x) => x.ref);
+      ts.push({ t, ref });
+      if (!seen.has(k) && seen.size >= cap) seen.delete(seen.keys().next().value as string);
+      seen.set(k, ts.slice(-(max + 2)));
+      return { burst: ts.length > max, first: ts.length === max + 1, earlier };
+    },
+  };
+}
+
+/** The same rule over a catch-up page (by the records' own dates): drop every event in a burst. */
+export function dropBursts(rows: NetworkEvent[], max: number = EVENT_BURST_MAX, windowMs: number = EVENT_BURST_WINDOW_MS): NetworkEvent[] {
+  const byKind = new Map<string, NetworkEvent[]>();
+  for (const r of rows) byKind.set(r.kind, [...(byKind.get(r.kind) ?? []), r]);
+  const out: NetworkEvent[] = [];
+  for (const list of byKind.values()) {
+    const sorted = [...list].sort((a, b) => a.createdMs - b.createdMs);
+    for (const r of sorted) {
+      const near = sorted.filter((x) => Math.abs(x.createdMs - r.createdMs) < windowMs).length;
+      if (near <= max) out.push(r);
+    }
+  }
+  return out;
+}
+
+/** Feed items for events: one person's consecutive events of one kind within a day collapse into one. */
+export interface EventItem {
+  kind: "favorite" | "watchlist";
+  did: string;
+  createdMs: number;
+  key: string;
+  subjects: { tmdbId: number; season: number | null; episode: number | null }[];
+}
+
+export function collapseEvents(events: (NetworkEvent & { did: string })[], span: number = COLLAPSE_SPAN_MS): EventItem[] {
+  const out: EventItem[] = [];
+  const open = new Map<string, EventItem>();
+  for (const e of events) {
+    const k = `${e.did} ${e.kind}`;
+    const cur = open.get(k);
+    if (cur && cur.createdMs - e.createdMs <= span) {
+      if (!cur.subjects.some((s) => s.tmdbId === e.tmdbId && s.season === e.season && s.episode === e.episode)) {
+        cur.subjects.push({ tmdbId: e.tmdbId, season: e.season, episode: e.episode });
+      }
+      continue;
+    }
+    const item: EventItem = {
+      kind: e.kind,
+      did: e.did,
+      createdMs: e.createdMs,
+      key: `${e.did}/e/${e.rkey}`,
+      subjects: [{ tmdbId: e.tmdbId, season: e.season, episode: e.episode }],
+    };
+    out.push(item);
+    open.set(k, item);
+  }
+  return out;
 }

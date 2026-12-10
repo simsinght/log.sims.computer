@@ -7,8 +7,11 @@ import EpisodeArt from "@/components/EpisodeArt";
 import { smallSectionHeading } from "@/components/ui/headings";
 import { initials } from "@/lib/format";
 import { activityAnchor } from "@/lib/friends/feed";
-import { episodeHref, profileHref, seasonHref } from "@/lib/routes";
+import { episodeHref, profileHref, seasonHref, showHref } from "@/lib/routes";
 import ClampedText from "@/components/ClampedText";
+import ActivityGlyphs from "@/components/ActivityGlyphs";
+import { HeartIcon } from "@/components/ui/icons/HeartIcon";
+import { Poster } from "@/components/ui/Poster";
 import type { ActivityItem, ActivityNote } from "@/lib/friends/server";
 
 /**
@@ -83,7 +86,7 @@ export default function ActivityFeed({ initial, initialCursor }: { initial: Acti
               <ul className="mt-1">
                 {run.items.map((it, i) => (
                   <li
-                    key={`${it.kind}-${it.tmdbId}-${it.createdMs}-${i}`}
+                    key={`${it.key}-${i}`}
                     id={activityAnchor(it.key)}
                     className={`-mx-2 scroll-mt-24 rounded-md px-2 ${target === activityAnchor(it.key) ? "bg-white/10" : "bg-transparent motion-safe:transition-colors motion-safe:duration-1000"}`}
                   >
@@ -92,7 +95,9 @@ export default function ActivityFeed({ initial, initialCursor }: { initial: Acti
                         <LogRow it={it} ago={day.today ? ago(it.createdMs, now) : null} />
                         {it.notes.length > 0 && <Notes it={it} />}
                       </>
-                    ) : null}
+                    ) : (
+                      <EventRow it={it} ago={day.today ? ago(it.createdMs, now) : null} />
+                    )}
                   </li>
                 ))}
               </ul>
@@ -198,7 +203,10 @@ function Person({ item }: { item: ActivityItem }) {
   );
 }
 
-function LogRow({ it, ago }: { it: ActivityItem; ago: string | null }) {
+type LogItem = Extract<ActivityItem, { kind: "log" }>;
+type EventItem = Exclude<ActivityItem, { kind: "log" }>;
+
+function LogRow({ it, ago }: { it: LogItem; ago: string | null }) {
   const run = it.episodes > 1;
   const href = run ? seasonHref(it.tmdbId, it.season) : episodeHref(it.tmdbId, it.season, it.episode);
   const what = run
@@ -213,12 +221,78 @@ function LogRow({ it, ago }: { it: ActivityItem; ago: string | null }) {
         <p className="truncate text-sm font-medium" title={it.title}>
           {it.title}
         </p>
-        <p className="truncate text-xs text-gray-400" title={what}>
-          {what}
+        <p className="flex items-center gap-1.5 text-xs text-gray-400" title={what}>
+          <span className="min-w-0 truncate">{what}</span>
+          <ActivityGlyphs flags={it.flags} />
         </p>
       </div>
       {ago && <span className="shrink-0 self-start pt-0.5 text-xs tabular-nums text-gray-500">{ago}</span>}
     </Link>
+  );
+}
+
+/** What a favorite / Watchlist subject is: "Show", "Season 2", "S2E5 · Title". */
+function subjectLine(sj: EventItem["subjects"][number]): string | null {
+  if (sj.episode !== null) return `S${sj.season}E${sj.episode}${sj.episodeTitle ? ` · ${sj.episodeTitle}` : ""}`;
+  if (sj.season !== null) return `Season ${sj.season}`;
+  return null;
+}
+
+function subjectHref(sj: EventItem["subjects"][number]): string {
+  if (sj.episode !== null && sj.season !== null) return episodeHref(sj.tmdbId, sj.season, sj.episode);
+  if (sj.season !== null) return seasonHref(sj.tmdbId, sj.season);
+  return showHref(sj.tmdbId);
+}
+
+/**
+ * A favorite or a Watchlist add (Activity's other kinds): one subject in the
+ * log rows' shape, with the quiet verb ("favorited" with a heart; "added to
+ * watchlist"); several by one person in a day ("favorited 3") as a compact
+ * row of small posters, each opening its show / season / episode.
+ */
+function EventRow({ it, ago }: { it: EventItem; ago: string | null }) {
+  const fav = it.kind === "favorite";
+  const verb = fav ? "favorited" : "added to watchlist";
+  if (it.subjects.length === 1) {
+    const sj = it.subjects[0];
+    const line = subjectLine(sj);
+    return (
+      <Link href={subjectHref(sj)} prefetch={false} className="flex min-h-14 items-center gap-3 py-1.5">
+        <div className="w-24 shrink-0">
+          <EpisodeArt stillUrl={sj.stillUrl} backdropUrl={sj.backdropUrl} posterUrl={sj.posterUrl} sizes="96px" className="rounded" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-medium" title={sj.title}>
+            {sj.title}
+          </p>
+          <p className="flex items-center gap-1 text-xs text-gray-400">
+            {fav && <HeartIcon filled className="h-3 w-3 shrink-0 text-gray-500" />}
+            <span className="min-w-0 truncate">{line ? `${line} · ${verb}` : verb}</span>
+          </p>
+        </div>
+        {ago && <span className="shrink-0 self-start pt-0.5 text-xs tabular-nums text-gray-500">{ago}</span>}
+      </Link>
+    );
+  }
+  return (
+    <div className="py-1.5">
+      <p className="flex items-center gap-1 text-xs text-gray-400">
+        {fav && <HeartIcon filled className="h-3 w-3 shrink-0 text-gray-500" />}
+        <span>
+          {fav ? `favorited ${it.subjects.length}` : `added ${it.subjects.length} to watchlist`}
+        </span>
+        {ago && <span className="ml-auto text-xs tabular-nums text-gray-500">{ago}</span>}
+      </p>
+      <ul className="mt-1.5 flex gap-2">
+        {it.subjects.map((sj) => (
+          <li key={`${sj.tmdbId}-${sj.season}-${sj.episode}`} className="w-14 shrink-0">
+            <Link href={subjectHref(sj)} prefetch={false} aria-label={[sj.title, subjectLine(sj)].filter(Boolean).join(", ")}>
+              <Poster url={sj.posterUrl} sizes="56px" />
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -231,7 +305,7 @@ function LogRow({ it, ago }: { it: ActivityItem; ago: string | null }) {
  * which opens them, each labelled with its episode, by the same rule.
  */
 // Notes sit full width under their entry row, from the still's left edge.
-function Notes({ it }: { it: ActivityItem }) {
+function Notes({ it }: { it: LogItem }) {
   const [open, setOpen] = useState(false);
   if (it.episodes <= 1) return <NoteBody note={it.notes[0]} label={null} />;
   if (!open) {

@@ -939,8 +939,8 @@ console.log("/activity notes: who sees which, spoilers, retention, no text in lo
   check("viewer logged S1E1 of 500: shown inline", h.store.hasWatchedEpisode(V, 500, 1, 1) && !h.store.hasWatchedEpisode(V, 500, 1, 2));
   // The activity page carries the run's member logs, so notes attach per episode.
   const page = h.f.activityPage(V, null, 30);
-  const fItem = page.items.find((i) => i.did === F);
-  check("a run's item lists its logs (for per-episode notes)", fItem?.episodes === 2 && fItem.members?.length === 2, fItem);
+  const fItem = page.items.find((i) => i.did === F && i.kind === "log");
+  check("a run's item lists its logs (for per-episode notes)", fItem?.kind === "log" && fItem.episodes === 2 && fItem.members?.length === 2, fItem);
   // Retention: the note goes with its row.
   h.store.applyDelete(V, "at.stim.tv.follow", F);
   h.f.syncTvlogFollows(V, true);
@@ -952,6 +952,79 @@ console.log("/activity notes: who sees which, spoilers, retention, no text in lo
   check("older than 30 days: M's note text is deleted with the row", h.store.networkNotes([{ did: M, rkey: rk(1) }]).size === 0);
   const text = JSON.stringify(h.logs) + JSON.stringify(counterTotals()) + JSON.stringify(h.f.health());
   check("no note text in logs, counters or health", !/public note|secret-ish/.test(text) && before.length > 0);
+}
+
+console.log("Activity kinds: favorites and public Watchlist adds; bursts, recency, deletes; glyphs without text");
+{
+  const h = harness();
+  const V = did(8000);
+  const A = did(8001);
+  const S = did(8002); // not followed
+  tvFollow(h, V, [A]);
+  await h.f.settle();
+  const fav = (rkey: string, o: Record<string, unknown>, op: "create" | "update" | "delete" = "create", who = A, at = T0): JetEvent => ({
+    kind: "commit",
+    commit: { did: who, seq: 0, timeUs: at * 1000, operation: op, collection: "at.stim.tv.favorite", rkey, cid: "bafyf", record: op === "delete" ? null : { $type: "at.stim.tv.favorite", mediaType: "tv", createdAt: iso(at - MIN), ...o } },
+  });
+  const li = (rkey: string, o: Record<string, unknown>, op: "create" | "update" | "delete" = "create", at = T0): JetEvent => ({
+    kind: "commit",
+    commit: { did: A, seq: 0, timeUs: at * 1000, operation: op, collection: "at.stim.tv.listItem", rkey, cid: "bafyl", record: op === "delete" ? null : { $type: "at.stim.tv.listItem", creativeWorkType: "tv_show", addedAt: iso(at - MIN), identifiers: { tmdbId: "1396" }, listType: "tv_show_watchlist", ...o } },
+  });
+  const events = () => h.store.friendsEvents(V, 0, 100);
+  h.f.onEvent(fav("tv-1396", { tmdbId: "1396" }));
+  check("a followed person's favorite is stored (identifiers and date only)", events().length === 1 && events()[0].kind === "favorite" && events()[0].tmdbId === 1396);
+  h.f.onEvent(fav("tv-1396", { tmdbId: "1396" }, "create", S));
+  check("a stranger's favorite is not", events().length === 1);
+  h.f.onEvent(fav("tv-2316-s3", { tmdbId: "2316", season: 3, createdAt: iso(T0 - 5 * DAY) }));
+  check("an old createdAt (an import, the list copy) is not shown", events().length === 1);
+  h.f.onEvent(li("3la1", {}));
+  check("a public Watchlist add is stored", events().some((e) => e.kind === "watchlist"));
+  h.f.onEvent(li("3la2", { listType: "tv_show_watching" }));
+  h.f.onEvent(li("3la3", { listType: "custom", listUri: "at://x/at.stim.tv.list/1" }));
+  check("other shelves and custom lists are never events", events().filter((e) => e.kind === "watchlist").length === 1);
+  h.f.onEvent(li("3la4", { listType: "tv_show_watchlist" }, "update"));
+  check("an update onto the Watchlist is not an add", events().filter((e) => e.kind === "watchlist").length === 1);
+  h.f.onEvent(li("3la1", { listType: "tv_show_watching" }, "update"));
+  check("moved off the Watchlist: the add goes", events().filter((e) => e.kind === "watchlist").length === 0);
+  h.f.onEvent(fav("tv-1396", {}, "delete"));
+  check("an unfavorite removes the entry", events().length === 0);
+  // A burst (an import / bulk action): more than 5 in a minute drops them all.
+  for (let i = 0; i < 9; i++) h.f.onEvent(li(`3lb${i}`, { identifiers: { tmdbId: String(100 + i) } }, "create", T0 + i * 1000));
+  check("a burst of Watchlist adds is treated as an import: none kept", events().filter((e) => e.kind === "watchlist").length === 0, events().length);
+  h.f.onEvent(li("3lc1", { identifiers: { tmdbId: "999" } }, "create", T0 + 10 * MIN));
+  check("...a single add later is kept again", events().filter((e) => e.kind === "watchlist").length === 1);
+  // Collapse and the page.
+  for (const [i, id] of [[1, "11"], [2, "12"], [3, "13"]] as const) h.f.onEvent(fav(`tv-${id}`, { tmdbId: id }, "create", A, T0 + 20 * MIN + i * 5 * MIN));
+  const page = h.f.activityPage(V, null, 30);
+  const multi = page.items.find((i) => i.kind === "favorite");
+  check("one person's favorites within a day collapse into one entry", multi?.kind === "favorite" && multi.subjects.length === 3, multi);
+  check("events and logs share the page, newest first", page.items.every((x, i) => i === 0 || page.items[i - 1].createdMs >= x.createdMs));
+  check("the home row gets favorites only (not Watchlist adds)", h.f.rowFavorites(V).every((e) => e.kind === "favorite") && h.f.rowFavorites(V).length === 1);
+  // Glyphs from the index alone.
+  emit(h, commit(A, rk(1), "create", { ...rec({ tmdbId: "13", episode: 1, note: "a note" }), rewatch: true }));
+  const flags = h.store.itemFlags(A, [rk(1)], 13, [{ season: 1, episode: 1 }]);
+  check("glyphs: note (presence only), rewatch, heart (show favorited) without fetching text", flags.note && flags.rewatch && flags.heart, flags);
+  check("no heart for a show they haven't favorited", !h.store.itemFlags(A, [rk(1)], 77, [{ season: 1, episode: 1 }]).heart);
+  // Catch-up: a page of favorites / list items, recent and not a burst.
+  const h2 = harness({
+    listRecent: async (_d, collection) => ({
+      records:
+        collection === "at.stim.tv.favorite"
+          ? [{ rkey: "tv-5", value: { mediaType: "tv", tmdbId: "5", createdAt: iso(T0 - HOUR) } }, { rkey: "tv-6", value: { mediaType: "tv", tmdbId: "6", createdAt: iso(T0 - 10 * DAY) } }]
+          : Array.from({ length: 8 }, (_, i) => ({ rkey: `3lx${i}`, value: { listType: "tv_show_watchlist", creativeWorkType: "tv_show", identifiers: { tmdbId: String(i + 1) }, addedAt: iso(T0 - HOUR + i * 1000) } })),
+    }),
+  });
+  const W = did(8100);
+  h2.store.networkAccountSeen(A, T0);
+  tvFollow(h2, W, [A]);
+  await h2.f.settle();
+  const evs = h2.store.friendsEvents(W, 0, 100);
+  check("catch-up keeps the recent favorite, drops the old one and the burst of list items", evs.length === 1 && evs[0].tmdbId === 5, evs.map((e) => e.tmdbId));
+  // Retention: gone with tracking.
+  h.store.applyDelete(V, "at.stim.tv.follow", A);
+  h.f.syncTvlogFollows(V, true);
+  h.f.prune();
+  check("unfollowed: their events are dropped", h.store.friendsEvents(V, 0, 100).length === 0 && h.store.friendsEvents(did(8099), 0, 100).length === 0);
 }
 
 console.log("network follows (socket #2): edges touching a tvlog member, from accounts not indexed here");
@@ -977,7 +1050,7 @@ console.log("network follows (socket #2): edges touching a tvlog member, from ac
   check("an unfollow on the feed removes the edge", !h.store.tvFollows(S, M));
 }
 
-console.log("migration v10 -> v11: Bluesky-derived rows wiped, tvlog follows kept");
+console.log("migration v10 -> v12: Bluesky-derived rows wiped, tvlog follows kept");
 {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "friends-v11-"));
   const file = path.join(dir, "appview.sqlite");
@@ -987,7 +1060,7 @@ console.log("migration v10 -> v11: Bluesky-derived rows wiped, tvlog follows kep
   const raw = new DatabaseSync(file);
   // Back to v10 as deployed: a viewer with a Bluesky list (via 1), a tvlog
   // follow (via 2), and one both (via 3); logs of all three.
-  raw.exec("DROP TABLE bsky_follows; DROP TABLE suggest_prefs; DROP TABLE suggest_dismissed; ALTER TABLE network_logs DROP COLUMN note; PRAGMA user_version = 10;");
+  raw.exec("DROP TABLE bsky_follows; DROP TABLE suggest_prefs; DROP TABLE suggest_dismissed; ALTER TABLE network_logs DROP COLUMN note; ALTER TABLE network_logs DROP COLUMN rewatch; DROP TABLE network_events; PRAGMA user_version = 10;");
   const V = did(1);
   const [Bs, Tv, Both] = [did(2), did(3), did(4)];
   raw.prepare("INSERT INTO follow_lists (viewer, fetched_at, follows, truncated) VALUES (?, ?, 2, 0)").run(V, T0);
@@ -999,7 +1072,7 @@ console.log("migration v10 -> v11: Bluesky-derived rows wiped, tvlog follows kep
   raw.close();
   const m = openStore(file);
   const rowDids = new Set(m.friendsCandidates(V, 0, 100).map((l) => l.did));
-  check("schema is v11", m.schemaVersion() === 11);
+  check("schema is v12", m.schemaVersion() === 12);
   check("the row is tvlog follows only at once (Tv, Both; not Bs)", rowDids.has(Tv) && rowDids.has(Both) && !rowDids.has(Bs) && rowDids.size === 2, [...rowDids]);
   check("stored Bluesky lists deleted; nobody opted in", m.followList(V) === null && m.networkCounts().followLists === 0 && m.bskySuggest(V) === null && m.blueskyFollowsOnTvlog(V, 100).length === 0);
   check("logs only a Bluesky list kept are dropped, that account back to idle", rowsOf(m, Bs) === 0 && m.networkCounts().rows === 2 && m.networkCatchupsDue(T0, 0, 5, 10).length === 0);
@@ -1007,7 +1080,7 @@ console.log("migration v10 -> v11: Bluesky-derived rows wiped, tvlog follows kep
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
-console.log("schema: v4 migrates to the latest (v11)");
+console.log("schema: v4 migrates to the latest (v12)");
 {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "friends-mig-"));
   const file = path.join(dir, "appview.sqlite");
@@ -1016,10 +1089,10 @@ console.log("schema: v4 migrates to the latest (v11)");
   s.close();
   const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite");
   const raw = new DatabaseSync(file);
-  raw.exec("DROP TABLE network_logs; DROP TABLE network_accounts; DROP TABLE follow_lists; DROP TABLE follows; DROP TABLE network_profiles; DROP TABLE favorites; DROP TABLE tv_follows; ALTER TABLE accounts DROP COLUMN favorites_indexed_at; ALTER TABLE accounts DROP COLUMN follows_indexed_at; ALTER TABLE accounts DROP COLUMN settings_indexed_at; DROP TABLE friend_notes; DROP TABLE friend_spaces; DROP TABLE bsky_follows; DROP TABLE suggest_prefs; DROP TABLE suggest_dismissed; PRAGMA user_version = 4;");
+  raw.exec("DROP TABLE network_logs; DROP TABLE network_accounts; DROP TABLE follow_lists; DROP TABLE follows; DROP TABLE network_profiles; DROP TABLE favorites; DROP TABLE tv_follows; ALTER TABLE accounts DROP COLUMN favorites_indexed_at; ALTER TABLE accounts DROP COLUMN follows_indexed_at; ALTER TABLE accounts DROP COLUMN settings_indexed_at; DROP TABLE friend_notes; DROP TABLE friend_spaces; DROP TABLE bsky_follows; DROP TABLE suggest_prefs; DROP TABLE suggest_dismissed; DROP TABLE network_events; PRAGMA user_version = 4;");
   raw.close();
   const m = openStore(file);
-  check("v4 -> v11, existing data kept, new tables usable", m.schemaVersion() === 11 && m.privateNotes(did(1)).get("3m1") === "p" && m.networkCounts().rows === 0 && m.tvFollowTotal() === 0);
+  check("v4 -> v12, existing data kept, new tables usable", m.schemaVersion() === 12 && m.privateNotes(did(1)).get("3m1") === "p" && m.networkCounts().rows === 0 && m.tvFollowTotal() === 0);
   m.close();
   fs.rmSync(dir, { recursive: true, force: true });
 }

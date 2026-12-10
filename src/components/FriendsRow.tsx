@@ -11,26 +11,12 @@ import { apiFetch } from "@/lib/client/apiFetch";
 import { profileHref } from "@/lib/routes";
 import { initials } from "@/lib/format";
 import type { Suggestion } from "@/lib/friends/core";
+import type { HomeRowItem } from "@/lib/friends/server";
+import ActivityGlyphs from "@/components/ActivityGlyphs";
+import { HeartIcon } from "@/components/ui/icons/HeartIcon";
 
-/** What the row needs per item (src/lib/friends/server.ts FriendsRowItem). */
-export interface FriendsRowEntry {
-  tmdbId: number;
-  season: number;
-  episode: number;
-  episodes: number;
-  createdMs: number;
-  /** The item's key (author DID / newest rkey): its anchor on /activity. */
-  key: string;
-  name: string;
-  /** The author's DID and handle: their name links to their profile. */
-  did: string;
-  handle: string | null;
-  avatar: string | null;
-  title: string;
-  stillUrl: string | null;
-  backdropUrl: string | null;
-  posterUrl: string | null;
-}
+/** What the row needs per item (src/lib/friends/server.ts HomeRowItem). */
+export type FriendsRowEntry = HomeRowItem;
 
 function Avatar({ url, name }: { url: string | null; name: string }) {
   return (
@@ -133,30 +119,61 @@ export default function FriendsRow({
     ),
   }));
 
+  const byline = (it: { did: string; handle: string | null; avatar: string | null; name: string }) => (
+    <Link
+      href={profileHref(it.handle ?? it.did)}
+      prefetch={false}
+      className="flex h-4 items-center gap-1 text-xs leading-4 text-gray-400 hover:text-gray-200"
+    >
+      <Avatar url={it.avatar} name={it.name} />
+      <span className="min-w-0 truncate">{it.name}</span>
+    </Link>
+  );
+
+  // Every card opens its entry on /activity (the person and the episode are
+  // easy to reach there); the small name keeps linking to the profile.
   const cards: PosterRowItem[] = items.map((it, i) => {
+    if (it.kind === "favorite") {
+      const sj = it.subject;
+      const label =
+        it.count > 1
+          ? `${it.count} favorites`
+          : sj.episode !== null
+            ? `S${sj.season}E${sj.episode} ${sj.title}`
+            : sj.season !== null
+              ? `Season ${sj.season} ${sj.title}`
+              : sj.title;
+      return {
+        key: `fav-${it.key}-${i}`,
+        href: `/activity#${activityAnchor(it.key)}`,
+        posterUrl: sj.posterUrl,
+        stillUrl: sj.stillUrl,
+        backdropUrl: sj.backdropUrl,
+        label: `${it.name} favorited ${label}`,
+        byline: byline(it),
+        caption: (
+          <p className="flex h-4 items-center gap-1 text-xs leading-4 text-gray-200">
+            <HeartIcon filled className="h-3 w-3 shrink-0 text-gray-500" />
+            <span className="min-w-0 truncate">{label}</span>
+          </p>
+        ),
+      };
+    }
     const what = friendsWhat(it);
     return {
       key: `${it.tmdbId}-${it.createdMs}-${i}`,
-      // The card opens it on /activity (the person and the episode are easy
-      // to reach there); the small name keeps linking to the profile.
       href: `/activity#${activityAnchor(it.key)}`,
       posterUrl: it.posterUrl,
       stillUrl: it.stillUrl,
       backdropUrl: it.backdropUrl,
       label: `${it.name}: ${it.title}, ${what}`,
-      byline: (
-        <Link
-          href={profileHref(it.handle ?? it.did)}
-          prefetch={false}
-          className="flex h-4 items-center gap-1 text-xs leading-4 text-gray-400 hover:text-gray-200"
-        >
-          <Avatar url={it.avatar} name={it.name} />
-          <span className="min-w-0 truncate">{it.name}</span>
-        </Link>
-      ),
+      byline: byline(it),
       caption: (
-        <p className="h-4 truncate text-xs leading-4 text-gray-200">
-          <span className="text-gray-500">{what}</span> {it.title}
+        <p className="flex h-4 items-center gap-1.5 text-xs leading-4 text-gray-200">
+          <span className="min-w-0 truncate">
+            <span className="text-gray-500">{what}</span> {it.title}
+          </span>
+          <ActivityGlyphs flags={it.flags} />
         </p>
       ),
     };

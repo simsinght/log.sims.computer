@@ -13,7 +13,7 @@ import FriendsRow from "@/components/FriendsRow";
 import {
   friendsRowFor,
   suggestionsFor,
-  type FriendsRowItem,
+  type HomeRowItem,
   type Suggestion,
 } from "@/lib/friends/server";
 import { getTrendingTv } from "@/lib/tmdb";
@@ -96,7 +96,7 @@ function HomeView({
 }: {
   watching: WatchingResult;
   trending: TrendingShow[];
-  friends: FriendsRowItem[];
+  friends: HomeRowItem[];
   people: Suggestion[];
 }) {
   const known = watching.knownTmdbIds ?? [];
