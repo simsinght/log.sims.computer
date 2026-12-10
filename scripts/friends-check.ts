@@ -892,10 +892,11 @@ console.log("/activity: paging over the collapsed window (no run split or repeat
     cursor = page.next;
     pages++;
   } while (cursor && pages < 50);
-  const all = collapseFriendsItems(h.store.friendsCandidates(V, h.clock.t - RETENTION_MS, 10_000), Number.POSITIVE_INFINITY);
+  const all = collapseFriendsItems(h.store.friendsCandidates(V, h.clock.t - RETENTION_MS, 10_000), Number.POSITIVE_INFINITY, -1);
   check("pages together are exactly the collapsed window, in order", JSON.stringify(keys) === JSON.stringify(all.map((i) => i.key)), { keys: keys.length, all: all.length });
   check("no item repeated across pages", new Set(keys).size === keys.length);
-  check("A's binge is one item of 5 eps, whichever page it lands on", all.filter((i) => i.did === A && i.tmdbId === 1).length === 1 && all.find((i) => i.did === A && i.tmdbId === 1)?.episodes === 5);
+  check("the page doesn't group: A's 5-episode binge is 5 entries of 1", all.filter((i) => i.did === A && i.tmdbId === 1).length === 5 && all.every((i) => i.episodes === 1));
+  check("...while the home row still shows it as one run card", collapseFriendsItems(h.store.friendsCandidates(V, h.clock.t - RETENTION_MS, 10_000)).filter((i) => i.did === A && i.tmdbId === 1).length === 1);
   check("the last page says there is no more", h.f.activityPage(V, cursor, 2).items.length === 0 || cursor === null);
   check("someone following nobody: empty, no cursor", h.f.activityPage(did(7899), null, 30).items.length === 0 && h.f.activityPage(did(7899), null, 30).next === null);
   // Home cards link to /activity#<anchor>: the same run has the same key in
@@ -904,7 +905,7 @@ console.log("/activity: paging over the collapsed window (no run split or repeat
   await h.f.settle();
   const rowKeys = h.f.rowFor(V).map((i) => i.key);
   const firstPage = new Set(h.f.activityPage(V, null, 30).items.map((i) => activityAnchor(i.key)));
-  check("every home row item's anchor is on /activity's first page (same id for the same run)", rowKeys.length > 0 && rowKeys.every((k) => firstPage.has(activityAnchor(k))), rowKeys.length);
+  check("every home row item's anchor (a run card's newest log) is an entry on /activity's first page", rowKeys.length > 0 && rowKeys.every((k) => firstPage.has(activityAnchor(k))), rowKeys.length);
   check("anchors are DOM-safe and stable", activityAnchor(`${A}/${rk(1)}`) === activityAnchor(`${A}/${rk(1)}`) && /^a-[A-Za-z0-9_-]+$/.test(activityAnchor(`${A}/${rk(1)}`)));
   const stale = h.f.activityPage(V, `${T0 - DAY}~gone/key`, 30);
   check("a cursor whose item is gone resumes after its time", stale.items.every((i) => i.createdMs < T0 - DAY) && stale.items.length === 4);
@@ -940,7 +941,7 @@ console.log("/activity notes: who sees which, spoilers, retention, no text in lo
   // The activity page carries the run's member logs, so notes attach per episode.
   const page = h.f.activityPage(V, null, 30);
   const fItem = page.items.find((i) => i.did === F && i.kind === "log");
-  check("a run's item lists its logs (for per-episode notes)", fItem?.kind === "log" && fItem.episodes === 2 && fItem.members?.length === 2, fItem);
+  check("each episode is its own entry with its own log (for its note)", fItem?.kind === "log" && fItem.episodes === 1 && fItem.members?.length === 1, fItem);
   // Retention: the note goes with its row.
   h.store.applyDelete(V, "at.stim.tv.follow", F);
   h.f.syncTvlogFollows(V, true);

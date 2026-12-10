@@ -925,9 +925,10 @@ export function createFriends(deps: FriendsDeps) {
   }
 
   /**
-   * One page of `/activity`: the same collapsed items as the row (a
-   * person's consecutive logs of one show within a day = one item), but all
-   * of them, newest first, `limit` at a time. The whole window (≤ 30 days,
+   * One page of `/activity`: every episode log as its own entry (the home
+   * row's run cards are not grouped here; a run card's key is its newest
+   * log's, so its anchor lands on that entry), with favorites / Watchlist
+   * adds collapsed per person and day, newest first, `limit` at a time. The whole window (≤ 30 days,
    * ≤ activityCandidates logs) is collapsed on every call and then sliced, so
    * a run is never split or repeated across pages. `cursor`: the last item
    * of the previous page ("<createdMs>~<key>"); null for the first page.
@@ -945,7 +946,8 @@ export function createFriends(deps: FriendsDeps) {
       const logs = store.friendsCandidates(viewer, now() - RETENTION_MS, L.activityCandidates);
       const events = store.friendsEvents(viewer, now() - RETENTION_MS, L.activityCandidates);
       const all: ActivityCoreItem[] = [
-        ...collapseFriendsItems(logs, Number.POSITIVE_INFINITY).map((i) => ({ ...i, kind: "log" as const })),
+        // One entry per episode log (the home row groups runs; the page doesn't).
+        ...collapseFriendsItems(logs, Number.POSITIVE_INFINITY, -1).map((i) => ({ ...i, kind: "log" as const })),
         ...collapseEvents(events),
       ].sort((a, b) => b.createdMs - a.createdMs || (a.key < b.key ? 1 : a.key > b.key ? -1 : 0));
       let start = 0;
