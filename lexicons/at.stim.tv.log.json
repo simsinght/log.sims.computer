@@ -5,7 +5,7 @@
     "main": {
       "type": "record",
       "key": "tid",
-      "description": "A single diary entry: the user watched a movie or TV work (at a point in time, when known), with free-form tags. Adds the per-watch diary layer on top of the show's shelf listItem (at.stim.tv.listItem), optionally referenced by 'subject'.",
+      "description": "A single diary entry: the user watched a TV episode, season or show (at a point in time, when known), with free-form tags. Adds the per-watch diary layer on top of the show's shelf listItem (at.stim.tv.listItem), optionally referenced by 'subject'.",
       "record": {
         "type": "object",
         "required": ["tmdbId", "mediaType", "createdAt"],
@@ -22,7 +22,7 @@
           "mediaType": {
             "type": "string",
             "knownValues": ["movie", "tv"],
-            "description": "Media type of the work. An open set: readers should skip or treat generically a value they don't know."
+            "description": "Media type of the work. tvlog writes only 'tv'; 'movie' is kept as a known value for older records. An open set: readers should skip or treat generically a value they don't know."
           },
           "watchedAt": {
             "type": "string",

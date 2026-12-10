@@ -33,7 +33,7 @@ flowchart TB
 
 ## Lexicon sources
 
-tvlog's own lexicons live in `lexicons/at.stim.tv.*.json` and are published from the `tv.stim.at` authority ([lexicons §4](./lexicons.md#4-how-to-change-a-lexicon)). The vendored `social.popfeed.feed.*` copies there are reference only: tvlog reads Popfeed's records for the one-time copy and writes none. Popfeed's shapes were verified against the Popfeed developer's live repo (2026-07-25), and Popfeed's own published schemas (DNS `_lexicon.feed.popfeed.social`) were read on 2026-12-08: they now include `social.popfeed.feed.log` (dated experiences) and `listItem.status`.
+tvlog's own lexicons live in `lexicons/at.stim.tv.*.json` and are published from the `tv.stim.at` authority ([lexicons §4](./lexicons.md#4-how-to-change-a-lexicon)). The vendored copies of Popfeed's `social.popfeed.feed.*` schemas were removed in December 2026: tvlog still reads Popfeed's records for the one-time copy and writes none. Popfeed's shapes were verified against the Popfeed developer's live repo (2026-07-25), and Popfeed's own published schemas (DNS `_lexicon.feed.popfeed.social`) were read on 2026-12-08: they now include `social.popfeed.feed.log` (dated experiences) and `listItem.status`.
 
 `tv_show_watchlist` is our own coinage, not a value seen in the wild (Popfeed has `movie_watchlist`, no TV one); it stays the watchlist shelf's `listType` and record key.
 
