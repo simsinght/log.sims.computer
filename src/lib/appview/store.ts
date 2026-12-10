@@ -2180,7 +2180,7 @@ function makeStore(db: DatabaseSync, file: string) {
 
     // --- suggestions (schema v11) ----------------------------------------------
 
-    /** The viewer's answer to "See who you know on tvlog?": null = not asked yet. */
+    /** Whether the viewer opted in to Bluesky suggestions: null = never answered. */
     bskySuggest(viewer: string): "on" | "off" | null {
       const r = q("SELECT bluesky FROM suggest_prefs WHERE viewer = ?").get(viewer) as { bluesky: string } | undefined;
       return r ? (r.bluesky === "on" ? "on" : "off") : null;

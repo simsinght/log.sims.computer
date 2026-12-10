@@ -6,7 +6,7 @@ export const runtime = "nodejs";
 
 /**
  * Bluesky suggestions, the viewer's own choice (src/lib/friends/core.ts):
- * PUT turns them on ("See who you know on tvlog?" → Check, or Find friends)
+ * PUT turns them on (Find friends)
  * and reads their public Bluesky follows once (bounded wait); DELETE turns
  * them off ("Not now", "Stop suggesting from Bluesky") and deletes the
  * stored list. Stored in the appview only, never in a record. Nothing is

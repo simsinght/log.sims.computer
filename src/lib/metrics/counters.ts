@@ -69,7 +69,7 @@ export const COUNTERS = [
   "friends.queryMs",
   "friends.suggestionQueries",
   "friends.activityQueries", // /activity pages
-  "friends.bskyOptIns", // "See who you know on tvlog?" → Check (or Find friends)
+  "friends.bskyOptIns", // opted in to Bluesky suggestions (Find friends, Follow all)
   "friends.bskyOptOuts", // Not now / Stop suggesting from Bluesky
   // Friends-only notes (src/lib/friendsNotes/server.ts): counts and durations only
   "friendsNotes.reconciles",

@@ -10,9 +10,7 @@ import { watching as readWatching } from "@/lib/appview/readers";
 import Watching from "@/components/Watching";
 import DiscoverRow from "@/components/DiscoverRow";
 import FriendsRow from "@/components/FriendsRow";
-import { BlueskyPrompt } from "@/components/BlueskySuggest";
 import {
-  blueskySuggestState,
   friendsRowFor,
   suggestionsFor,
   type FriendsRowItem,
@@ -56,11 +54,10 @@ export default async function Home() {
 
   // The Activity row (the viewer's tvlog follows' activity, after round
   // tiles of suggested people): local queries (plus cached show details),
-  // bounded the same way; never a per-person network call. Bluesky follows are read only for a viewer who
-  // said yes to "See who you know on tvlog?" (asked here once).
+  // bounded the same way; never a per-person network call. Bluesky follows
+  // are read only for a viewer who opted in (Settings → Find friends).
   const friends = friendsRowFor(session.did);
   const people = suggestionsFor(session.did);
-  const bluesky = blueskySuggestState(session.did);
 
   // A cookie the server can no longer back (OAuth store wiped by a restart):
   // clear it and go to sign-in, rather than a landing page under a stale header.
@@ -85,8 +82,6 @@ export default async function Home() {
       trending={await trending}
       friends={await friends}
       people={await people}
-      askBluesky={bluesky === null}
-      viewer={session.handle ?? session.did}
     />
   );
 }
@@ -96,35 +91,20 @@ function HomeView({
   trending,
   friends,
   people,
-  askBluesky,
-  viewer,
 }: {
   watching: WatchingResult;
   trending: TrendingShow[];
   friends: FriendsRowItem[];
   people: Suggestion[];
-  askBluesky: boolean;
-  viewer: string;
 }) {
   const known = watching.knownTmdbIds ?? [];
   const discover = pickDiscover(trending, known);
-  // Under Discover: the one-time question, then the one social row
-  // (suggested people first, then the activity of people followed). The
-  // first one present sits at the top when there is no Discover row.
-  const row = friends.length > 0 || people.length > 0;
+  // Under Discover: the one social row (suggested people first, then the
+  // activity of people followed); at the top when there is no Discover row.
   const social =
-    !askBluesky && !row ? null : (
-      <>
-        {askBluesky && <BlueskyPrompt first={discover.length === 0} viewer={viewer} />}
-        {row && (
-          <FriendsRow
-            items={friends}
-            people={people}
-            first={discover.length === 0 && !askBluesky}
-          />
-        )}
-      </>
-    );
+    friends.length > 0 || people.length > 0 ? (
+      <FriendsRow key="activity" items={friends} people={people} first={discover.length === 0} />
+    ) : null;
   return (
     <Watching
       shows={watching.shows}

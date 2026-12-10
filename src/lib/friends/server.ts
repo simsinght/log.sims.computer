@@ -414,7 +414,7 @@ export async function activityFor(
 }
 
 /**
- * The viewer's answer to "See who you know on tvlog?": null = not asked
+ * Whether the viewer opted in to Bluesky suggestions: null = never answered
  * yet, "unavailable" when the machinery is off (nothing is offered).
  */
 export function blueskySuggestState(viewer: string): "on" | "off" | null | "unavailable" {

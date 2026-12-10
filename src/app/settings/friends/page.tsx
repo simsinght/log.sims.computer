@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
 
 // Find friends (Settings > Find friends): people who follow you on tvlog
 // and you don't follow back yet; then, only if you asked for it (here, or
-// "See who you know on tvlog?" on the home), your Bluesky follows who are on
+// the welcome flow), your Bluesky follows who are on
 // tvlog (the server already knows: signed in here, or public logs seen; no
 // crawl), each with Follow, plus Follow all; or the button that asks. Then
 // a handle search. Nothing is ever followed without a tap.
