@@ -6,7 +6,8 @@ import { resolveRouting } from "@/lib/atproto/routing";
 import { errFields } from "@/lib/atproto/spaces";
 import type { HistoryPage } from "@/lib/history";
 import { historyPage } from "@/lib/appview/readers";
-import HistoryList, { HistorySkeleton } from "@/components/HistoryList";
+import HistoryList from "@/components/HistoryList";
+import { EpisodesFallback } from "@/components/HistoryRestored";
 import HistoryTitle from "@/components/HistoryTitle";
 import { HistoryPanels, HistoryViewProvider } from "@/components/HistoryView";
 import HistoryControls from "@/components/HistoryControls";
@@ -67,12 +68,12 @@ export default async function HistoryPage({
   return (
     <div className="flex-1 bg-[#0a0a0a] text-[#ededed]">
       <div className="container mx-auto max-w-3xl px-4 pb-12 pt-0 sm:pt-8">
-        <HistoryViewProvider initialFilter={filter}>
+        <HistoryViewProvider initialFilter={filter} account={agent.did}>
           <HistoryTitle />
           <HistoryControls />
           <HistoryPanels
             episodes={
-              <Suspense fallback={<HistorySkeleton />}>
+              <Suspense fallback={<EpisodesFallback />}>
                 <FirstPage agent={agent} session={session} filter={filter} />
               </Suspense>
             }

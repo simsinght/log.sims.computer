@@ -7,6 +7,13 @@ import type { HistoryEntry, HistoryPage } from "@/lib/history";
 import { episodeHref } from "@/lib/routes";
 import { UNDATED_LABEL, groupByTimeBucket } from "@/lib/timeBuckets";
 import { useHistoryView } from "@/components/HistoryView";
+import { revalidateRows, sameJson } from "@/lib/historySnapshot";
+import {
+  swapKeepingPlace,
+  useKeepList,
+  useRestoredList,
+  useRevalidateRestored,
+} from "@/lib/useHistorySnapshot";
 
 const dayHeading =
   "text-xs font-semibold uppercase tracking-wide text-gray-500";
@@ -139,16 +146,52 @@ export default function HistoryList({
   initial: HistoryPage;
   initialQuery?: string;
 }) {
-  const { query } = useHistoryView();
-  const [entries, setEntries] = useState(initial.entries);
-  const [cursor, setCursor] = useState(initial.cursor);
+  const { query, view } = useHistoryView();
+  // Back on /history: the rows (and pages) as they were left.
+  const restored = useRestoredList<HistoryEntry>("episodes");
+  const [entries, setEntries] = useState(restored?.rows ?? initial.entries);
+  const [cursor, setCursor] = useState(restored ? restored.cursor : initial.cursor);
   // The query the rows on screen are for.
-  const [shownQuery, setShownQuery] = useState(initialQuery);
+  const [shownQuery, setShownQuery] = useState(restored?.shownQuery ?? initialQuery);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
-  const [mounted, setMounted] = useState(false);
+  const [mounted, setMounted] = useState(restored !== null);
   // Only the newest request may land.
   const seq = useRef(0);
+  useKeepList("episodes", { rows: entries, cursor, shownQuery });
+
+  // Restored rows may be stale (a log made since): re-read them quietly,
+  // unless a load of the user's own has started meanwhile.
+  useRevalidateRestored(
+    "episodes",
+    restored !== null,
+    view === "episodes",
+    () => {
+      let ordered = false;
+      return revalidateRows(
+        { rows: entries, cursor, shownQuery },
+        async (from) => {
+          const params = new URLSearchParams(shownQuery);
+          if (from) params.set("cursor", from);
+          const qs = params.toString();
+          const res = await fetch(`/api/history${qs ? `?${qs}` : ""}`);
+          if (!res.ok) throw new Error(String(res.status));
+          const page = (await res.json()) as HistoryPage;
+          ordered = Boolean(page.ordered);
+          return { rows: page.entries, cursor: page.cursor };
+        },
+        (have, rows) => merge(have, { entries: rows, ordered }),
+        sameJson,
+      );
+    },
+    (fresh) => {
+      if (seq.current !== 0) return;
+      swapKeepingPlace(() => {
+        setEntries(fresh.rows);
+        setCursor(fresh.cursor);
+      });
+    },
+  );
 
   // Days are the viewer's (timezone), so the list renders after mount.
   useEffect(() => setMounted(true), []);

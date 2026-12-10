@@ -13,6 +13,13 @@ import { watchRangeLines } from "@/lib/watchRange";
 import type { WatchPrecision } from "@/lib/watchDate";
 import { useHistoryView } from "@/components/HistoryView";
 import { FilterStatus } from "@/components/HistoryList";
+import { revalidateRows, sameJson } from "@/lib/historySnapshot";
+import {
+  swapKeepingPlace,
+  useKeepList,
+  useRestoredList,
+  useRevalidateRestored,
+} from "@/lib/useHistorySnapshot";
 
 // After this long without a first page, say why (a cold watch index reads the
 // whole diary once).
@@ -216,10 +223,12 @@ export function HistorySeasons({ active = true }: { active?: boolean }) {
 function HistoryRollup({ kind, active }: { kind: keyof typeof KINDS; active: boolean }) {
   const conf = KINDS[kind];
   const { query } = useHistoryView();
-  const [shows, setShows] = useState<RollupRow[] | null>(null);
+  // Back on /history: the rows (and pages) as they were left.
+  const restored = useRestoredList<RollupRow>(kind);
+  const [shows, setShows] = useState<RollupRow[] | null>(restored?.rows ?? null);
   // The query the rows on screen are for.
-  const [shownQuery, setShownQuery] = useState<string | null>(null);
-  const [cursor, setCursor] = useState<string | undefined>();
+  const [shownQuery, setShownQuery] = useState<string | null>(restored?.shownQuery ?? null);
+  const [cursor, setCursor] = useState<string | undefined>(restored?.cursor);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
   const [slow, setSlow] = useState(false);
@@ -254,6 +263,39 @@ function HistoryRollup({ kind, active }: { kind: keyof typeof KINDS; active: boo
       }
     },
     [conf],
+  );
+  useKeepList(kind, shows && { rows: shows, cursor, shownQuery });
+
+  // Restored rows may be stale (a log made since): re-read them quietly,
+  // unless a load of the user's own has started meanwhile.
+  useRevalidateRestored(
+    kind,
+    restored !== null,
+    active,
+    () =>
+      revalidateRows(
+        { rows: restored?.rows ?? [], cursor: restored?.cursor, shownQuery: restored?.shownQuery ?? null },
+        async (from) => {
+          const params = new URLSearchParams(restored?.shownQuery ?? "");
+          if (from) params.set("cursor", from);
+          const qs = params.toString();
+          const res = await fetch(`${conf.endpoint}${qs ? `?${qs}` : ""}`);
+          if (!res.ok) throw new Error(String(res.status));
+          return conf.rows(await res.json());
+        },
+        (have, rows) => {
+          const seen = new Set(have.map((s) => s.key));
+          return [...have, ...rows.filter((s) => !seen.has(s.key))];
+        },
+        sameJson,
+      ),
+    (fresh) => {
+      if (seq.current !== 0) return;
+      swapKeepingPlace(() => {
+        setShows(fresh.rows);
+        setCursor(fresh.cursor);
+      });
+    },
   );
 
   useEffect(() => {
