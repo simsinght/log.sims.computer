@@ -223,7 +223,8 @@ function LogRow({ it, ago }: { it: LogItem; ago: string | null }) {
         </p>
         <p className="flex items-center gap-1.5 text-xs text-gray-400" title={what}>
           <span className="min-w-0 truncate">{what}</span>
-          <ActivityGlyphs flags={it.flags} />
+          {/* No note glyph here: the note (or its "Note" reveal) is right below. */}
+          <ActivityGlyphs flags={{ ...it.flags, note: false }} />
         </p>
       </div>
       {ago && <span className="shrink-0 self-start pt-0.5 text-xs tabular-nums text-gray-500">{ago}</span>}
