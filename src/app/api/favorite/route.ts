@@ -28,9 +28,10 @@ export const runtime = "nodejs";
  */
 const REAUTH_FAVORITE_MESSAGE = "Sign in again to favorite seasons and episodes.";
 
-function favoriteError(err: unknown): Response {
+function favoriteError(err: unknown, did: string): Response {
   if (isReauthError(err)) {
-    return Response.json({ error: REAUTH_FAVORITE_MESSAGE, reauth: true }, { status: 403 });
+    // `did`: who to sign in again as (the heart has no account prop).
+    return Response.json({ error: REAUTH_FAVORITE_MESSAGE, reauth: true, did }, { status: 403 });
   }
   return upstreamError(err);
 }
@@ -66,7 +67,7 @@ export const PUT = withAuth(async (agent, request) => {
     const { rkey } = await putFavorite(agent, agent.did, parsed.subject, meta);
     return NextResponse.json({ favorite: true, key: rkey });
   } catch (err) {
-    return favoriteError(err);
+    return favoriteError(err, agent.did);
   }
 });
 
@@ -84,6 +85,6 @@ export const DELETE = withAuth(async (agent, request) => {
     const { rkey } = await deleteFavorite(agent, agent.did, parsed.subject);
     return NextResponse.json({ favorite: false, key: rkey });
   } catch (err) {
-    return favoriteError(err);
+    return favoriteError(err, agent.did);
   }
 });

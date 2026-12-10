@@ -15,7 +15,7 @@ import type { Agent } from "@atproto/api";
 import { PUBLIC_REPO, applyWrites, putRecord, type BatchWrite, type WriteDestination } from "./write.ts";
 import { listFavoriteRecords } from "./favorites.ts";
 import { favoriteCollection, favoriteKind, parseFavoriteRkey, type FavoriteKind } from "../favorites.ts";
-import { planMove, type MovePlan, type MoveRequest, type OrderEntry } from "../ordering.ts";
+import { applyPlan, planMove, positionedCount, type MovePlan, type MoveRequest, type OrderEntry } from "../ordering.ts";
 
 /** A refusal the order routes answer with its status. */
 export class OrderError extends Error {
@@ -46,6 +46,8 @@ export interface MoveResult {
   order: string[];
   written: number;
   recomputed: boolean;
+  // How many leading items of `order` are now positioned (the client's drop bound).
+  positioned: number;
 }
 
 /** Plans and writes one move (the shared half of both routes). */
@@ -79,7 +81,13 @@ export async function writeMove(
     const batch: BatchWrite[] = writes.map((w) => ({ op: "update", collection: w.collection, rkey: w.rkey, value: w.value }));
     await applyWrites(agent, dest, { repo: did, writes: batch, validate: false });
   }
-  return { order: plan.order, written: writes.length, recomputed: plan.recomputed, writes };
+  return {
+    order: plan.order,
+    written: writes.length,
+    recomputed: plan.recomputed,
+    positioned: positionedCount(applyPlan(source.entries, plan)),
+    writes,
+  };
 }
 
 /** A favorite key from a request, or null. */
@@ -120,5 +128,5 @@ export async function moveFavorite(
   const kind = favoriteKind(subject);
   const source = await favoriteSource(agent, did, kind, indexed(kind));
   const r = await writeMove(agent, PUBLIC_REPO, did, favoriteCollection(kind), source, req);
-  return { order: r.order, written: r.written, recomputed: r.recomputed, kind };
+  return { order: r.order, written: r.written, recomputed: r.recomputed, positioned: r.positioned, kind };
 }

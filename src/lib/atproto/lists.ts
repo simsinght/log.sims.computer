@@ -495,7 +495,7 @@ export async function moveShowInList(
   did: string,
   rkey: string,
   req: { key: string; after: string | null; before: string | null },
-): Promise<{ order: string[]; written: number; recomputed: boolean }> {
+): Promise<{ order: string[]; written: number; recomputed: boolean; positioned: number }> {
   const { list } = await requireCustomList(agent, did, rkey);
   assertNotMoving(did, rkey);
   const shows = listShowsOf(list.items, listUriFor(did, rkey));
@@ -518,7 +518,7 @@ export async function moveShowInList(
     if (list.home !== "public") {
       for (const w of r.writes) recordSpaceListWrite(did, list.home, LIST_ITEM_COLLECTION, w.rkey, w.value);
     }
-    return { order: r.order, written: r.written, recomputed: r.recomputed };
+    return { order: r.order, written: r.written, recomputed: r.recomputed, positioned: r.positioned };
   } finally {
     if (list.home === "public") invalidateListItems(did);
   }

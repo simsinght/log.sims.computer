@@ -11,14 +11,20 @@ export type ToastTone = "success" | "warning";
 interface ToastDetail {
   message: string;
   tone: ToastTone;
+  // A tap on the toast does this (e.g. "Sign in"), shown after the message.
+  action?: { label: string; run: () => void };
 }
 
 const EVENT = "tvlog:toast";
 
-export function showToast(message: string, tone: ToastTone = "success"): void {
+export function showToast(
+  message: string,
+  tone: ToastTone = "success",
+  action?: ToastDetail["action"],
+): void {
   if (typeof window === "undefined") return;
   window.dispatchEvent(
-    new CustomEvent<ToastDetail>(EVENT, { detail: { message, tone } }),
+    new CustomEvent<ToastDetail>(EVENT, { detail: { message, tone, action } }),
   );
 }
 
@@ -66,7 +72,10 @@ export default function Toaster() {
         <button
           type="button"
           key={toast.id}
-          onClick={() => setToast(null)}
+          onClick={() => {
+            toast.action?.run();
+            setToast(null);
+          }}
           className={`pointer-events-auto max-w-md rounded-full border px-4 py-2.5 text-left text-sm font-medium shadow-lg shadow-black/40 backdrop-blur-md transition-all duration-300 motion-reduce:transition-none ${
             toast.tone === "warning"
               ? "rounded-2xl border-amber-800/70 bg-amber-950/90 text-amber-200"
@@ -74,6 +83,7 @@ export default function Toaster() {
           } ${visible ? "translate-y-0 opacity-100" : "-translate-y-3 opacity-0"}`}
         >
           {toast.message}
+          {toast.action && <span className="ml-1.5 font-semibold underline underline-offset-2">{toast.action.label}</span>}
         </button>
       )}
     </div>
