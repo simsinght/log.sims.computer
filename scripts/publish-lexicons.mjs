@@ -19,9 +19,7 @@
 // Press Enter at the handle prompt to use it.
 //
 // Only lexicons whose NSID sits under the tvlog authority group
-// (at.stim.tv.*) are published — the popfeed reference lexicons vendored
-// alongside them belong to a different authority (social.popfeed.*) and must be
-// published by that authority, not this account.
+// (at.stim.tv.*) are published; anything else found in the folder is skipped.
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
