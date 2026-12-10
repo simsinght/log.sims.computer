@@ -7,7 +7,7 @@ import type { HistoryEntry, HistoryPage } from "@/lib/history";
 import { episodeHref } from "@/lib/routes";
 import { UNDATED_LABEL, groupByTimeBucket } from "@/lib/timeBuckets";
 import { useHistoryView } from "@/components/HistoryView";
-import { smallSectionHeading } from "@/components/ui/Page";
+import { smallSectionHeading } from "@/components/ui/headings";
 import { FilterStatus, PagedEmpty, PagedRows, listTop, usePagedLoad } from "@/components/HistoryPaging";
 
 // Newest watchedAt first; undated logs ("" — date unknown) sort last. PDS pages arrive in rkey (creation-time) order, so a

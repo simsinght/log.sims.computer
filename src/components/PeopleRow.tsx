@@ -5,7 +5,7 @@ import { personHref } from "@/lib/routes";
 import { initials } from "@/lib/format";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { TmdbPerson } from "@/lib/tmdb";
-import { sectionHeading } from "@/components/ui/Page";
+import { sectionHeading } from "@/components/ui/headings";
 import { Poster } from "@/components/ui/Poster";
 
 export interface PeopleGroup {

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { sectionHeading } from "@/components/ui/Page";
+import { sectionHeading } from "@/components/ui/headings";
 import { apiFetch, readJson } from "@/lib/client/apiFetch";
 
 interface SpaceMember {

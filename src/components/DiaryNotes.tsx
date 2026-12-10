@@ -14,7 +14,7 @@ import {
   type NoteVisibility,
 } from "@/components/NoteVisibility";
 import { PencilIcon } from "@/components/ui/icons/PencilIcon";
-import { sectionHeading } from "@/components/ui/Page";
+import { sectionHeading } from "@/components/ui/headings";
 import { apiFetch, readJson } from "@/lib/client/apiFetch";
 
 // The lexicon's limit on at.stim.tv.log#note (also enforced by

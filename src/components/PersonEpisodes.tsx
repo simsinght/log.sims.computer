@@ -9,7 +9,7 @@ import { initials } from "@/lib/format";
 import { showHref } from "@/lib/routes";
 import { rowFallbackArt, seasonEpisodeCounts } from "@/lib/showPages";
 import { CloseIcon } from "@/components/ui/icons/CloseIcon";
-import { smallSectionHeading } from "@/components/ui/Page";
+import { smallSectionHeading } from "@/components/ui/headings";
 
 // Same thumbnail size as a season page's rows (showPages' episodeRows).
 const ROW_STILL_SIZE = "w300";

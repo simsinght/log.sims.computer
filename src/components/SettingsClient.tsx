@@ -7,7 +7,7 @@ import SpacesSection from "@/components/SpacesSection";
 import { forgetNoteChoice } from "@/components/NoteVisibility";
 import { aboutDuration } from "@/lib/atproto/writeBudget";
 import { ChevronRightIcon } from "@/components/ui/icons/ChevronRightIcon";
-import { sectionHeading } from "@/components/ui/Page";
+import { sectionHeading } from "@/components/ui/headings";
 import { apiFetch, readJson } from "@/lib/client/apiFetch";
 
 interface Summary {

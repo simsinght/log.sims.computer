@@ -6,7 +6,8 @@ import { initials } from "@/lib/format";
 import { requireAgent } from "@/lib/requireAuth";
 import ClampedText from "@/components/ClampedText";
 import CreditRow from "@/components/CreditRow";
-import { Page, sectionHeading } from "@/components/ui/Page";
+import { Page } from "@/components/ui/Page";
+import { sectionHeading } from "@/components/ui/headings";
 import { Poster } from "@/components/ui/Poster";
 
 export const dynamic = "force-dynamic";

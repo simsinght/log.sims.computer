@@ -6,7 +6,7 @@ import type { WatchlistShow } from "@/lib/atproto/records";
 import { byNewest, type Favorite } from "@/lib/favorites";
 import { seasonHref, showHref } from "@/lib/routes";
 import { favoriteLink } from "@/components/favoriteItem";
-import { sectionHeading } from "@/components/ui/Page";
+import { sectionHeading } from "@/components/ui/headings";
 import { Poster } from "@/components/ui/Poster";
 
 // The horizontal scroller PeopleRow uses: bleeds out of the page's 16px side

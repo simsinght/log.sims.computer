@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { Poster } from "@/components/ui/Poster";
 import EpisodeArt from "@/components/EpisodeArt";
-import { sectionHeading } from "@/components/ui/Page";
+import { sectionHeading } from "@/components/ui/headings";
 
 /**
  * The home's compact poster rows (Discover, and Friends under it): a heading,

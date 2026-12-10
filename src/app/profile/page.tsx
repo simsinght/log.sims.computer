@@ -25,7 +25,8 @@ import { ownDisplayName } from "@/lib/displayNameServer";
 import ProfileHeader, { profilePageClass } from "@/components/ProfileHeader";
 import { followersOf, ownFollowing } from "@/lib/social/follow";
 import { mutuals } from "@/lib/follows";
-import { Page, sectionHeading } from "@/components/ui/Page";
+import { Page } from "@/components/ui/Page";
+import { sectionHeading } from "@/components/ui/headings";
 
 export const dynamic = "force-dynamic";
 

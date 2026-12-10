@@ -4,7 +4,8 @@ import { followersOf, ownFollowing } from "@/lib/social/follow";
 import { mutuals } from "@/lib/follows";
 import { peopleFor } from "@/lib/social/people";
 import PeopleList from "@/components/PeopleList";
-import { Page, PageTitle, sectionHeading } from "@/components/ui/Page";
+import { Page, PageTitle } from "@/components/ui/Page";
+import { sectionHeading } from "@/components/ui/headings";
 
 export const dynamic = "force-dynamic";
 

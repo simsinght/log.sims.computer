@@ -1,6 +1,7 @@
 import { RowSkeleton } from "@/components/ProfileRows";
 import { ProfileHeaderSkeleton, profilePageClass } from "@/components/ProfileHeader";
-import { Page, sectionHeading } from "@/components/ui/Page";
+import { Page } from "@/components/ui/Page";
+import { sectionHeading } from "@/components/ui/headings";
 
 // Someone else's profile: the header and the recent row (the own profile's
 // skeleton, one level up, would draw a Watchlist row they don't have).

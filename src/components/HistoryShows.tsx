@@ -12,7 +12,7 @@ import { watchRangeLines } from "@/lib/watchRange";
 import type { WatchPrecision } from "@/lib/watchDate";
 import { useHistoryView } from "@/components/HistoryView";
 import { FilterStatus, PagedEmpty, PagedRows, listTop, usePagedLoad } from "@/components/HistoryPaging";
-import { smallSectionHeading } from "@/components/ui/Page";
+import { smallSectionHeading } from "@/components/ui/headings";
 import { Poster, THUMB_POSTER_BOX } from "@/components/ui/Poster";
 
 // After this long without a first page, say why (a cold watch index reads the

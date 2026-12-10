@@ -17,7 +17,8 @@ import {
 import { emptyKind, emptyLine, type EmptyPart } from "@/lib/homeEmpty";
 import type { WatchingShow } from "@/lib/watching";
 import { CheckIcon } from "@/components/ui/icons/CheckIcon";
-import { Page, sectionHeading } from "@/components/ui/Page";
+import { Page } from "@/components/ui/Page";
+import { sectionHeading } from "@/components/ui/headings";
 
 function WatchingCard({
   show,

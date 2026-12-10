@@ -3,7 +3,8 @@ import {
   ProfileHeaderSkeleton,
   profilePageClass,
 } from "@/components/ProfileHeader";
-import { Page, sectionHeading } from "@/components/ui/Page";
+import { Page } from "@/components/ui/Page";
+import { sectionHeading } from "@/components/ui/headings";
 
 export default function Loading() {
   return (

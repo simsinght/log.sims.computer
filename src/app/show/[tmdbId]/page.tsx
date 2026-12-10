@@ -37,7 +37,8 @@ import {
   todayIso,
 } from "@/lib/showPages";
 import { requireAgent } from "@/lib/requireAuth";
-import { Page, sectionHeading } from "@/components/ui/Page";
+import { Page } from "@/components/ui/Page";
+import { sectionHeading } from "@/components/ui/headings";
 import { HEADER_POSTER_BOX, Poster } from "@/components/ui/Poster";
 
 export const dynamic = "force-dynamic";
