@@ -12,7 +12,7 @@ export function Page({ pulse = false, children }: { pulse?: boolean; children: R
   );
 }
 
-export const pageTitleClass = "text-3xl font-bold tracking-tight";
+const pageTitleClass = "text-3xl font-bold tracking-tight";
 
 /** A page's big title (Settings, Lists, Watchlist…). */
 export function PageTitle({ children }: { children: ReactNode }) {

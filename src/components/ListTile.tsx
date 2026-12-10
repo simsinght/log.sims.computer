@@ -11,7 +11,7 @@ const STEP = 6;
  * to two more peeking out behind, dimmer), its name and its count under it.
  * An empty list is a bare frame. The whole tile links to the list.
  */
-export function ListStack({
+function ListStack({
   posters,
   sizes = "96px",
   priority = false,

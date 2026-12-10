@@ -12,16 +12,16 @@ import { Poster } from "@/components/ui/Poster";
 // The horizontal scroller PeopleRow uses: bleeds out of the page's 16px side
 // padding and puts it back as padding + scroll padding, so the first card
 // lines up with the heading and the last can scroll clear of the edge.
-export const rowClass =
+const rowClass =
   "no-scrollbar -mx-4 flex snap-x snap-proximity scroll-pl-4 gap-3 overflow-x-auto overscroll-x-contain pl-4";
 
 // With the 12px gap, restores the 16px right inset at the end of a row (end
 // padding on a scroller is unreliable in Safari).
-export function RowEnd() {
+function RowEnd() {
   return <li aria-hidden className="w-1 shrink-0" />;
 }
 
-export const WATCHLIST_CARD_WIDTH = "w-24";
+const WATCHLIST_CARD_WIDTH = "w-24";
 
 /**
  * A horizontal row of 96px cards (the profile's Recently watched, Watchlist,

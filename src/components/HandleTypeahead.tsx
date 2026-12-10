@@ -16,7 +16,7 @@ const LIMIT = 5;
 export type { Suggestion };
 
 /** The query to search for, or null when the value shouldn't get suggestions. */
-export function typeaheadQuery(value: string): string | null {
+function typeaheadQuery(value: string): string | null {
   const q = value.trim().replace(/^@+/, "");
   if (q.length < 2) return null;
   if (/^did:/i.test(q) || /^[a-z][a-z0-9+.-]*:\/\//i.test(q)) return null;

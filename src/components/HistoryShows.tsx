@@ -161,7 +161,7 @@ const KINDS = {
   },
 } as const;
 
-export function HistoryShowsSkeleton({ rows = 8 }: { rows?: number }) {
+function HistoryShowsSkeleton({ rows = 8 }: { rows?: number }) {
   return (
     <div aria-hidden className="animate-pulse">
       <div className="flex h-4 items-center">

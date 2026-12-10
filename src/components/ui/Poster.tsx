@@ -4,7 +4,7 @@ import Image from "next/image";
 // Artwork boxes. No "use client": server and client components render them.
 
 /** The card poster box: full card width, 2:3, rounded, on the placeholder grey. */
-export const POSTER_BOX = "relative aspect-[2/3] w-full overflow-hidden rounded-md bg-raised";
+const POSTER_BOX = "relative aspect-[2/3] w-full overflow-hidden rounded-md bg-raised";
 /** The search / watchlist grids' box (a lighter placeholder). */
 export const GRID_POSTER_BOX = "relative aspect-[2/3] w-full overflow-hidden rounded-md bg-gray-800";
 /** A row's small 40px poster (season lists, history rollups). */
@@ -14,7 +14,7 @@ export const HEADER_POSTER_BOX =
   "relative aspect-[2/3] w-24 shrink-0 overflow-hidden rounded-md bg-gray-800 sm:w-32";
 
 /** "No poster", centred in the box. */
-export function NoPoster() {
+function NoPoster() {
   return (
     <span className="flex h-full items-center justify-center p-2 text-center text-xs text-gray-500">
       No poster

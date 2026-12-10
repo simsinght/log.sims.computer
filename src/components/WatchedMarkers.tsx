@@ -32,12 +32,12 @@ export function SeasonProgress({
 // How the log "+" is drawn in episode rows: a bare plus, or a plus in a
 // 28px circle — a thin dim ring, or a solid white disc. One switch for all.
 // (The episode page has its own, wider control: LogPill below.)
-export type LogPlusVariant = "plain" | "ring" | "disc";
-export const LOG_PLUS_VARIANT: LogPlusVariant = "plain";
+type LogPlusVariant = "plain" | "ring" | "disc";
+const LOG_PLUS_VARIANT: LogPlusVariant = "plain";
 
 // The visible "+" of an episode row's log control. Decorative: the enclosing
 // button carries the accessible name.
-export function LogPlus({
+function LogPlus({
   variant = LOG_PLUS_VARIANT,
 }: {
   variant?: LogPlusVariant;
