@@ -215,22 +215,34 @@ export async function postReply(
   return { replier: viewer, rkey: made.rkey, ...who, text, createdMs: made.createdMs, own: true, friends: home === "friends" };
 }
 
-/** The signed-in `viewer` deletes their reply `replyRkey` (from wherever it lives). */
+/**
+ * The signed-in `viewer` deletes their reply `replyRkey` from wherever it
+ * lives: the index says where; a reply it doesn't know (made elsewhere, or
+ * left behind when its note was deleted) is deleted from the public repo and,
+ * when this session can, from the viewer's own friends space too (a delete
+ * of a missing record is a no-op).
+ */
 export async function removeReply(agent: Agent, viewer: string, replyRkey: string): Promise<void> {
   const st = store();
   if (!st) throw new ReplyError(UNAVAILABLE, 503);
   const known = st.replyOf(viewer, replyRkey);
-  // Unknown to the index: the public repo (where one made elsewhere would be).
-  const home: ReplyVisibility = known?.visibility ?? "public";
-  const reauth = home === "friends" ? "friends" : "reply";
-  if (!(await sessionCanReply(agent, viewer, home))) throw new ReplyError(REPLY_REAUTH_MESSAGE, 403, reauth);
-  try {
-    await deleteReplyRecord(agent, viewer, home, replyRkey);
-  } catch (err) {
-    if (isReauthError(err)) throw new ReplyError(REPLY_REAUTH_MESSAGE, 403, reauth);
-    throw err;
+  const homes: ReplyVisibility[] = known ? [known.visibility] : ["public", "friends"];
+  for (const home of homes) {
+    const reauth = home === "friends" ? "friends" : "reply";
+    const may = await sessionCanReply(agent, viewer, home);
+    if (!may) {
+      if (known || home === "public") throw new ReplyError(REPLY_REAUTH_MESSAGE, 403, reauth);
+      continue;
+    }
+    try {
+      await deleteReplyRecord(agent, viewer, home, replyRkey);
+    } catch (err) {
+      if (isReauthError(err)) throw new ReplyError(REPLY_REAUTH_MESSAGE, 403, reauth);
+      // An unknown reply's friends-space try: no space, or nothing there.
+      if (known || home === "public") throw err;
+    }
   }
-  const gone = st.replyDelete(viewer, home, replyRkey);
+  const gone = known ? st.replyDelete(viewer, known.visibility, replyRkey) : null;
   S.texts.get(`${viewer} ${viewer}`)?.delete(replyRkey);
   count("replies.deletes");
   if (gone) retractReply(st, viewer, gone.author, gone.rkey);

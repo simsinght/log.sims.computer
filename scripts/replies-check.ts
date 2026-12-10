@@ -151,6 +151,7 @@ console.log("where a reply goes: public repo vs the replier's friends space");
   check("server: the home is replyHome(audience)", /const home = replyHome\(note\.audience\)/.test(server));
   check("server: refuses without the grant, never falls back to the other home", /throw new ReplyError\(REPLY_REAUTH_MESSAGE, 403/.test(server) && !/replyDest\([^)]*"public"/.test(server));
   check("server: a friends-only note must be readable with the viewer's own credential", /friendNoteReadable\(agent, viewer, note\.author, note\.rkey\)/.test(server));
+  check("server: a reply the index doesn't know (orphaned by a deleted note) is deleted from both homes", /const homes: ReplyVisibility\[\] = known \? \[known\.visibility\] : \["public", "friends"\]/.test(server));
   check("server: text indexed only for a public reply", /text: home === "public" \? text : null/.test(server));
   check(
     "only atproto/replies.ts writes the collection",

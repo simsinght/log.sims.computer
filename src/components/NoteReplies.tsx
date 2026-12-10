@@ -78,7 +78,7 @@ export function useNoteReplies(props: NoteRepliesProps | null | undefined): { bu
       onClick={() => setOpen((o) => !o)}
       aria-expanded={open}
       aria-label={`${count ? `${count} ${count === 1 ? "reply" : "replies"}` : "Reply"} on the note on ${props.label}`}
-      className={`-my-3 flex min-h-11 shrink-0 items-center gap-1 px-2 text-xs tabular-nums transition-colors active:opacity-70 ${
+      className={`-my-3 -mr-2 flex min-h-11 shrink-0 items-center gap-1 px-2 text-xs tabular-nums transition-colors active:opacity-70 ${
         open ? "text-gray-300" : "text-gray-600 hover:text-gray-400"
       }`}
       data-note-replies={count}
@@ -308,7 +308,7 @@ function Composer({
   }
 
   return (
-    <div className="pt-1">
+    <div className="pt-2">
       <div className="flex items-end gap-2">
         <label htmlFor={id} className="sr-only">
           Reply to the note on {label}
