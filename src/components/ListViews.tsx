@@ -9,6 +9,15 @@ import { LIST_NAME_MAX } from "@/lib/lists";
 import { listsHref, showHref } from "@/lib/routes";
 import { showToast } from "@/components/Toaster";
 import { countLabel } from "@/components/ListTile";
+import {
+  HomeLabel,
+  ListGrantLine,
+  ListVisibilityPicker,
+  ListVisibilityRow,
+  NO_HOMES,
+  type Homes,
+  type ListHome,
+} from "@/components/ListVisibility";
 
 // House style (Settings): plain text controls at least 44px tall.
 const buttonBase = "inline-flex min-h-11 items-center text-sm transition-colors disabled:opacity-50";
@@ -70,12 +79,13 @@ export function NameField({
   );
 }
 
-/** /lists: "New list", inline. The tiles are drawn by the page. */
-export function NewList() {
+/** /lists: "New list", inline, with who can see it. The tiles are drawn by the page. */
+export function NewList({ homes = NO_HOMES }: { homes?: Homes }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [visibility, setVisibility] = useState<ListHome>("public");
 
   async function create(name: string) {
     setBusy(true);
@@ -84,10 +94,11 @@ export function NewList() {
       const res = await fetch("/api/lists", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name }),
+        body: JSON.stringify({ name, visibility }),
       });
       if (!res.ok) throw new Error(await errorOf(res, "Couldn't make the list"));
       setOpen(false);
+      setVisibility("public");
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't make the list");
@@ -106,6 +117,8 @@ export function NewList() {
   return (
     <div className="w-full">
       <NameField action="Create" busy={busy} onSubmit={create} onCancel={() => setOpen(false)} />
+      <ListVisibilityPicker value={visibility} onChange={setVisibility} homes={homes} disabled={busy} className="-ml-2" />
+      <ListGrantLine value={visibility} homes={homes} />
       {error && <p className="mt-1 text-xs text-red-300">{error}</p>}
     </div>
   );
@@ -174,7 +187,17 @@ function Card({
  * right, quiet) turns on renaming, a remove mark on each poster, and "Delete
  * list" at the end; "Done" turns them off again.
  */
-export function ListView({ list: initial }: { list: CustomListDetail }) {
+export function ListView({
+  list: initial,
+  homes = NO_HOMES,
+  readOnly = false,
+}: {
+  list: CustomListDetail;
+  // What this sign-in may do with Friends / Private (the owner's page).
+  homes?: Homes;
+  // Someone else's list (/profile/<handle>/lists/<rkey>): no Edit.
+  readOnly?: boolean;
+}) {
   const router = useRouter();
   const [name, setName] = useState(initial.name);
   // The name field while editing; "Done" (or Enter) saves it when changed.
@@ -184,6 +207,7 @@ export function ListView({ list: initial }: { list: CustomListDetail }) {
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [home, setHome] = useState<ListHome>(initial.home ?? "public");
   const base = `/api/lists/${initial.rkey}`;
 
   async function done(e?: FormEvent) {
@@ -266,10 +290,14 @@ export function ListView({ list: initial }: { list: CustomListDetail }) {
           ) : (
             <h1 className="break-words text-3xl font-bold tracking-tight">{name}</h1>
           )}
-          <p className="mt-1 text-sm text-gray-500">{countLabel(shows.length)}</p>
+          <p className="mt-1 text-sm text-gray-500">
+            {countLabel(shows.length)}
+            <HomeLabel home={home} />
+          </p>
+          {editing && <ListVisibilityRow rkey={initial.rkey} home={home} homes={homes} onMoved={setHome} />}
           {error && <p className="mt-1 text-xs text-red-300">{error}</p>}
         </div>
-        {editing ? (
+        {readOnly ? null : editing ? (
           // type="button" (Enter in the field submits the form): the Edit
           // button turns into this one in place, and a submit button there
           // would take Edit's own click as "Done".

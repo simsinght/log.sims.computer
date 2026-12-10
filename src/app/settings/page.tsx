@@ -8,6 +8,48 @@ import { requireAgent } from "@/lib/requireAuth";
 import { ownDisplayName } from "@/lib/displayNameServer";
 import SettingsClient, { type NotesSetting } from "@/components/SettingsClient";
 import { testLoginCredentials } from "@/lib/debugRoutes";
+import WhoCanSee from "@/components/WhoCanSee";
+import { ownListsSummary } from "@/lib/appview/readers";
+import { privacyRows, type ListHome } from "@/lib/listHomes";
+import { resolveRouting } from "@/lib/atproto/routing";
+import type { Agent } from "@atproto/api";
+
+// "Who can see what": where each kind of data lives for this account. Logs
+// and notes follow the diary mode (read routing: the settings record, else
+// the host list); lists are counted per home.
+async function privacy(
+  agent: Agent & { did: string },
+  session: Awaited<ReturnType<typeof getSession>>,
+  notesShown: boolean,
+) {
+  const mode = await refreshSessionMode(session).catch(() => null);
+  const diaryLocation = mode?.diaryLocation ?? (spacesExpectedFor(session) ? "space" : "repo");
+  let watchlistShared = false;
+  if (diaryLocation === "space") {
+    try {
+      watchlistShared = (await resolveRouting(agent, session)).watchlist.mode === "space";
+    } catch {
+      watchlistShared = false;
+    }
+  }
+  let listCounts: Partial<Record<ListHome, number>> | null = null;
+  try {
+    const { lists, complete } = await ownListsSummary(agent);
+    if (complete || lists.some((l) => l.home && l.home !== "public")) {
+      listCounts = {};
+      for (const l of lists) listCounts[l.home ?? "public"] = (listCounts[l.home ?? "public"] ?? 0) + 1;
+    }
+  } catch {
+    listCounts = null;
+  }
+  return privacyRows({
+    diaryLocation,
+    noteVisibility: mode?.noteVisibility ?? "public",
+    notesControl: notesShown ? "#notes-setting-label" : null,
+    watchlistShared,
+    listCounts,
+  });
+}
 
 export const dynamic = "force-dynamic";
 
@@ -46,6 +88,7 @@ export default async function SettingsPage({
   const did = session.did;
   const handle = session.handle ?? did;
   const [notes, displayName] = await Promise.all([notesSetting(session), ownDisplayName(agent)]);
+  const rows = await privacy(agent, session, notes !== null && !spacesExpectedFor(session));
   // True when the whole diary lives in a space; false means the diary is
   // written to the public repo, readable by anyone.
   const spacesExpected = spacesExpectedFor(session);
@@ -79,6 +122,7 @@ export default async function SettingsPage({
           notesMessage={notesMessage}
           displayName={displayName}
           blueskyName={session.displayName?.trim() || null}
+          privacy={<WhoCanSee rows={rows} />}
         />
       </div>
     </div>

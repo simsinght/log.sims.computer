@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Poster } from "@/components/ProfileRows";
 import type { CustomList } from "@/lib/lists";
 import { listHref } from "@/lib/routes";
+import { HomeLabel } from "@/components/ListVisibility";
 
 // How far each poster behind the front one sits up and to the right.
 const STEP = 6;
@@ -63,12 +64,15 @@ export default function ListTile({
   sizes,
   priority,
   linked = true,
+  href,
 }: {
   list: CustomList;
   sizes?: string;
   priority?: boolean;
-  // Someone else's list (their profile): shown, not opened (/lists is yours).
   linked?: boolean;
+  // Where the tile opens (default: your own list page); someone else's
+  // list opens their read-only page.
+  href?: string;
 }) {
   const body = (
     <>
@@ -76,12 +80,15 @@ export default function ListTile({
       <p className="mt-2 truncate text-sm leading-5" title={list.name}>
         {list.name}
       </p>
-      <p className="truncate text-xs leading-4 text-gray-500">{countLabel(list.count)}</p>
+      <p className="truncate text-xs leading-4 text-gray-500">
+        {countLabel(list.count)}
+        <HomeLabel home={list.home} />
+      </p>
     </>
   );
   if (!linked) return <div>{body}</div>;
   return (
-    <Link href={listHref(list.rkey)} prefetch={false} className="block">
+    <Link href={href ?? listHref(list.rkey)} prefetch={false} className="block">
       {body}
     </Link>
   );

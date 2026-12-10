@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useScrollLock } from "@/lib/useScrollLock";
 import { showToast } from "@/components/Toaster";
 import { NameField } from "@/components/ListViews";
+import { HomeLabel, ListGrantLine, ListVisibilityPicker, NO_HOMES, type Homes, type ListHome } from "@/components/ListVisibility";
 import type { ListMembership } from "@/lib/lists";
 
 // The control: a list glyph with a small plus, outline only, the same quiet
@@ -76,6 +77,8 @@ function ListSheet({ tmdbId, title, onClose }: { tmdbId: number; title: string; 
   const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [homes, setHomes] = useState<Homes>(NO_HOMES);
+  const [visibility, setVisibility] = useState<ListHome>("public");
   const changed = useRef(false);
 
   useEffect(() => {
@@ -83,8 +86,11 @@ function ListSheet({ tmdbId, title, onClose }: { tmdbId: number; title: string; 
     fetch(`/api/lists?tmdbId=${tmdbId}`)
       .then(async (res) => {
         if (!res.ok) throw new Error();
-        const body = (await res.json()) as { lists: ListMembership[] };
-        if (live) setLists(body.lists);
+        const body = (await res.json()) as { lists: ListMembership[]; homes?: Homes };
+        if (live) {
+          setLists(body.lists);
+          if (body.homes) setHomes(body.homes);
+        }
       })
       .catch(() => live && setLoadError(true));
     return () => {
@@ -144,13 +150,14 @@ function ListSheet({ tmdbId, title, onClose }: { tmdbId: number; title: string; 
       const res = await fetch("/api/lists", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, tmdbId, title }),
+        body: JSON.stringify({ name, tmdbId, title, visibility }),
       });
       if (!res.ok) throw new Error(await errorOf(res, "Couldn't make the list"));
-      const body = (await res.json()) as { list: { rkey: string; name: string } };
+      const body = (await res.json()) as { list: { rkey: string; name: string; home?: ListHome } };
       changed.current = true;
+      setVisibility("public");
       setLists((ls) =>
-        [...(ls ?? []), { rkey: body.list.rkey, name: body.list.name, count: 1, has: true }].sort((a, b) =>
+        [...(ls ?? []), { rkey: body.list.rkey, name: body.list.name, count: 1, has: true, home: body.list.home }].sort((a, b) =>
           a.name.localeCompare(b.name, "en-US", { sensitivity: "base" }),
         ),
       );
@@ -210,6 +217,7 @@ function ListSheet({ tmdbId, title, onClose }: { tmdbId: number; title: string; 
                       <span className="block truncate text-[15px] text-gray-100">{l.name}</span>
                       <span className="block text-xs text-gray-500">
                         {l.count} {l.count === 1 ? "show" : "shows"}
+                        <HomeLabel home={l.home} />
                       </span>
                     </span>
                     <span className={`shrink-0 ${l.has ? "text-white" : "text-transparent"}`}>
@@ -225,6 +233,8 @@ function ListSheet({ tmdbId, title, onClose }: { tmdbId: number; title: string; 
               {creating ? (
                 <div className="py-1">
                   <NameField action="Create" busy={busy} onSubmit={create} onCancel={() => setCreating(false)} />
+                  <ListVisibilityPicker value={visibility} onChange={setVisibility} homes={homes} disabled={busy} className="-ml-2" />
+                  <ListGrantLine value={visibility} homes={homes} />
                   {error && <p className="mt-1 text-xs text-red-300">{error}</p>}
                 </div>
               ) : (

@@ -894,9 +894,12 @@ export default function SettingsClient({
   notesMessage,
   displayName,
   blueskyName,
+  privacy,
 }: {
   handle: string;
   did: string;
+  // "Who can see what" (src/components/WhoCanSee.tsx), drawn by the page.
+  privacy?: React.ReactNode;
   // The tvlog display name (null: none set) and the Bluesky one (the
   // field's placeholder; the handle when there is none).
   displayName: string | null;
@@ -926,6 +929,7 @@ export default function SettingsClient({
       {publicDiary && notes && (
         <NotesSection initial={notes} initialMessage={notesMessage} />
       )}
+      {privacy}
       {spacesCapable !== false && <SpacesSection />}
       <ImportSection sampleEnabled={sampleImportEnabled} />
     </div>
