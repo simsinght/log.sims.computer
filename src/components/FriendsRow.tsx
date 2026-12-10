@@ -6,9 +6,9 @@ import Link from "next/link";
 import { PosterRowSection, POSTER_ROW_SECTION_GAP, type PosterRowItem } from "@/components/PosterRow";
 import { CloseIcon } from "@/components/ui/icons/CloseIcon";
 import { SeeAll } from "@/components/ProfileRows";
-import { friendsWhat } from "@/lib/friends/feed";
+import { activityAnchor, friendsWhat } from "@/lib/friends/feed";
 import { apiFetch } from "@/lib/client/apiFetch";
-import { episodeHref, profileHref, showHref } from "@/lib/routes";
+import { profileHref } from "@/lib/routes";
 import { initials } from "@/lib/format";
 import type { Suggestion } from "@/lib/friends/core";
 
@@ -19,6 +19,8 @@ export interface FriendsRowEntry {
   episode: number;
   episodes: number;
   createdMs: number;
+  /** The item's key (author DID / newest rkey): its anchor on /activity. */
+  key: string;
   name: string;
   /** The author's DID and handle: their name links to their profile. */
   did: string;
@@ -135,7 +137,9 @@ export default function FriendsRow({
     const what = friendsWhat(it);
     return {
       key: `${it.tmdbId}-${it.createdMs}-${i}`,
-      href: it.episodes > 1 ? showHref(it.tmdbId) : episodeHref(it.tmdbId, it.season, it.episode),
+      // The card opens it on /activity (the person and the episode are easy
+      // to reach there); the small name keeps linking to the profile.
+      href: `/activity#${activityAnchor(it.key)}`,
       posterUrl: it.posterUrl,
       stillUrl: it.stillUrl,
       backdropUrl: it.backdropUrl,

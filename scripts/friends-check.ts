@@ -22,6 +22,7 @@ import {
   deriveProfile,
   friendName,
   friendsWhat,
+  activityAnchor,
   type FriendLog,
 } from "../src/lib/friends/feed.ts";
 import { friendsEnabled } from "../src/lib/config.ts";
@@ -897,6 +898,14 @@ console.log("/activity: paging over the collapsed window (no run split or repeat
   check("A's binge is one item of 5 eps, whichever page it lands on", all.filter((i) => i.did === A && i.tmdbId === 1).length === 1 && all.find((i) => i.did === A && i.tmdbId === 1)?.episodes === 5);
   check("the last page says there is no more", h.f.activityPage(V, cursor, 2).items.length === 0 || cursor === null);
   check("someone following nobody: empty, no cursor", h.f.activityPage(did(7899), null, 30).items.length === 0 && h.f.activityPage(did(7899), null, 30).next === null);
+  // Home cards link to /activity#<anchor>: the same run has the same key in
+  // the row and on the page, and every row item is on the page's first page.
+  h.f.rowFor(V);
+  await h.f.settle();
+  const rowKeys = h.f.rowFor(V).map((i) => i.key);
+  const firstPage = new Set(h.f.activityPage(V, null, 30).items.map((i) => activityAnchor(i.key)));
+  check("every home row item's anchor is on /activity's first page (same id for the same run)", rowKeys.length > 0 && rowKeys.every((k) => firstPage.has(activityAnchor(k))), rowKeys.length);
+  check("anchors are DOM-safe and stable", activityAnchor(`${A}/${rk(1)}`) === activityAnchor(`${A}/${rk(1)}`) && /^a-[A-Za-z0-9_-]+$/.test(activityAnchor(`${A}/${rk(1)}`)));
   const stale = h.f.activityPage(V, `${T0 - DAY}~gone/key`, 30);
   check("a cursor whose item is gone resumes after its time", stale.items.every((i) => i.createdMs < T0 - DAY) && stale.items.length === 4);
 }

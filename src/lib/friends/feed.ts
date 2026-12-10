@@ -232,6 +232,15 @@ export function collapseFriendsItems(
   return items;
 }
 
+/**
+ * The DOM id of a row/feed item on /activity (home cards link to
+ * /activity#<it>): from the item's key (its author's DID and the rkey of the
+ * run's newest log), the same in the home row and on the page.
+ */
+export function activityAnchor(key: string): string {
+  return `a-${key.replace(/[^A-Za-z0-9_-]/g, "_")}`;
+}
+
 /** "S2E3", or "3 eps" for a collapsed item (the prefix before the title). */
 export function friendsWhat(item: Pick<FriendsItem, "season" | "episode" | "episodes">): string {
   return item.episodes > 1 ? `${item.episodes} eps` : `S${item.season}E${item.episode}`;

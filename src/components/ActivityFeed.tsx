@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import EpisodeArt from "@/components/EpisodeArt";
 import { smallSectionHeading } from "@/components/ui/headings";
 import { initials } from "@/lib/format";
+import { activityAnchor } from "@/lib/friends/feed";
 import { episodeHref, profileHref, seasonHref } from "@/lib/routes";
 import ClampedText from "@/components/ClampedText";
 import type { ActivityItem, ActivityNote } from "@/lib/friends/server";
@@ -30,6 +31,24 @@ export default function ActivityFeed({ initial, initialCursor }: { initial: Acti
   const [failed, setFailed] = useState(false);
   const [now, setNow] = useState<number | null>(null);
   useEffect(() => setNow(Date.now()), []);
+  // Arriving from a home card (/activity#<entry>): that entry, in view
+  // below the title, briefly highlighted (no animation with reduced
+  // motion). It is always in the first page (the home row shows the newest
+  // ten items); otherwise the page just starts at the top.
+  const [target, setTarget] = useState<string | null>(null);
+  const arrived = useRef(false);
+  useEffect(() => {
+    if (now === null || arrived.current) return;
+    arrived.current = true;
+    const id = decodeURIComponent(window.location.hash.slice(1));
+    if (!id) return;
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.scrollIntoView({ block: "center" });
+    setTarget(id);
+    const t = setTimeout(() => setTarget(null), 1600);
+    return () => clearTimeout(t);
+  }, [now]);
 
   async function more() {
     if (!cursor) return;
@@ -59,11 +78,15 @@ export default function ActivityFeed({ initial, initialCursor }: { initial: Acti
             {day.label}
           </h2>
           {day.runs.map((run) => (
-            <div key={run.key} className="mt-3">
+            <div key={run.key} className="mt-1">
               <Person item={run.items[0]} />
               <ul className="mt-1">
                 {run.items.map((it, i) => (
-                  <li key={`${it.kind}-${it.tmdbId}-${it.createdMs}-${i}`}>
+                  <li
+                    key={`${it.kind}-${it.tmdbId}-${it.createdMs}-${i}`}
+                    id={activityAnchor(it.key)}
+                    className={`-mx-2 scroll-mt-24 rounded-md px-2 ${target === activityAnchor(it.key) ? "bg-white/10" : "bg-transparent motion-safe:transition-colors motion-safe:duration-1000"}`}
+                  >
                     {it.kind === "log" ? (
                       <>
                         <LogRow it={it} ago={day.today ? ago(it.createdMs, now) : null} />
@@ -161,7 +184,7 @@ function Person({ item }: { item: ActivityItem }) {
     <Link
       href={profileHref(item.handle ?? item.did)}
       prefetch={false}
-      className="flex min-h-7 min-w-0 items-center gap-2 text-sm text-gray-300 hover:text-white"
+      className="flex min-h-11 min-w-0 items-center gap-2 text-sm text-gray-300 hover:text-white"
     >
       <span className="relative inline-flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#2a2a2a] text-[10px] font-semibold text-gray-300">
         {item.avatar ? (
