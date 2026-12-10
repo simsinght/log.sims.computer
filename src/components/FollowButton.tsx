@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { CheckIcon, PlusIcon } from "@/components/ui/icons";
+import { CheckIcon } from "@/components/ui/icons/CheckIcon";
+import { PlusIcon } from "@/components/ui/icons/PlusIcon";
 import { apiFetch, readJson } from "@/lib/client/apiFetch";
 
 // After "Sign in again": which profile's Follow to finish once back here.

@@ -16,7 +16,7 @@ import {
 } from "@/components/PosterRow";
 import { emptyKind, emptyLine, type EmptyPart } from "@/lib/homeEmpty";
 import type { WatchingShow } from "@/lib/watching";
-import { CheckIcon } from "@/components/ui/icons";
+import { CheckIcon } from "@/components/ui/icons/CheckIcon";
 import { Page, sectionHeading } from "@/components/ui/Page";
 
 function WatchingCard({

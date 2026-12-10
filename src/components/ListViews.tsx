@@ -8,7 +8,7 @@ import { LIST_NAME_MAX } from "@/lib/lists";
 import { listsHref, showHref } from "@/lib/routes";
 import { showToast } from "@/components/Toaster";
 import { countLabel } from "@/components/ListTile";
-import { CloseIcon } from "@/components/ui/icons";
+import { CloseIcon } from "@/components/ui/icons/CloseIcon";
 import { apiError, apiFetch } from "@/lib/client/apiFetch";
 import { Poster } from "@/components/ui/Poster";
 

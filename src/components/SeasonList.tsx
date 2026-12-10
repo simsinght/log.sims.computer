@@ -3,7 +3,7 @@ import { SeasonProgress } from "@/components/WatchedMarkers";
 import { seasonHref } from "@/lib/routes";
 import type { TmdbSeasonSummary } from "@/lib/tmdb";
 import type { EpisodeRef } from "@/lib/nextEpisode";
-import { ChevronRightIcon } from "@/components/ui/icons";
+import { ChevronRightIcon } from "@/components/ui/icons/ChevronRightIcon";
 import { Poster, THUMB_POSTER_BOX } from "@/components/ui/Poster";
 
 /**

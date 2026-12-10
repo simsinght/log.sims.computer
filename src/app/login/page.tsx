@@ -14,7 +14,7 @@ import {
   readRememberedAccounts,
   type RememberedAccount,
 } from "@/lib/rememberedAccounts";
-import { CloseIcon } from "@/components/ui/icons";
+import { CloseIcon } from "@/components/ui/icons/CloseIcon";
 import { apiJson } from "@/lib/client/apiFetch";
 
 // One quiet line each. "resolve" also opens "Other ways to sign in", whose

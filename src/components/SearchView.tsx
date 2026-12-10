@@ -24,7 +24,10 @@ import {
   searchHref,
   type SearchScope,
 } from "@/lib/searchScope";
-import { CloseIcon, MenuCheckIcon, ScopeIcon, SearchIcon } from "@/components/ui/icons";
+import { CloseIcon } from "@/components/ui/icons/CloseIcon";
+import { MenuCheckIcon } from "@/components/ui/icons/MenuCheckIcon";
+import { ScopeIcon } from "@/components/ui/icons/ScopeIcon";
+import { SearchIcon } from "@/components/ui/icons/SearchIcon";
 import { apiError } from "@/lib/client/apiFetch";
 import { GRID_POSTER_BOX, Poster } from "@/components/ui/Poster";
 

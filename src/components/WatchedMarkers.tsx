@@ -1,4 +1,5 @@
-import { CheckIcon, LogPlusIcon } from "@/components/ui/icons";
+import { CheckIcon } from "@/components/ui/icons/CheckIcon";
+import { LogPlusIcon } from "@/components/ui/icons/LogPlusIcon";
 
 // Watched-state markers shared by the season list, episode rows and the
 // episode page (moved here from ShowSeasons unchanged). No "use client": these

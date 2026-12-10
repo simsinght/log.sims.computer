@@ -1,7 +1,7 @@
 "use client";
 
 import { showToast } from "@/components/Toaster";
-import { ShareIcon } from "@/components/ui/icons";
+import { ShareIcon } from "@/components/ui/icons/ShareIcon";
 
 /**
  * The plain Share icon (a line "box with an arrow out of it", gray, no

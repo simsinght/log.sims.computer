@@ -3,7 +3,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import ShareButton from "@/components/ShareButton";
 import { LogPill, iconsFootprint } from "@/components/WatchedMarkers";
-import { CheckIcon } from "@/components/ui/icons";
+import { CheckIcon } from "@/components/ui/icons/CheckIcon";
 import { useEpisodeLog, type EpisodeLogProps } from "@/components/EpisodeActions";
 import FavoriteButton from "@/components/FavoriteButton";
 import type { FavoriteSubject } from "@/lib/favorites";

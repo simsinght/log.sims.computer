@@ -19,7 +19,7 @@ import {
   type WatchPrecision,
   type WatchWhen,
 } from "@/lib/watchDate";
-import { ChevronDownIcon } from "@/components/ui/icons";
+import { ChevronDownIcon } from "@/components/ui/icons/ChevronDownIcon";
 import { apiFetch, apiJson } from "@/lib/client/apiFetch";
 
 export interface LogTarget {

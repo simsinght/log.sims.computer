@@ -13,7 +13,7 @@ import {
   useNoteChoice,
   type NoteVisibility,
 } from "@/components/NoteVisibility";
-import { PencilIcon } from "@/components/ui/icons";
+import { PencilIcon } from "@/components/ui/icons/PencilIcon";
 import { sectionHeading } from "@/components/ui/Page";
 import { apiFetch, readJson } from "@/lib/client/apiFetch";
 

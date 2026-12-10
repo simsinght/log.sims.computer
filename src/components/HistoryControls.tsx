@@ -16,7 +16,10 @@ import {
   BINGE_STANDARD_EPISODE_MINUTES,
   type BingeLevel,
 } from "@/lib/showStats";
-import { FilterIcon, InfoIcon, SmallCheckIcon, SmallSearchIcon } from "@/components/ui/icons";
+import { FilterIcon } from "@/components/ui/icons/FilterIcon";
+import { InfoIcon } from "@/components/ui/icons/InfoIcon";
+import { SmallCheckIcon } from "@/components/ui/icons/SmallCheckIcon";
+import { SmallSearchIcon } from "@/components/ui/icons/SmallSearchIcon";
 import { smallSectionHeading } from "@/components/ui/Page";
 
 // Typing settles this long before the views ask the server.

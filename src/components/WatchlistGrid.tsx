@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { WatchlistShow } from "@/lib/atproto/records";
-import { CloseIcon } from "@/components/ui/icons";
+import { CloseIcon } from "@/components/ui/icons/CloseIcon";
 import { GRID_POSTER_BOX, Poster } from "@/components/ui/Poster";
 
 function Card({

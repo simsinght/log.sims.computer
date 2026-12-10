@@ -1,5 +1,5 @@
 import Image from "next/image";
-import { TvIcon } from "@/components/ui/icons";
+import { TvIcon } from "@/components/ui/icons/TvIcon";
 
 /**
  * An episode's 16:9 image with the fallbacks the app uses everywhere: the

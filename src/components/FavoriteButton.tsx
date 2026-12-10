@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { showToast } from "@/components/Toaster";
 import type { FavoriteSubject } from "@/lib/favorites";
-import { HeartIcon } from "@/components/ui/icons";
+import { HeartIcon } from "@/components/ui/icons/HeartIcon";
 import { apiError, apiFetch } from "@/lib/client/apiFetch";
 
 // The heart (ui/icons HeartIcon): an outline when not a favorite, filled

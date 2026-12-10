@@ -3,7 +3,7 @@
 import { useEffect, useState, type MouseEvent } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { IosShareIcon } from "@/components/ui/icons";
+import { IosShareIcon } from "@/components/ui/icons/IosShareIcon";
 
 const DISMISS_KEY = "tvlog.installPromptDismissed";
 

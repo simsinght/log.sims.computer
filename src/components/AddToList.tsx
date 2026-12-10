@@ -7,7 +7,8 @@ import { Sheet, SheetClose, SheetHandle } from "@/components/ui/Sheet";
 import { showToast } from "@/components/Toaster";
 import { NameField } from "@/components/ListViews";
 import type { ListMembership } from "@/lib/lists";
-import { CheckIcon, ListAddIcon } from "@/components/ui/icons";
+import { CheckIcon } from "@/components/ui/icons/CheckIcon";
+import { ListAddIcon } from "@/components/ui/icons/ListAddIcon";
 import { apiError, apiFetch } from "@/lib/client/apiFetch";
 
 /**

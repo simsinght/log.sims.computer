@@ -8,7 +8,7 @@ import { firstWatchedAt, type EpisodeWatch } from "@/lib/watchIndex";
 import { initials } from "@/lib/format";
 import { showHref } from "@/lib/routes";
 import { rowFallbackArt, seasonEpisodeCounts } from "@/lib/showPages";
-import { CloseIcon } from "@/components/ui/icons";
+import { CloseIcon } from "@/components/ui/icons/CloseIcon";
 import { smallSectionHeading } from "@/components/ui/Page";
 
 // Same thumbnail size as a season page's rows (showPages' episodeRows).

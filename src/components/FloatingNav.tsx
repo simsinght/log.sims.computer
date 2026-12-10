@@ -4,7 +4,10 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useOpenSearch } from "@/components/SearchOverlay";
-import { HomeIcon, ProfileIcon, SearchIcon, SettingsIcon } from "@/components/ui/icons";
+import { HomeIcon } from "@/components/ui/icons/HomeIcon";
+import { ProfileIcon } from "@/components/ui/icons/ProfileIcon";
+import { SearchIcon } from "@/components/ui/icons/SearchIcon";
+import { SettingsIcon } from "@/components/ui/icons/SettingsIcon";
 
 /**
  * The phone's floating corner, bottom-right (AppChrome places it):

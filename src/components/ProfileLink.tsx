@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ProfileIcon } from "@/components/ui/icons";
+import { ProfileIcon } from "@/components/ui/icons/ProfileIcon";
 
 /**
  * The round profile icon, a link to the user page (/profile), at the right

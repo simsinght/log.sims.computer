@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import SpacesSection from "@/components/SpacesSection";
 import { forgetNoteChoice } from "@/components/NoteVisibility";
 import { aboutDuration } from "@/lib/atproto/writeBudget";
-import { ChevronRightIcon } from "@/components/ui/icons";
+import { ChevronRightIcon } from "@/components/ui/icons/ChevronRightIcon";
 import { sectionHeading } from "@/components/ui/Page";
 import { apiFetch, readJson } from "@/lib/client/apiFetch";
 

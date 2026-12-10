@@ -3,7 +3,8 @@
 import { useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import type { ShowListState } from "@/lib/atproto/records";
-import { CheckIcon, PlusIcon } from "@/components/ui/icons";
+import { CheckIcon } from "@/components/ui/icons/CheckIcon";
+import { PlusIcon } from "@/components/ui/icons/PlusIcon";
 import { apiJson } from "@/lib/client/apiFetch";
 
 export default function WatchlistButton({
