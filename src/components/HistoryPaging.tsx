@@ -165,7 +165,7 @@ export function PagedEmpty({ status, stale, children }: { status: ReactNode; sta
 /**
  * A view's rows (`children`: the grouped sections) under the status line,
  * dimmed while a new query's page loads, then "Load more" (or "That's
- * everything" on the last page).
+ * everything" on the last page, unless `endLine` is off).
  */
 export function PagedRows({
   status,
@@ -174,6 +174,7 @@ export function PagedRows({
   loading,
   failed,
   onMore,
+  endLine = true,
   children,
 }: {
   status: ReactNode;
@@ -182,6 +183,8 @@ export function PagedRows({
   loading: boolean;
   failed: boolean;
   onMore: () => void;
+  // "That's everything." under the last page (History's views); off on /profile/notes.
+  endLine?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -206,9 +209,9 @@ export function PagedRows({
                 </p>
               )}
             </>
-          ) : (
+          ) : endLine ? (
             <p className="text-center text-sm text-gray-600">That’s everything.</p>
-          )}
+          ) : null}
         </div>
       </div>
     </div>

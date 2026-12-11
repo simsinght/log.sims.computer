@@ -97,9 +97,10 @@ export function NotesSkeleton({ rows = 5 }: { rows?: number }) {
 /**
  * The owner's notes, newest first across Public, Friends and Private: the
  * first page server-rendered (`initial`; null while restoring from the
- * loading fallback), "Load more" for the next. A text filter row (All ·
- * Public · Friends · Private) when notes sit in more than one home. Coming
- * back from an episode restores the rows, the filter and the scroll.
+ * loading fallback), "Load more" for the next, nothing after the last. A
+ * text filter row (All · Public · Friends · Private), all four whenever
+ * there are notes at all. Coming back from a note restores the rows, the
+ * filter and the scroll.
  */
 export default function OwnNotesList({
   initial,
@@ -153,11 +154,12 @@ export default function OwnNotesList({
     void load(q);
   }
 
-  // Only homes that hold notes, and only when there is a choice to make.
-  const homes = counts ? FILTERS.filter((f) => f.value === "all" || counts[f.value] > 0) : [];
-  const filterRow = homes.length > 2 && (
+  // All four homes, always, once there are notes at all (a home with none
+  // just shows its empty line): hiding one made it look unsupported.
+  const anyNotes = counts ? counts.all > 0 : entries.length > 0 || filter !== "all";
+  const filterRow = anyNotes && (
     <div role="radiogroup" aria-label="Which notes" className="-ml-2 flex items-center">
-      {homes.map((f) => (
+      {FILTERS.map((f) => (
         <button
           key={f.value}
           type="button"
@@ -194,7 +196,7 @@ export default function OwnNotesList({
         {hiddenLine}
         {filterRow}
         <PagedEmpty status={status} stale={stale}>
-          {filter === "all" ? "No notes yet." : "No notes here."}
+          {filter === "all" ? "No notes yet." : `No ${filter} notes.`}
         </PagedEmpty>
       </>
     );
@@ -212,6 +214,7 @@ export default function OwnNotesList({
         onMore={() => {
           if (cursor && !loading) void load(shownQuery, cursor);
         }}
+        endLine={false}
       >
         <ul className="divide-y divide-gray-800/70">
           {entries.map((e) => (
@@ -219,11 +222,6 @@ export default function OwnNotesList({
           ))}
         </ul>
       </PagedRows>
-      <p className="mt-4 text-center text-xs">
-        <Link href="/history" prefetch={false} className="text-gray-500 transition-colors hover:text-gray-300">
-          Search notes in History
-        </Link>
-      </p>
     </>
   );
 }
