@@ -13,8 +13,8 @@ export const dynamic = "force-dynamic";
 // most used first, with counts: the choices of /history's tag filter. From
 // the same watches the filters match over (readers.historyFilterWatches: the
 // appview index when ready, 0 PDS requests; else the in-memory watch index).
-// Unlike GET /api/tags (the log sheet's suggestions: tags of the newest 100
-// logs), this counts the whole history.
+// GET /api/tags (the log sheet's suggestions) lists the same tags, most
+// recently used first (readers.ownTags; the importer's tag in neither).
 export const GET = withAuth(async (agent) => {
   try {
     const routing = await resolveRouting(agent, await getSession());

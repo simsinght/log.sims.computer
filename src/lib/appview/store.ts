@@ -15,6 +15,7 @@
  *   ./followsStore.ts        tvlog follows (tv_follows)
  *   ./suggestionsStore.ts    Bluesky suggestions (suggest_*, bsky_follows, follow_lists)
  *   ./networkStore.ts        the Activity row's network index (network_*, follows)
+ *   ./discoverStore.ts       the home's Discover row (its reads, dismissals)
  *   ./membersStore.ts        profiles and the members directory (network_profiles)
  *   ./socialStore.ts         likes on notes, notifications
  *   ./storeRows.ts           what they share: the q/tx types, the row mappers
@@ -47,6 +48,7 @@ import { friendNotesStore } from "./friendNotesStore.ts";
 import { listsStore } from "./listsStore.ts";
 import { membersStore } from "./membersStore.ts";
 import { networkStore } from "./networkStore.ts";
+import { discoverStore } from "./discoverStore.ts";
 import { privateNotesStore } from "./privateNotesStore.ts";
 import { recordsStore } from "./recordsStore.ts";
 import { suggestionsStore } from "./suggestionsStore.ts";
@@ -652,6 +654,7 @@ function makeStore(db: DatabaseSync, file: string) {
     ...followsStore(q),
     ...suggestionsStore(q, tx),
     ...networkStore(q, tx),
+    ...discoverStore(q, tx),
     ...recordsStore(q, tx, bump),
 
     schemaVersion(): number {

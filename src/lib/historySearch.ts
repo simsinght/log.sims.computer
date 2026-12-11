@@ -37,6 +37,7 @@ import {
   type HistoryFilter,
 } from "@/lib/historyFilter";
 import { singleton } from "@/lib/singleton";
+import { byCount, isOwnTag, type TagUse } from "@/lib/tags";
 
 export type FilterView = "episodes" | "seasons" | "shows";
 
@@ -394,23 +395,33 @@ export function asWatchRecord(did: string, w: EpisodeWatch): WatchRecord {
 
 // --- tags --------------------------------------------------------------------
 
+/**
+ * The account's own tags over its TV episode logs (src/lib/tags.ts): each
+ * with how many logs carry it and its newest watch. Lowercased; the
+ * importer's tag left out. The one source of /history's tag filter and the
+ * log sheet's suggestions.
+ */
+export function tagUsage(watches: readonly EpisodeWatch[]): TagUse[] {
+  const uses = new Map<string, TagUse>();
+  for (const w of watches) {
+    if (!isFilterableWatch(w)) continue;
+    const parsed = w.watchedAt ? Date.parse(w.watchedAt) : NaN;
+    const ms = Number.isNaN(parsed) ? -Infinity : parsed;
+    for (const tag of new Set((w.tags ?? []).map((t) => t.trim().toLowerCase()))) {
+      if (!isOwnTag(tag)) continue;
+      const u = uses.get(tag);
+      if (u) {
+        u.count++;
+        if (ms > u.lastMs) u.lastMs = ms;
+      } else uses.set(tag, { tag, count: 1, lastMs: ms });
+    }
+  }
+  return [...uses.values()];
+}
+
 /** The tags the account has used on its TV episode logs, most used first (ties by name). */
 export function tagCounts(
   watches: readonly EpisodeWatch[]
 ): { tag: string; count: number }[] {
-  const counts = new Map<string, number>();
-  for (const w of watches) {
-    if (!isFilterableWatch(w)) continue;
-    for (const raw of new Set(
-      (w.tags ?? []).map((t) => t.trim().toLowerCase())
-    )) {
-      if (raw) counts.set(raw, (counts.get(raw) ?? 0) + 1);
-    }
-  }
-  return [...counts]
-    .map(([tag, count]) => ({ tag, count }))
-    .sort(
-      (a, b) =>
-        b.count - a.count || (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0)
-    );
+  return byCount(tagUsage(watches)).map(({ tag, count }) => ({ tag, count }));
 }
