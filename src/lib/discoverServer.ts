@@ -97,6 +97,10 @@ export interface DiscoverContext {
   // either path), and the shows on its Next up grid.
   known: number[];
   onGrid: number[];
+  // The shows on the cards of the home's Activity row just below
+  // (discover.ts activityRowShows of friendsRowFor's result: the very cards the page
+  // shows), left out of the whole row. Absent: none.
+  activity?: number[];
   // The shared trending list, already bounded by the home's wait.
   trending: Promise<TrendingShow[]>;
   now?: number;
@@ -119,6 +123,7 @@ export async function discoverRowDetailed(ctx: DiscoverContext): Promise<Discove
   const t0 = performance.now();
   const now = ctx.now ?? Date.now();
   const store = getStore();
+  const activity = [...new Set(ctx.activity ?? [])].sort((a, b) => a - b);
   let dismissed: number[] = [];
   try {
     dismissed = store?.discoverDismissed(ctx.did) ?? [];
@@ -127,7 +132,7 @@ export async function discoverRowDetailed(ctx: DiscoverContext): Promise<Discove
   }
   const trendingOnly = async (mode: DiscoverResult["mode"]): Promise<DiscoverResult> => {
     count("discover.trendingOnly");
-    const items = pickDiscover(await ctx.trending, [...ctx.known, ...dismissed], TRENDING_ONLY_MAX).map(
+    const items = pickDiscover(await ctx.trending, [...ctx.known, ...dismissed, ...activity], TRENDING_ONLY_MAX).map(
       (t): DiscoverItem => ({ ...t, source: "trending", people: [] }),
     );
     return { items, mode, lookups: { asked: 0, missed: 0 }, ms: performance.now() - t0 };
@@ -137,11 +142,12 @@ export async function discoverRowDetailed(ctx: DiscoverContext): Promise<Discove
   const own = store ? readyStore(ctx.did, ctx.routing) : null;
   const day = dayKey(now);
   const cached = rows.peek(ctx.did);
-  // Serve-time filters: the grid and the watching read can be newer than the row.
+  // Serve-time filters: the grid, the Activity row and the watching read
+  // can be newer than the row.
   const serve = (items: DiscoverItem[]) => {
     const known = new Set(ctx.known);
     const grid = new Set(ctx.onGrid);
-    const gone = new Set(dismissed);
+    const gone = new Set([...dismissed, ...activity]);
     return items.filter(
       (i) => !gone.has(i.tmdbId) && !grid.has(i.tmdbId) && (i.source === "season" || !known.has(i.tmdbId)),
     );
@@ -153,7 +159,9 @@ export async function discoverRowDetailed(ctx: DiscoverContext): Promise<Discove
   }
 
   try {
-    const fingerprint = own.discoverFingerprint(ctx.did);
+    // The Activity row's shows are part of the key: when a show drops off
+    // it, the row is recomposed so it can take its place in Discover.
+    const fingerprint = `${own.discoverFingerprint(ctx.did)}|${activity.join(",")}`;
     const fresh = rows.get(ctx.did, now);
     if (fresh && fresh.day === day && fresh.fingerprint === fingerprint) {
       count("discover.cached");
@@ -217,7 +225,7 @@ async function compose(
     ...(DISCOVER_EXCLUDE_LISTS ? viewer.listed : []),
     ...ctx.known,
   ]);
-  const gone = new Set(dismissed);
+  const gone = new Set([...dismissed, ...(ctx.activity ?? [])]);
 
   // Seeds: up to FAVORITE_SEEDS favorites (rotating daily through the first
   // SEED_POOL), then the recent shows with the most episodes logged.
@@ -239,7 +247,7 @@ async function compose(
   // The people followed: social picks and the favorites pool (local SQL), before any lookup.
   const signals = store?.discoverFriendSignals(ctx.did, now - FRIENDS_WINDOW_MS, FRIEND_ROWS) ?? { logs: [], favorites: [] };
   const wanted = (id: number) => !exclude.has(id) && !gone.has(id);
-  const friendShows = scoreFriendShows(signals.logs, signals.favorites, now)
+  const friendShows = scoreFriendShows(signals.logs, signals.favorites, seed)
     .filter((f) => wanted(f.tmdbId))
     .slice(0, FRIEND_LOOKUPS);
   const picked = new Set(friendShows.map((f) => f.tmdbId));
@@ -329,7 +337,7 @@ async function compose(
     similar,
     trending,
     exclude,
-    dismissed,
+    dismissed: gone,
     seed,
     max: DISCOVER_MAX,
   });

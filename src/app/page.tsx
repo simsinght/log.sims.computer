@@ -17,7 +17,7 @@ import {
   type Suggestion,
 } from "@/lib/friends/server";
 import { getTrendingTv } from "@/lib/tmdb";
-import { DISCOVER_WAIT_MS, trendingWithin, type DiscoverItem } from "@/lib/discover";
+import { DISCOVER_WAIT_MS, activityRowShows, trendingWithin, type DiscoverItem } from "@/lib/discover";
 import { discoverRowFor } from "@/lib/discoverServer";
 import type { RecordRouting } from "@/lib/atproto/routing";
 import { hasDid } from "@/lib/authedAgent";
@@ -78,12 +78,16 @@ export default async function Home() {
 
   // The personal mix (lib/discoverServer): cached per viewer, bounded by its
   // own small time budget, the trending row whenever it can't do better.
+  // It leaves out the shows on the Activity row's cards below it (the same
+  // result the page renders, so the two never disagree).
+  const activity = await friends;
   const discover = await discoverRowFor({
     did: agent.did,
     handle: session.handle,
     routing,
     known: watching.knownTmdbIds ?? [],
     onGrid: watching.shows.map((s) => s.tmdbId),
+    activity: activityRowShows(activity),
     trending,
   });
 
@@ -91,7 +95,7 @@ export default async function Home() {
     <HomeView
       watching={watching}
       discover={discover}
-      friends={await friends}
+      friends={activity}
       people={await people}
     />
   );

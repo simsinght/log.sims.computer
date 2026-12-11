@@ -5,8 +5,9 @@ import { getSession } from "@/lib/session";
 import { resolveRouting } from "@/lib/atproto/routing";
 import { watching } from "@/lib/appview/readers";
 import { getTrendingTv } from "@/lib/tmdb";
-import { trendingWithin } from "@/lib/discover";
+import { activityRowShows, trendingWithin } from "@/lib/discover";
 import { discoverRowDetailed, forgetDiscoverRow } from "@/lib/discoverServer";
+import { friendsRowFor } from "@/lib/friends/server";
 
 export const runtime = "nodejs";
 
@@ -22,19 +23,23 @@ export async function GET(request: Request) {
   const session = await getSession();
   if (new URL(request.url).searchParams.get("fresh") === "1") forgetDiscoverRow(agent.did);
   const routing = await resolveRouting(agent, session);
-  const w = await watching(agent, routing);
+  const [w, activityRow] = await Promise.all([watching(agent, routing), friendsRowFor(agent.did)]);
+  const activity = activityRowShows(activityRow);
   const r = await discoverRowDetailed({
     did: agent.did,
     handle: session.handle,
     routing,
     known: w.knownTmdbIds ?? [],
     onGrid: w.shows.map((s) => s.tmdbId),
+    activity,
     trending: trendingWithin(getTrendingTv()),
   });
   return NextResponse.json({
     mode: r.mode,
     ms: Math.round(r.ms),
     lookups: r.lookups,
+    activityCards: activityRow.length,
+    activityShows: activity,
     items: r.items.map((i) => ({ tmdbId: i.tmdbId, title: i.title, source: i.source, people: i.people.length })),
   });
 }

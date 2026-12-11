@@ -24,6 +24,8 @@ import {
   dailySeed,
   dayKey,
   deriveRecommendations,
+  activityRowShows,
+  type ActivityCard,
   FAVORITE_BONUS,
   MAX_AVATARS,
   mergeRecommendations,
@@ -46,6 +48,7 @@ import { createTokenBuckets } from "../src/lib/tiers/bucket.ts";
 import { FAVORITE, LIST_ITEM, WATCH } from "../src/lib/appview/derive.ts";
 import { openStore } from "../src/lib/appview/store.ts";
 import { readListItemsCached } from "../src/lib/atproto/listItemCache.ts";
+import { FRIENDS_MAX, RETENTION_MS, collapseEvents, collapseFriendsItems } from "../src/lib/friends/feed.ts";
 import { emptyKind, emptyLine, type EmptyKind, type EmptyPart } from "../src/lib/homeEmpty.ts";
 
 let failures = 0;
@@ -398,6 +401,7 @@ console.log("social: what people you follow watched");
 {
   const NOW = Date.parse("2026-12-10T12:00:00Z");
   const D = 86_400_000;
+  const SEED = dailySeed("did:plc:viewer", "2026-12-10");
   const ranked = scoreFriendShows(
     [
       { tmdbId: 10, did: "a", atMs: NOW - 1 * D },
@@ -405,26 +409,51 @@ console.log("social: what people you follow watched");
       { tmdbId: 11, did: "b", atMs: NOW - 3 * D },
       { tmdbId: 12, did: "c", atMs: NOW - 25 * D },
       { tmdbId: 13, did: "b", atMs: NOW - 1 * D },
-      { tmdbId: 14, did: "c", atMs: NOW - 1 * D },
+      { tmdbId: 14, did: "c", atMs: NOW - 20 * D },
     ],
     [
-      { tmdbId: 14, did: "c", show: true }, // c's favorite and just watched
-      { tmdbId: 99, did: "a", show: true }, // a favorite with no recent log: not a pick
+      { tmdbId: 14, did: "c", show: true }, // c's favorite, watched weeks ago
+      { tmdbId: 99, did: "a", show: true }, // a favorite with no log in the window: not a pick
     ],
-    NOW,
+    SEED,
   );
   const ids = ranked.map((r) => r.tmdbId);
   check("two people beat one", ids[0] === 11, ranked);
-  check("a favorite beats an equally recent plain log", ids.indexOf(14) < ids.indexOf(10) && ids.indexOf(14) < ids.indexOf(13), ids);
-  check("recent beats old", ids.indexOf(10) < ids.indexOf(12), ids);
-  check("a favorite with no recent log is not a social pick", !ids.includes(99));
-  const one = ranked.find((r) => r.tmdbId === 10)!;
-  check("recency: 1 today, halving every 10 days", Math.abs(one.score - Math.pow(0.5, 0.1)) < 1e-9, one.score);
-  const fav = ranked.find((r) => r.tmdbId === 14)!;
-  check(`favorite adds ${FAVORITE_BONUS}`, Math.abs(fav.score - (Math.pow(0.5, 0.1) + FAVORITE_BONUS)) < 1e-9, fav.score);
-  check("people most recent first", ranked[0].people.join() === "a,b");
-  const same = scoreFriendShows([{ tmdbId: 5, did: "a", atMs: NOW - D }, { tmdbId: 5, did: "a", atMs: NOW - 9 * D }], [], NOW);
-  check("one person counts once, by their latest log", same.length === 1 && same[0].people.length === 1 && same[0].lastMs === NOW - D);
+  check("a favorite beats a plain log, however much newer the log", ids[1] === 14, ids);
+  check("a favorite with no log in the window is not a social pick", !ids.includes(99));
+  const score = (id: number) => ranked.find((r) => r.tmdbId === id)!.score;
+  check("flat: 1 per person, whatever the day of the log", score(10) === 1 && score(12) === 1 && score(13) === 1 && score(11) === 2, ranked);
+  check(`favorite adds ${FAVORITE_BONUS}`, score(14) === 1 + FAVORITE_BONUS);
+  check("people most recent first (for the avatars)", ranked[0].people.join() === "a,b");
+  const same = scoreFriendShows([{ tmdbId: 5, did: "a", atMs: NOW - D }, { tmdbId: 5, did: "a", atMs: NOW - 9 * D }], [], SEED);
+  check("one person counts once", same.length === 1 && same[0].people.length === 1 && same[0].score === 1);
+  // Ties: 3 people vs 2 people who both favorited it (both 3): more people first.
+  const tie = scoreFriendShows(
+    [
+      ...["a", "b", "c"].map((did) => ({ tmdbId: 20, did, atMs: NOW - 20 * D })),
+      ...["a", "b"].map((did) => ({ tmdbId: 21, did, atMs: NOW })),
+    ],
+    [{ tmdbId: 21, did: "a", show: true }, { tmdbId: 21, did: "b", show: true }],
+    SEED,
+  );
+  check("ties: more people first", tie[0].tmdbId === 20 && tie[0].score === tie[1].score, tie);
+  // Equal shows: a daily shuffle, not the most recent log.
+  const flat = Array.from({ length: 12 }, (_, i) => ({ tmdbId: 30 + i, did: "a", atMs: NOW - i * D }));
+  const orders = ["2026-12-10", "2026-12-11", "2026-12-12"].map((d) =>
+    scoreFriendShows(flat, [], dailySeed("did:plc:viewer", d)).map((r) => r.tmdbId).join(),
+  );
+  check("equal shows: a daily shuffle (stable within the day)", scoreFriendShows(flat, [], SEED).map((r) => r.tmdbId).join() === orders[0]);
+  check("…that changes across days", new Set(orders).size > 1, orders);
+  check("…and is not newest first", orders[0] !== flat.map((r) => r.tmdbId).join(), orders[0]);
+
+  check(
+    "Activity cards: a log card's show, a favorite card's shown subject, once each",
+    activityRowShows([
+      { kind: "log", tmdbId: 1 },
+      { kind: "favorite", subject: { tmdbId: 2 } },
+      { kind: "log", tmdbId: 1 },
+    ]).join() === "1,2",
+  );
 
   const w = watchersByShow(
     [
@@ -628,61 +657,78 @@ console.log("store: the viewer's inputs, followed people's logs and favorites, d
   );
 
   // The acceptance case: the viewer follows one person who just watched
-  // show X (244447) and hasn't watched it themself: X is first, with them on it.
+  // show X (244447) and hasn't watched it themself. (a) While X is one of
+  // the cards on the home's Activity row (built here from the same query
+  // and collapse as friendsRowFor, same limit), it is not in Discover.
+  // (b) Once newer activity has pushed it off the row, while still in the
+  // 30-day window, it is the first Discover pick, with that person on it.
   const X = 244447;
   const W = "did:plc:watcher";
   const OWNER = "did:plc:owner";
   s.upsertAccount({ did: W, handle: "w.test", pds: "https://pds.test", routing: "public", diarySpace: null, watchlistSpace: null });
   s.applyUpsert(W, WATCH, "3x1", "cx1", "repo", { tmdbId: "1399", mediaType: "tv", season: 1, episode: 1, watchedAt: "2026-11-01T00:00:00Z" });
   s.setTvlogRowFollows(W, [OWNER]);
-  s.networkUpsert(OWNER, { rkey: "o1", note: null, tmdbId: X, season: 2, episode: 3, watchedMs: NOW - HOUR, watchedAtPrecision: null, createdMs: NOW - HOUR }, NOW, 100);
-  s.networkUpsert(OWNER, { rkey: "o2", note: null, tmdbId: 1399, season: 1, episode: 1, watchedMs: NOW - HOUR, watchedAtPrecision: null, createdMs: NOW - HOUR }, NOW, 100);
+  const ownerLog = (rkey: string, tmdbId: number, createdMs: number) =>
+    s.networkUpsert(OWNER, { rkey, note: null, tmdbId, season: 1, episode: 1, watchedMs: createdMs, watchedAtPrecision: null, createdMs }, NOW, 100);
+  ownerLog("o1", X, NOW - 3 * HOUR);
+  ownerLog("o2", 1399, NOW - 4 * HOUR);
   for (const [i, id] of [133342, 204284, 60625].entries()) {
     s.networkEventUpsert(OWNER, "at.stim.tv.favorite", { rkey: `of${i}`, kind: "favorite", tmdbId: id, season: null, episode: null, createdMs: NOW - 2 * D }, NOW);
   }
-  const wsig = s.discoverFriendSignals(W, NOW - 30 * D, 1000);
-  const viewer = s.discoverViewer(W, 40);
-  const exclude = new Set([...viewer.logged, ...viewer.watchlist, ...viewer.listed]);
-  const friendShows = scoreFriendShows(wsig.logs, wsig.favorites, NOW).filter((f) => !exclude.has(f.tmdbId));
-  const watchers = watchersByShow(wsig.logs, wsig.favorites);
-  const asItem = (id: number, source: DiscoverItem["source"]): DiscoverItem => ({
-    tmdbId: id,
-    title: `Show ${id}`,
-    year: null,
-    posterUrl: `https://image.tmdb.org/t/p/w342/p${id}.jpg`,
-    source,
-    people: (watchers.get(id) ?? []).slice(0, MAX_AVATARS).map((d) => ({ avatar: null, name: d === OWNER ? "Owner" : null })),
-  });
-  const sprinkle = pickSprinkle(
-    wsig.favorites.filter((f) => f.show && !exclude.has(f.tmdbId)).map((f) => f.tmdbId),
-    W,
-    dayKey(NOW),
-  );
-  const accept = composeDiscover({
-    friends: friendShows.map((f) => asItem(f.tmdbId, "friends")),
-    sprinkle: sprinkle.map((id) => asItem(id, "favorite")),
-    season: [],
-    similar: [],
-    trending: deriveTrendingTv(page(Array.from({ length: 30 }, (_, i) => tv(500 + i)))),
-    exclude,
-    dismissed: s.discoverDismissed(W),
-    seed: dailySeed(W, dayKey(NOW)),
-  });
-  check("acceptance: X is first in the friend's row", accept[0]?.tmdbId === X, accept.slice(0, 5).map((r) => r.tmdbId));
-  check("…with the person who watched it on it", accept[0]?.people.length === 1 && accept[0].people[0].name === "Owner", accept[0]?.people);
-  check("…a show the friend already watched is not there", !accept.some((r) => r.tmdbId === 1399));
+  const activityCards = (): ActivityCard[] => {
+    const logs = collapseFriendsItems(s.friendsCandidates(W, NOW - RETENTION_MS, 500), FRIENDS_MAX).map((i) => ({ kind: "log" as const, tmdbId: i.tmdbId, createdMs: i.createdMs }));
+    const favs = collapseEvents(s.friendsEvents(W, NOW - RETENTION_MS, 200).filter((e) => e.kind === "favorite"))
+      .slice(0, FRIENDS_MAX)
+      .map((e) => ({ kind: "favorite" as const, subject: { tmdbId: e.subjects[0].tmdbId }, createdMs: e.createdMs }));
+    return [...logs, ...favs].sort((a, b) => b.createdMs - a.createdMs).slice(0, FRIENDS_MAX);
+  };
+  const rowFor = (activity: number[]) => {
+    const wsig = s.discoverFriendSignals(W, NOW - RETENTION_MS, 1000);
+    const viewer = s.discoverViewer(W, 40);
+    const exclude = new Set([...viewer.logged, ...viewer.watchlist, ...viewer.listed]);
+    const gone = new Set([...s.discoverDismissed(W), ...activity]);
+    const watchers = watchersByShow(wsig.logs, wsig.favorites);
+    const asItem = (id: number, source: DiscoverItem["source"]): DiscoverItem => ({
+      tmdbId: id,
+      title: `Show ${id}`,
+      year: null,
+      posterUrl: `https://image.tmdb.org/t/p/w342/p${id}.jpg`,
+      source,
+      people: (watchers.get(id) ?? []).slice(0, MAX_AVATARS).map((d) => ({ avatar: null, name: d === OWNER ? "Owner" : null })),
+    });
+    const seed = dailySeed(W, dayKey(NOW));
+    const picks = scoreFriendShows(wsig.logs, wsig.favorites, seed).filter((f) => !exclude.has(f.tmdbId) && !gone.has(f.tmdbId));
+    const sprinkle = pickSprinkle(
+      wsig.favorites.filter((f) => f.show && !exclude.has(f.tmdbId) && !gone.has(f.tmdbId)).map((f) => f.tmdbId),
+      W,
+      dayKey(NOW),
+    );
+    return composeDiscover({
+      friends: picks.map((f) => asItem(f.tmdbId, "friends")),
+      sprinkle: sprinkle.map((id) => asItem(id, "favorite")),
+      season: [],
+      similar: [],
+      trending: deriveTrendingTv(page(Array.from({ length: 30 }, (_, i) => tv(500 + i)))),
+      exclude,
+      dismissed: gone,
+      seed,
+    });
+  };
+  const cardsA = activityRowShows(activityCards());
+  check("acceptance (a): X is a card on the Activity row", cardsA.includes(X), cardsA);
+  const rowA = rowFor(cardsA);
+  check("…so it is not in Discover", !rowA.some((r) => r.tmdbId === X), rowA.slice(0, 5).map((r) => r.tmdbId));
+  check("…nor is any other show on the Activity row", !rowA.some((r) => cardsA.includes(r.tmdbId)));
+  // Ten newer logs of other shows (each its own card) push X off the row.
+  for (let i = 0; i < FRIENDS_MAX; i++) ownerLog(`o3${i}`, 800 + i, NOW - 2 * HOUR + i * 60_000);
+  const cardsB = activityRowShows(activityCards());
+  check("acceptance (b): X is no longer on the Activity row", !cardsB.includes(X), cardsB);
+  const rowB = rowFor(cardsB);
+  check("…and is the first Discover pick, still in the 30-day window", rowB[0]?.tmdbId === X && rowB[0].source === "friends", rowB.slice(0, 5).map((r) => r.tmdbId));
+  check("…with the person who watched it on it", rowB[0]?.people.length === 1 && rowB[0].people[0].name === "Owner", rowB[0]?.people);
+  check("…a show the friend already watched is not there", !rowB.some((r) => r.tmdbId === 1399));
   s.dismissDiscover(W, X, NOW);
-  const after = composeDiscover({
-    friends: friendShows.map((f) => asItem(f.tmdbId, "friends")),
-    sprinkle: [],
-    season: [],
-    similar: [],
-    trending: [],
-    exclude,
-    dismissed: s.discoverDismissed(W),
-    seed: 1,
-  });
-  check("…and once dismissed, it is gone", !after.some((r) => r.tmdbId === X));
+  check("…and once dismissed, it is gone", !rowFor(cardsB).some((r) => r.tmdbId === X));
   s.close();
 }
 

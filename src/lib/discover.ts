@@ -4,9 +4,11 @@
  * small avatars of the people the viewer follows on tvlog who watched it.
  * Sources, in row order:
  *
- *  1. "friends": shows people the viewer follows on tvlog logged lately,
- *     by scoreFriendShows (how many of them, how recently, whether it is
- *     one of their favorites). First, at most SOCIAL_MAX.
+ *  1. "friends": shows people the viewer follows on tvlog logged in the
+ *     last 30 days, by scoreFriendShows (how many of them, whether it is
+ *     one of their favorites; not how recently). First, at most
+ *     SOCIAL_MAX. Shows on the home's Activity row are left out of the
+ *     whole row (the caller's exclusions).
  *  2. "favorite": one or two shows from those people's favorites, rotating
  *     day by day so a given favorite is not back for a while
  *     (pickSprinkle; deterministic from the date, no storage), set into
@@ -312,26 +314,31 @@ export interface FriendShow {
   tmdbId: number;
   // Distinct people who logged it, most recent first.
   people: string[];
+  // How many of them have it among their favorites.
+  favorited: number;
   score: number;
-  lastMs: number;
 }
 
-/** Recency: a log counts 1 today, half that every RECENCY_HALF_LIFE_DAYS. */
-export const RECENCY_HALF_LIFE_DAYS = 10;
+/** Each person who logged the show within the window counts this much, however recently. */
+export const PERSON_WEIGHT = 1;
 /** Added for each of those people who has the show (or a season or episode of it) in their favorites. */
 export const FAVORITE_BONUS = 0.5;
 /** At most this many social picks ("friends") in the row; the rest is fill. */
 export const SOCIAL_MAX = 12;
 
 /**
- * Shows people the viewer follows logged lately, best first. Each person
- * who logged the show adds 0.5^(days since their latest log / 10) (1 today,
- * 0.5 at ten days, 0.125 at a month), plus FAVORITE_BONUS when it is one of
- * their favorites; a show's score is the sum over those people. Ties: more
- * people, then the latest log, then the id. A favorite alone (no recent
- * log) is not a pick here: it is the sprinkle's pool (pickSprinkle).
+ * Shows people the viewer follows logged within the window (the caller's
+ * query bounds it: 30 days), best first. Not by freshness: the newest logs
+ * are the home's Activity row's, just below, and what is on it is left out
+ * of Discover anyway. Each person who logged the show adds PERSON_WEIGHT
+ * (1), plus FAVORITE_BONUS (0.5) when it is one of their favorites; a
+ * show's score is the sum over those people. Ties: more people, then more
+ * of them favoriting it, then an order shuffled by `seed` (dailySeed: the
+ * viewer and the day), so equal shows trade places day to day. A favorite
+ * alone (no log in the window) is not a pick here: it is the sprinkle's
+ * pool (pickSprinkle).
  */
-export function scoreFriendShows(logs: FriendLogRow[], favorites: FriendFavoriteRow[], nowMs: number): FriendShow[] {
+export function scoreFriendShows(logs: FriendLogRow[], favorites: FriendFavoriteRow[], seed: number): FriendShow[] {
   const faved = new Set(favorites.map((f) => `${f.tmdbId}|${f.did}`));
   const by = new Map<number, Map<string, number>>();
   for (const r of logs) {
@@ -339,19 +346,33 @@ export function scoreFriendShows(logs: FriendLogRow[], favorites: FriendFavorite
     if (!m) by.set(r.tmdbId, (m = new Map()));
     m.set(r.did, Math.max(m.get(r.did) ?? 0, r.atMs));
   }
+  const shuffle = (id: number) => dailySeed(String(seed), String(id));
   return [...by.entries()]
     .map(([tmdbId, m]) => {
-      const people = [...m.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
-      let score = 0;
-      for (const [did, at] of people) {
-        const days = Math.max(0, nowMs - at) / DAY_MS;
-        score += Math.pow(0.5, days / RECENCY_HALF_LIFE_DAYS) + (faved.has(`${tmdbId}|${did}`) ? FAVORITE_BONUS : 0);
-      }
-      return { tmdbId, people: people.map(([did]) => did), score, lastMs: people[0][1] };
+      const people = [...m.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).map(([did]) => did);
+      const favorited = people.filter((did) => faved.has(`${tmdbId}|${did}`)).length;
+      return { tmdbId, people, favorited, score: people.length * PERSON_WEIGHT + favorited * FAVORITE_BONUS };
     })
     .sort(
-      (a, b) => b.score - a.score || b.people.length - a.people.length || b.lastMs - a.lastMs || a.tmdbId - b.tmdbId,
+      (a, b) =>
+        b.score - a.score ||
+        b.people.length - a.people.length ||
+        b.favorited - a.favorited ||
+        shuffle(a.tmdbId) - shuffle(b.tmdbId) ||
+        a.tmdbId - b.tmdbId,
     );
+}
+
+/** What activityRowShows reads off a home Activity card (src/lib/friends/server.ts HomeRowItem). */
+export type ActivityCard = { kind: "log"; tmdbId: number } | { kind: "favorite"; subject: { tmdbId: number } };
+
+/**
+ * The shows on the home Activity row's cards (friendsRowFor's result, the
+ * very cards the page renders): a log card's show, a favorite card's shown
+ * subject. Discover leaves them all out: the row is right below it.
+ */
+export function activityRowShows(cards: ActivityCard[]): number[] {
+  return [...new Set(cards.map((c) => (c.kind === "log" ? c.tmdbId : c.subject.tmdbId)))];
 }
 
 /**
