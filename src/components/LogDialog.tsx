@@ -21,6 +21,7 @@ import {
 } from "@/lib/watchDate";
 import { ChevronDownIcon } from "@/components/ui/icons/ChevronDownIcon";
 import { apiFetch, apiJson } from "@/lib/client/apiFetch";
+import { tagEditBetween } from "@/lib/tagEdit";
 
 export interface LogTarget {
   tmdbId: number;
@@ -133,10 +134,6 @@ type View =
   | { kind: "edit"; watch: ExistingWatch; siblings: ExistingWatch[] }
   | { kind: "none" }
   | { kind: "failed"; message: string };
-
-function sameTags(a: string[], b: string[]): boolean {
-  return a.length === b.length && a.every((t, i) => t === b[i]);
-}
 
 // "Mon, Nov 30, 2026 · 9:41 PM" in the viewer's timezone; a coarse log shows
 // only what is known ("Mon, Nov 30, 2026", "Nov 2026", "2026").
@@ -447,11 +444,6 @@ export default function LogDialog({
       commitDraft();
       return;
     }
-    if (e.key === "Backspace" && draft === "" && chips.length > 0) {
-      e.preventDefault();
-      setChips((prev) => prev.slice(0, -1));
-      return;
-    }
     if (e.key === "ArrowDown" && showSuggestions) {
       e.preventDefault();
       setHighlight((h) => Math.min(h + 1, suggestions.length - 1));
@@ -753,7 +745,11 @@ export default function LogDialog({
         else if (wasP) changes.watchedAtPrecision = null;
       }
     }
-    if (!sameTags(tags, watch.tags)) changes.tags = tags;
+    // Tags go as a change (added / explicitly removed), applied by the route
+    // to the record's tags as stored, so a save never drops a tag the sheet
+    // didn't remove (src/lib/tagEdit.ts).
+    const tagEdit = tagEditBetween(watch.tags, tags);
+    if (tagEdit) Object.assign(changes, tagEdit);
     const text = note.trim();
     const vis = noteVisibilityFor(watch);
     if (text !== (watch.note ?? "").trim()) {

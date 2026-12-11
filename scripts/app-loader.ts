@@ -3,7 +3,9 @@
  * the "@/" alias to src/, transforms (not just strips) their TypeScript, and
  * swaps the few modules that need a running server (session, auth, the
  * appview service, guest tiers) for inert stubs. A check's fake agent goes in
- * globalThis.__tvlogFakeAgent (what getAuthedAgent / requireAgent answer).
+ * globalThis.__tvlogFakeAgent (what getAuthedAgent / requireAgent answer),
+ * and its session, if it needs one, in globalThis.__tvlogFakeSession (what
+ * getSession answers; {} otherwise).
  * TMDB stays off the disk (TVLOG_TMDB_CACHE=off) with a dummy key; a check
  * stubs fetch itself. A guest's TMDB allowance (takeGuestLookup) always
  * admits unless a check sets globalThis.__tvlogGuestLookup. Import it first: `import "./app-loader.ts";`.
@@ -19,7 +21,7 @@ delete process.env.TVLOG_DATA_DIR;
 
 const stub = (src: string) => `data:text/javascript,${encodeURIComponent(src)}`;
 const STUBS: Record<string, string> = {
-  "@/lib/session": stub(`export async function getSession() { return {}; }`),
+  "@/lib/session": stub(`export async function getSession() { return globalThis.__tvlogFakeSession ?? {}; }`),
   "@/lib/atproto/agent": stub(
     `export async function getAuthedAgent() { return globalThis.__tvlogFakeAgent ?? null; }`,
   ),

@@ -29,8 +29,10 @@ import {
   checkPrecision,
   checkTags,
   checkWatchedAt,
+  MAX_TAGS,
   parseRkey,
 } from "@/lib/watchEdit";
+import { applyTagEdit } from "@/lib/tagEdit";
 import { upstreamError } from "@/lib/apiErrors";
 import { isTvMediaType } from "@/lib/mediaType";
 
@@ -52,7 +54,12 @@ function intField(raw: unknown, min: number): number | null {
  * (resolveRouting — the diary space for spaces accounts, failing closed), like
  * PUT /api/log/note. Only the fields sent change; every other field is kept.
  *
- * Body: { rkey, watchedAt?, watchedAtPrecision?, tags?, note?, noteVisibility? }
+ * Body: { rkey, watchedAt?, watchedAtPrecision?, addTags?, removeTags?, tags?,
+ * note?, noteVisibility? } — `addTags` / `removeTags` (what the log sheet
+ * sends) change the record's tags as stored now: added ones are appended,
+ * removed ones dropped, every other tag kept (src/lib/tagEdit.ts). `tags`
+ * replaces the list outright (kept for clients from before; not sent with
+ * the other two).
  * — `noteVisibility` ("public" / "private", only with `note`) is the owner's
  * choice of home for the note, moving it when it differs (editLog); absent,
  * the account's routing decides, as before. `tags: []`
@@ -76,6 +83,7 @@ export const PUT = withAuth(async (agent, request) => {
   // are one value, so a new watchedAt without it is exact.
   let precision: WatchPrecision | null = null;
   let tags: string[] | undefined;
+  let tagEdit: { add: string[]; remove: string[] } | undefined;
   let note: string | undefined;
   if (body.watchedAt === null) {
     watchedAt = null;
@@ -97,6 +105,16 @@ export const PUT = withAuth(async (agent, request) => {
     if (!r.ok) return errorJson(r.error);
     tags = r.value;
   }
+  if (body.addTags !== undefined || body.removeTags !== undefined) {
+    if (tags !== undefined) return errorJson("tags is not sent with addTags / removeTags");
+    const add = checkTags(body.addTags ?? []);
+    if (!add.ok) return errorJson(add.error);
+    const remove = checkTags(body.removeTags ?? []);
+    if (!remove.ok) return errorJson(remove.error);
+    if (add.value.length > 0 || remove.value.length > 0) {
+      tagEdit = { add: add.value, remove: remove.value };
+    }
+  }
   if (body.note !== undefined) {
     const r = checkNote(body.note);
     if (!r.ok) return errorJson(r.error);
@@ -109,7 +127,7 @@ export const PUT = withAuth(async (agent, request) => {
     if (note === undefined) return errorJson("noteVisibility is sent with note");
     visibility = v.value;
   }
-  if (watchedAt === undefined && tags === undefined && note === undefined) {
+  if (watchedAt === undefined && tags === undefined && tagEdit === undefined && note === undefined) {
     return errorJson("Nothing to change");
   }
 
@@ -118,7 +136,7 @@ export const PUT = withAuth(async (agent, request) => {
     // The note follows routing.notes (private notes: space first, then the
     // public log without one); see editLog in @/lib/atproto/privateNotes.
     const space = routing.notes.spaceUri;
-    const changesOther = watchedAt !== undefined || tags !== undefined;
+    const changesOther = watchedAt !== undefined || tags !== undefined || tagEdit !== undefined;
     if (note !== undefined) {
       await prepareFriendsEdit(agent, did, routing.notes, visibility);
       await preparePrivateNote(agent, did, routing.notes, routing.diary, visibility, note);
@@ -137,8 +155,14 @@ export const PUT = withAuth(async (agent, request) => {
               // watchedAt and watchedAtPrecision are one value: null drops
               // both; a new watchedAt without a precision is exact.
               setWhen(record, watchedAt, precision);
-              if (tags !== undefined) {
-                if (tags.length > 0) record.tags = tags;
+              const nextTags = tagEdit
+                ? applyTagEdit(record.tags, tagEdit.add, tagEdit.remove)
+                : tags;
+              if (nextTags !== undefined) {
+                if (nextTags.length > MAX_TAGS) {
+                  throw new PrivateNoteError(`A watch can have up to ${MAX_TAGS} tags.`, 400);
+                }
+                if (nextTags.length > 0) record.tags = nextTags;
                 else delete record.tags;
               }
             }
