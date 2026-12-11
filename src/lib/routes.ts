@@ -74,3 +74,10 @@ export function personListHref(actor: string, rkey: string): string {
 export function personFollowingHref(actor: string): string {
   return `${profileHref(actor)}/following`;
 }
+
+// One note (the text of a log by `author`, a DID) and its replies:
+// /note/<author DID>/<log rkey>. Readable as the note is (a friends-only one
+// by its author and their mutual friends only; src/lib/notePage.ts).
+export function noteHref(author: string, rkey: string): string {
+  return `/note/${/^[A-Za-z0-9._:-]+$/.test(author) ? author : encodeURIComponent(author)}/${encodeURIComponent(rkey)}`;
+}

@@ -17,7 +17,8 @@ import { PencilIcon } from "@/components/ui/icons/PencilIcon";
 import { sectionHeading } from "@/components/ui/headings";
 import { apiFetch, readJson } from "@/lib/client/apiFetch";
 import NoteLike, { type NoteLikeProps } from "@/components/NoteLike";
-import { useNoteReplies, type NoteRepliesProps } from "@/components/NoteReplies";
+import { NoteReplyLink, type NoteRepliesProps } from "@/components/NoteReplies";
+import { noteControlsEnd } from "@/components/ui/noteControls";
 
 // The lexicon's limit on at.stim.tv.log#note (also enforced by
 // PUT /api/log/note).
@@ -37,7 +38,7 @@ export interface NoteWatch {
   // Its heart (likes on notes): on your own note, the count of likes and
   // who; absent for a private note or without the index.
   like?: NoteLikeProps;
-  // Its replies (a bubble with the count, the thread inline); absent for a
+  // Its replies (a bubble with the count, opening the note's page); absent for a
   // private note or without the index.
   replies?: NoteRepliesProps;
 }
@@ -276,16 +277,15 @@ function NoteRow({
   editLabel: string;
   editable: boolean;
   onChange: (saved: SavedNote) => void;
-  // The note's replies: the bubble beside the heart, the thread under the text.
+  // The note's replies: the bubble beside the heart (it opens the note's page).
   replies?: NoteRepliesProps;
 }) {
   const [editing, setEditing] = useState(false);
   const textId = useId();
-  const thread = useNoteReplies(replies);
   const side =
-    aside || thread.button ? (
+    aside || replies ? (
       <>
-        {thread.button}
+        {replies && <NoteReplyLink {...replies} />}
         {aside}
       </>
     ) : null;
@@ -302,7 +302,7 @@ function NoteRow({
       {side ? (
         <div className="flex items-start gap-2">
           <div className="min-w-0 flex-1">{meta}</div>
-          <div className="flex pt-2.5">{side}</div>
+          <div className={`${noteControlsEnd} pt-2.5`}>{side}</div>
         </div>
       ) : (
         meta
@@ -333,7 +333,6 @@ function NoteRow({
       ) : (
         text
       )}
-      {!editing && thread.thread}
     </li>
   );
 }
@@ -539,7 +538,7 @@ export interface FriendNoteEntry {
   href?: string;
   // The heart: like it (and, on a friends-only note, only your own state).
   like?: NoteLikeProps;
-  // Its replies (the thread inline).
+  // Its replies (the count, opening the note's page).
   replies?: NoteRepliesProps;
 }
 

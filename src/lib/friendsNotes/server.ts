@@ -874,17 +874,27 @@ export async function friendNoteTextsFor(opts: {
  * they couldn't read. Never throws.
  */
 export async function friendNoteReadable(viewerAgent: Agent, viewer: string, author: string, rkey: string): Promise<boolean> {
+  return (await friendNoteText(viewerAgent, viewer, author, rkey)) !== null;
+}
+
+/**
+ * `author`'s friends-only note at `rkey` as `viewer` may read it (the rules
+ * of friendNoteReadable), or null. The text is held in memory only (the
+ * same per-viewer cache as the notes sections). Never throws.
+ */
+export async function friendNoteText(viewerAgent: Agent, viewer: string, author: string, rkey: string): Promise<string | null> {
   try {
     const st = store();
-    if (!st || viewer === author || !st.tvMutual(viewer, author) || !st.hasFriendsNote(author, rkey)) return false;
+    if (!st || viewer === author || !st.tvMutual(viewer, author) || !st.hasFriendsNote(author, rkey)) return null;
     let hit = cachedText(viewer, author);
     if (!hit || !hit.texts.has(rkey)) {
       await S.gate.run(() => fetchAuthor(viewerAgent, viewer, author));
       hit = cachedText(viewer, author);
     }
-    return !!hit?.texts.has(rkey) && st.tvMutual(viewer, author);
+    const text = hit?.texts.get(rkey);
+    return text && st.tvMutual(viewer, author) ? text : null;
   } catch {
-    return false;
+    return null;
   }
 }
 

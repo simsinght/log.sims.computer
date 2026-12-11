@@ -10,7 +10,7 @@ import { getStore } from "@/lib/appview/service";
 import { profilesFor } from "@/lib/friends/server";
 import { friendName } from "@/lib/friends/feed";
 import { getShowDetailShared, type ShowDetail } from "@/lib/tmdb";
-import { episodeHref, seasonHref, showHref } from "@/lib/routes";
+import { episodeHref, noteHref, seasonHref, showHref } from "@/lib/routes";
 import { count } from "@/lib/metrics/counters";
 import { singleton } from "@/lib/singleton";
 import { NOTIFY_LIMITS, decodeCursor, encodeCursor, isUnread, parseReplyNotificationSubject, type NotificationKind } from "./core";
@@ -52,7 +52,7 @@ export type NotificationItem =
       actor: NotificationActor;
       /** "Severance S2E9" (or just the show), when known. */
       what: string | null;
-      /** The page with the note on it, at that note's thread (open). */
+      /** The note's page (/note/<you>/<rkey>: the note, its replies, the composer). */
       href: string | null;
     };
 
@@ -142,11 +142,14 @@ export async function notificationsFor(
         const title = s ? titles.get(s.tmdbId) ?? null : null;
         const ep = s && s.season !== null && s.episode !== null ? `S${s.season}E${s.episode}` : null;
         const what = title ? (ep ? `${title} ${ep}` : title) : null;
-        // A reply opens that note's thread (src/components/NoteReplies.tsx reads the hash).
-        const hash = r.kind === "reply" && noteRkey ? `#replies-${noteRkey}` : "#notes";
-        const href = s
-          ? `${s.season !== null && s.episode !== null ? episodeHref(s.tmdbId, s.season, s.episode) : s.season !== null ? seasonHref(s.tmdbId, s.season) : showHref(s.tmdbId)}${hash}`
-          : null;
+        // A reply opens the note's own page (its replies and the composer);
+        // a like, the page with the note on it, at the notes.
+        const href =
+          r.kind === "reply" && noteRkey
+            ? noteHref(viewer, noteRkey)
+            : s
+              ? `${s.season !== null && s.episode !== null ? episodeHref(s.tmdbId, s.season, s.episode) : s.season !== null ? seasonHref(s.tmdbId, s.season) : showHref(s.tmdbId)}#notes`
+              : null;
         items.push({ ...base, kind: r.kind === "reply" ? "reply" : "like", what, href });
         break;
       }

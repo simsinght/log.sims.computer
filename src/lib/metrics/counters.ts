@@ -124,6 +124,8 @@ export const COUNTERS = [
   "replies.refused",
   "replies.rateLimited",
   "replies.threads",
+  "replies.notePages",
+  "replies.notePagesNotFound",
   "replies.threadMs",
   "replies.friendsFetches",
   "replies.friendsFetchFailures",

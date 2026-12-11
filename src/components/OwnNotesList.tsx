@@ -15,7 +15,7 @@ import {
 } from "@/lib/useHistorySnapshot";
 import type { ListPart } from "@/lib/historySnapshot";
 import type { OwnNoteEntry, OwnNotesPage } from "@/lib/ownNotes";
-import { useNoteReplies } from "@/components/NoteReplies";
+import { NoteReplyLink } from "@/components/NoteReplies";
 import { noteHomeLabel, type NoteHome, type NotesFilter } from "@/lib/ownNotesCore";
 
 const ENDPOINT = "/api/profile/notes";
@@ -62,19 +62,16 @@ function NoteEntry({
   const [editing, setEditing] = useState(false);
   const label = noteHomeLabel(entry.home);
   const name = entry.title ? `${entry.title} ${entry.episodeLine}` : entry.episodeLine;
-  // Replies on a public or friends note: the bubble on the meta line, the thread under the text.
-  const replies = useNoteReplies(
-    account && entry.replyCount !== undefined && entry.home !== "private" && entry.note !== null
-      ? {
-          author: account,
-          rkey: entry.rkey,
-          audience: entry.home === "friends" ? "friends" : "public",
-          count: entry.replyCount,
-          viewer: account,
-          label: entry.episodeLine.split(" · ")[0] ?? entry.episodeLine,
-        }
-      : null,
-  );
+  // Replies on a public or friends note: the bubble on the meta line, opening the note's page.
+  const replies =
+    account && entry.replyCount !== undefined && entry.home !== "private" && entry.note !== null ? (
+      <NoteReplyLink
+        author={account}
+        rkey={entry.rkey}
+        count={entry.replyCount}
+        label={entry.episodeLine.split(" · ")[0] ?? entry.episodeLine}
+      />
+    ) : null;
   return (
     <li className="py-3">
       {/* Title and episode together are the link (a direct child of the
@@ -93,7 +90,7 @@ function NoteEntry({
         )}
         {!editing && entry.note !== null && (
           <span className="-my-3 -mr-2 ml-auto flex items-center">
-            {replies.button}
+            {replies}
             <button
               type="button"
               onClick={() => setEditing(true)}
@@ -127,7 +124,6 @@ function NoteEntry({
         {!editing && entry.tags && entry.tags.length > 0 && (
           <p className="mt-1 truncate text-xs text-gray-500">{entry.tags.join(" · ")}</p>
         )}
-        {!editing && replies.thread}
       </div>
     </li>
   );

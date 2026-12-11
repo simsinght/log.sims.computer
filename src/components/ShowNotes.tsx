@@ -27,18 +27,18 @@ import type { NoteRepliesProps } from "@/components/NoteReplies";
 
 /** Reply counts for the viewer's OWN notes (replies.ts replyView). A private note has none. */
 async function ownReplies(
-  rows: { rkey: string; notePrivate?: boolean; noteFriends?: boolean; label: string }[],
+  rows: { rkey: string; notePrivate?: boolean; label: string }[],
 ): Promise<Map<string, NoteRepliesProps>> {
   const out = new Map<string, NoteRepliesProps>();
   const viewer = (await getSession()).did;
   if (!viewer) return out;
   const notes = rows
     .filter((r) => !r.notePrivate)
-    .map((r) => ({ author: viewer, rkey: r.rkey, audience: (r.noteFriends ? "friends" : "public") as NoteAudience, label: r.label }));
+    .map((r) => ({ author: viewer, rkey: r.rkey, label: r.label }));
   const views = replyViewsFor(viewer, notes);
   for (const n of notes) {
     const view = views.get(`${viewer}/${n.rkey}`);
-    if (view) out.set(n.rkey, { author: viewer, rkey: n.rkey, audience: n.audience, count: view.count, viewer, label: n.label });
+    if (view) out.set(n.rkey, { author: viewer, rkey: n.rkey, count: view.count, label: n.label });
   }
   return out;
 }
@@ -241,9 +241,7 @@ export async function FriendNotes({
       replies: {
         author: it.did,
         rkey: it.rkey,
-        audience: "friends" as const,
         count: replyViews.get(`${it.did}/${it.rkey}`)?.count ?? 0,
-        viewer,
         label: it.season !== null && it.episode !== null ? shortLabel(it.season, it.episode) : "this episode",
       },
       ...(!onEpisode && it.season !== null && it.episode !== null

@@ -14,7 +14,8 @@ import { HeartIcon } from "@/components/ui/icons/HeartIcon";
 import { Poster } from "@/components/ui/Poster";
 import type { ActivityItem, ActivityNote } from "@/lib/friends/server";
 import NoteLike from "@/components/NoteLike";
-import { useNoteReplies } from "@/components/NoteReplies";
+import { NoteReplyLink } from "@/components/NoteReplies";
+import { noteControlsEnd } from "@/components/ui/noteControls";
 
 /**
  * /activity: what the people you follow on tvlog have logged, as a feed of
@@ -343,32 +344,20 @@ function Notes({ it, viewer }: { it: LogItem; viewer: string }) {
 function NoteBody({ note, label, author, viewer }: { note: ActivityNote; label: string | null; author: string; viewer: string }) {
   const [shown, setShown] = useState(note.watched);
   const meta = [label, note.friends ? "Friends" : null].filter(Boolean).join(" · ");
-  // Replies only once the note is shown (the "Note" reveal gates them too).
-  const replies = useNoteReplies(
-    viewer
-      ? {
-          author,
-          rkey: note.rkey,
-          audience: note.friends ? "friends" : "public",
-          count: note.replyCount,
-          viewer,
-          label: `S${note.season}E${note.episode}`,
-        }
-      : null,
-  );
   return (
     <div className="mb-2">
       {meta && <p className="text-xs text-gray-600">{meta}</p>}
       {shown ? (
-        // The heart sits right of the text, level with its first line; only
-        // once the note is shown (a hidden note can't be liked unread).
+        // The reply control and the heart sit right of the text, level with
+        // its first line; only once the note is shown (a hidden note can't be
+        // liked or replied to unread).
         <div className="flex items-start gap-2">
           <div className="min-w-0 flex-1">
             <ClampedText text={note.text} />
           </div>
           {viewer && (
-            <div className="flex">
-              {replies.button}
+            <div className={noteControlsEnd}>
+              <NoteReplyLink author={author} rkey={note.rkey} count={note.replyCount} label={`S${note.season}E${note.episode}`} />
               <NoteLike
                 author={author}
                 rkey={note.rkey}
@@ -390,7 +379,6 @@ function NoteBody({ note, label, author, viewer }: { note: ActivityNote; label: 
           Note
         </button>
       )}
-      {shown && replies.thread}
     </div>
   );
 }

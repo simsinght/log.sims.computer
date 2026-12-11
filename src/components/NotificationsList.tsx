@@ -133,7 +133,14 @@ function Line({ it }: { it: NotificationItem }) {
     case "reply":
       return (
         <p>
-          {who} {it.kind === "like" ? "liked" : "replied to"} your note
+          {who} {it.kind === "like" ? "liked" : "replied to"}{" "}
+          {it.kind === "reply" && it.href && !it.what ? (
+            <Link href={it.href} prefetch={false} className="text-gray-200 hover:text-white">
+              your note
+            </Link>
+          ) : (
+            "your note"
+          )}
           {it.what && (
             <>
               {" on "}

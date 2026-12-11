@@ -403,6 +403,43 @@ body:has(.hero-under-header) .top-edge-strip {
 }
 
 /*
+ * The note page's reply composer (NoteReplies.tsx), fixed at the bottom on
+ * every width, in the page's column: the same glass and spot as /history's
+ * bar (FloatingNav shows no button on /note), rounded less as it grows to a
+ * few lines. While the field has focus it rides `--kb` 8px above the
+ * keyboard (useKeyboardLift).
+ */
+.note-composer {
+  position: fixed;
+  z-index: 50;
+  left: max(calc(1rem + env(safe-area-inset-left)), calc(50% - 21rem + 1rem));
+  right: max(calc(1rem + env(safe-area-inset-right)), calc(50% - 21rem + 1rem));
+  bottom: calc(1.5rem + env(safe-area-inset-bottom));
+  border-radius: 24px;
+}
+.note-composer[data-keyboard] {
+  bottom: calc(var(--kb, 0px) + 8px);
+}
+.note-composer-fade {
+  position: fixed;
+  z-index: 40;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  pointer-events: none;
+  height: calc(1.5rem + 48px + 28px + env(safe-area-inset-bottom));
+  background: linear-gradient(
+    to top,
+    rgb(10 10 10 / 0.85) 0%,
+    rgb(10 10 10 / 0.6) 55%,
+    rgb(10 10 10 / 0) 100%
+  );
+}
+.note-composer[data-keyboard] + .note-composer-fade {
+  display: none;
+}
+
+/*
  * Phones: room under every page with the floating corner, so its last row
  * scrolls clear of it (the home screen's own padding already does). On top
  * of each page's own bottom padding (at least 3rem): Home alone reaches
