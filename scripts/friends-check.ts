@@ -911,7 +911,7 @@ console.log("/activity: paging over the collapsed window (no run split or repeat
   check("a cursor whose item is gone resumes after its time", stale.items.every((i) => i.createdMs < T0 - DAY) && stale.items.length === 4);
 }
 
-console.log("/activity notes: who sees which, spoilers, retention, no text in logs/metrics");
+console.log("/activity notes: who sees which, retention, no text in logs/metrics");
 {
   const h = harness();
   const V = did(7900); // viewer
@@ -934,10 +934,8 @@ console.log("/activity notes: who sees which, spoilers, retention, no text in lo
   check("friends-only notes: only a current mutual's (M), not a one-way follow (F) or a stranger", fr.length === 1 && fr[0].did === M, fr.map((r) => r.did));
   h.store.applyDelete(M, "at.stim.tv.follow", V);
   check("...and not once the mutual unfollows", h.store.friendNotesForLogs(V, [{ did: M, rkey: rk(1) }]).length === 0);
-  // Spoilers: the viewer's own diary decides.
-  check("viewer hasn't logged S1E1 of 500: hidden", !h.store.hasWatchedEpisode(V, 500, 1, 1));
+  // No spoiler gating: whether the viewer logged the episode changes nothing (the note shows inline).
   h.store.applyUpsert(V, "at.stim.tv.log", rk(50), "bafyv", "repo", { tmdbId: "500", mediaType: "tv", season: 1, episode: 1, watchedAt: iso(T0) });
-  check("viewer logged S1E1 of 500: shown inline", h.store.hasWatchedEpisode(V, 500, 1, 1) && !h.store.hasWatchedEpisode(V, 500, 1, 2));
   // The activity page carries the run's member logs, so notes attach per episode.
   const page = h.f.activityPage(V, null, 30);
   const fItem = page.items.find((i) => i.did === F && i.kind === "log");

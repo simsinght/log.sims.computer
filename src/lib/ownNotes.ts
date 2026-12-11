@@ -77,7 +77,10 @@ async function candidates(agent: Caller, routing: RecordRouting): Promise<NoteCa
       ? ownFriendsNoteKeys(agent, did)
       : Promise.resolve(new Set<string>()),
   ]);
-  return noteCandidates(watches.filter(isFilterableWatch), { privateNotes, friends });
+  const cands = noteCandidates(watches.filter(isFilterableWatch), { privateNotes, friends });
+  // A diary kept in a space has no public log: its notes are as private as
+  // the diary (the note page labels them so too, src/lib/notePage.ts).
+  return repo ? cands : cands.map((c) => ({ ...c, home: "private" as const }));
 }
 
 // Notes this sign-in can't read but a new sign-in would (by the indexes,
@@ -153,7 +156,7 @@ export async function ownNotesCount(agent: Caller, routing: RecordRouting): Prom
  * One of the owner's own notes by its log's rkey, in whichever home it is
  * kept (the note page, src/lib/notePage.ts): the log, the home, the text.
  * Null when the log has no note this sign-in can read. A diary kept in a
- * space has no public log: its notes count as private there.
+ * space has no public log: its notes count as private (candidates()).
  */
 export async function ownNote(
   agent: Caller,
@@ -165,5 +168,5 @@ export async function ownNote(
   const text =
     c.home === "friends" ? ((await ownFriendsNoteTexts(agent, agent.did, [rkey])).get(rkey) ?? null) : (c.text ?? null);
   if (!text?.trim()) return null;
-  return { watch: c.watch, home: routing.diary.kind === "publicRepo" ? c.home : "private", text: text.trim() };
+  return { watch: c.watch, home: c.home, text: text.trim() };
 }

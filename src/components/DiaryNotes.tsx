@@ -122,6 +122,7 @@ export function NoteEditor({
   ariaLabel,
   onDone,
   onCancel,
+  refresh = true,
 }: {
   rkey: string;
   initial: string;
@@ -131,6 +132,9 @@ export function NoteEditor({
   ariaLabel: string;
   onDone: (saved: SavedNote) => void;
   onCancel: () => void;
+  // Refresh the router after a save (drops cached copies of the pages the
+  // note shows on). Off when the caller refreshes, or goes back, itself.
+  refresh?: boolean;
 }) {
   const router = useRouter();
   const [value, setValue] = useState(initial);
@@ -160,7 +164,7 @@ export function NoteEditor({
       // The note shows on the episode, season and show pages: drop cached
       // copies of them (the watch index is write-through, so this re-render
       // already carries the new text).
-      router.refresh();
+      if (refresh) router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't save the note.");
       setSaving(null);

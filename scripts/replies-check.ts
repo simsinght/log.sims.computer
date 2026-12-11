@@ -469,9 +469,18 @@ console.log("wiring (source)");
     const code = src(f);
     check(`${f}: no heart, reply count or edit control on note rows`, !/<NoteLike\b|NoteReplyLink|replyCount|data-note-replies|data-note-like|aria-label=\{`Edit note/.test(code));
   }
-  check("note rows link to the note's page (show/season/episode notes, friends' notes, your notes, Activity)", /href=\{noteHref\(author, w\.rkey\)\}/.test(src("src/components/DiaryNotes.tsx")) && /href=\{noteHref\(author, item\.rkey\)\}/.test(src("src/components/DiaryNotes.tsx")) && /noteHref: noteHref\(it\.did, it\.rkey\)/.test(src("src/components/ShowNotes.tsx")) && /href=\{noteHref\(entry\.author, entry\.rkey\)\}/.test(src("src/components/OwnNotesList.tsx")) && /const href = noteHref\(author, note\.rkey\)/.test(src("src/components/ActivityFeed.tsx")));
+  check("note rows link to the note's page (show/season/episode notes, friends' notes, your notes, Activity)", /href=\{noteHref\(author, w\.rkey\)\}/.test(src("src/components/DiaryNotes.tsx")) && /href=\{noteHref\(author, item\.rkey\)\}/.test(src("src/components/DiaryNotes.tsx")) && /noteHref: noteHref\(it\.did, it\.rkey\)/.test(src("src/components/ShowNotes.tsx")) && /href=\{noteHref\(entry\.author, entry\.rkey\)\}/.test(src("src/components/OwnNotesList.tsx")) && /href=\{noteHref\(author, note\.rkey\)\}/.test(src("src/components/ActivityFeed.tsx")));
   const feed = src("src/components/ActivityFeed.tsx");
-  check("Activity: a note on an episode you haven't logged isn't shown; its \"Note\" opens the page", /if \(!note\.watched\) \{[\s\S]{0,400}<Link\s+href=\{href\}[\s\S]{0,300}>\s*Note\s*<\/Link>/.test(feed) && !/note\.text[\s\S]{0,40}\}[\s\S]*if \(!note\.watched\)/.test(feed));
+  check("Activity: every note shows inline, no spoiler gating (no \"Note\" placeholder, no watched lookup)", !/note\.watched|data-note-row=\{?"hidden"|>\s*Note\s*</.test(feed) && !/hasWatchedEpisode/.test(src("src/lib/friends/server.ts")));
+  // Lists come back fresh after a note is edited or deleted on its page.
+  const settle = src("src/components/RouterSettle.tsx");
+  check("RouterSettle is mounted for every page", /<RouterSettle \/>/.test(src("src/app/layout.tsx")));
+  check("RouterSettle wakes a refresh and every back/forward (a state update after each), and puts the scroll back", /r\.refresh = \(\) => \{\s*original\(\);\s*nudge\(\);/.test(settle) && /addEventListener\("popstate", onPopState\)/.test(settle) && /setTick\(\(n\) => n \+ 1\)/.test(settle) && /window\.scrollTo\(0, y\)/.test(settle));
+  const notePage = src("src/components/NotePage.tsx");
+  check("deleting on the note page goes back and refreshes that page in place (no reload)", /refreshOnReturn\(\);\s*router\.back\(\);/.test(notePage) && !/location\.reload/.test(notePage) && /refresh=\{false\}/.test(notePage));
+  check("an edit on the note page refreshes the router (the lists' cached copies go)", /setEditing\(false\);\s*router\.refresh\(\);/.test(notePage));
+  check("Activity's feed is keyed on its first page, so a refresh replaces its state", /<ActivityFeed key=\{feedKey\(first\.items\)\}/.test(src("src/app/activity/page.tsx")));
+  check("own notes: a diary kept in a space lists its notes as Private, as the note page does", /repo \? cands : cands\.map\(\(c\) => \(\{ \.\.\.c, home: "private" as const \}\)\)/.test(src("src/lib/ownNotes.ts")));
   check("the editor lives on the note page only", walk("src").filter((f) => /<NoteEditor\b/.test(src(f))).sort().join() === [path.join("src", "components", "DiaryNotes.tsx"), path.join("src", "components", "NotePage.tsx")].join());
   const ui = src("src/components/NoteReplies.tsx");
   check("replies render as text only (no innerHTML, no auto-linking)", !/dangerouslySetInnerHTML|linkify|autolink/i.test(ui + src("src/components/NotePage.tsx")) && /whitespace-pre-wrap/.test(ui));

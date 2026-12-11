@@ -306,11 +306,11 @@ function EventRow({ it, ago }: { it: EventItem; ago: string | null }) {
 
 /**
  * An item's notes: public ones, and friends-only ones by mutuals (a quiet
- * "Friends"). Each is one link to its page (/note/<did>/<rkey>: its likes,
- * replies and the composer live there, not here). No spoilers: a note on an
- * episode the viewer hasn't logged isn't shown here; its quiet "Note" opens
- * the page. A run ("3 eps") shows "2 notes", which opens them, each
- * labelled with its episode, by the same rule.
+ * "Friends" leading the note's text). Each shows inline, clamped to four
+ * lines, and is one link to its page (/note/<did>/<rkey>: its likes,
+ * replies and the composer live there, not here). No spoiler gating (the
+ * owner's call: most notes aren't spoilers). A run ("3 eps") shows
+ * "2 notes", which opens them, each labelled with its episode.
  */
 // Notes sit full width under their entry row, from the still's left edge.
 function Notes({ it }: { it: LogItem }) {
@@ -338,32 +338,18 @@ function Notes({ it }: { it: LogItem }) {
 
 function NoteBody({ note, label, author }: { note: ActivityNote; label: string | null; author: string }) {
   const meta = [label, note.friends ? "Friends" : null].filter(Boolean).join(" · ");
-  const href = noteHref(author, note.rkey);
-  if (!note.watched) {
-    return (
-      <div className="mb-1">
-        {meta && <p className="text-xs text-gray-600">{meta}</p>}
-        <Link
-          href={href}
-          prefetch={false}
-          className="-ml-2 inline-flex min-h-11 items-center px-2 text-xs font-medium text-gray-400 hover:text-gray-200"
-          aria-label="Note (you haven't logged this episode): open it"
-          data-note-row="hidden"
-        >
-          Note
-        </Link>
-      </div>
-    );
-  }
   return (
     <Link
-      href={href}
+      href={noteHref(author, note.rkey)}
       prefetch={false}
       className="-mx-2 mb-1 block min-h-11 rounded-md px-2 py-1.5 transition-opacity active:opacity-60"
       data-note-row
     >
-      {meta && <span className="block text-xs text-gray-600">{meta}</span>}
-      <span className="line-clamp-4 whitespace-pre-wrap break-words text-sm leading-relaxed text-gray-300">{note.text}</span>
+      <span className="line-clamp-4 whitespace-pre-wrap break-words text-sm leading-relaxed text-gray-300">
+        {/* The episode (in a run) and "Friends" lead the note's own text, quietly. */}
+        {meta && <span className="text-gray-500">{meta} · </span>}
+        {note.text}
+      </span>
     </Link>
   );
 }

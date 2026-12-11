@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { refreshOnReturn } from "@/components/RouterSettle";
 import NoteLike from "@/components/NoteLike";
 import { NoteEditor } from "@/components/DiaryNotes";
 import { useNoteChoice } from "@/components/NoteVisibility";
@@ -22,8 +23,7 @@ import type { NotePageData } from "@/lib/notePage";
  * own note, "Edit" opens the same editor the note rows used to (text,
  * Public / Friends / Private, "Delete note", and the same sign-in-again
  * line); deleting goes back where you came from. A private note has no
- * likes or replies. No spoiler reveal here: Activity's hidden notes open
- * this page on purpose.
+ * likes or replies.
  */
 export default function NoteView({ note, viewer }: { note: NotePageData; viewer: string }) {
   const router = useRouter();
@@ -42,20 +42,13 @@ export default function NoteView({ note, viewer }: { note: NotePageData; viewer:
   const home = note.audience === "friends" ? "Friends" : note.audience === "private" ? "Private" : null;
 
   // The note is gone: back where you came from (or its episode on a direct
-  // load). Going back restores that page as it was, deleted note and all,
-  // and a router refresh there doesn't replace its streamed notes section,
-  // so once its URL is back the page is loaded again (the browser keeps the
-  // scroll).
+  // load). That page comes back from the router's cache at once, scroll and
+  // all, still showing the note; it is then refreshed in place
+  // (refreshOnReturn, RouterSettle).
   function leave() {
     if (window.history.length > 1) {
-      const from = window.location.pathname;
-      const started = Date.now();
-      const settle = () => {
-        if (window.location.pathname !== from) window.location.reload();
-        else if (Date.now() - started < 5_000) setTimeout(settle, 50);
-      };
+      refreshOnReturn();
       router.back();
-      setTimeout(settle, 50);
     } else router.replace(epHref);
   }
 
@@ -107,11 +100,15 @@ export default function NoteView({ note, viewer }: { note: NotePageData; viewer:
             initialPrivate={note.audience === "private"}
             initialFriends={note.audience === "friends"}
             ariaLabel={`Note for ${label}`}
+            refresh={false}
             onCancel={() => setEditing(false)}
             onDone={(saved) => {
               if (!saved.note) return leave();
-              // The editor refreshes the page: the new text and home come back with it.
+              // The new text and home come back with the refresh (which also
+              // drops the cached copies of the lists the note is on; going
+              // back fetches them again, RouterSettle keeps the scroll).
               setEditing(false);
+              router.refresh();
             }}
           />
         </div>

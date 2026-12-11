@@ -431,16 +431,15 @@ export async function suggestionsFor(viewer: string, waitMs: number = FRIENDS_WA
 }
 
 /**
- * A note on an /activity item: the episode it is about, the text, whether
- * it is friends-only, and whether the viewer has logged that episode (if
- * not, the page hides it behind a tap: no spoilers).
+ * A note on an /activity item: the episode it is about, the text, and
+ * whether it is friends-only. Shown inline whether or not the viewer has
+ * logged that episode (no spoiler gating: the owner's call).
  */
 export interface ActivityNote {
   season: number;
   episode: number;
   text: string;
   friends: boolean;
-  watched: boolean;
   /** The note's log (its page: /note/<did>/<rkey>, where its likes and replies are). */
   rkey: string;
 }
@@ -527,7 +526,6 @@ export async function activityFor(
           episode: m.episode,
           text,
           friends: fr !== undefined,
-          watched: store.hasWatchedEpisode(viewer, it.tmdbId, m.season, m.episode),
           rkey: m.rkey,
         });
       }
