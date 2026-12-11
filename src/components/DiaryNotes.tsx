@@ -269,18 +269,6 @@ function NoteRow({ href, note, meta }: { href: string; note: string; meta: React
 const metaLine = "block pb-1 pt-3 text-xs text-gray-500";
 const metaRow = `${metaLine} flex gap-1.5`;
 
-// A small grey word after the date for a note kept in the private space
-// ("Private") or the friends space ("Friends").
-function PrivateMark({ show, friends, lead = true }: { show?: boolean; friends?: boolean; lead?: boolean }) {
-  if (!show && !friends) return null;
-  return (
-    <>
-      {lead && <span className="text-gray-600"> · </span>}
-      <span className="text-gray-600">{show ? "Private" : "Friends"}</span>
-    </>
-  );
-}
-
 /** The "Notes" heading and the hairline-divided rows under it. */
 function NotesList({
   className,
@@ -372,12 +360,7 @@ export function EpisodeNotes({
           note={w.note as string}
           meta={
             <span className={metaLine}>
-              {w.watchedAt ? (
-                <WatchDate iso={w.watchedAt} precision={w.watchedAtPrecision} />
-              ) : w.notePrivate || w.noteFriends ? null : (
-                "\u00a0"
-              )}
-              <PrivateMark show={w.notePrivate} friends={w.noteFriends} lead={!!w.watchedAt} />
+              {w.watchedAt ? <WatchDate iso={w.watchedAt} precision={w.watchedAtPrecision} /> : "\u00a0"}
             </span>
           }
         />
@@ -410,12 +393,6 @@ export function NotesSection({ author, items }: { author: string; items: NoteLis
                   <span className="shrink-0">
                     <WatchDate iso={item.watchedAt} precision={item.watchedAtPrecision} />
                   </span>
-                </>
-              )}
-              {(item.notePrivate || item.noteFriends) && (
-                <>
-                  <span className="text-gray-600">·</span>
-                  <span className="shrink-0 text-gray-600">{item.notePrivate ? "Private" : "Friends"}</span>
                 </>
               )}
             </span>

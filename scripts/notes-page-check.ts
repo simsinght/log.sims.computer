@@ -31,7 +31,6 @@ import {
   episodeLine,
   homeCounts,
   noteCandidates,
-  noteHomeLabel,
   notesPage,
   parseNotesFilter,
 } from "../src/lib/ownNotesCore.ts";
@@ -146,7 +145,6 @@ console.log("\n/profile/notes: one list across the homes");
   check("a friends note whose log is gone never shows", !cands.some((c) => c.watch.rkey === "zz-no-log"));
   const counts = homeCounts(cands);
   check("counts per home", counts.all === 6 && counts.public === 2 && counts.friends === 2 && counts.private === 2, counts);
-  check("labels: nothing for Public", noteHomeLabel("public") === null && noteHomeLabel("friends") === "Friends" && noteHomeLabel("private") === "Private");
   check("episode line", episodeLine(2, 9, "The One") === "S2E9 · The One" && episodeLine(2, 9, null) === "S2E9");
   check("filter parsing", parseNotesFilter("friends") === "friends" && parseNotesFilter("x") === "all" && parseNotesFilter(null) === "all");
   const onlyFriends = notesPage(cands, { filter: "friends" });

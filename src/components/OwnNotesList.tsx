@@ -14,7 +14,7 @@ import {
 } from "@/lib/useHistorySnapshot";
 import type { ListPart } from "@/lib/historySnapshot";
 import type { OwnNoteEntry, OwnNotesPage } from "@/lib/ownNotes";
-import { noteHomeLabel, type NotesFilter } from "@/lib/ownNotesCore";
+import type { NotesFilter } from "@/lib/ownNotesCore";
 import { noteHref } from "@/lib/routes";
 
 const ENDPOINT = "/api/profile/notes";
@@ -46,12 +46,11 @@ function combine(have: OwnNoteEntry[], rows: OwnNoteEntry[]): OwnNoteEntry[] {
 }
 
 /**
- * One note: what it is on (title, episode), when and where it is kept, and
+ * One note: what it is on (title, episode), when, and
  * the text (four lines at most), the whole row one link to the note's page,
  * where its likes, replies and editing live.
  */
 function NoteEntry({ entry }: { entry: OwnNoteEntry }) {
-  const label = noteHomeLabel(entry.home);
   return (
     <li>
       <Link
@@ -64,12 +63,6 @@ function NoteEntry({ entry }: { entry: OwnNoteEntry }) {
         <span className="block truncate text-xs text-gray-400">{entry.episodeLine}</span>
         <span className="flex items-center gap-1.5 pt-0.5 text-xs text-gray-500">
           {entry.watchedAt && <WatchDate iso={entry.watchedAt} precision={entry.watchedAtPrecision} />}
-          {label && (
-            <>
-              {entry.watchedAt && <span className="text-gray-600">·</span>}
-              <span className="text-gray-600">{label}</span>
-            </>
-          )}
         </span>
         {entry.note !== null ? (
           <span className="mt-1.5 line-clamp-4 whitespace-pre-wrap break-words text-sm leading-relaxed text-gray-300">

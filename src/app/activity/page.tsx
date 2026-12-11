@@ -13,7 +13,7 @@ function feedKey(items: Awaited<ReturnType<typeof activityFor>>["items"]): strin
   const h = createHash("sha256");
   for (const it of items) {
     h.update(it.key);
-    if (it.kind === "log") for (const n of it.notes) h.update(`\u0000${n.rkey}\u0000${n.friends ? "f" : "p"}\u0000${n.text}`);
+    if (it.kind === "log") for (const n of it.notes) h.update(`\u0000${n.rkey}\u0000${n.text}`);
     h.update("\u0001");
   }
   return h.digest("base64url").slice(0, 16);

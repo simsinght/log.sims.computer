@@ -305,8 +305,8 @@ function EventRow({ it, ago }: { it: EventItem; ago: string | null }) {
 // --- notes ----------------------------------------------------------------------
 
 /**
- * An item's notes: public ones, and friends-only ones by mutuals (a quiet
- * "Friends" leading the note's text). Each shows inline, clamped to four
+ * An item's notes: public ones, and friends-only ones by mutuals (where a
+ * note is kept is said on its page, not here). Each shows inline, clamped to four
  * lines, and is one link to its page (/note/<did>/<rkey>: its likes,
  * replies and the composer live there, not here). No spoiler gating (the
  * owner's call: most notes aren't spoilers). A run ("3 eps") shows
@@ -337,7 +337,6 @@ function Notes({ it }: { it: LogItem }) {
 }
 
 function NoteBody({ note, label, author }: { note: ActivityNote; label: string | null; author: string }) {
-  const meta = [label, note.friends ? "Friends" : null].filter(Boolean).join(" · ");
   return (
     <Link
       href={noteHref(author, note.rkey)}
@@ -346,8 +345,8 @@ function NoteBody({ note, label, author }: { note: ActivityNote; label: string |
       data-note-row
     >
       <span className="line-clamp-4 whitespace-pre-wrap break-words text-sm leading-relaxed text-gray-300">
-        {/* The episode (in a run) and "Friends" lead the note's own text, quietly. */}
-        {meta && <span className="text-gray-500">{meta} · </span>}
+        {/* In a run, the episode leads the note's own text, quietly. */}
+        {label && <span className="text-gray-500">{label} · </span>}
         {note.text}
       </span>
     </Link>

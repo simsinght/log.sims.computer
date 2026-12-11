@@ -469,6 +469,8 @@ console.log("wiring (source)");
     const code = src(f);
     check(`${f}: no heart, reply count or edit control on note rows`, !/<NoteLike\b|NoteReplyLink|replyCount|data-note-replies|data-note-like|aria-label=\{`Edit note/.test(code));
   }
+  check("note rows say nothing about where a note is kept (Friends / Private are on the note's page; own notes keep only the filter)", !/"Friends"|"Private"|PrivateMark|noteHomeLabel|note\.friends/.test(src("src/components/ActivityFeed.tsx") + src("src/components/DiaryNotes.tsx")) && !/noteHomeLabel|entry\.home/.test(src("src/components/OwnNotesList.tsx")) && /value: "private", label: "Private"/.test(src("src/components/OwnNotesList.tsx")));
+  check("the note page says where its note is kept, once", /const home = note\.audience === "friends" \? "Friends" : note\.audience === "private" \? "Private" : null/.test(src("src/components/NotePage.tsx")));
   check("note rows link to the note's page (show/season/episode notes, friends' notes, your notes, Activity)", /href=\{noteHref\(author, w\.rkey\)\}/.test(src("src/components/DiaryNotes.tsx")) && /href=\{noteHref\(author, item\.rkey\)\}/.test(src("src/components/DiaryNotes.tsx")) && /noteHref: noteHref\(it\.did, it\.rkey\)/.test(src("src/components/ShowNotes.tsx")) && /href=\{noteHref\(entry\.author, entry\.rkey\)\}/.test(src("src/components/OwnNotesList.tsx")) && /href=\{noteHref\(author, note\.rkey\)\}/.test(src("src/components/ActivityFeed.tsx")));
   const feed = src("src/components/ActivityFeed.tsx");
   check("Activity: every note shows inline, no spoiler gating (no \"Note\" placeholder, no watched lookup)", !/note\.watched|data-note-row=\{?"hidden"|>\s*Note\s*</.test(feed) && !/hasWatchedEpisode/.test(src("src/lib/friends/server.ts")));

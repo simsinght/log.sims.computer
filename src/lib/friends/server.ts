@@ -431,15 +431,14 @@ export async function suggestionsFor(viewer: string, waitMs: number = FRIENDS_WA
 }
 
 /**
- * A note on an /activity item: the episode it is about, the text, and
- * whether it is friends-only. Shown inline whether or not the viewer has
+ * A note on an /activity item: the episode it is about and the text
+ * (friends-only ones included; where it is kept is said on its page). Shown inline whether or not the viewer has
  * logged that episode (no spoiler gating: the owner's call).
  */
 export interface ActivityNote {
   season: number;
   episode: number;
   text: string;
-  friends: boolean;
   /** The note's log (its page: /note/<did>/<rkey>, where its likes and replies are). */
   rkey: string;
 }
@@ -525,7 +524,6 @@ export async function activityFor(
           season: m.season,
           episode: m.episode,
           text,
-          friends: fr !== undefined,
           rkey: m.rkey,
         });
       }
