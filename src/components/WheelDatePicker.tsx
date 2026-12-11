@@ -21,8 +21,10 @@ import {
 // is the cylinder's visible face (2 × radius) plus a few px each side, so
 // the outermost slivers are never cut off by the column's edge: about 7
 // readable rows.
+// The centre row pitch: the one number to change for roomier or tighter
+// wheels (main's flat wheels used 40). The cylinder scales with it.
 const ITEM_H = 32;
-const CYL_RADIUS = 84;
+const CYL_RADIUS = Math.round(ITEM_H * 2.625);
 const COL_H = CYL_RADIUS * 2 + 12;
 // Spacer above the first row and below the last, so each can be centred.
 const PAD = (COL_H - ITEM_H) / 2;
@@ -37,10 +39,6 @@ const IDLE_MS = 140;
 // re-centres when it comes to rest.
 const HOUR_SPAN = 2;
 const DAY_MS = 86_400_000;
-// Column widths: each a little wider than its widest value at the selected
-// size, so the wheels sit together as one centred group with even gaps
-// between the values (like the iOS timer), whatever the precision.
-const COL_W = { month: 56, day: 40, year: 64, yearAlone: 96, hour: 76 } as const;
 
 /**
  * The cylinder, as a CSS scroll-driven animation: no script runs while a
@@ -127,7 +125,6 @@ function WheelColumn({
   onSettle,
   resetKey,
   ariaLabel,
-  width,
 }: {
   items: WheelItem[];
   selectedIndex: number;
@@ -138,7 +135,6 @@ function WheelColumn({
   // straight to selectedIndex instead of scrolling to it.
   resetKey?: string;
   ariaLabel: string;
-  width: number;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const committed = useRef(selectedIndex);
@@ -245,9 +241,10 @@ function WheelColumn({
       onTouchCancel={endTouch}
       role="listbox"
       aria-label={ariaLabel}
-      className="wheel-col relative shrink-0 overflow-y-auto"
+      // Equal shares of the full width, text centred: the whole column
+      // scrolls and takes taps.
+      className="wheel-col relative min-w-0 flex-1 overflow-y-auto"
       style={{
-        width,
         height: COL_H,
         scrollSnapType: "y mandatory",
         // A drag on a wheel scrolls the wheel and nothing else: at either end
@@ -550,7 +547,7 @@ export default function WheelDatePicker({
           style={{ top: PAD, height: ITEM_H }}
           aria-hidden="true"
         />
-        <div className="flex justify-center gap-1.5">
+        <div className="flex">
           {showMonth && (
             <WheelColumn
               key={`month-${colKey}`}
@@ -558,7 +555,6 @@ export default function WheelDatePicker({
               selectedIndex={month}
               onSelect={(i) => commitMonthYear(year, i)}
               ariaLabel="Month"
-              width={COL_W.month}
             />
           )}
           {showDay && (
@@ -575,7 +571,6 @@ export default function WheelDatePicker({
                 if (valueMonth !== effectiveAnchor) setAnchor(valueMonth);
               }}
               ariaLabel="Day"
-              width={COL_W.day}
             />
           )}
           <WheelColumn
@@ -592,7 +587,6 @@ export default function WheelDatePicker({
               commitMonthYear(START_YEAR + i, month);
             }}
             ariaLabel="Year"
-            width={mode === "year" ? COL_W.yearAlone : COL_W.year}
           />
           {timed && (
             <WheelColumn
@@ -603,7 +597,6 @@ export default function WheelDatePicker({
               onSelect={onHourSelect}
               onSettle={() => setHourMoving(false)}
               ariaLabel="Hour"
-              width={COL_W.hour}
             />
           )}
         </div>
