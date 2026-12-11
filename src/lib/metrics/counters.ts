@@ -22,7 +22,7 @@ import { singleton } from "../singleton.ts";
 export const HTTP_GROUPS = ["pages", "api_log", "api_import", "api_auth", "api_other", "static"] as const;
 export type HttpGroup = (typeof HTTP_GROUPS)[number];
 
-export const TMDB_KINDS = ["show", "season", "episode", "credits", "person", "movie", "search", "trending", "import", "other"] as const;
+export const TMDB_KINDS = ["show", "season", "episode", "credits", "person", "movie", "search", "trending", "recommendations", "import", "other"] as const;
 export type TmdbKind = (typeof TMDB_KINDS)[number];
 
 export type HostClass = "bsky" | "other";
@@ -146,6 +146,16 @@ export const COUNTERS = [
   "notifications.retracted",
   "notifications.failures",
   "notifications.reads",
+  // The home's Discover row (src/lib/discoverServer.ts): rows composed,
+  // served from the per-viewer cache, composed past the time budget (some
+  // lookups still warming), trending-only rows (guests, no history, index
+  // not ready), dismissals, and composing time.
+  "discover.composed",
+  "discover.cached",
+  "discover.partial",
+  "discover.trendingOnly",
+  "discover.dismissed",
+  "discover.ms",
   // Appview store (src/lib/appview/store.ts, service.ts)
   "appview.writeTx",
   "appview.writeTxMs",
@@ -244,6 +254,7 @@ export function tmdbKind(path: string): TmdbKind {
   const p = path.replace(/\?.*$/, "");
   if (p.startsWith("/search/")) return "search";
   if (p.startsWith("/trending/")) return "trending";
+  if (/^\/tv\/\d+\/recommendations$/.test(p)) return "recommendations";
   if (p.includes("/credits") || p.startsWith("/credit/") || p.endsWith("/aggregate_credits")) return "credits";
   if (/^\/tv\/\d+\/season\/\d+\/episode\//.test(p)) return "episode";
   if (/^\/tv\/\d+\/season\//.test(p)) return "season";

@@ -4,7 +4,12 @@ import { createTmdbCache, type Hot, type TmdbCache } from "@/lib/tmdbCache/cache
 import { openOrRecreateCacheStore } from "@/lib/tmdbCache/store";
 import { SLOW_DOWN_MESSAGE, takeGuestLookup } from "@/lib/tiers/server";
 import { addMsSince, count, tmdbKind } from "@/lib/metrics/counters";
-import { deriveTrendingTv, type TrendingShow } from "@/lib/discover";
+import {
+  deriveRecommendations,
+  deriveTrendingTv,
+  type RecommendedShow,
+  type TrendingShow,
+} from "@/lib/discover";
 import { derivePersonSearch, type TmdbPersonSearchResult } from "@/lib/personSearch";
 import { singleton } from "@/lib/singleton";
 import { inRoot } from "@/lib/rootContext";
@@ -253,6 +258,20 @@ export function getTrendingTv(): Promise<TrendingShow[]> {
   });
 }
 
+const recommendationsCache = new Map<number, Hot<RecommendedShow[]>>();
+
+/**
+ * TMDB's "more like this" for a show (GET /tv/{id}/recommendations, first
+ * page), for the home's Discover row: the same list for every viewer, so
+ * cached like other show data (3 days) and fetched `shared` (never a guest's
+ * lookup allowance). TV only, with posters, no adult titles (lib/discover).
+ */
+export function getRecommendationsShared(id: number): Promise<RecommendedShow[]> {
+  return tmdbCache().memo(recommendationsCache, id, `/tv/${id}/recommendations`, deriveRecommendations, {
+    shared: true,
+  });
+}
+
 async function tmdbFetch(
   path: string,
   query: string,
@@ -418,6 +437,8 @@ export interface TmdbSeasonSummary {
   // Raw TMDB path, for a larger size than posterUrl's w185 (tmdbImageUrl).
   posterPath: string | null;
   airYear: string | null;
+  // The premiere, "YYYY-MM-DD" (the home's Discover row), null when unknown.
+  airDate: string | null;
   // TMDB's season overview ("" when it has none).
   overview: string;
 }
@@ -441,6 +462,15 @@ export interface ShowDetail {
   // TMDB's typical episode length in minutes (mean of episode_run_time),
   // null when it lists none — as it does for most newer shows.
   episodeRunTime: number | null;
+  // For the home's Discover row (new seasons of shows you watch), from the
+  // same response: when last_episode_to_air aired, the next episode TMDB
+  // has scheduled (next_episode_to_air; airDate may be null when only
+  // announced), TMDB's status ("Returning Series", "Ended", …) and its
+  // adult flag.
+  lastAiredDate: string | null;
+  nextToAir: { season: number; episode: number; airDate: string | null } | null;
+  status: string | null;
+  adult: boolean;
 }
 
 interface TmdbSeasonRaw {
@@ -456,8 +486,11 @@ interface TmdbShowRaw extends TmdbDetailRaw {
   overview?: string;
   seasons?: TmdbSeasonRaw[];
   created_by?: { id?: number; name?: string; profile_path?: string | null }[];
-  last_episode_to_air?: { season_number?: number; episode_number?: number } | null;
+  last_episode_to_air?: { season_number?: number; episode_number?: number; air_date?: string | null } | null;
+  next_episode_to_air?: { season_number?: number; episode_number?: number; air_date?: string | null } | null;
   episode_run_time?: number[];
+  status?: string;
+  adult?: boolean;
 }
 
 const showDetailCache = new Map<number, Hot<ShowDetail>>();
@@ -486,6 +519,11 @@ export async function getShowDetailShared(id: number): Promise<ShowDetail> {
   });
 }
 
+/** "2026-12-18" (TMDB's date fields), else null. */
+function isoDay(d: unknown): string | null {
+  return typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null;
+}
+
 function deriveShowDetail(raw: TmdbShowRaw): ShowDetail {
   const posterPath = raw.poster_path ?? null;
   const backdropPath = raw.backdrop_path ?? null;
@@ -509,6 +547,7 @@ function deriveShowDetail(raw: TmdbShowRaw): ShowDetail {
         : null,
       posterPath: s.poster_path ?? null,
       airYear: yearFromDate(s.air_date ?? undefined),
+      airDate: isoDay(s.air_date),
       overview: s.overview?.trim() ?? "",
     }))
     // Specials (season 0) sort to the end; real seasons ascending.
@@ -546,6 +585,18 @@ function deriveShowDetail(raw: TmdbShowRaw): ShowDetail {
           }
         : null,
     episodeRunTime: meanPositive(raw.episode_run_time),
+    lastAiredDate: isoDay(raw.last_episode_to_air?.air_date),
+    nextToAir:
+      typeof raw.next_episode_to_air?.season_number === "number" &&
+      typeof raw.next_episode_to_air?.episode_number === "number"
+        ? {
+            season: raw.next_episode_to_air.season_number,
+            episode: raw.next_episode_to_air.episode_number,
+            airDate: isoDay(raw.next_episode_to_air.air_date),
+          }
+        : null,
+    status: typeof raw.status === "string" && raw.status ? raw.status : null,
+    adult: raw.adult === true,
   };
   return detail;
 }

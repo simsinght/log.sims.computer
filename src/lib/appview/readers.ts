@@ -96,12 +96,13 @@ import {
   isFilterableWatch,
   loadTitles,
   matchWatches,
-  tagCounts,
+  tagUsage,
   watchesOfMatchedSeasons,
   watchesOfMatchedShows,
   type FilterView,
 } from "@/lib/historySearch";
 import { readerLog } from "@/lib/config";
+import { byCount, byRecency, type TagUse } from "@/lib/tags";
 
 type Caller = Agent & { did: string };
 
@@ -429,12 +430,26 @@ async function filteredWatches(
   return { all: watches, matched: matchWatches(watches, filter, { titles, binge }, view) };
 }
 
+/**
+ * The caller's own tags with their use (src/lib/tags.ts), over the watches
+ * /history's filters match: the one source of the tag filter's choices
+ * (historyTags) and the log sheet's suggestions (GET /api/tags).
+ */
+export async function ownTags(agent: Caller, routing: RecordRouting): Promise<TagUse[]> {
+  return tagUsage((await historyFilterWatches(agent, routing)).watches);
+}
+
 /** /history's tag filter choices: the caller's tags, most used first. */
 export async function historyTags(
   agent: Caller,
   routing: RecordRouting,
 ): Promise<{ tag: string; count: number }[]> {
-  return tagCounts((await historyFilterWatches(agent, routing)).watches);
+  return byCount(await ownTags(agent, routing)).map(({ tag, count }) => ({ tag, count }));
+}
+
+/** The log sheet's tag suggestions: the caller's tags, most recently used first. */
+export async function suggestedTags(agent: Caller, routing: RecordRouting): Promise<string[]> {
+  return byRecency(await ownTags(agent, routing)).map((u) => u.tag);
 }
 
 /**

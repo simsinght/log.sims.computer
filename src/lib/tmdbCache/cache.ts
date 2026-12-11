@@ -79,6 +79,9 @@ export const POLICIES: { pattern: RegExp; name: string; policy: Policy }[] = [
     policy: { freshMs: 3 * DAY, graceMs: 3 * DAY },
   },
   { name: "credit", pattern: /^\/credit\/[A-Za-z0-9]+$/, policy: { freshMs: 3 * DAY, graceMs: 3 * DAY } },
+  // A show's TMDB recommendations (the home's Discover row, "more like what
+  // you watch"): the same list for every viewer, slow to change.
+  { name: "tv-recs", pattern: /^\/tv\/\d+\/recommendations$/, policy: { freshMs: 3 * DAY, graceMs: 3 * DAY } },
   // The week's trending shows (the home's Discover row): one list for every
   // viewer, which TMDB recomputes daily. Refreshed in the background after
   // 6 h; past a day the next request waits for TMDB, and if TMDB fails the

@@ -17,12 +17,9 @@ import {
   type Suggestion,
 } from "@/lib/friends/server";
 import { getTrendingTv } from "@/lib/tmdb";
-import {
-  DISCOVER_WAIT_MS,
-  pickDiscover,
-  trendingWithin,
-  type TrendingShow,
-} from "@/lib/discover";
+import { DISCOVER_WAIT_MS, activityRowShows, trendingWithin, type DiscoverItem } from "@/lib/discover";
+import { discoverRowFor } from "@/lib/discoverServer";
+import type { RecordRouting } from "@/lib/atproto/routing";
 import { hasDid } from "@/lib/authedAgent";
 
 export const dynamic = "force-dynamic";
@@ -67,8 +64,9 @@ export default async function Home() {
   if (!hasDid(agent)) redirect("/api/auth/expired");
 
   let watching: WatchingResult = { shows: [], inProgressCount: 0, recentCount: 0 };
+  let routing: RecordRouting | undefined;
   try {
-    const routing = await resolveRouting(agent, session);
+    routing = await resolveRouting(agent, session);
     watching = await readWatching(agent, routing);
   } catch (err) {
     console.error("[home] watching failed; rendering empty", {
@@ -78,11 +76,26 @@ export default async function Home() {
     watching = { shows: [], inProgressCount: 0, recentCount: 0 };
   }
 
+  // The personal mix (lib/discoverServer): cached per viewer, bounded by its
+  // own small time budget, the trending row whenever it can't do better.
+  // It leaves out the shows on the Activity row's cards below it (the same
+  // result the page renders, so the two never disagree).
+  const activity = await friends;
+  const discover = await discoverRowFor({
+    did: agent.did,
+    handle: session.handle,
+    routing,
+    known: watching.knownTmdbIds ?? [],
+    onGrid: watching.shows.map((s) => s.tmdbId),
+    activity: activityRowShows(activity),
+    trending,
+  });
+
   return (
     <HomeView
       watching={watching}
-      trending={await trending}
-      friends={await friends}
+      discover={discover}
+      friends={activity}
       people={await people}
     />
   );
@@ -90,17 +103,15 @@ export default async function Home() {
 
 function HomeView({
   watching,
-  trending,
+  discover,
   friends,
   people,
 }: {
   watching: WatchingResult;
-  trending: TrendingShow[];
+  discover: DiscoverItem[];
   friends: HomeRowItem[];
   people: Suggestion[];
 }) {
-  const known = watching.knownTmdbIds ?? [];
-  const discover = pickDiscover(trending, known);
   // Under Discover: the one social row (suggested people first, then the
   // activity of people followed); at the top when there is no Discover row.
   const social =
@@ -115,7 +126,7 @@ function HomeView({
       // Unknown (the read failed): no Trakt pointer, no watchlist pointer.
       hasLogs={watching.hasLogs ?? true}
       hasWatchlist={watching.hasWatchlist ?? false}
-      discover={discover.length > 0 ? <DiscoverRow shows={discover} /> : null}
+      discover={discover.length > 0 ? <DiscoverRow key="discover" shows={discover} /> : null}
       friends={social}
     />
   );
