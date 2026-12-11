@@ -22,6 +22,8 @@ import {
 import { ChevronDownIcon } from "@/components/ui/icons/ChevronDownIcon";
 import { apiFetch, apiJson } from "@/lib/client/apiFetch";
 import { tagEditBetween } from "@/lib/tagEdit";
+import { tagSuggestions } from "@/lib/tags";
+import { useRowLimit } from "@/lib/client/useRowLimit";
 
 export interface LogTarget {
   tmdbId: number;
@@ -378,13 +380,13 @@ export default function LogDialog({
     return out;
   }, [chips, draft]);
 
-  const suggestions = useMemo(() => {
-    const q = draft.trim().toLowerCase();
-    const chosen = new Set(chips);
-    const pool = vocab.filter((t) => !chosen.has(t));
-    const matches = q ? pool.filter((t) => t.startsWith(q) && t !== q) : pool;
-    return matches.slice(0, 8);
-  }, [vocab, draft, chips]);
+  // At most two rows of chips: the ones that fit (src/lib/client/useRowLimit).
+  const allSuggestions = useMemo(
+    () => tagSuggestions(vocab, chips, draft),
+    [vocab, draft, chips],
+  );
+  const [suggestionsFit, suggestionsRef] = useRowLimit(2, allSuggestions.join("\n"));
+  const suggestions = allSuggestions.slice(0, suggestionsFit);
 
   const showSuggestions = tagFocused && suggestions.length > 0;
 
@@ -996,6 +998,7 @@ export default function LogDialog({
         </div>
         {showSuggestions && (
           <div
+            ref={suggestionsRef}
             id="tag-suggestion-list"
             role="listbox"
             aria-label="Tag suggestions"

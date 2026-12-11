@@ -8,6 +8,7 @@ import type { Agent } from "@atproto/api";
 import type { WorkGroup, WatchedEpisode, PlayEvent } from "./parse.ts";
 import { traktWatchedAt, workKey } from "./parse.ts";
 import { TV, TV_SHOW_WORK_TYPE } from "../mediaType.ts";
+import { IMPORT_TAG } from "../tags.ts";
 import {
   LIST_COLLECTION,
   LIST_ITEM_COLLECTION,
@@ -25,7 +26,7 @@ import { rateLimitResetAt, now as budgetNow, sleep as budgetSleep } from "../atp
 
 export { LIST_COLLECTION, LIST_ITEM_COLLECTION };
 export const WATCH_COLLECTION = "at.stim.tv.log";
-export const IMPORT_TAG = "trakt-import";
+export { IMPORT_TAG };
 export const WRITE_BATCH = 200;
 
 // The shelf lists the import writes into: TV only.
