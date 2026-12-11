@@ -3,7 +3,7 @@
  * accounts that signed in here (`accounts`) or were seen with tvlog records
  * (`network_accounts.logs_seen`). They are searched SERVER-SIDE over a local
  * directory (`network_profiles`: handle, Bluesky name, avatar, tvlog name;
- * src/lib/appview/store.ts memberSearch), never through Bluesky's search, so
+ * src/lib/appview/membersStore.ts memberSearch), never through Bluesky's search, so
  * an account that isn't on tvlog can't come up.
  *
  * GET /api/members/search?q=  (signed in, rate-limited per session)
