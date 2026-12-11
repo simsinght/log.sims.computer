@@ -42,6 +42,8 @@ export interface NotePageData {
   text: string;
   /** The viewer wrote it: the page offers editing. */
   own: boolean;
+  /** The log's tags, on the viewer's own note only. */
+  tags?: string[];
   /** What it is on: the show (title when TMDB answered) and the episode, when the log names one. */
   tmdbId: number;
   title: string | null;
@@ -90,6 +92,7 @@ export async function notePageFor(agent: Agent, viewer: string, author: string, 
         season: o.watch.season,
         episode: o.watch.episode,
         at: o.watch.watchedAt || null,
+        ...(o.watch.tags && o.watch.tags.length > 0 ? { tags: o.watch.tags } : {}),
       };
     },
     hasFriendsNote: isPlausibleDid(author) && isPlausibleRkey(rkey) && st.hasFriendsNote(author, rkey),
@@ -125,6 +128,7 @@ export async function notePageFor(agent: Agent, viewer: string, author: string, 
     audience,
     text,
     own,
+    ...(own && resolved.tags ? { tags: resolved.tags } : {}),
     tmdbId,
     title: show?.title ?? null,
     season: resolved.season,

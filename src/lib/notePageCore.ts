@@ -31,6 +31,8 @@ export interface OwnNoteSource {
   episode: number | null;
   /** When it was watched (ISO), the date the page shows. */
   at: string | null;
+  /** The log's tags (the author's own view only). */
+  tags?: string[];
 }
 
 export interface NoteSources {
@@ -53,6 +55,8 @@ export interface ResolvedNote {
   at: string | null;
   /** The viewer wrote it (the page offers editing). */
   own: boolean;
+  /** The log's tags: only on the viewer's own note (never someone else's). */
+  tags?: string[];
 }
 
 export async function resolveNote(viewer: string, author: string, rkey: string, src: NoteSources): Promise<ResolvedNote | null> {

@@ -70,6 +70,7 @@ export async function ShowNotes({
       note: w.note as string,
       notePrivate: w.notePrivate,
       noteFriends: w.noteFriends,
+      ...(w.tags && w.tags.length > 0 ? { tags: w.tags } : {}),
       label: episodeLabel(w.season, w.episode, names.get(`${w.season}-${w.episode}`)),
     }));
 
@@ -101,10 +102,11 @@ export async function EpisodeNote({
     note: w.note,
     notePrivate: w.notePrivate,
     noteFriends: w.noteFriends,
+    ...(w.tags && w.tags.length > 0 ? { tags: w.tags } : {}),
   }));
   // Remount when the server data changes (a new log refreshes the page), so
   // the client state starts from it rather than its first props.
-  const key = props.map((w) => `${w.rkey}:${w.notePrivate ? "p" : w.noteFriends ? "f" : ""}:${w.note ?? ""}`).join("|");
+  const key = props.map((w) => `${w.rkey}:${w.notePrivate ? "p" : w.noteFriends ? "f" : ""}:${w.note ?? ""}:${(w.tags ?? []).join(",")}`).join("|");
   return <EpisodeNotes key={key} author={author} label={`S${season}E${episode}`} watches={props} />;
 }
 

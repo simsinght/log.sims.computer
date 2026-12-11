@@ -17,6 +17,17 @@ export function isOwnTag(tag: string): boolean {
   return tag !== "" && tag !== IMPORT_TAG;
 }
 
+/**
+ * A log's tags as one quiet line ("sydney · anh · halloween"), the owner's
+ * own only (no import marker), or null when there are none. Shown only to
+ * the log's author (own note rows, own note page): tags often name the
+ * people one watched with.
+ */
+export function tagLine(tags: readonly string[] | undefined): string | null {
+  const own = (tags ?? []).filter(isOwnTag);
+  return own.length > 0 ? own.join(" · ") : null;
+}
+
 /** One of the account's tags: on how many TV episode logs, and the newest watch among them (ms; -Infinity when all are undated). */
 export interface TagUse {
   tag: string;

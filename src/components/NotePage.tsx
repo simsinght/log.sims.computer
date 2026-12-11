@@ -14,6 +14,7 @@ import { NOTE_GLYPH, noteControl, noteControlsEnd } from "@/components/ui/noteCo
 import { initials, shortAgo } from "@/lib/format";
 import { episodeHref, profileHref, showHref } from "@/lib/routes";
 import type { NotePageData } from "@/lib/notePage";
+import { tagLine } from "@/lib/tags";
 
 /**
  * /note/<author>/<rkey>, the one place a note is acted on: what it is on
@@ -68,6 +69,12 @@ export default function NoteView({ note, viewer }: { note: NotePageData; viewer:
         {ep && home && <span className="text-gray-600"> · </span>}
         {home && <span data-note-home>{home}</span>}
       </p>
+      {/* Your own log's tags, with its meta (never on someone else's note). */}
+      {note.own && tagLine(note.tags) && (
+        <p className="mt-0.5 truncate text-xs text-gray-500" data-note-tags>
+          {tagLine(note.tags)}
+        </p>
+      )}
 
       <div className="mt-5 flex items-center gap-2 text-sm">
         <Link

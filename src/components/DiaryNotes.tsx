@@ -17,6 +17,7 @@ import { PencilIcon } from "@/components/ui/icons/PencilIcon";
 import { sectionHeading } from "@/components/ui/headings";
 import { apiFetch, readJson } from "@/lib/client/apiFetch";
 import { noteHref } from "@/lib/routes";
+import { tagLine } from "@/lib/tags";
 
 // The lexicon's limit on at.stim.tv.log#note (also enforced by
 // PUT /api/log/note).
@@ -33,6 +34,8 @@ export interface NoteWatch {
   notePrivate?: boolean;
   // The note is kept in the account's friends space (friends-only).
   noteFriends?: boolean;
+  // The log's tags (the viewer's own logs only; shown as one quiet line).
+  tags?: string[];
 }
 
 export interface NoteListItem extends NoteWatch {
@@ -250,11 +253,13 @@ export function NoteEditor({
 
 /**
  * One note as a flat list row: a muted meta line, then the text with its
- * line breaks, the whole row one link to the note's page
+ * line breaks (and, on your own notes, the log's tags as one quiet line),
+ * the whole row one link to the note's page
  * (/note/<author>/<rkey>), where its likes, replies and (for your own)
  * editing live. Nothing else on the row is interactive.
  */
-function NoteRow({ href, note, meta }: { href: string; note: string; meta: React.ReactNode }) {
+function NoteRow({ href, note, meta, tags }: { href: string; note: string; meta: React.ReactNode; tags?: string[] }) {
+  const tagText = tagLine(tags);
   return (
     <li>
       <Link
@@ -265,6 +270,11 @@ function NoteRow({ href, note, meta }: { href: string; note: string; meta: React
       >
         {meta}
         <span className="block whitespace-pre-wrap break-words text-sm leading-relaxed text-gray-300">{note}</span>
+        {tagText && (
+          <span className="mt-1 block truncate text-xs text-gray-500" data-note-tags>
+            {tagText}
+          </span>
+        )}
       </Link>
     </li>
   );
@@ -362,6 +372,7 @@ export function EpisodeNotes({
           key={w.rkey}
           href={noteHref(author, w.rkey)}
           note={w.note as string}
+          tags={w.tags}
           meta={
             <span className={metaLine}>
               {w.watchedAt ? <WatchDate iso={w.watchedAt} precision={w.watchedAtPrecision} /> : "\u00a0"}
@@ -388,6 +399,7 @@ export function NotesSection({ author, items }: { author: string; items: NoteLis
           key={item.rkey}
           href={noteHref(author, item.rkey)}
           note={item.note}
+          tags={item.tags}
           meta={
             <span className={metaRow}>
               <span className="min-w-0 truncate">{item.label}</span>

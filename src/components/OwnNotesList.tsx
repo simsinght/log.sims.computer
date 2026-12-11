@@ -16,6 +16,7 @@ import type { ListPart } from "@/lib/historySnapshot";
 import type { OwnNoteEntry, OwnNotesPage } from "@/lib/ownNotes";
 import type { NotesFilter } from "@/lib/ownNotesCore";
 import { noteHref } from "@/lib/routes";
+import { tagLine } from "@/lib/tags";
 
 const ENDPOINT = "/api/profile/notes";
 
@@ -76,8 +77,10 @@ function NoteEntry({ entry }: { entry: OwnNoteEntry }) {
         ) : (
           <span className="mt-1.5 block text-sm text-gray-600">Couldn’t load this note just now.</span>
         )}
-        {entry.tags && entry.tags.length > 0 && (
-          <span className="mt-1 block truncate text-xs text-gray-500">{entry.tags.join(" · ")}</span>
+        {tagLine(entry.tags) && (
+          <span className="mt-1 block truncate text-xs text-gray-500" data-note-tags>
+            {tagLine(entry.tags)}
+          </span>
         )}
       </Link>
     </li>
