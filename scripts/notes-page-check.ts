@@ -201,7 +201,7 @@ console.log("\n/profile/notes: what is kept where");
   const fs2 = src("../src/lib/friendsNotes/server.ts");
   const body = fs2.slice(fs2.indexOf("export async function ownFriendsNoteTexts"), fs2.indexOf("export async function ownFriendsNoteKeys"));
   check("friends text for a page: memory only (no store call), bounded concurrency", body.length > 0 && !/store\(\)/.test(body) && /LIMITS\.concurrency/.test(body) && /pageTexts\.set/.test(body));
-  const store = src("../src/lib/appview/store.ts");
+  const store = src("../src/lib/appview/friendNotesStore.ts");
   check("the friends-note keys query reads rkeys only", /friendNoteKeys\(did: string\): string\[\] \{\s+return \(q\("SELECT rkey FROM friend_notes WHERE did = \?"\)/.test(store));
   const own = src("../src/lib/ownNotes.ts");
   check("the page reads private notes only through a readable space, friends only with access", /space \? privateNotesFor\(agent, did, space\)/.test(own) && /routing\.notes\.friends\?\.access === "ok"/.test(own));

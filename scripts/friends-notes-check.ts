@@ -403,7 +403,7 @@ console.log("metadata index, render-time mutual check, no text in SQLite");
   const mig = store.slice(store.indexOf("CREATE TABLE friend_notes"), store.indexOf("CREATE TABLE friend_spaces") + 400);
   const cols = [...mig.matchAll(/^\s+([a-z_]+) (TEXT|INTEGER)/gm)].map((m) => m[1]);
   check("friend_notes / friend_spaces columns hold no text", cols.length >= 10 && !cols.some((c) => /text|note$|body|content/.test(c)), cols);
-  check("setFriendNote takes metadata only (no text parameter)", /setFriendNote\(\s*did: string,\s*rkey: string,\s*meta: \{ tmdbId: string; season: number \| null; episode: number \| null; updatedMs: number \} \| null/.test(store));
+  check("setFriendNote takes metadata only (no text parameter)", /setFriendNote\(\s*did: string,\s*rkey: string,\s*meta: \{ tmdbId: string; season: number \| null; episode: number \| null; updatedMs: number \} \| null/.test(src("src/lib/appview/friendNotesStore.ts")));
   const server = src("src/lib/friendsNotes/server.ts");
   check("a friends note whose log is gone is kept off pages and out of the re-list", /!st\.hasWatch\(r\.did, r\.rkey\)\) continue;/.test(server) && /rows\.filter\(\(r\) => st\.hasWatch\(did, r\.rkey\)\)/.test(server) && /recordFriendsNoteWrite\(did, rkey, null\)/.test(src("src/app/api/log/watch/route.ts")));
   check("server.ts never hands note text to the store", !/setFriendNote\([^)]*text/.test(server) && !/replaceFriendNotes\([^)]*texts/.test(server));

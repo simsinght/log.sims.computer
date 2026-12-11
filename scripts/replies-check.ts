@@ -203,11 +203,11 @@ console.log("the index: no friends reply text in SQLite, caps, cascade");
     s.replyUpsert({ replier: R, visibility: "friends", replyRkey: RK, author: A, rkey: LOG, text: "secret", createdMs: T0, now: T0 }) === "inserted" &&
       s.repliesThread(A, LOG)[0]?.text === null,
   );
-  check("schema: text is NULL unless public (the CHECK in the migration)", /text TEXT CHECK \(text IS NULL OR \(visibility = 'public'/.test(src("src/lib/appview/socialStore.ts")));
+  check("schema: text is NULL unless public (the CHECK in the migration)", /text TEXT CHECK \(text IS NULL OR \(visibility = 'public'/.test(src("src/lib/appview/repliesStore.ts")));
   // Through SQLite directly: the CHECK holds even for code that skips replyUpsert.
   const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite");
   const db = new DatabaseSync(":memory:");
-  const mig = /export const REPLIES_MIGRATION = `([\s\S]*?)`;/.exec(src("src/lib/appview/socialStore.ts"))?.[1].replace("${MAX_REPLY_CHARS}", "10000") ?? "";
+  const mig = /export const REPLIES_MIGRATION = `([\s\S]*?)`;/.exec(src("src/lib/appview/repliesStore.ts"))?.[1].replace("${MAX_REPLY_CHARS}", "10000") ?? "";
   db.exec(mig);
   check(
     "raw SQL: a friends row with text is refused",

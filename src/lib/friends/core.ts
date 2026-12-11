@@ -8,7 +8,7 @@
  * app's wiring (the Jetstream socket, real fetchers, the flag) is ./server.ts.
  *
  * Light by construction (the server's compute is offered to every user):
- *  - only tracked accounts have rows (store.ts TRACKED: followed on tvlog
+ *  - only tracked accounts have rows (networkStore.ts TRACKED: followed on tvlog
  *    by some viewer here); any other account
  *    on the feed costs one `network_accounts` row (that it exists) and
  *    nothing else. When a viewer follows it later, a lazy catch-up covers it;
