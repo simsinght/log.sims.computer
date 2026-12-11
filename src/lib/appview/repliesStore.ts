@@ -105,25 +105,6 @@ export function repliesStore(q: Q, tx: Tx) {
       return n(q("SELECT COUNT(*) AS n FROM note_replies WHERE author = ? AND rkey = ? AND replier = ?").get(author, rkey, replier));
     },
 
-    /** The replies on these notes without text (`author/rkey` → rows, oldest first), for the counts on note rows. */
-    repliesFor(keys: readonly { author: string; rkey: string }[]): Map<string, ReplyRow[]> {
-      const out = new Map<string, ReplyRow[]>();
-      const stmt = q(
-        `SELECT replier, reply_rkey, visibility, created_ms FROM note_replies WHERE author = ? AND rkey = ?
-         ORDER BY created_ms, replier, reply_rkey LIMIT ${REPLY_LIMITS.perNote}`,
-      );
-      for (const k of keys) {
-        const key = `${k.author}/${k.rkey}`;
-        if (out.has(key)) continue;
-        const rows = stmt.all(k.author, k.rkey) as { replier: string; reply_rkey: string; visibility: ReplyVisibility; created_ms: number }[];
-        out.set(
-          key,
-          rows.map((r) => ({ replier: r.replier, replyRkey: r.reply_rkey, visibility: r.visibility, createdMs: r.created_ms })),
-        );
-      }
-      return out;
-    },
-
     /** One note's thread, oldest first: public replies with their text, friends ones without. */
     repliesThread(author: string, rkey: string): ReplyRow[] {
       const rows = q(

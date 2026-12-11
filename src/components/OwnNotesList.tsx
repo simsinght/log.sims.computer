@@ -2,9 +2,8 @@
 
 import { useCallback, useState } from "react";
 import Link from "next/link";
-import ClampedText from "@/components/ClampedText";
-import { NoteEditor, WatchDate, type SavedNote } from "@/components/DiaryNotes";
-import { startFriendsGrant, useNoteChoice } from "@/components/NoteVisibility";
+import { WatchDate } from "@/components/DiaryNotes";
+import { startFriendsGrant } from "@/components/NoteVisibility";
 import { FilterStatus, PagedEmpty, PagedRows, useKeptPages, usePagedLoad } from "@/components/HistoryPaging";
 import {
   createSnapshotStore,
@@ -15,8 +14,8 @@ import {
 } from "@/lib/useHistorySnapshot";
 import type { ListPart } from "@/lib/historySnapshot";
 import type { OwnNoteEntry, OwnNotesPage } from "@/lib/ownNotes";
-import { NoteReplyLink } from "@/components/NoteReplies";
-import { noteHomeLabel, type NoteHome, type NotesFilter } from "@/lib/ownNotesCore";
+import { noteHomeLabel, type NotesFilter } from "@/lib/ownNotesCore";
+import { noteHref } from "@/lib/routes";
 
 const ENDPOINT = "/api/profile/notes";
 
@@ -46,85 +45,43 @@ function combine(have: OwnNoteEntry[], rows: OwnNoteEntry[]): OwnNoteEntry[] {
   return [...have, ...rows.filter((e) => !seen.has(e.rkey))];
 }
 
-function homeOf(saved: SavedNote): NoteHome {
-  return saved.notePrivate ? "private" : saved.noteFriends ? "friends" : "public";
-}
-
-function NoteEntry({
-  entry,
-  account,
-  onSaved,
-}: {
-  entry: OwnNoteEntry;
-  account?: string;
-  onSaved: (saved: SavedNote) => void;
-}) {
-  const [editing, setEditing] = useState(false);
+/**
+ * One note: what it is on (title, episode), when and where it is kept, and
+ * the text (four lines at most), the whole row one link to the note's page,
+ * where its likes, replies and editing live.
+ */
+function NoteEntry({ entry }: { entry: OwnNoteEntry }) {
   const label = noteHomeLabel(entry.home);
-  const name = entry.title ? `${entry.title} ${entry.episodeLine}` : entry.episodeLine;
-  // Replies on a public or friends note: the bubble on the meta line, opening the note's page.
-  const replies =
-    account && entry.replyCount !== undefined && entry.home !== "private" && entry.note !== null ? (
-      <NoteReplyLink
-        author={account}
-        rkey={entry.rkey}
-        count={entry.replyCount}
-        label={entry.episodeLine.split(" · ")[0] ?? entry.episodeLine}
-      />
-    ) : null;
   return (
-    <li className="py-3">
-      {/* Title and episode together are the link (a direct child of the
-          row, so a quiet refresh keeps the row on screen in place). */}
-      <Link href={entry.href} prefetch={false} className="block min-w-0 transition-colors hover:text-white">
+    <li>
+      <Link
+        href={noteHref(entry.author, entry.rkey)}
+        prefetch={false}
+        className="-mx-2 block rounded-md px-2 py-3 transition-opacity active:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+        data-note-row
+      >
         {entry.title && <span className="block truncate text-sm font-medium text-gray-100">{entry.title}</span>}
         <span className="block truncate text-xs text-gray-400">{entry.episodeLine}</span>
-      </Link>
-      <div className="flex items-center gap-1.5 pt-0.5 text-xs text-gray-500">
-        {entry.watchedAt && <WatchDate iso={entry.watchedAt} precision={entry.watchedAtPrecision} />}
-        {label && (
-          <>
-            {entry.watchedAt && <span className="text-gray-600">·</span>}
-            <span className="text-gray-600">{label}</span>
-          </>
-        )}
-        {!editing && entry.note !== null && (
-          <span className="-my-3 -mr-2 ml-auto flex items-center">
-            {replies}
-            <button
-              type="button"
-              onClick={() => setEditing(true)}
-              aria-label={`Edit note for ${name}`}
-              className="min-h-11 px-2 text-xs font-medium text-gray-400 transition-colors hover:text-white"
-            >
-              Edit
-            </button>
+        <span className="flex items-center gap-1.5 pt-0.5 text-xs text-gray-500">
+          {entry.watchedAt && <WatchDate iso={entry.watchedAt} precision={entry.watchedAtPrecision} />}
+          {label && (
+            <>
+              {entry.watchedAt && <span className="text-gray-600">·</span>}
+              <span className="text-gray-600">{label}</span>
+            </>
+          )}
+        </span>
+        {entry.note !== null ? (
+          <span className="mt-1.5 line-clamp-4 whitespace-pre-wrap break-words text-sm leading-relaxed text-gray-300">
+            {entry.note}
           </span>
-        )}
-      </div>
-      <div className="mt-1.5">
-        {editing ? (
-          <NoteEditor
-            rkey={entry.rkey}
-            initial={entry.note ?? ""}
-            initialPrivate={entry.home === "private"}
-            initialFriends={entry.home === "friends"}
-            ariaLabel={`Note for ${name}`}
-            onCancel={() => setEditing(false)}
-            onDone={(saved) => {
-              setEditing(false);
-              onSaved(saved);
-            }}
-          />
-        ) : entry.note !== null ? (
-          <ClampedText text={entry.note} className="whitespace-pre-wrap break-words" />
         ) : (
-          <p className="text-sm text-gray-600">Couldn’t load this note just now.</p>
+          <span className="mt-1.5 block text-sm text-gray-600">Couldn’t load this note just now.</span>
         )}
-        {!editing && entry.tags && entry.tags.length > 0 && (
-          <p className="mt-1 truncate text-xs text-gray-500">{entry.tags.join(" · ")}</p>
+        {entry.tags && entry.tags.length > 0 && (
+          <span className="mt-1 block truncate text-xs text-gray-500">{entry.tags.join(" · ")}</span>
         )}
-      </div>
+      </Link>
     </li>
   );
 }
@@ -162,8 +119,6 @@ export default function OwnNotesList({
   const [restored] = useState(() => (restore?.lists.episodes as ListPart<OwnNoteEntry> | undefined) ?? null);
   useKeepPage({ view: "episodes" }, [], notesSnapshots);
   useKeepScroll(restore, notesSnapshots);
-  // Asked now so the editor opens with its visibility line in place.
-  useNoteChoice();
 
   const [entries, setEntries] = useState<OwnNoteEntry[]>(restored?.rows ?? initial?.entries ?? []);
   const [cursor, setCursor] = useState<string | undefined>(restored ? restored.cursor : initial?.cursor);
@@ -204,13 +159,6 @@ export default function OwnNotesList({
     setQuery(q);
     void load(q);
   }
-
-  const update = (rkey: string, saved: SavedNote) =>
-    setEntries((list) =>
-      saved.note
-        ? list.map((e) => (e.rkey === rkey ? { ...e, note: saved.note, home: homeOf(saved) } : e))
-        : list.filter((e) => e.rkey !== rkey),
-    );
 
   // Only homes that hold notes, and only when there is a choice to make.
   const homes = counts ? FILTERS.filter((f) => f.value === "all" || counts[f.value] > 0) : [];
@@ -274,7 +222,7 @@ export default function OwnNotesList({
       >
         <ul className="divide-y divide-gray-800/70">
           {entries.map((e) => (
-            <NoteEntry key={e.rkey} entry={e} account={account} onSaved={(saved) => update(e.rkey, saved)} />
+            <NoteEntry key={e.rkey} entry={e} />
           ))}
         </ul>
       </PagedRows>

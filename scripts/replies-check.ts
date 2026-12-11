@@ -28,10 +28,8 @@ import {
   parseReplySubject,
   parseReplyText,
   replyHome,
-  replyView,
   replyVisible,
   toReply,
-  type ReplyRow,
 } from "../src/lib/replies.ts";
 import { logUri } from "../src/lib/likes.ts";
 import { createReply, deleteReply, replyDest } from "../src/lib/atproto/replies.ts";
@@ -186,11 +184,6 @@ console.log("who reads which reply");
     check(`${label}: public reply ${seesPublic ? "seen" : "hidden"}, friends reply ${seesFriends ? "seen" : "hidden"}`, replyVisible(viewer, A, pub, isMutual) === seesPublic && replyVisible(viewer, A, fr, isMutual) === seesFriends);
   }
   check("the author after unfollowing the replier: their friends reply hidden at once", !replyVisible(A, A, fr, () => false));
-  const rows: ReplyRow[] = [
-    { replier: R, replyRkey: RK, visibility: "friends", createdMs: T0 },
-    { replier: V, replyRkey: RK2, visibility: "public", createdMs: T0 + 1 },
-  ];
-  check("counts follow the rule (author 2, mutual of author only 1)", replyView(A, A, rows, isMutual).count === 2 && replyView(AONLY, A, rows, isMutual).count === 1);
   const thread = src("src/lib/repliesServer.ts");
   check("threads filter by replyVisible before any text is fetched", /repliesThread\(note\.author, note\.rkey\)\.filter\(\(r\) => replyVisible\(viewer, note\.author, r, isMutual\)\)/.test(thread));
   check("friends text read with the VIEWER's credential", /readFriendsSpaceAs\(agent, viewer, replier, REPLY_COLLECTION/.test(thread));
@@ -220,7 +213,6 @@ console.log("the index: no friends reply text in SQLite, caps, cascade");
   s.replyUpsert({ replier: V, visibility: "public", replyRkey: RK2, author: A, rkey: LOG, text: "public words", createdMs: T0 + 1, now: T0 });
   const t = s.repliesThread(A, LOG);
   check("thread: oldest first, public text kept", t.map((r) => `${r.replier}:${r.text}`).join() === `${R}:null,${V}:public words`);
-  check("counts carry no text", s.repliesFor([{ author: A, rkey: LOG }]).get(`${A}/${LOG}`)?.every((r) => r.text === undefined) === true);
   check("replyOf finds the home", s.replyOf(R, RK)?.visibility === "friends" && s.replyOf(V, RK2)?.visibility === "public");
   // The per-note cap.
   const s2 = openStore(":memory:");
@@ -391,45 +383,60 @@ console.log("scopes and permissions");
 console.log("the note page: who reads which note");
 {
   // A world: A's public note on LOG, A's friends-only note on LOG2 (its
-  // public log has no note), A's private note on LOG3 (neither source has
-  // it), and no log at all on LOG4. R is A's mutual friend, V isn't.
+  // public log has no note), A's private note on LOG3 (only in A's own
+  // diary space: no other source has it), and no log at all on LOG4. R is
+  // A's mutual friend, V isn't.
   const LOG2 = "3lzaaaaaaaaa3";
   const LOG3 = "3lzaaaaaaaaa4";
   const LOG4 = "3lzaaaaaaaaa5";
   const logOf = (note?: string) => ({ mediaType: "tv", tmdbId: 1399, season: 1, episode: 2, watchedAt: "2026-12-01T20:00:00Z", ...(note ? { note } : {}) });
   const publicLogs: Record<string, Record<string, unknown>> = { [LOG]: logOf("Public words."), [LOG2]: logOf(), [LOG3]: logOf() };
   const friendsNotes: Record<string, string> = { [LOG2]: "Friends words." };
+  // A's own notes as their own session reads them (ownNotes.ownNote: every home; only logs that exist).
+  const ownOfA: Record<string, { audience: "public" | "friends" | "private"; text: string }> = {
+    [LOG]: { audience: "public", text: "Public words." },
+    [LOG2]: { audience: "friends", text: "Friends words." },
+    [LOG3]: { audience: "private", text: "Private words." },
+  };
   const mutual = (a: string, b: string) => [a, b].sort().join() === [A, R].sort().join();
   const asked: string[] = [];
   const open = (viewer: string, rkey: string, author = A) =>
     resolveNote(viewer, author, rkey, {
+      own: async () => {
+        asked.push(`own ${viewer}`);
+        const o = viewer === A ? ownOfA[rkey] : undefined;
+        return o ? { ...o, tmdbId: 1399, season: 1, episode: 2, at: "2026-12-01T20:00:00Z" } : null;
+      },
       hasFriendsNote: rkey in friendsNotes,
-      ownFriendsText: async () => (asked.push(`own ${viewer}`), viewer === author ? (friendsNotes[rkey] ?? null) : null),
       // friendNoteText's rule: a current mutual's, read with the viewer's own credential.
       friendsText: async () => (asked.push(`friends ${viewer}`), mutual(viewer, author) ? (friendsNotes[rkey] ?? null) : null),
-      publicLog: async () => publicLogs[rkey] ?? null,
+      publicLog: async () => (asked.push(`public ${viewer}`), publicLogs[rkey] ?? null),
     });
   const seen = async (viewer: string, rkey: string) => {
     const n = await open(viewer, rkey);
-    return n ? `${n.audience}:${n.text}` : "not found";
+    return n ? `${n.audience}:${n.text}${n.own ? ":own" : ""}` : "not found";
   };
-  for (const [label, viewer, pub, fr] of [
-    ["the author", A, "public:Public words.", "friends:Friends words."],
-    ["a mutual friend", R, "public:Public words.", "friends:Friends words."],
-    ["a non-friend", V, "public:Public words.", "not found"],
+  for (const [label, viewer, pub, fr, priv] of [
+    ["the author", A, "public:Public words.:own", "friends:Friends words.:own", "private:Private words.:own"],
+    ["a mutual friend", R, "public:Public words.", "friends:Friends words.", "not found"],
+    ["a non-friend", V, "public:Public words.", "not found", "not found"],
   ] as const) {
-    const got = [await seen(viewer, LOG), await seen(viewer, LOG2)];
-    check(`${label}: the public note ${pub === got[0] ? "shown" : "WRONG"}, the friends-only note ${fr === "not found" ? "not found" : "shown"}`, got[0] === pub && got[1] === fr, got);
+    const got = [await seen(viewer, LOG), await seen(viewer, LOG2), await seen(viewer, LOG3)];
+    check(
+      `${label}: public note ${got[0] === "not found" ? "not found" : "shown"}, friends-only ${got[1] === "not found" ? "not found" : "shown"}, private ${got[2] === "not found" ? "not found" : "shown"}`,
+      got[0] === pub && got[1] === fr && got[2] === priv,
+      got,
+    );
   }
-  check("the author's friends-only note is read with their own session, others' with the friends rule", asked.includes(`own ${A}`) && asked.includes(`friends ${R}`) && asked.includes(`friends ${V}`) && !asked.includes(`friends ${A}`));
+  check("the author's note is read with their own session only, others' never through it", asked.filter((x) => x.startsWith(`friends ${A}`) || x.startsWith(`public ${A}`)).length === 0 && !asked.includes(`own ${R}`) && !asked.includes(`own ${V}`));
   check("a friends-only note a non-friend can't read is never shown as public (its public log has no note)", (await open(V, LOG2)) === null);
-  check("a private note: not found for everyone, the author too", (await open(A, LOG3)) === null && (await open(R, LOG3)) === null);
+  check("someone else's private note: not found, mutual friend or not", (await open(R, LOG3)) === null && (await open(V, LOG3)) === null);
   check("no log: not found, the same answer as unreadable", (await open(A, LOG4)) === null && (await open(V, LOG4)) === null);
   friendsNotes[LOG4] = "Orphaned friends words.";
-  check("a friends-only note whose log is gone: not found, even for the author", (await open(A, LOG4)) === null && (await open(R, LOG4)) === null);
+  check("a friends-only note whose log is gone: not found", (await open(A, LOG4)) === null && (await open(R, LOG4)) === null);
   check("bad author or key: not found", (await open(A, LOG, "x")) === null && (await open(A, "../x")) === null);
   publicLogs[LOG] = { ...logOf("Movie words."), mediaType: "movie" };
-  check("not a TV log: not found", (await open(A, LOG)) === null);
+  check("someone else's note on a log that isn't TV: not found", (await open(R, LOG)) === null);
   const page = src("src/app/note/[author]/[rkey]/page.tsx");
   check("the page: signed in only (requireAgent), notFound() when there's nothing to show", /await requireAgent\(\)/.test(page) && /if \(!note\) notFound\(\)/.test(page));
   const { isPublicPath } = await import("../src/lib/authGate.ts");
@@ -438,7 +445,12 @@ console.log("the note page: who reads which note");
   check("the page is not public: the sign-in gate, and no link preview", !isPublicPath(notePath) && previewTargetForPath(notePath) === null);
   const wire = src("src/lib/notePage.ts");
   check("the page's friends source is friendNoteText (mutual + index + the viewer's credential)", /friendsText: \(\) => friendNoteText\(agent, viewer, author, rkey\)/.test(wire) && /!st\.tvMutual\(viewer, author\) \|\| !st\.hasFriendsNote\(author, rkey\)\) return null/.test(src("src/lib/friendsNotes/server.ts")));
-  check("the page's thread is threadFor (the same per-reply rule; a 404 there is the page's not-found)", /threadFor\(agent, viewer, note\)/.test(wire) && /if \(!thread\) return null/.test(wire));
+  check("the page's thread is threadFor (the same per-reply rule; a 404 there is the page's not-found)", /threadFor\(agent, viewer, social\)/.test(wire) && /if \(!thread\) return null/.test(wire));
+  check("the author's own note comes from ownNote (their own session, every home)", /own: async \(\) => \{\s*const o = await ownNote\(/.test(wire));
+  check("a private note gets no likes or replies (none read, none shown)", /const social = audience !== "private"/.test(wire) && /like: social \?/.test(wire));
+  const view = src("src/components/NotePage.tsx");
+  check("the page: likes, replies and the composer only on a public or friends note", /const social = note\.audience !== "private"/.test(view) && /\{social && \(\s*<div className=\{`\$\{noteControlsEnd\}/.test(view) && /\{social && \(\s*<div className=\{`mt-3 border-t/.test(view));
+  check("the page: editing only on your own note, with the rows' old editor (NoteEditor)", /\{note\.own && \(/.test(view) && /<NoteEditor/.test(view));
 }
 
 console.log("wiring (source)");
@@ -451,15 +463,20 @@ console.log("wiring (source)");
   }
   check("a deleted log drops its replies (write-through and stream)", /collection === WATCH && change === "deleted"[\s\S]{0,120}repliesDeleteSubject/.test(src("src/lib/appview/service.ts")));
   check("the friends reconcile re-reads the account's own friends replies (metadata only)", /relistOwnReplies\(agent, did, dest\)/.test(src("src/lib/friendsNotes/server.ts")) && /replaceFriendsReplies\(did, rows, now\)/.test(src("src/lib/friendsNotes/server.ts")));
+  // Lists of notes: each row is one link to the note's page, nothing else to tap.
+  const lists = ["src/components/ActivityFeed.tsx", "src/components/DiaryNotes.tsx", "src/components/OwnNotesList.tsx", "src/components/ShowNotes.tsx"];
+  for (const f of lists) {
+    const code = src(f);
+    check(`${f}: no heart, reply count or edit control on note rows`, !/<NoteLike\b|NoteReplyLink|replyCount|data-note-replies|data-note-like|aria-label=\{`Edit note/.test(code));
+  }
+  check("note rows link to the note's page (show/season/episode notes, friends' notes, your notes, Activity)", /href=\{noteHref\(author, w\.rkey\)\}/.test(src("src/components/DiaryNotes.tsx")) && /href=\{noteHref\(author, item\.rkey\)\}/.test(src("src/components/DiaryNotes.tsx")) && /noteHref: noteHref\(it\.did, it\.rkey\)/.test(src("src/components/ShowNotes.tsx")) && /href=\{noteHref\(entry\.author, entry\.rkey\)\}/.test(src("src/components/OwnNotesList.tsx")) && /const href = noteHref\(author, note\.rkey\)/.test(src("src/components/ActivityFeed.tsx")));
   const feed = src("src/components/ActivityFeed.tsx");
-  const revealed = feed.slice(feed.indexOf("{shown ? ("), feed.indexOf(") : (", feed.indexOf("{shown ? (")));
-  check("Activity: the reply control only once a note is shown (no way to its replies past a spoiler)", /<NoteReplyLink /.test(revealed) && feed.split("<NoteReplyLink ").length === 2);
+  check("Activity: a note on an episode you haven't logged isn't shown; its \"Note\" opens the page", /if \(!note\.watched\) \{[\s\S]{0,400}<Link\s+href=\{href\}[\s\S]{0,300}>\s*Note\s*<\/Link>/.test(feed) && !/note\.text[\s\S]{0,40}\}[\s\S]*if \(!note\.watched\)/.test(feed));
+  check("the editor lives on the note page only", walk("src").filter((f) => /<NoteEditor\b/.test(src(f))).sort().join() === [path.join("src", "components", "DiaryNotes.tsx"), path.join("src", "components", "NotePage.tsx")].join());
   const ui = src("src/components/NoteReplies.tsx");
   check("replies render as text only (no innerHTML, no auto-linking)", !/dangerouslySetInnerHTML|linkify|autolink/i.test(ui + src("src/components/NotePage.tsx")) && /whitespace-pre-wrap/.test(ui));
-  check("the reply control opens the note's page", /href=\{noteHref\(author, rkey\)\}/.test(ui));
   check("no thread inline anywhere: only the note page renders one", walk("src").filter((f) => /<NoteThread\b/.test(src(f))).join() === path.join("src", "components", "NotePage.tsx"));
   check("a reply notification links to the note's page", /r\.kind === "reply" && noteRkey\s*\?\s*noteHref\(viewer, noteRkey\)/.test(src("src/lib/notifications/server.ts")));
-  check("private notes get no replies (own rows)", /filter\(\(r\) => !r\.notePrivate\)/.test(src("src/components/ShowNotes.tsx")) && /c\.home !== "private"/.test(src("src/lib/ownNotes.ts")));
 }
 
 function throws(fn: () => unknown): boolean {

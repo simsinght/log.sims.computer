@@ -16,7 +16,6 @@
  *    (friendsNotes/server.ownFriendsNoteTexts). Never written to SQLite.
  * Titles: the same cached TMDB lookups /history's rows use, per page.
  */
-import { replyViewsFor } from "@/lib/repliesServer";
 import type { Agent } from "@atproto/api";
 import type { RecordRouting } from "@/lib/atproto/routing";
 import { episodeWatchFacts } from "@/lib/appview/readers";
@@ -42,6 +41,8 @@ import {
 type Caller = Agent & { did: string };
 
 export interface OwnNoteEntry {
+  // The owner (the note's page: /note/<author>/<rkey>).
+  author: string;
   rkey: string;
   title: string;
   // "S2E9 · Episode title"
@@ -53,8 +54,6 @@ export interface OwnNoteEntry {
   note: string | null;
   home: NoteHome;
   tags?: string[];
-  // Replies on it the owner can see (public and friends notes; src/lib/replies.ts).
-  replyCount?: number;
 }
 
 export interface OwnNotesPage {
@@ -106,15 +105,12 @@ async function entriesFor(agent: Caller, items: NoteCandidate<EpisodeWatch>[]): 
     ownFriendsNoteTexts(agent, did, friendsKeys),
   ]);
   const byUri = new Map(rows.map((r) => [r.uri, r]));
-  const replies = replyViewsFor(
-    did,
-    items.filter((c) => c.home !== "private").map((c) => ({ author: did, rkey: c.watch.rkey })),
-  );
   return items.map((c) => {
     const w = c.watch;
     const row = byUri.get(asWatchRecord(did, w).uri);
     const note = c.home === "friends" ? (friendsTexts.get(w.rkey) ?? null) : (c.text ?? null);
     return {
+      author: did,
       rkey: w.rkey,
       title: row?.title ?? "",
       episodeLine: episodeLine(w.season, w.episode, row?.episodeName),
@@ -124,7 +120,6 @@ async function entriesFor(agent: Caller, items: NoteCandidate<EpisodeWatch>[]): 
       note,
       home: c.home,
       ...(w.tags && w.tags.length > 0 ? { tags: w.tags } : {}),
-      ...(c.home !== "private" ? { replyCount: replies.get(`${did}/${w.rkey}`)?.count ?? 0 } : {}),
     };
   });
 }
@@ -152,4 +147,23 @@ export async function ownNotesPage(
  */
 export async function ownNotesCount(agent: Caller, routing: RecordRouting): Promise<number> {
   return (await candidates(agent, routing)).length;
+}
+
+/**
+ * One of the owner's own notes by its log's rkey, in whichever home it is
+ * kept (the note page, src/lib/notePage.ts): the log, the home, the text.
+ * Null when the log has no note this sign-in can read. A diary kept in a
+ * space has no public log: its notes count as private there.
+ */
+export async function ownNote(
+  agent: Caller,
+  routing: RecordRouting,
+  rkey: string,
+): Promise<{ watch: EpisodeWatch; home: NoteHome; text: string } | null> {
+  const c = (await candidates(agent, routing)).find((x) => x.watch.rkey === rkey);
+  if (!c) return null;
+  const text =
+    c.home === "friends" ? ((await ownFriendsNoteTexts(agent, agent.did, [rkey])).get(rkey) ?? null) : (c.text ?? null);
+  if (!text?.trim()) return null;
+  return { watch: c.watch, home: routing.diary.kind === "publicRepo" ? c.home : "private", text: text.trim() };
 }

@@ -38,11 +38,9 @@ import {
   REPLY_LIMITS,
   createReplyLimiter,
   replyHome,
-  replyView,
   replyVisible,
   toReply,
   type ReplyRow,
-  type ReplyView,
   type ReplyVisibility,
 } from "@/lib/replies";
 import { notifyReply, retractReply } from "@/lib/notifications/record";
@@ -255,27 +253,6 @@ export function forgetNoteReplies(author: string, rkey: string): void {
   } catch {
     // the next delete of the log cleans up anyway
   }
-}
-
-/**
- * Reply counts for note rows: `author/rkey` → what `viewer` sees
- * (replies.ts replyView). Empty without the index. Never throws.
- */
-export function replyViewsFor(viewer: string, notes: readonly { author: string; rkey: string }[]): Map<string, ReplyView> {
-  const out = new Map<string, ReplyView>();
-  try {
-    const st = store();
-    if (!st || notes.length === 0) return out;
-    const rows = st.repliesFor(notes);
-    const isMutual = mutualFn(st);
-    for (const n of notes) {
-      const key = `${n.author}/${n.rkey}`;
-      out.set(key, replyView(viewer, n.author, rows.get(key) ?? [], isMutual));
-    }
-  } catch {
-    // no counts this time
-  }
-  return out;
 }
 
 /** `replier`'s friends-space reply texts as `viewer` may read them (cached; a failure caches "none" briefly). */

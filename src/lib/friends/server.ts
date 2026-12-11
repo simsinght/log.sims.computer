@@ -33,8 +33,8 @@ import {
   type FriendProfile,
 } from "./feed";
 import { FOLLOW_COLLECTION } from "@/lib/follows";
-import { LIKE_COLLECTION, likeView, type LikeView } from "@/lib/likes";
-import { REPLY_COLLECTION, replyView } from "@/lib/replies";
+import { LIKE_COLLECTION } from "@/lib/likes";
+import { REPLY_COLLECTION } from "@/lib/replies";
 import { guardedGetJson, vetUrl } from "@/lib/net/safeFetch";
 import { getPublicRecord } from "@/lib/social/remote";
 import { SETTINGS_COLLECTION, SETTINGS_RKEY } from "@/lib/atproto/diaryMode";
@@ -441,12 +441,8 @@ export interface ActivityNote {
   text: string;
   friends: boolean;
   watched: boolean;
-  /** The note's log (for its heart: likes on notes). */
+  /** The note's log (its page: /note/<did>/<rkey>, where its likes and replies are). */
   rkey: string;
-  /** What this viewer sees of its likes (src/lib/likes.ts likeView). */
-  like: LikeView;
-  /** Replies this viewer may see on it (src/lib/replies.ts replyView). */
-  replyCount: number;
 }
 
 /** One /activity item, through a kind switch: a log (with its notes and glyphs), or a favorite / Watchlist add. */
@@ -516,11 +512,6 @@ export async function activityFor(
     const eventArts = new Map<string, Promise<SubjectArt[]>>();
     for (const it of page.items) if (it.kind !== "log") eventArts.set(it.key, subjectsArt(it.subjects.slice(0, 6), deadline));
     const friendsTexts = await friendsP;
-    // Every like of these notes, from the index (no text; who sees what is likeView's rule).
-    const likeRows = store.likesFor(keys.map((k) => ({ author: k.did, rkey: k.rkey })));
-    // ...and of their replies (no text here; who sees which is replyView's rule).
-    const replyRows = store.repliesFor(keys.map((k) => ({ author: k.did, rkey: k.rkey })));
-    const isMutual = (a: string, b: string) => a !== b && store.tvMutual(a, b);
     const logs = new Map<string, ActivityItem>();
     for (let i = 0; i < named.length; i++) {
       const it = await arts[i];
@@ -531,7 +522,6 @@ export async function activityFor(
         const fr = friendsTexts.get(k);
         const text = fr ?? pub.get(k);
         if (!text) continue;
-        const audience = fr !== undefined ? "friends" : "public";
         notes.push({
           season: m.season,
           episode: m.episode,
@@ -539,8 +529,6 @@ export async function activityFor(
           friends: fr !== undefined,
           watched: store.hasWatchedEpisode(viewer, it.tmdbId, m.season, m.episode),
           rkey: m.rkey,
-          like: likeView(viewer, it.did, audience, likeRows.get(k) ?? []),
-          replyCount: replyView(viewer, it.did, replyRows.get(k) ?? [], isMutual).count,
         });
       }
       const flags = glyphsFor(viewer, it);

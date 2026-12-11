@@ -173,20 +173,6 @@ export function replyVisible(
   return viewer === author || isMutual(viewer, author);
 }
 
-/** What a viewer is shown on one note row: the replies they may see (0 = none). */
-export interface ReplyView {
-  count: number;
-}
-
-export function replyView(
-  viewer: string,
-  author: string,
-  rows: readonly ReplyRow[],
-  isMutual: (a: string, b: string) => boolean,
-): ReplyView {
-  return { count: rows.filter((r) => replyVisible(viewer, author, r, isMutual)).length };
-}
-
 /**
  * The API's note: `{ author, rkey, audience }` (body or query): a plausible
  * DID (the caller's own is fine: authors reply on their notes), a plausible

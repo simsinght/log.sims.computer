@@ -4,25 +4,40 @@
  * scripts/replies-check.ts can run it. Pure; relative imports only (with
  * .ts), for Node's strip-types.
  *
- *  - A FRIENDS-ONLY note (the index has its metadata): the viewer's own
- *    (read with their own session), or another's only through
- *    `friendsText`, which answers for a current tvlog mutual whose friends
- *    space the viewer's own credential read (friendsNotes friendNoteText),
- *    and null for anyone else.
- *  - Else a PUBLIC note: the author's public log has a note.
- *  - Never a private note (neither source has it), never a note whose public
- *    log is gone, never a log that isn't TV.
+ *  - The viewer's OWN note: whichever home it is kept in (public, friends,
+ *    private), read with their own session (`own`); never through the
+ *    other sources.
+ *  - Someone else's FRIENDS-ONLY note (the index has its metadata): only
+ *    through `friendsText`, which answers for a current tvlog mutual whose
+ *    friends space the viewer's own credential read (friendsNotes
+ *    friendNoteText), and null for anyone else.
+ *  - Else someone else's PUBLIC note: the author's public log has a note.
+ *  - Someone else's private note: never (neither source has it). Never a
+ *    note whose log is gone, never a log that isn't TV.
  * Not readable and not there answer the same (null): the page's not-found.
  */
-import { deriveWatch, type WatchRow } from "./appview/derive.ts";
+import { deriveWatch } from "./appview/derive.ts";
 import { isPlausibleDid, isPlausibleRkey } from "./friends/feed.ts";
 import type { NoteAudience } from "./likes.ts";
 
+/** Where a note is kept, as the page treats it: likes and replies only on public and friends ones. */
+export type NotePageAudience = NoteAudience | "private";
+
+export interface OwnNoteSource {
+  audience: NotePageAudience;
+  text: string;
+  tmdbId: number;
+  season: number | null;
+  episode: number | null;
+  /** When it was watched (ISO), the date the page shows. */
+  at: string | null;
+}
+
 export interface NoteSources {
+  /** The viewer's own note in any home (asked only when viewer === author). */
+  own: () => Promise<OwnNoteSource | null>;
   /** The index holds friends-only note metadata for this log. */
   hasFriendsNote: boolean;
-  /** The viewer's own friends-only note text (asked only when viewer === author). */
-  ownFriendsText: () => Promise<string | null>;
   /** Another's friends-only note as the viewer may read it (null unless a mutual's, read with the viewer's credential). */
   friendsText: () => Promise<string | null>;
   /** The author's public log record, or null. */
@@ -30,19 +45,29 @@ export interface NoteSources {
 }
 
 export interface ResolvedNote {
-  audience: NoteAudience;
+  audience: NotePageAudience;
   text: string;
   tmdbId: number;
-  watch: WatchRow;
+  season: number | null;
+  episode: number | null;
+  at: string | null;
+  /** The viewer wrote it (the page offers editing). */
+  own: boolean;
 }
 
 export async function resolveNote(viewer: string, author: string, rkey: string, src: NoteSources): Promise<ResolvedNote | null> {
   if (!isPlausibleDid(author) || !isPlausibleRkey(rkey)) return null;
+  if (author === viewer) {
+    const o = await src.own().catch(() => null);
+    const text = o?.text.trim();
+    if (!o || !text || !Number.isInteger(o.tmdbId) || o.tmdbId <= 0) return null;
+    return { ...o, text, own: true };
+  }
   const logP = src.publicLog().catch(() => null);
   let audience: NoteAudience | null = null;
   let text: string | null = null;
   if (src.hasFriendsNote) {
-    text = (author === viewer ? await src.ownFriendsText() : await src.friendsText())?.trim() || null;
+    text = (await src.friendsText().catch(() => null))?.trim() || null;
     if (text) audience = "friends";
   }
   const log = await logP;
@@ -54,5 +79,5 @@ export async function resolveNote(viewer: string, author: string, rkey: string, 
   }
   const tmdbId = Number(watch.tmdbId);
   if (!audience || !text || !Number.isInteger(tmdbId) || tmdbId <= 0) return null;
-  return { audience, text, tmdbId, watch };
+  return { audience, text, tmdbId, season: watch.season, episode: watch.episode, at: watch.createdAt, own: false };
 }

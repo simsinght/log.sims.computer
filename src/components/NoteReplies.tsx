@@ -3,54 +3,14 @@
 import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { ReplyIcon } from "@/components/ui/icons/ReplyIcon";
-import { NOTE_GLYPH, noteControl } from "@/components/ui/noteControls";
 import { showToast } from "@/components/Toaster";
 import { startFriendsGrant } from "@/components/NoteVisibility";
 import { apiFetch, readJson } from "@/lib/client/apiFetch";
-import { setReplyCount, useReplyCount } from "@/lib/client/replyCounts";
 import { useKeyboardLift } from "@/lib/client/useKeyboardLift";
 import { initials, shortAgo } from "@/lib/format";
-import { noteHref, profileHref } from "@/lib/routes";
+import { profileHref } from "@/lib/routes";
 import type { NoteAudience } from "@/lib/likes";
 import type { ReplyItem } from "@/lib/repliesServer";
-
-/** What a note row hands its reply control (src/lib/replies.ts replyView, plus the note). */
-export interface NoteRepliesProps {
-  /** The note's author and their log's rkey. */
-  author: string;
-  rkey: string;
-  /** Replies this viewer may see (the row's count). */
-  count: number;
-  /** What the note is on, for labels ("S2E9"). */
-  label: string;
-}
-
-function replyLabel(count: number, label: string): string {
-  return `${count ? `${count} ${count === 1 ? "reply" : "replies"}` : "Reply"} on the note on ${label}`;
-}
-
-/**
- * The reply control on a note row: a speech bubble with the count, beside
- * the heart. It opens the note's page (/note/<author>/<rkey>: the note, its
- * replies, the composer). The count is the note page's latest when it has
- * been opened this visit (going back shows the new count).
- */
-export function NoteReplyLink({ author, rkey, count: rendered, label }: NoteRepliesProps) {
-  const count = useReplyCount(author, rkey, rendered);
-  return (
-    <Link
-      href={noteHref(author, rkey)}
-      prefetch={false}
-      aria-label={replyLabel(count, label)}
-      className={`${noteControl} text-gray-600 hover:text-gray-400`}
-      data-note-replies={count}
-    >
-      <ReplyIcon size={NOTE_GLYPH} className="block" />
-      {count ? <span className="text-gray-500">{count}</span> : null}
-    </Link>
-  );
-}
 
 /** Optimistic: not saved yet. */
 type ThreadItem = ReplyItem & { pending?: boolean };
@@ -90,6 +50,8 @@ export interface NoteThreadProps {
   initial: ReplyItem[];
   /** Some friends' replies weren't read in time: ask again shortly. */
   partial: boolean;
+  /** The saved replies shown (the note's reply count on the page). */
+  onCount?: (n: number) => void;
 }
 
 export interface NoteThreadHandle {
@@ -104,7 +66,7 @@ export interface NoteThreadHandle {
  * the thread doesn't repeat it.
  */
 export const NoteThread = forwardRef<NoteThreadHandle, NoteThreadProps>(function NoteThread(
-  { author, rkey, audience, viewer, label, initial, partial },
+  { author, rkey, audience, viewer, label, initial, partial, onCount },
   ref,
 ) {
   const [replies, setReplies] = useState<ThreadItem[]>(initial);
@@ -132,7 +94,7 @@ export const NoteThread = forwardRef<NoteThreadHandle, NoteThreadProps>(function
   }, [partial, load]);
 
   const saved = replies.filter((r) => !r.pending).length;
-  useEffect(() => setReplyCount(author, rkey, saved), [author, rkey, saved]);
+  useEffect(() => onCount?.(saved), [onCount, saved]);
 
   async function remove(item: ThreadItem) {
     setReplies((list) => list.filter((r) => r.rkey !== item.rkey));
@@ -220,7 +182,7 @@ function ReplyRow({ item, onDelete }: { item: ThreadItem; onDelete: () => void }
  */
 const Composer = forwardRef<
   HTMLTextAreaElement,
-  Omit<NoteThreadProps, "initial" | "partial"> & {
+  Omit<NoteThreadProps, "initial" | "partial" | "onCount"> & {
     onPending: (item: ThreadItem) => void;
     onSaved: (tempKey: string, item: ThreadItem) => void;
     onFailed: (tempKey: string) => void;
