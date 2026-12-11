@@ -51,26 +51,30 @@ function graphemes(s: string): number {
   }
 }
 
-function formatDate(iso: string, precision?: WatchPrecision, timeZone?: string): string {
+function formatDate(iso: string, precision?: WatchPrecision, timeZone?: string, short = false): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
+  // `short`: no year for a date in the current one ("Dec 11"; "Dec 11, 2025").
+  const yearOf = (x: Date) => (timeZone ? Number(x.toLocaleDateString("en-US", { year: "numeric", timeZone })) : x.getFullYear());
+  const withYear = (x: Date) => !short || yearOf(x) !== yearOf(new Date());
   if (timeZone) {
     // The server's first render: no local zone to place a coarse date in.
     if (precision === "year" || precision === "month") return "";
-    return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone });
+    return d.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(withYear(d) ? { year: "numeric" } : {}), timeZone });
   }
   return formatWatchWhen({ watchedAt: iso, watchedAtPrecision: precision }, (x) =>
-    x.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }),
-  );
+    x.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(withYear(x) ? { year: "numeric" } : {}) }),
+  (x) => x.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(withYear(x) ? { year: "numeric" } : {}) }));
 }
 
 // The watch date, in the viewer's timezone once mounted. The server can't know
 // it, so the first (hydrated) render is UTC and swaps after mount; the two only
 // differ for a watch logged late in the evening. A coarse date ("Mar 2019",
-// "2019") shows only what is known.
-export function WatchDate({ iso, precision }: { iso: string; precision?: WatchPrecision }) {
-  const [text, setText] = useState(() => formatDate(iso, precision, "UTC"));
-  useEffect(() => setText(formatDate(iso, precision)), [iso, precision]);
+// "2019") shows only what is known. `short` drops the current year (list rows
+// where space is tight).
+export function WatchDate({ iso, precision, short = false }: { iso: string; precision?: WatchPrecision; short?: boolean }) {
+  const [text, setText] = useState(() => formatDate(iso, precision, "UTC", short));
+  useEffect(() => setText(formatDate(iso, precision, undefined, short)), [iso, precision, short]);
   if (!text) return null;
   return <time dateTime={iso}>{text}</time>;
 }

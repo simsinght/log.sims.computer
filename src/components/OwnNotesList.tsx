@@ -46,7 +46,7 @@ function combine(have: OwnNoteEntry[], rows: OwnNoteEntry[]): OwnNoteEntry[] {
 }
 
 /**
- * One note: what it is on (title, episode), when, and
+ * One note: what it is on (title, with the date at the right; episode), and
  * the text (four lines at most), the whole row one link to the note's page,
  * where its likes, replies and editing live.
  */
@@ -59,11 +59,16 @@ function NoteEntry({ entry }: { entry: OwnNoteEntry }) {
         className="-mx-2 block rounded-md px-2 py-3 transition-opacity active:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
         data-note-row
       >
-        {entry.title && <span className="block truncate text-sm font-medium text-gray-100">{entry.title}</span>}
-        <span className="block truncate text-xs text-gray-400">{entry.episodeLine}</span>
-        <span className="flex items-center gap-1.5 pt-0.5 text-xs text-gray-500">
-          {entry.watchedAt && <WatchDate iso={entry.watchedAt} precision={entry.watchedAtPrecision} />}
+        {/* Title, and the date at the right end of its line (the title gives way). */}
+        <span className="flex items-baseline gap-3">
+          <span className="min-w-0 flex-1 truncate text-sm font-medium text-gray-100">{entry.title || entry.episodeLine}</span>
+          {entry.watchedAt && (
+            <span className="shrink-0 whitespace-nowrap text-xs text-gray-500">
+              <WatchDate iso={entry.watchedAt} precision={entry.watchedAtPrecision} short />
+            </span>
+          )}
         </span>
+        {entry.title && <span className="block truncate text-xs text-gray-400">{entry.episodeLine}</span>}
         {entry.note !== null ? (
           <span className="mt-1.5 line-clamp-4 whitespace-pre-wrap break-words text-sm leading-relaxed text-gray-300">
             {entry.note}

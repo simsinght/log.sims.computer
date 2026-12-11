@@ -123,7 +123,9 @@ export default function NoteView({ note, viewer }: { note: NotePageData; viewer:
                 type="button"
                 onClick={() => setEditing(true)}
                 aria-label={`Edit note for ${label}`}
-                className="-ml-2 min-h-11 px-2 text-sm font-medium text-gray-400 transition-colors hover:text-white"
+                // As tall as the heart and reply controls beside it (44px to tap,
+                // no taller in the row), so the replies start as close below.
+                className="-my-3 -ml-2 min-h-11 px-2 text-sm font-medium text-gray-400 transition-colors hover:text-white"
                 data-note-edit
               >
                 Edit
