@@ -39,6 +39,11 @@ const IDLE_MS = 140;
 // re-centres when it comes to rest.
 const HOUR_SPAN = 2;
 const DAY_MS = 86_400_000;
+// The columns share 86% of the row, centred: the first column's start and
+// the last one's end are padded by this much of the row's width (a
+// percentage padding resolves against the row), so the values sit a little
+// closer together while the padding strips still scroll their column.
+const EDGE_INSET = "7%";
 
 /**
  * The cylinder, as a CSS scroll-driven animation: no script runs while a
@@ -125,6 +130,8 @@ function WheelColumn({
   onSettle,
   resetKey,
   ariaLabel,
+  first = false,
+  last = false,
 }: {
   items: WheelItem[];
   selectedIndex: number;
@@ -135,6 +142,9 @@ function WheelColumn({
   // straight to selectedIndex instead of scrolling to it.
   resetKey?: string;
   ariaLabel: string;
+  // The row's first / last column: inset from the row's edge.
+  first?: boolean;
+  last?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const committed = useRef(selectedIndex);
@@ -241,11 +251,13 @@ function WheelColumn({
       onTouchCancel={endTouch}
       role="listbox"
       aria-label={ariaLabel}
-      // Equal shares of the full width, text centred: the whole column
-      // scrolls and takes taps.
+      // Equal shares of the row (after the edge insets), text centred: the
+      // whole column, inset included, scrolls; its rows take taps.
       className="wheel-col relative min-w-0 flex-1 overflow-y-auto"
       style={{
         height: COL_H,
+        paddingLeft: first ? EDGE_INSET : undefined,
+        paddingRight: last ? EDGE_INSET : undefined,
         scrollSnapType: "y mandatory",
         // A drag on a wheel scrolls the wheel and nothing else: at either end
         // it stops there instead of chaining to the sheet or the page.
@@ -555,6 +567,7 @@ export default function WheelDatePicker({
               selectedIndex={month}
               onSelect={(i) => commitMonthYear(year, i)}
               ariaLabel="Month"
+              first
             />
           )}
           {showDay && (
@@ -587,6 +600,8 @@ export default function WheelDatePicker({
               commitMonthYear(START_YEAR + i, month);
             }}
             ariaLabel="Year"
+            first={mode === "year"}
+            last={!timed}
           />
           {timed && (
             <WheelColumn
@@ -597,6 +612,7 @@ export default function WheelDatePicker({
               onSelect={onHourSelect}
               onSettle={() => setHourMoving(false)}
               ariaLabel="Hour"
+              last
             />
           )}
         </div>
