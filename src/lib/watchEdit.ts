@@ -13,7 +13,7 @@ const RKEY_RE = /^[A-Za-z0-9._:~-]{1,512}$/;
 // just won't write one yet.
 export const MAX_NOTE_GRAPHEMES = 300;
 const MAX_NOTE_BYTES = 3000;
-const MAX_TAGS = 64;
+export const MAX_TAGS = 64;
 const MAX_TAG_GRAPHEMES = 64;
 const MAX_TAG_BYTES = 640;
 // A watch can't be later than now; a day of slack covers clock skew and

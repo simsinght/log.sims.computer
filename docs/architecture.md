@@ -248,7 +248,7 @@ The Shows and Seasons views' pace and badges ("binged" levels, "as it aired") ar
 
 `src/lib/watchIndex.ts` and `src/lib/atproto/listItemCache.ts` remain as the fallback path; with the index ready they are never built or scanned.
 
-**Next slices.** (a) Serve spaces accounts (enable and test the recency rule) and index other members' shared-watchlist entries. (b) Retire `watchIndex.ts` and `listItemCache.ts` once the index path has run in production for a while. (c) Social notes for followed accounts (the [network log index](#network-log-index-the-activity-row) holds no note text on purpose; notes would need their own, opt-in design). (d) `/api/diary` and `/api/tags` still read one `listRecords` page.
+**Next slices.** (a) Serve spaces accounts (enable and test the recency rule) and index other members' shared-watchlist entries. (b) Retire `watchIndex.ts` and `listItemCache.ts` once the index path has run in production for a while. (c) Social notes for followed accounts (the [network log index](#network-log-index-the-activity-row) holds no note text on purpose; notes would need their own, opt-in design). (d) `/api/diary` still reads one `listRecords` page.
 
 ### Private notes
 
