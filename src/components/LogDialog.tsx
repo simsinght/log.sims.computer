@@ -108,9 +108,9 @@ function parseTags(raw: string): string[] {
 // without watchedAt).
 type When = "now" | "other";
 
-// The log sheet's precision row. Day takes an optional hour (the picker's
-// hour wheel), which makes the pick exact.
-const LOG_SHEET_PRECISIONS = ["day", "month", "year"] as const;
+// The log sheet's precision row: Time (exact, with the picker's hour
+// wheel) · Day · Month · Year.
+const LOG_SHEET_PRECISIONS = ["exact", "day", "month", "year"] as const;
 
 // One diary log of the episode, as GET /api/log/watches returns it.
 interface ExistingWatch {
@@ -244,10 +244,9 @@ export default function LogDialog({
   const watchesSeq = useRef(0);
   const [when, setWhen] = useState<When>("now");
   const [pickedDate, setPickedDate] = useState<Date>(() => todayNoon());
-  // The log sheet's Earlier picker starts on Day with no hour: an Earlier
-  // log is written as its local day's start with watchedAtPrecision "day",
-  // unless an hour is chosen on the hour wheel, which makes it "exact" (that
-  // hour, no precision, like a "Now" log).
+  // The log sheet's Earlier picker starts on Day: an Earlier log is written
+  // as its local day's start with watchedAtPrecision "day". At Time it is
+  // "exact": the chosen local hour, no precision, like a "Now" log.
   const [pickedPrecision, setPickedPrecision] = useState<PickPrecision>("day");
   const [pickedUndated, setPickedUndated] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);

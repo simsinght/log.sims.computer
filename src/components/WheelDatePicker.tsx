@@ -6,10 +6,10 @@ import {
   atTimeOf,
   clampPick,
   dayKey,
+  enterTime,
   hourLabel,
   hourRowIndex,
   hourWindow,
-  pickHourRow,
   startOfDay,
   timeLabel,
 } from "@/lib/wheelHour";
@@ -18,11 +18,12 @@ import {
 // CYL_RADIUS seen side-on, so they crowd together, shrink and dim towards
 // the top and bottom. Layout (and scroll-snapping) stays a flat list with
 // one ITEM_H per row; only the paint is bent (see cylinderCss). The column
-// is the cylinder's visible face, 2 × radius tall: about 7 readable rows
-// plus slivers of the next.
+// is the cylinder's visible face (2 × radius) plus a few px each side, so
+// the outermost slivers are never cut off by the column's edge: about 7
+// readable rows.
 const ITEM_H = 32;
-const CYL_RADIUS = 88;
-const COL_H = CYL_RADIUS * 2;
+const CYL_RADIUS = 84;
+const COL_H = CYL_RADIUS * 2 + 12;
 // Spacer above the first row and below the last, so each can be centred.
 const PAD = (COL_H - ITEM_H) / 2;
 // Far enough back for "I saw that as a kid"; the wheel opens on the value's
@@ -36,21 +37,27 @@ const IDLE_MS = 140;
 // re-centres when it comes to rest.
 const HOUR_SPAN = 2;
 const DAY_MS = 86_400_000;
+// Column widths: each a little wider than its widest value at the selected
+// size, so the wheels sit together as one centred group with even gaps
+// between the values (like the iOS timer), whatever the precision.
+const COL_W = { month: 56, day: 40, year: 64, yearAlone: 96, hour: 76 } as const;
 
 /**
  * The cylinder, as a CSS scroll-driven animation: no script runs while a
  * wheel scrolls, so native momentum and snapping are untouched. Each row's
- * slot is a view timeline over its column, widened by the distance the
- * cylinder folds into the column's height, and the row's button is animated
- * along it. A row whose centre lies d px (in layout) from the column's
- * centre sits at angle θ = d / R and is painted at R·sin θ, squashed to
- * cos θ of its height and faded with it; rows past ±90° vanish.
+ * slot is a view timeline over its column, widened so it covers every row
+ * the cylinder shows, and the row's button is animated along it. A row
+ * whose centre lies d px (in layout) from the column's centre sits at angle
+ * θ = d / R and is painted at R·sin θ, squashed to cos θ of its height and
+ * faded with it; rows past ±90° vanish.
  * Without scroll-driven animations (`@supports` fails) the column is the
  * flat list, faded at the edges by a mask.
  */
 function cylinderCss(): string {
   const R = CYL_RADIUS;
-  const outset = R * (Math.PI / 2 - 1);
+  // Rows up to ±90° (R·π/2 of layout from the centre) are drawn; the
+  // timeline reaches that far past the column's own edges.
+  const outset = (R * Math.PI) / 2 - COL_H / 2;
   // The timeline's length: the row's centre runs from +L/2 to −L/2 about
   // the column's centre.
   const L = COL_H + 2 * outset + ITEM_H;
@@ -64,7 +71,7 @@ function cylinderCss(): string {
     const ty = R * Math.sin(theta) - d;
     const sx = 1 - 0.12 * (1 - c);
     frames.push(
-      `${(p * 100).toFixed(3)}%{transform:translateY(${ty.toFixed(2)}px) scale(${sx.toFixed(3)},${c.toFixed(3)});opacity:${Math.pow(c, 1.3).toFixed(3)}}`,
+      `${(p * 100).toFixed(3)}%{transform:translateY(${ty.toFixed(2)}px) scale(${sx.toFixed(3)},${c.toFixed(3)});opacity:${Math.pow(c, 1.4).toFixed(3)}}`,
     );
   }
   const fade =
@@ -109,8 +116,6 @@ function monthKey(date: Date): number {
 interface WheelItem {
   key: string;
   label: string;
-  // A placeholder row ("–", no time): drawn dimmer.
-  dim?: boolean;
   // Accessible name when the label alone says too little.
   ariaLabel?: string;
 }
@@ -122,8 +127,7 @@ function WheelColumn({
   onSettle,
   resetKey,
   ariaLabel,
-  align,
-  grow = 1,
+  width,
 }: {
   items: WheelItem[];
   selectedIndex: number;
@@ -134,9 +138,7 @@ function WheelColumn({
   // straight to selectedIndex instead of scrolling to it.
   resetKey?: string;
   ariaLabel: string;
-  align: "start" | "center" | "end";
-  // Share of the row's width (flex-grow).
-  grow?: number;
+  width: number;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const committed = useRef(selectedIndex);
@@ -231,13 +233,6 @@ function WheelColumn({
     scheduleSettle();
   }
 
-  const textAlign =
-    align === "start"
-      ? "justify-start text-left pl-3"
-      : align === "end"
-        ? "justify-end text-right pr-3"
-        : "justify-center text-center";
-
   return (
     <div
       ref={ref}
@@ -250,9 +245,9 @@ function WheelColumn({
       onTouchCancel={endTouch}
       role="listbox"
       aria-label={ariaLabel}
-      className="wheel-col relative min-w-0 overflow-y-auto"
+      className="wheel-col relative shrink-0 overflow-y-auto"
       style={{
-        flex: `${grow} 1 0`,
+        width,
         height: COL_H,
         scrollSnapType: "y mandatory",
         // A drag on a wheel scrolls the wheel and nothing else: at either end
@@ -281,14 +276,10 @@ function WheelColumn({
               onClick={() =>
                 ref.current?.scrollTo({ top: i * ITEM_H, behavior: "smooth" })
               }
-              className={`flex h-full w-full items-center ${textAlign} whitespace-nowrap tabular-nums transition-colors ${
-                item.dim
-                  ? selected
-                    ? "text-lg text-gray-400"
-                    : "text-base text-gray-600"
-                  : selected
-                    ? "text-lg font-medium text-white"
-                    : "text-base text-gray-500"
+              className={`flex h-full w-full items-center justify-center whitespace-nowrap text-center tabular-nums transition-colors ${
+                selected
+                  ? "text-lg font-medium text-white"
+                  : "text-base text-gray-500"
               }`}
             >
               {item.label}
@@ -302,14 +293,13 @@ function WheelColumn({
 }
 
 /**
- * How precisely the date is known: "exact" (a full instant; in the picker,
- * Day with an hour chosen) or a coarse watchedAtPrecision
- * (src/lib/watchDate.ts).
+ * How precisely the date is known: "exact" (Time: a full instant, the hour
+ * wheel set) or a coarse watchedAtPrecision (src/lib/watchDate.ts).
  */
 export type PickPrecision = "exact" | WatchPrecision;
 
-// Day stands for "exact" too: Day with an hour chosen is an exact time.
-const PRECISIONS: { value: WatchPrecision; label: string }[] = [
+const PRECISIONS: { value: PickPrecision; label: string }[] = [
+  { value: "exact", label: "Time" },
   { value: "day", label: "Day" },
   { value: "month", label: "Month" },
   { value: "year", label: "Year" },
@@ -317,8 +307,6 @@ const PRECISIONS: { value: WatchPrecision; label: string }[] = [
 
 // The year wheel's extra last row in Year precision: no date at all.
 const UNKNOWN_LABEL = "Unknown";
-// The hour wheel's first row of each day: no time chosen.
-const NO_TIME_LABEL = "–";
 
 /**
  * Month / day / year (/ hour) wheels for a past moment. The day wheel rolls
@@ -327,24 +315,23 @@ const NO_TIME_LABEL = "–";
  * day of the month before and the month (and year) wheels follow. Once it
  * comes to rest it quietly re-centres on the selected month.
  *
- * At Day precision a fourth wheel takes the hour (src/lib/wheelHour.ts): a
- * strip of days, each a "–" row (no time chosen) followed by that day's
- * hours, so scrolling on past 11 PM moves to the next day (and back past
- * 12 AM to the day before) and the other wheels follow; it re-centres on the
- * selected day when at rest. Choosing an hour makes the precision "exact"
- * (the value becomes that hour, minutes 0); a "–" row makes it "day" again.
- * An "exact" value opens on its hour (rounded down) and keeps its minutes
- * until the hour wheel moves. Nothing after now is offered.
+ * At Time precision ("exact") a fourth wheel takes the hour
+ * (src/lib/wheelHour.ts): a strip of consecutive days' hours, so scrolling
+ * on past 11 PM moves to the next day (and back past 12 AM to the day
+ * before) and the other wheels follow; it re-centres on the selected day
+ * when at rest. A moved hour wheel sets the value to that hour (minutes 0);
+ * a value with minutes (an existing log) keeps them until it moves.
+ * Switching to Time restores the last time chosen in this picker, else the
+ * current hour of day. Nothing after now is offered.
  *
- * With `precision`, a row of plain text choices (Day · Month · Year, or the
- * subset in `precisions`) sits above the readout and the wheels that no
- * longer apply are hidden: Month shows month + year, Year only the year. In
- * Year the year wheel ends with one more row, "Unknown" (one step below this
- * year, where the wheel opens), meaning no date at all (`undated`). The
- * wheels keep their height in every precision, so the sheet never jumps.
- * The value itself is never rounded here: the caller writes the period's
- * start (watchDate.toWatchWhen), so stepping back to Day restores the day,
- * and the hour if one was chosen.
+ * With `precision`, a row of plain text choices (Time · Day · Month · Year,
+ * or the subset in `precisions`) sits above the readout and the wheels that
+ * don't apply are hidden: Day shows month + day + year, Month month + year,
+ * Year only the year. In Year the year wheel ends with one more row,
+ * "Unknown" (one step below this year, where the wheel opens), meaning no
+ * date at all (`undated`). The wheels keep their height in every precision,
+ * so the sheet never jumps. The value itself is never rounded here: the
+ * caller writes the period's start (watchDate.toWatchWhen).
  */
 export default function WheelDatePicker({
   value,
@@ -357,14 +344,14 @@ export default function WheelDatePicker({
 }: {
   value: Date;
   onChange: (next: Date) => void;
-  // Absent: no precision row (always exact).
+  // Absent: no precision row (always Time).
   precision?: PickPrecision;
   onPrecisionChange?: (next: PickPrecision) => void;
   // Year precision only: the wheel sits on "Unknown".
   undated?: boolean;
   onUndatedChange?: (next: boolean) => void;
   // The choices offered in the precision row (in PRECISIONS order); absent:
-  // all three. "day" (or "exact") offers Day.
+  // all four.
   precisions?: readonly PickPrecision[];
 }) {
   const mode: PickPrecision = precision ?? "exact";
@@ -400,19 +387,20 @@ export default function WheelDatePicker({
   const effectiveHourAnchor = !hourMoving || hourFar ? valueDay : hourAnchor;
   if (effectiveHourAnchor !== hourAnchor) setHourAnchor(effectiveHourAnchor);
 
+  // The last time of day chosen at Time, restored when Time is picked
+  // again; null until there is one (Time then starts on the current hour).
+  const [lastTime, setLastTime] = useState<Date | null>(() =>
+    timed ? value : null,
+  );
+
   // A timed value set from outside (the air-date shortcut keeps the chosen
-  // hour) never lands in the future either.
+  // time) never lands in the future either.
   const valueMs = value.getTime();
   useEffect(() => {
     if (!timed) return;
     const clamped = clampPick(new Date(valueMs), true, new Date());
     if (clamped.getTime() !== valueMs) onChange(clamped);
   }, [timed, valueMs, onChange]);
-
-  // What Day returns to after Month or Year: with or without the hour.
-  const [dayModeWas, setDayModeWas] = useState<"day" | "exact">(
-    timed ? "exact" : "day",
-  );
 
   const anchorYear = Math.floor(effectiveAnchor / 12);
   const anchorMonth = effectiveAnchor % 12;
@@ -457,6 +445,19 @@ export default function WheelDatePicker({
     setAnchor(monthKey(next));
   }
 
+  function choosePrecision(next: PickPrecision) {
+    if (next === mode) return;
+    if (next !== "year" && undated) onUndatedChange?.(false);
+    // Leaving Time keeps its time for coming back; entering it restores
+    // that (or starts on the current hour).
+    if (timed) setLastTime(value);
+    if (next === "exact") {
+      const at = enterTime(value, lastTime, new Date());
+      if (at.getTime() !== value.getTime()) onChange(at);
+    }
+    onPrecisionChange?.(next);
+  }
+
   const monthItems: WheelItem[] = MONTH_ABBR.map((label, i) => ({
     key: `m${i}`,
     label,
@@ -475,46 +476,31 @@ export default function WheelDatePicker({
   const showDay = mode === "exact" || mode === "day";
   const showMonth = mode !== "year";
 
-  const hourRows = showDay
+  const hourRows = timed
     ? hourWindow(new Date(effectiveHourAnchor), now, HOUR_SPAN, earliest)
     : [];
   const shortDay = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
-  const hourItems: WheelItem[] = hourRows.map((row) =>
-    row.at
-      ? {
-          key: `h${row.at.getTime()}`,
-          label: hourLabel(row.at),
-          ariaLabel: `${hourLabel(row.at)}, ${shortDay.format(row.day)}`,
-        }
-      : {
-          key: `n${dayKey(row.day)}`,
-          label: NO_TIME_LABEL,
-          dim: true,
-          ariaLabel: `No time, ${shortDay.format(row.day)}`,
-        },
-  );
-  const hourIndex = Math.max(0, hourRowIndex(hourRows, value, timed));
+  const hourItems: WheelItem[] = hourRows.map((row) => ({
+    key: `h${row.at.getTime()}`,
+    label: hourLabel(row.at),
+    ariaLabel: `${hourLabel(row.at)}, ${shortDay.format(row.day)}`,
+  }));
+  const hourIndex = Math.max(0, hourRowIndex(hourRows, value));
 
   function onHourSelect(i: number) {
     const row = hourRows[i];
     if (!row) return;
-    const picked = pickHourRow(row, value);
     setHourMoving(true);
-    if (picked.timed !== timed) onPrecisionChange?.(picked.timed ? "exact" : "day");
-    const next = clampPick(picked.date, picked.timed, new Date());
+    const next = clampPick(row.at, true, new Date());
     if (next.getTime() !== value.getTime()) onChange(next);
   }
 
   const choices = precisions
-    ? PRECISIONS.filter(
-        (p) =>
-          precisions.includes(p.value) ||
-          (p.value === "day" && precisions.includes("exact")),
-      )
+    ? PRECISIONS.filter((p) => precisions.includes(p.value))
     : PRECISIONS;
 
   // Remount a wheel only when its list changes shape (Year's extra
-  // "Unknown" row), not when an hour is chosen or cleared.
+  // "Unknown" row), not when Time adds the hour wheel beside it.
   const colKey = timed ? "day" : mode;
 
   return (
@@ -530,19 +516,14 @@ export default function WheelDatePicker({
           style={{ gridTemplateColumns: `repeat(${choices.length}, minmax(0, 1fr))` }}
         >
           {choices.map((p) => {
-            const on = p.value === "day" ? showDay : p.value === mode;
+            const on = p.value === mode;
             return (
               <button
                 key={p.value}
                 type="button"
                 role="radio"
                 aria-checked={on}
-                onClick={() => {
-                  if (on) return;
-                  if (p.value !== "year" && undated) onUndatedChange?.(false);
-                  if (showDay) setDayModeWas(timed ? "exact" : "day");
-                  onPrecisionChange?.(p.value === "day" ? dayModeWas : p.value);
-                }}
+                onClick={() => choosePrecision(p.value)}
                 className={`flex h-10 items-center justify-center text-sm transition-colors ${
                   on
                     ? "font-medium text-white underline decoration-white/40 underline-offset-[6px]"
@@ -556,20 +537,20 @@ export default function WheelDatePicker({
         </div>
       )}
       <p
-        className={`mb-1 text-center text-sm font-medium ${
+        className={`mb-2 text-center text-sm font-medium ${
           isUndated ? "text-gray-500" : "text-gray-200"
         }`}
         aria-live="polite"
       >
         {readout}
       </p>
-      <div className="relative">
+      <div className="relative mb-2">
         <div
           className="pointer-events-none absolute inset-x-0 z-10 rounded-xl bg-white/[0.07]"
           style={{ top: PAD, height: ITEM_H }}
           aria-hidden="true"
         />
-        <div className="flex">
+        <div className="flex justify-center gap-1.5">
           {showMonth && (
             <WheelColumn
               key={`month-${colKey}`}
@@ -577,7 +558,7 @@ export default function WheelDatePicker({
               selectedIndex={month}
               onSelect={(i) => commitMonthYear(year, i)}
               ariaLabel="Month"
-              align="start"
+              width={COL_W.month}
             />
           )}
           {showDay && (
@@ -594,8 +575,7 @@ export default function WheelDatePicker({
                 if (valueMonth !== effectiveAnchor) setAnchor(valueMonth);
               }}
               ariaLabel="Day"
-              align="center"
-              grow={0.75}
+              width={COL_W.day}
             />
           )}
           <WheelColumn
@@ -612,9 +592,9 @@ export default function WheelDatePicker({
               commitMonthYear(START_YEAR + i, month);
             }}
             ariaLabel="Year"
-            align={mode === "month" ? "end" : "center"}
+            width={mode === "year" ? COL_W.yearAlone : COL_W.year}
           />
-          {showDay && (
+          {timed && (
             <WheelColumn
               key="hour"
               items={hourItems}
@@ -623,8 +603,7 @@ export default function WheelDatePicker({
               onSelect={onHourSelect}
               onSettle={() => setHourMoving(false)}
               ariaLabel="Hour"
-              align="end"
-              grow={1.15}
+              width={COL_W.hour}
             />
           )}
         </div>

@@ -1,18 +1,17 @@
 /**
- * Pure date logic for the date wheels' hour column (WheelDatePicker): which
- * hours a day has, the rolling window of rows the column scrolls through,
- * and the "never in the future" clamp.
+ * Pure date logic for the date wheels' hour column (WheelDatePicker, Time
+ * precision): which hours a day has, the rolling window of rows the column
+ * scrolls through, the hour Time starts on, and the "never in the future"
+ * clamp.
  *
- * The hour column is a strip of days, each one a "no time" row followed by
- * that day's hours:
+ * The hour column is a strip of consecutive days' hours:
  *
- *   …  10 PM  11 PM │  –  12 AM  1 AM  …  11 PM │  –  12 AM  …
- *        day D−1    │          day D            │   day D+1
+ *   …  10 PM  11 PM │ 12 AM  1 AM  …  11 PM │ 12 AM  …
+ *        day D−1    │        day D          │  day D+1
  *
  * so scrolling down past 11 PM moves to the next day (and back up past
- * 12 AM to the one before), and the "–" row that starts each day means "that
- * day, no time chosen". Hours are real instants, not wall-clock numbers: a
- * spring-forward day has 23 rows of hours, a fall-back day 25 (1 AM twice).
+ * 12 AM to the one before). Hours are real instants, not wall-clock numbers:
+ * a spring-forward day has 23 rows, a fall-back day 25 (1 AM twice).
  *
  * Pure: no React, no DOM; local time is the runtime's timezone.
  */
@@ -85,15 +84,15 @@ export function hoursOfDay(day: Date, now: Date): Date[] {
   return out;
 }
 
-/** One row of the hour column: `at` null is the day's "no time" row. */
+/** One row of the hour column: the hour `at`, on calendar day `day`. */
 export interface HourRow {
   day: Date;
-  at: Date | null;
+  at: Date;
 }
 
 /**
- * The hour column's rows: `span` days either side of `anchor`'s, each a "no
- * time" row then its hours, never after `now` nor before `earliest`'s day.
+ * The hour column's rows: the hours of `span` days either side of
+ * `anchor`'s, never after `now` nor before `earliest`'s day.
  */
 export function hourWindow(
   anchor: Date,
@@ -107,40 +106,27 @@ export function hourWindow(
   for (let i = -span; i <= span; i++) {
     const day = addDays(anchor, i);
     if (day.getTime() < first || day.getTime() > today) continue;
-    rows.push({ day, at: null });
     for (const at of hoursOfDay(day, now)) rows.push({ day, at });
   }
   return rows;
 }
 
 /**
- * Which row shows `value`: its day's "no time" row when `timed` is false,
- * else the hour it falls in (rounded down). -1 when its day isn't in `rows`.
+ * Which row shows `value`: the hour it falls in (rounded down; its day's
+ * first hour if it is earlier than that). -1 when its day isn't in `rows`.
  */
-export function hourRowIndex(rows: HourRow[], value: Date, timed: boolean): number {
+export function hourRowIndex(rows: HourRow[], value: Date): number {
   let found = -1;
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
-    if (!sameDay(row.day, value)) continue;
-    if (!timed) return row.at === null ? i : found;
-    if (row.at === null) {
-      found = i;
+    if (!sameDay(row.day, value)) {
+      if (found >= 0) break;
       continue;
     }
-    if (row.at.getTime() <= value.getTime()) found = i;
+    if (found < 0 || row.at.getTime() <= value.getTime()) found = i;
     else break;
   }
   return found;
-}
-
-/**
- * What choosing `row` makes the picker's value: its hour, exactly (minutes
- * 0; timed), or for a "no time" row its day at `value`'s time of day (not
- * timed; the time is never written at day precision).
- */
-export function pickHourRow(row: HourRow, value: Date): { date: Date; timed: boolean } {
-  if (row.at) return { date: new Date(row.at), timed: true };
-  return { date: atTimeOf(row.day, value), timed: false };
 }
 
 /**
@@ -151,6 +137,15 @@ export function pickHourRow(row: HourRow, value: Date): { date: Date; timed: boo
 export function clampPick(date: Date, timed: boolean, now: Date): Date {
   if (timed) return date.getTime() > now.getTime() ? floorHour(now) : date;
   return startOfDay(date) > startOfDay(now) ? atTimeOf(now, date) : date;
+}
+
+/**
+ * The value when switching to Time: `value`'s day at the last time chosen in
+ * this sheet (`lastTime`, minutes and all), or else at the current hour of
+ * day (minutes 0), so today opens on the current hour. Never after now.
+ */
+export function enterTime(value: Date, lastTime: Date | null, now: Date): Date {
+  return clampPick(atTimeOf(value, lastTime ?? floorHour(now)), true, now);
 }
 
 /**
