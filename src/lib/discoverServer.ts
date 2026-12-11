@@ -1,11 +1,14 @@
 /**
  * The home's Discover row, wired (the pure rules are in ./discover.ts):
- * the viewer's own index (logs, lists, favorites), the network index (what
- * people they follow logged or favorited), and cached TMDB data (show
+ * the viewer's own index (logs, lists, favorites), what the people they
+ * follow on tvlog logged and favorited (public data only: the Activity
+ * row's network index and public favorites; never a space, never Bluesky
+ * follows), their cached profiles (avatars), and cached TMDB data (show
  * details, per-show recommendations, the weekly trending list).
  *
- * Cost: local SQL, plus at most RECENT_SHOWS show details, FRIEND_LOOKUPS
- * show details and SEEDS recommendation lists, all fetched `shared` (never a
+ * Cost: local SQL, plus at most RECENT_SHOWS show details, FRIEND_LOOKUPS +
+ * SPRINKLE_SLOTS show details and SEEDS recommendation lists, all fetched
+ * `shared` (never a
  * guest's lookup allowance) and almost always cached (show details are the
  * ones the viewer's own history and Activity pages read; recommendations
  * are kept 3 days). Every lookup is bounded by DISCOVER_BUDGET_MS from the
@@ -21,7 +24,7 @@
  */
 import { getStore, readyStore } from "@/lib/appview/service";
 import type { RecordRouting } from "@/lib/atproto/routing";
-import { friendName } from "@/lib/friends/feed";
+import { RETENTION_MS, friendName } from "@/lib/friends/feed";
 import { addMsSince, count } from "@/lib/metrics/counters";
 import { singleton } from "@/lib/singleton";
 import { tierFor } from "@/lib/tiers/server";
@@ -31,20 +34,23 @@ import {
   DISCOVER_EXCLUDE_LISTS,
   DISCOVER_MAX,
   TRENDING_ONLY_MAX,
+  MAX_AVATARS,
+  SOCIAL_MAX,
   by,
   bySeasonUrgency,
   composeDiscover,
   dailySeed,
   dayKey,
-  friendsReason,
   mergeRecommendations,
   newSeasonSignal,
   pickDiscover,
+  pickSprinkle,
   posterUrlFor,
-  rankFriendShows,
-  seasonReason,
+  scoreFriendShows,
   seededRandom,
+  watchersByShow,
   type DiscoverItem,
+  type DiscoverPerson,
   type RecommendedShow,
   type SeasonSignal,
   type TrendingShow,
@@ -54,10 +60,15 @@ import {
 export const DISCOVER_BUDGET_MS = 400;
 /** Source 1 considers only this many of the viewer's most recently watched shows. */
 export const RECENT_SHOWS = 40;
-/** Source 2: logs and favorites by followed people within this window. */
-const FRIENDS_WINDOW_MS = 60 * 86_400_000;
-/** Source 2: show details looked up for at most this many candidates. */
-const FRIEND_LOOKUPS = 16;
+/**
+ * Social picks: followed people's logs within this window (the network
+ * index keeps no older ones anyway: src/lib/friends/feed.ts RETENTION_MS).
+ */
+const FRIENDS_WINDOW_MS = RETENTION_MS;
+/** Rows read per kind (show and person) from the network index. */
+const FRIEND_ROWS = 1000;
+/** Social picks: show details looked up for at most this many candidates. */
+const FRIEND_LOOKUPS = SOCIAL_MAX + 4;
 /** Source 3: seeds (favorites first, then the most-watched recent shows). */
 const SEEDS = 6;
 const FAVORITE_SEEDS = 3;
@@ -117,7 +128,7 @@ export async function discoverRowDetailed(ctx: DiscoverContext): Promise<Discove
   const trendingOnly = async (mode: DiscoverResult["mode"]): Promise<DiscoverResult> => {
     count("discover.trendingOnly");
     const items = pickDiscover(await ctx.trending, [...ctx.known, ...dismissed], TRENDING_ONLY_MAX).map(
-      (t): DiscoverItem => ({ ...t, source: "trending", reason: null }),
+      (t): DiscoverItem => ({ ...t, source: "trending", people: [] }),
     );
     return { items, mode, lookups: { asked: 0, missed: 0 }, ms: performance.now() - t0 };
   };
@@ -225,19 +236,35 @@ async function compose(
     .sort((a, b) => b.n - a.n);
   const seeds = [...favSeeds, ...rotate(mostWatched, SEEDS - favSeeds.length).map((r) => r.id)];
 
-  // Friends' candidates (local SQL), before any lookup.
-  const friendRows = store?.friendShowRows(ctx.did, now - FRIENDS_WINDOW_MS, 500) ?? [];
-  const friendShows = rankFriendShows(friendRows)
-    .filter((f) => !exclude.has(f.tmdbId) && !gone.has(f.tmdbId))
+  // The people followed: social picks and the favorites pool (local SQL), before any lookup.
+  const signals = store?.discoverFriendSignals(ctx.did, now - FRIENDS_WINDOW_MS, FRIEND_ROWS) ?? { logs: [], favorites: [] };
+  const wanted = (id: number) => !exclude.has(id) && !gone.has(id);
+  const friendShows = scoreFriendShows(signals.logs, signals.favorites, now)
+    .filter((f) => wanted(f.tmdbId))
     .slice(0, FRIEND_LOOKUPS);
+  const picked = new Set(friendShows.map((f) => f.tmdbId));
+  const sprinkleIds = pickSprinkle(
+    signals.favorites.filter((f) => f.show && wanted(f.tmdbId)).map((f) => f.tmdbId),
+    ctx.did,
+    day,
+  ).filter((id) => !picked.has(id));
+  const watchers = watchersByShow(signals.logs, signals.favorites);
+  const shown = [...new Set([...watchers.values()].flatMap((dids) => dids.slice(0, MAX_AVATARS)))];
+  const profiles = shown.length > 0 ? (store?.networkProfiles(shown) ?? new Map()) : new Map();
+  const peopleOf = (id: number): DiscoverPerson[] =>
+    (watchers.get(id) ?? []).slice(0, MAX_AVATARS).map((did) => {
+      const p = profiles.get(did);
+      return { avatar: p?.avatar ?? null, name: friendName(p) };
+    });
 
   // Every lookup at once, all bounded by the same deadline.
   const recentDetails = Promise.all(viewer.recent.map((r) => detail(r.tmdbId)));
   const friendDetails = Promise.all(friendShows.map((f) => detail(f.tmdbId)));
+  const sprinkleDetails = Promise.all(sprinkleIds.map((id) => detail(id)));
   const recLists = Promise.all(seeds.map((id) => lookup<RecommendedShow[]>(() => getRecommendationsShared(id))));
   const seedTitles = new Map(viewer.favorites.map((f) => [f.tmdbId, f.title ?? ""]));
 
-  // 1. New seasons of shows the viewer watches.
+  // Fill: new seasons of shows the viewer watches.
   const onGrid = new Set(ctx.onGrid);
   const season: { item: DiscoverItem; signal: SeasonSignal }[] = [];
   const details = await recentDetails;
@@ -250,38 +277,30 @@ async function compose(
     if (!signal) return;
     season.push({
       signal,
-      item: { tmdbId: r.tmdbId, title: d.title, year: d.year, posterUrl: posterUrlFor(d.posterPath), source: "season", reason: seasonReason(signal) },
+      item: { tmdbId: r.tmdbId, title: d.title, year: d.year, posterUrl: posterUrlFor(d.posterPath), source: "season", people: peopleOf(r.tmdbId) },
     });
   });
   season.sort(bySeasonUrgency);
 
-  // 2. From people you follow.
+  // What people you follow watched, and today's favorites of theirs.
+  const asItem = (id: number, d: ShowDetail | null, source: "friends" | "favorite"): DiscoverItem | null =>
+    !d || d.adult || !d.posterPath || !d.title
+      ? null
+      : { tmdbId: id, title: d.title, year: d.year, posterUrl: posterUrlFor(d.posterPath), source, people: peopleOf(id) };
   const fds = await friendDetails;
-  const names = store?.networkProfiles([...new Set(friendShows.flatMap((f) => f.people.slice(0, 1)))]) ?? new Map();
-  const friends: DiscoverItem[] = [];
-  friendShows.forEach((f, i) => {
-    const d = fds[i];
-    if (!d || d.adult || !d.posterPath || !d.title) return;
-    friends.push({
-      tmdbId: f.tmdbId,
-      title: d.title,
-      year: d.year,
-      posterUrl: posterUrlFor(d.posterPath),
-      source: "friends",
-      reason: friendsReason(f.people, (did) => friendName(names.get(did))),
-    });
-  });
+  const friends = friendShows.map((f, i) => asItem(f.tmdbId, fds[i], "friends")).filter((x) => x !== null);
+  const sds = await sprinkleDetails;
+  const sprinkle = sprinkleIds.map((id, i) => asItem(id, sds[i], "favorite")).filter((x) => x !== null);
 
-  // 3. More like what you watch. A seed with no known title still counts;
-  // it just can't be named.
+  // Fill: more like what you watch.
   const lists = await recLists;
   const merged = mergeRecommendations(
     seeds
       .map((id, i) => ({ seedId: id, seedTitle: seedTitles.get(id) ?? "", shows: lists[i] ?? [] }))
       .filter((l) => l.shows.length > 0),
   );
-  // At most PER_SEED titles named after one seed, so one show's list can't
-  // fill the source.
+  // At most PER_SEED titles that only one seed recommends, so one show's
+  // list can't fill the source.
   const perSeed = new Map<string, number>();
   const similar: DiscoverItem[] = merged
     .filter((m) => !exclude.has(m.tmdbId) && !gone.has(m.tmdbId))
@@ -298,16 +317,15 @@ async function compose(
       year: m.year,
       posterUrl: m.posterUrl,
       source: "similar",
-      // "Like Severance": "Because Severance" truncates to "Because Se…" in
-      // an 82px caption.
-      reason: m.because.find(Boolean) ? `Like ${m.because.find(Boolean)}` : null,
+      people: peopleOf(m.tmdbId),
     }));
 
-  // 4. Trending (already bounded by the home's own wait).
-  const trending = await ctx.trending;
+  // Fill: trending (already bounded by the home's own wait).
+  const trending = (await ctx.trending).map((t) => ({ ...t, people: peopleOf(t.tmdbId) }));
   const items = composeDiscover({
-    season: season.map((s) => s.item),
     friends,
+    sprinkle,
+    season: season.map((s) => s.item),
     similar,
     trending,
     exclude,

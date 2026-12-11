@@ -5,7 +5,6 @@ import {
   PosterRowSkeleton,
 } from "@/components/PosterRow";
 import { Page } from "@/components/ui/Page";
-import { DISCOVER_CAPTIONS } from "@/lib/discover";
 
 export default function Loading() {
   return (
@@ -13,7 +12,7 @@ export default function Loading() {
       <div className="container mx-auto max-w-3xl px-4 pb-12 pt-3">
         <div aria-hidden>
           {/* Discover (PosterRow's sizes), then the Next up heading. */}
-          <PosterRowSkeleton captionLines={DISCOVER_CAPTIONS === "B" ? 1 : 0} />
+          <PosterRowSkeleton />
           <div
             className={`${POSTER_ROW_SECTION_GAP} ${POSTER_ROW_HEADING_GAP} h-5 w-16 animate-pulse rounded bg-raised`}
           />

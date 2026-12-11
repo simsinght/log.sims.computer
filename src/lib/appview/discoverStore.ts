@@ -170,27 +170,6 @@ export function discoverStore(q: Q, tx: Tx) {
     },
 
     /**
-     * Shows accounts `viewer` follows on tvlog logged (network_logs) or
-     * favorited (network_events, kind favorite) since `sinceMs`: one row per
-     * show and person, with that person's latest time. Local SQL only.
-     */
-    friendShowRows(viewer: string, sinceMs: number, limit: number): { tmdbId: number; did: string; atMs: number }[] {
-      return (
-        q(
-          `SELECT tmdb_id, did, MAX(at) AS at FROM (
-             SELECT l.tmdb_id, l.did, l.created_ms AS at
-               FROM follows f CROSS JOIN network_logs l ON l.did = f.did
-               WHERE f.viewer = ?1 AND f.did != ?1 AND l.created_ms >= ?2
-             UNION ALL
-             SELECT e.tmdb_id, e.did, e.created_ms AS at
-               FROM follows f CROSS JOIN network_events e ON e.did = f.did
-               WHERE f.viewer = ?1 AND f.did != ?1 AND e.created_ms >= ?2 AND e.kind = 'favorite')
-           GROUP BY tmdb_id, did ORDER BY at DESC LIMIT ?3`,
-        ).all(viewer, sinceMs, limit) as { tmdb_id: number; did: string; at: number }[]
-      ).map((r) => ({ tmdbId: Number(r.tmdb_id), did: r.did, atMs: r.at }));
-    },
-
-    /**
      * Shows the viewer hid from their Discover row (newest first). Kept as
      * one JSON list per account in account_migrations (name
      * DISCOVER_DISMISSED, detail = the ids, completed_at = last change):

@@ -12,7 +12,7 @@ export const runtime = "nodejs";
 
 /**
  * GET (debug routes only): the signed-in viewer's Discover row with each
- * item's source and reason, how it was made (mode, ms, lookups asked and
+ * item's source and how many of the people they follow are on it, how it was made (mode, ms, lookups asked and
  * past the budget). ?fresh=1 recomposes instead of reading the cached row.
  */
 export async function GET(request: Request) {
@@ -35,6 +35,6 @@ export async function GET(request: Request) {
     mode: r.mode,
     ms: Math.round(r.ms),
     lookups: r.lookups,
-    items: r.items.map((i) => ({ tmdbId: i.tmdbId, title: i.title, source: i.source, reason: i.reason })),
+    items: r.items.map((i) => ({ tmdbId: i.tmdbId, title: i.title, source: i.source, people: i.people.length })),
   });
 }

@@ -21,7 +21,6 @@ import { DISCOVER_WAIT_MS, trendingWithin, type DiscoverItem } from "@/lib/disco
 import { discoverRowFor } from "@/lib/discoverServer";
 import type { RecordRouting } from "@/lib/atproto/routing";
 import { hasDid } from "@/lib/authedAgent";
-import { isProduction } from "@/lib/config";
 
 export const dynamic = "force-dynamic";
 
@@ -40,11 +39,7 @@ function Landing() {
   );
 }
 
-export default async function Home({
-  searchParams,
-}: {
-  searchParams?: Promise<Record<string, string | string[] | undefined>>;
-}) {
+export default async function Home() {
   const session = await getSession();
   if (!session.did) return <Landing />;
   // The account's first sign-in here: the welcome, once (src/lib/welcome.ts).
@@ -92,15 +87,10 @@ export default async function Home({
     trending,
   });
 
-  // Dev only: ?discoverCaptions=A|B to screenshot both caption variants.
-  const asked = isProduction() ? undefined : (await searchParams)?.discoverCaptions;
-  const captions = asked === "A" || asked === "B" ? asked : undefined;
-
   return (
     <HomeView
       watching={watching}
       discover={discover}
-      captions={captions}
       friends={await friends}
       people={await people}
     />
@@ -110,13 +100,11 @@ export default async function Home({
 function HomeView({
   watching,
   discover,
-  captions,
   friends,
   people,
 }: {
   watching: WatchingResult;
   discover: DiscoverItem[];
-  captions?: "A" | "B";
   friends: HomeRowItem[];
   people: Suggestion[];
 }) {
@@ -134,7 +122,7 @@ function HomeView({
       // Unknown (the read failed): no Trakt pointer, no watchlist pointer.
       hasLogs={watching.hasLogs ?? true}
       hasWatchlist={watching.hasWatchlist ?? false}
-      discover={discover.length > 0 ? <DiscoverRow key="discover" shows={discover} captions={captions} /> : null}
+      discover={discover.length > 0 ? <DiscoverRow key="discover" shows={discover} /> : null}
       friends={social}
     />
   );

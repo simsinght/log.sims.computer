@@ -1,20 +1,26 @@
 /**
  * The home's Discover row, composed per viewer (wired in
- * ./discoverServer.ts) from four sources, in priority order:
+ * ./discoverServer.ts). Posters only, no captions; each poster carries the
+ * small avatars of the people the viewer follows on tvlog who watched it.
+ * Sources, in row order:
  *
- *  1. "season": new seasons of shows the viewer watches (newSeasonSignal),
- *     always first: they are time-sensitive.
- *  2. "friends": shows people the viewer follows on tvlog logged or
- *     favorited lately, that the viewer doesn't have (rankFriendShows).
- *  3. "similar": TMDB's recommendations for a few seed shows, merged by how
- *     many seeds recommend each (mergeRecommendations).
- *  4. "trending": TMDB's weekly trending TV (GET /trending/tv/week, one
- *     cached list for everyone; getTrendingTv in ./tmdb.ts), the filler.
+ *  1. "friends": shows people the viewer follows on tvlog logged lately,
+ *     by scoreFriendShows (how many of them, how recently, whether it is
+ *     one of their favorites). First, at most SOCIAL_MAX.
+ *  2. "favorite": one or two shows from those people's favorites, rotating
+ *     day by day so a given favorite is not back for a while
+ *     (pickSprinkle; deterministic from the date, no storage), set into
+ *     the row at SPRINKLE_AT.
+ *  3. Fill, after the social picks: "season" (new seasons of shows the
+ *     viewer watches, newSeasonSignal), then "similar" (TMDB's
+ *     recommendations for a few seed shows, mergeRecommendations) and
+ *     "trending" (TMDB's weekly trending TV) interleaved by a shuffle that
+ *     is stable for a viewer within a UTC day (dailySeed). So someone who
+ *     follows nobody still gets a full row.
  *
- * composeDiscover dedupes, applies the exclusions and dismissals, caps the
- * row and interleaves sources 2-4 with a shuffle that is stable for a viewer
- * within a UTC day (dailySeed). Guests and viewers with no history get
- * pickDiscover (trending minus what they have), as before.
+ * composeDiscover dedupes, applies the exclusions (logged, watchlist,
+ * other lists) and dismissals, and caps the row. Guests and viewers with
+ * no history get pickDiscover (trending minus what they have).
  *
  * Pure, erasable TS with no imports, so scripts/discover-check.ts loads it
  * under Node's strip-types.
@@ -46,14 +52,6 @@ export const TRENDING_ONLY_MAX = 12;
  * not only the watchlist. Logged shows and the watchlist are always left out.
  */
 export const DISCOVER_EXCLUDE_LISTS = true;
-
-/**
- * The reason line under each poster: "A" posters only (as before), "B" one
- * quiet caption line ("New season", "Returns Dec 18", a followed person's
- * name or "2 friends", "Like Severance"; none for trending). The owner
- * picks from screenshots; this is the one switch.
- */
-export const DISCOVER_CAPTIONS: "A" | "B" = "B";
 
 /**
  * How long the home waits for the trending list (from the start of the
@@ -146,12 +144,22 @@ export function trendingWithin(
 // ---------------------------------------------------------------------------
 // The personal row
 
-export type DiscoverSource = "season" | "friends" | "similar" | "trending";
+export type DiscoverSource = "friends" | "favorite" | "season" | "similar" | "trending";
 
-/** One poster in the row and why it is there (reason: null for trending). */
+/** A followed person on a poster: their avatar only (a plain circle when they have none). */
+export interface DiscoverPerson {
+  avatar: string | null;
+  // The accessible name only ("watched by …"); never drawn.
+  name: string | null;
+}
+
+/** At most this many avatars on a poster (no "+N"). */
+export const MAX_AVATARS = 3;
+
+/** One poster in the row, where it came from, and who of the people followed watched it. */
 export interface DiscoverItem extends TrendingShow {
   source: DiscoverSource;
-  reason: string | null;
+  people: DiscoverPerson[];
 }
 
 /** A TMDB recommendation (GET /tv/{id}/recommendations). */
@@ -272,18 +280,8 @@ export function newSeasonSignal(
   return null;
 }
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-/** The caption for a season signal: "New season", "New episodes", "Returns Dec 18". */
-export function seasonReason(s: SeasonSignal): string {
-  if (s.kind === "new") return "New season";
-  if (s.kind === "episodes") return "New episodes";
-  const m = s.date ? /^\d{4}-(\d{2})-(\d{2})$/.exec(s.date) : null;
-  return m ? `Returns ${MONTHS[Number(m[1]) - 1]} ${Number(m[2])}` : "Returning soon";
-}
-
 /**
- * Source 1's order: what is out now (latest first), then what returns
+ * The season source's order: what is out now (latest first), then what returns
  * soon (soonest first).
  */
 export function bySeasonUrgency<T extends { signal: SeasonSignal }>(a: T, b: T): number {
@@ -296,42 +294,111 @@ export function bySeasonUrgency<T extends { signal: SeasonSignal }>(a: T, b: T):
   return ra ? (da < db ? -1 : 1) : da < db ? 1 : -1;
 }
 
-/** One followed account's log or favorite of a show (the network index). */
-export interface FriendShowRow {
+/** A followed person's latest public log of a show (network_logs). */
+export interface FriendLogRow {
   tmdbId: number;
   did: string;
   atMs: number;
 }
 
+/** A followed person's public favorite of a show (`show`) or of one of its seasons or episodes. */
+export interface FriendFavoriteRow {
+  tmdbId: number;
+  did: string;
+  show: boolean;
+}
+
 export interface FriendShow {
   tmdbId: number;
-  // Distinct accounts, most recent first.
+  // Distinct people who logged it, most recent first.
   people: string[];
+  score: number;
   lastMs: number;
 }
 
-/** Shows by how many followed people had them, then how recently. */
-export function rankFriendShows(rows: FriendShowRow[]): FriendShow[] {
-  const by = new Map<number, { people: Map<string, number>; lastMs: number }>();
-  for (const r of rows) {
-    let e = by.get(r.tmdbId);
-    if (!e) by.set(r.tmdbId, (e = { people: new Map(), lastMs: 0 }));
-    e.people.set(r.did, Math.max(e.people.get(r.did) ?? 0, r.atMs));
-    e.lastMs = Math.max(e.lastMs, r.atMs);
+/** Recency: a log counts 1 today, half that every RECENCY_HALF_LIFE_DAYS. */
+export const RECENCY_HALF_LIFE_DAYS = 10;
+/** Added for each of those people who has the show (or a season or episode of it) in their favorites. */
+export const FAVORITE_BONUS = 0.5;
+/** At most this many social picks ("friends") in the row; the rest is fill. */
+export const SOCIAL_MAX = 12;
+
+/**
+ * Shows people the viewer follows logged lately, best first. Each person
+ * who logged the show adds 0.5^(days since their latest log / 10) (1 today,
+ * 0.5 at ten days, 0.125 at a month), plus FAVORITE_BONUS when it is one of
+ * their favorites; a show's score is the sum over those people. Ties: more
+ * people, then the latest log, then the id. A favorite alone (no recent
+ * log) is not a pick here: it is the sprinkle's pool (pickSprinkle).
+ */
+export function scoreFriendShows(logs: FriendLogRow[], favorites: FriendFavoriteRow[], nowMs: number): FriendShow[] {
+  const faved = new Set(favorites.map((f) => `${f.tmdbId}|${f.did}`));
+  const by = new Map<number, Map<string, number>>();
+  for (const r of logs) {
+    let m = by.get(r.tmdbId);
+    if (!m) by.set(r.tmdbId, (m = new Map()));
+    m.set(r.did, Math.max(m.get(r.did) ?? 0, r.atMs));
   }
   return [...by.entries()]
-    .map(([tmdbId, e]) => ({
-      tmdbId,
-      people: [...e.people.entries()].sort((a, b) => b[1] - a[1]).map(([did]) => did),
-      lastMs: e.lastMs,
-    }))
-    .sort((a, b) => b.people.length - a.people.length || b.lastMs - a.lastMs || a.tmdbId - b.tmdbId);
+    .map(([tmdbId, m]) => {
+      const people = [...m.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+      let score = 0;
+      for (const [did, at] of people) {
+        const days = Math.max(0, nowMs - at) / DAY_MS;
+        score += Math.pow(0.5, days / RECENCY_HALF_LIFE_DAYS) + (faved.has(`${tmdbId}|${did}`) ? FAVORITE_BONUS : 0);
+      }
+      return { tmdbId, people: people.map(([did]) => did), score, lastMs: people[0][1] };
+    })
+    .sort(
+      (a, b) => b.score - a.score || b.people.length - a.people.length || b.lastMs - a.lastMs || a.tmdbId - b.tmdbId,
+    );
 }
 
-/** "Sam" for one person (their name when known), "2 friends" for more. */
-export function friendsReason(people: string[], nameOf: (did: string) => string | null): string {
-  if (people.length >= 2) return `${people.length} friends`;
-  return (people[0] && nameOf(people[0])) || "1 friend";
+/**
+ * Who of the people followed watched each show, for the avatars: those who
+ * logged it (most recent first), then those who have it in their
+ * favorites (a favorite is a show they watched).
+ */
+export function watchersByShow(logs: FriendLogRow[], favorites: FriendFavoriteRow[]): Map<number, string[]> {
+  const out = new Map<number, string[]>();
+  const add = (id: number, did: string) => {
+    const xs = out.get(id);
+    if (!xs) out.set(id, [did]);
+    else if (!xs.includes(did)) xs.push(did);
+  };
+  for (const r of [...logs].sort((a, b) => b.atMs - a.atMs || (a.did < b.did ? -1 : 1))) add(r.tmdbId, r.did);
+  for (const f of favorites) add(f.tmdbId, f.did);
+  return out;
+}
+
+/** Favorites sprinkled into the row each day (at most). */
+export const SPRINKLE_SLOTS = 2;
+/** Where they go in the row (0-based), or straight after the social picks when there are fewer. */
+export const SPRINKLE_AT = [3, 8] as const;
+/** A favorite comes back no sooner than this many days after it was shown. */
+export const SPRINKLE_MIN_CYCLE_DAYS = 5;
+
+/** The day number of a UTC day ("YYYY-MM-DD"): days since 1970-01-01. */
+export function dayNumber(day: string): number {
+  return Math.floor(Date.parse(`${day}T00:00:00Z`) / DAY_MS);
+}
+
+/**
+ * Today's favorites for the sprinkle, from `pool` (shows in followed
+ * people's favorites the viewer doesn't have, any order). Deterministic,
+ * no storage: the pool is put in a fixed per-viewer order (a hash of the
+ * viewer and the show, so it doesn't depend on how the pool was read),
+ * then walked SPRINKLE_SLOTS a day. The walk takes
+ * max(ceil(n / SPRINKLE_SLOTS), SPRINKLE_MIN_CYCLE_DAYS) days, so every
+ * favorite gets its turn and none is back sooner than that; with a small
+ * pool, some days have none.
+ */
+export function pickSprinkle(pool: number[], viewer: string, day: string, slots: number = SPRINKLE_SLOTS): number[] {
+  const ids = [...new Set(pool)].sort((a, b) => dailySeed(viewer, String(a)) - dailySeed(viewer, String(b)) || a - b);
+  if (ids.length === 0 || slots <= 0) return [];
+  const cycle = Math.max(Math.ceil(ids.length / slots), SPRINKLE_MIN_CYCLE_DAYS);
+  const turn = ((dayNumber(day) % cycle) + cycle) % cycle;
+  return ids.slice(turn * slots, turn * slots + slots);
 }
 
 export interface MergedRecommendation extends RecommendedShow {
@@ -398,18 +465,20 @@ function jitter<T>(xs: T[], rand: () => number, spread: number): T[] {
     .map((e) => e.x);
 }
 
-/** How many of the row each non-trending source may fill before trending does. */
-export const SOURCE_CAPS = { friends: 8, similar: 10 } as const;
+/** How many of the row "similar" may fill before trending does. */
+export const SIMILAR_CAP = 10;
 
-/** How strongly each source leans to the front of the interleave (per item left). */
-export const SOURCE_WEIGHTS = { friends: 4, similar: 1.5, trending: 1 } as const;
+/** How strongly each fill source leans to the front of the interleave (per item left). */
+export const FILL_WEIGHTS = { similar: 1.5, trending: 1 } as const;
 
 export interface ComposeInput {
   // Each in its own rank order.
-  season: DiscoverItem[];
   friends: DiscoverItem[];
+  // Today's favorites (pickSprinkle), in order.
+  sprinkle: DiscoverItem[];
+  season: DiscoverItem[];
   similar: DiscoverItem[];
-  trending: TrendingShow[];
+  trending: (TrendingShow & { people?: DiscoverPerson[] })[];
   // What the viewer already has (logged, watchlist, lists): left out of
   // every source but "season" (by definition shows they watch).
   exclude: Iterable<number>;
@@ -420,10 +489,11 @@ export interface ComposeInput {
 }
 
 /**
- * The row: source-1 items first (in their order), then friends, similar
- * and trending interleaved (a seeded merge that keeps each source's own
- * order, loosened a little by the same seed), deduped by show, at most
- * `max`. Trending only fills what the others leave.
+ * The row: the social picks first (their order, at most SOCIAL_MAX), the
+ * sprinkled favorites set in at SPRINKLE_AT (or right after the picks
+ * when there are fewer), then the fill: new seasons, then similar and
+ * trending interleaved by a seeded merge that keeps each one's own order,
+ * loosened a little by the same seed. Deduped by show, at most `max`.
  */
 export function composeDiscover(input: ComposeInput): DiscoverItem[] {
   const max = input.max ?? DISCOVER_MAX;
@@ -431,43 +501,40 @@ export function composeDiscover(input: ComposeInput): DiscoverItem[] {
   const dismissed = new Set(input.dismissed);
   const exclude = new Set(input.exclude);
   const taken = new Set<number>();
-  const ok = (id: number, excluded: boolean) => !taken.has(id) && !dismissed.has(id) && !excluded;
-
-  const head: DiscoverItem[] = [];
-  for (const s of input.season) {
-    if (head.length >= max) break;
-    if (!ok(s.tmdbId, false)) continue;
-    taken.add(s.tmdbId);
-    head.push(s);
-  }
-  let room = max - head.length;
-  const pick = (xs: DiscoverItem[], cap: number): DiscoverItem[] => {
+  const ok = (s: DiscoverItem, own = false) =>
+    !taken.has(s.tmdbId) && !dismissed.has(s.tmdbId) && (own || !exclude.has(s.tmdbId));
+  let room = max;
+  const pick = (xs: DiscoverItem[], cap: number, own = false): DiscoverItem[] => {
     const out: DiscoverItem[] = [];
     for (const s of xs) {
       if (out.length >= Math.min(cap, room)) break;
-      if (!ok(s.tmdbId, exclude.has(s.tmdbId))) continue;
+      if (!ok(s, own)) continue;
       taken.add(s.tmdbId);
       out.push(s);
     }
     room -= out.length;
     return out;
   };
-  const friends = pick(jitter(input.friends, rand, 3), SOURCE_CAPS.friends);
-  const similar = pick(jitter(input.similar, rand, 4), SOURCE_CAPS.similar);
-  const trendingItems: DiscoverItem[] = input.trending.map((t) => ({ ...t, source: "trending", reason: null }));
+
+  const head = pick(input.friends, SOCIAL_MAX);
+  const sprinkle = pick(input.sprinkle, SPRINKLE_SLOTS);
+  sprinkle.forEach((s, i) => {
+    head.splice(Math.min(SPRINKLE_AT[i] ?? head.length, head.length), 0, s);
+  });
+  const season = pick(input.season, Infinity, true);
+  const similar = pick(jitter(input.similar, rand, 4), SIMILAR_CAP);
+  const trendingItems: DiscoverItem[] = input.trending.map((t) => ({ ...t, source: "trending", people: t.people ?? [] }));
   const trending = pick(jitter(trendingItems, rand, 4), Infinity);
   // Trending ran out: the capped sources may fill the rest.
   const more = [...pick(input.friends, Infinity), ...pick(input.similar, Infinity)];
 
   // Seeded merge: each next item from a source chosen with probability
-  // proportional to what it has left times its weight (SOURCE_WEIGHTS), so
-  // every source is spread along the row and the higher-priority ones lean
-  // to the front.
+  // proportional to what it has left times its weight (FILL_WEIGHTS), so
+  // both are spread along the rest of the row, similar leaning forward.
   const queues = [
-    { q: friends, w: SOURCE_WEIGHTS.friends },
-    { q: similar, w: SOURCE_WEIGHTS.similar },
-    { q: trending, w: SOURCE_WEIGHTS.trending },
-    { q: more, w: SOURCE_WEIGHTS.trending },
+    { q: similar, w: FILL_WEIGHTS.similar },
+    { q: trending, w: FILL_WEIGHTS.trending },
+    { q: more, w: FILL_WEIGHTS.trending },
   ].filter((e) => e.q.length > 0);
   const tail: DiscoverItem[] = [];
   while (queues.length > 0) {
@@ -481,7 +548,7 @@ export function composeDiscover(input: ComposeInput): DiscoverItem[] {
     tail.push(queues[i].q.shift() as DiscoverItem);
     if (queues[i].q.length === 0) queues.splice(i, 1);
   }
-  return [...head, ...tail];
+  return [...head, ...season, ...tail];
 }
 
 /**

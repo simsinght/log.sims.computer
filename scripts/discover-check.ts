@@ -1,5 +1,9 @@
 /**
- * Standalone checks for the home's Discover row: the trending list's
+ * Standalone checks for the home's Discover row: the social ranking (what
+ * people you follow watched, by how many, how recently, favorites), the
+ * favorites sprinkle's daily rotation, the exclusions, the avatars, and the
+ * acceptance case (a followed person's show first, with them on it); the
+ * trending list's
  * derivation and per-viewer filtering (src/lib/discover.ts), its shared,
  * allowance-free fetch through the TMDB cache (src/lib/tmdbCache/cache.ts,
  * `shared`), the guest token bucket staying untouched (src/lib/tiers/bucket.ts),
@@ -20,11 +24,15 @@ import {
   dailySeed,
   dayKey,
   deriveRecommendations,
-  friendsReason,
+  FAVORITE_BONUS,
+  MAX_AVATARS,
   mergeRecommendations,
   newSeasonSignal,
-  rankFriendShows,
-  seasonReason,
+  pickSprinkle,
+  scoreFriendShows,
+  SOCIAL_MAX,
+  SPRINKLE_MIN_CYCLE_DAYS,
+  watchersByShow,
   type AiringFacts,
   type DiscoverItem,
   deriveTrendingTv,
@@ -323,7 +331,7 @@ console.log("empty Next up line: watchlist pointer, Trakt only with no logs");
 }
 
 
-console.log("source 1: new seasons of shows you watch");
+console.log("fill: new seasons of shows you watch");
 {
   const TODAY = "2026-12-10";
   const seasons = [
@@ -338,9 +346,9 @@ console.log("source 1: new seasons of shows you watch");
   };
   const w = (pairs: [number, number][]) => new Map(pairs);
   const s1 = newSeasonSignal(airing, w([[1, 8]]), TODAY);
-  check("airing season not started: New season", s1?.kind === "new" && s1.season === 2 && seasonReason(s1) === "New season", s1);
+  check("airing season not started: new", s1?.kind === "new" && s1.season === 2, s1);
   const behind = newSeasonSignal(airing, w([[1, 8], [2, 1]]), TODAY);
-  check("started but behind the aired episodes: New episodes", behind?.kind === "episodes" && seasonReason(behind) === "New episodes", behind);
+  check("started but behind the aired episodes: episodes", behind?.kind === "episodes", behind);
   check("caught up with what has aired: nothing", newSeasonSignal(airing, w([[1, 8], [2, 3]]), TODAY) === null);
   const returning: AiringFacts = {
     seasons: [{ seasonNumber: 1, episodeCount: 8, airDate: "2024-01-01" }],
@@ -349,7 +357,7 @@ console.log("source 1: new seasons of shows you watch");
     nextToAir: { season: 2, episode: 1, airDate: "2026-12-18" },
   };
   const r = newSeasonSignal(returning, w([[1, 8]]), TODAY);
-  check("premiering within 30 days: Returns Dec 18", r?.kind === "returns" && seasonReason(r) === "Returns Dec 18", r);
+  check("premiering within 30 days: returns, with the date", r?.kind === "returns" && r.date === "2026-12-18", r);
   check(
     "premiering in 2 months: nothing yet",
     newSeasonSignal({ ...returning, nextToAir: { season: 2, episode: 1, airDate: "2027-02-10" } }, w([[1, 8]]), TODAY) === null,
@@ -386,26 +394,80 @@ console.log("source 1: new seasons of shows you watch");
   check("order: out now (latest first), then returning (soonest first)", order.map((o) => o.id).join() === "4,2,3,1", order.map((o) => o.id));
 }
 
-console.log("source 2: from people you follow");
+console.log("social: what people you follow watched");
 {
-  const ranked = rankFriendShows([
-    { tmdbId: 10, did: "a", atMs: 100 },
-    { tmdbId: 10, did: "a", atMs: 300 },
-    { tmdbId: 11, did: "a", atMs: 500 },
-    { tmdbId: 11, did: "b", atMs: 200 },
-    { tmdbId: 12, did: "c", atMs: 900 },
-    { tmdbId: 13, did: "b", atMs: 50 },
-    { tmdbId: 13, did: "c", atMs: 400 },
-  ]);
-  check("by distinct people, then recency", ranked.map((r) => r.tmdbId).join() === "11,13,12,10", ranked);
-  check("people most recent first", ranked[0].people.join() === "a,b" && ranked[1].people.join() === "c,b");
-  const names = (d: string) => (d === "a" ? "Sam" : null);
-  check("one person: their name", friendsReason(["a"], names) === "Sam");
-  check("one person without a name: 1 friend", friendsReason(["z"], names) === "1 friend");
-  check("two or more: N friends", friendsReason(["a", "b"], names) === "2 friends");
+  const NOW = Date.parse("2026-12-10T12:00:00Z");
+  const D = 86_400_000;
+  const ranked = scoreFriendShows(
+    [
+      { tmdbId: 10, did: "a", atMs: NOW - 1 * D },
+      { tmdbId: 11, did: "a", atMs: NOW - 2 * D },
+      { tmdbId: 11, did: "b", atMs: NOW - 3 * D },
+      { tmdbId: 12, did: "c", atMs: NOW - 25 * D },
+      { tmdbId: 13, did: "b", atMs: NOW - 1 * D },
+      { tmdbId: 14, did: "c", atMs: NOW - 1 * D },
+    ],
+    [
+      { tmdbId: 14, did: "c", show: true }, // c's favorite and just watched
+      { tmdbId: 99, did: "a", show: true }, // a favorite with no recent log: not a pick
+    ],
+    NOW,
+  );
+  const ids = ranked.map((r) => r.tmdbId);
+  check("two people beat one", ids[0] === 11, ranked);
+  check("a favorite beats an equally recent plain log", ids.indexOf(14) < ids.indexOf(10) && ids.indexOf(14) < ids.indexOf(13), ids);
+  check("recent beats old", ids.indexOf(10) < ids.indexOf(12), ids);
+  check("a favorite with no recent log is not a social pick", !ids.includes(99));
+  const one = ranked.find((r) => r.tmdbId === 10)!;
+  check("recency: 1 today, halving every 10 days", Math.abs(one.score - Math.pow(0.5, 0.1)) < 1e-9, one.score);
+  const fav = ranked.find((r) => r.tmdbId === 14)!;
+  check(`favorite adds ${FAVORITE_BONUS}`, Math.abs(fav.score - (Math.pow(0.5, 0.1) + FAVORITE_BONUS)) < 1e-9, fav.score);
+  check("people most recent first", ranked[0].people.join() === "a,b");
+  const same = scoreFriendShows([{ tmdbId: 5, did: "a", atMs: NOW - D }, { tmdbId: 5, did: "a", atMs: NOW - 9 * D }], [], NOW);
+  check("one person counts once, by their latest log", same.length === 1 && same[0].people.length === 1 && same[0].lastMs === NOW - D);
+
+  const w = watchersByShow(
+    [
+      { tmdbId: 1, did: "old", atMs: NOW - 5 * D },
+      { tmdbId: 1, did: "new", atMs: NOW - D },
+    ],
+    [
+      { tmdbId: 1, did: "fan", show: true },
+      { tmdbId: 1, did: "new", show: true },
+      { tmdbId: 2, did: "fan", show: false },
+    ],
+  );
+  check("watchers: loggers most recent first, then favoriters, no repeats", w.get(1)?.join() === "new,old,fan", w.get(1));
+  check("watchers: a season or episode favorite counts as watched", w.get(2)?.join() === "fan");
 }
 
-console.log("source 3: more like what you watch");
+console.log("sprinkle: followed people's favorites, rotating by day");
+{
+  const V = "did:plc:viewer";
+  const pool = Array.from({ length: 12 }, (_, i) => 700 + i);
+  const days = Array.from({ length: 6 }, (_, i) => `2026-12-${String(10 + i).padStart(2, "0")}`);
+  const picks = days.map((d) => pickSprinkle(pool, V, d));
+  check("two a day", picks.every((p) => p.length === 2), picks);
+  check("stable within a day, whatever the pool's order", JSON.stringify(pickSprinkle([...pool].reverse(), V, days[0])) === JSON.stringify(picks[0]));
+  const all = picks.flat();
+  check("a 12-favorite pool: every one shown once in 6 days, none twice", new Set(all).size === 12 && all.length === 12, picks);
+  check("…then the cycle starts over", JSON.stringify(pickSprinkle(pool, V, "2026-12-16")) === JSON.stringify(picks[0]));
+  check("another viewer walks the pool in another order", JSON.stringify(pickSprinkle(pool, "did:plc:other", days[0])) !== JSON.stringify(picks[0]));
+  const small = Array.from({ length: 2 * SPRINKLE_MIN_CYCLE_DAYS }, (_, i) =>
+    pickSprinkle([801, 802, 803], V, `2026-12-${String(10 + i).padStart(2, "0")}`),
+  );
+  const shownOn = (id: number) => small.map((p, i) => (p.includes(id) ? i : -1)).filter((i) => i >= 0);
+  const gaps = [801, 802, 803].map((id) => shownOn(id));
+  check(
+    `a small pool: each favorite back no sooner than ${SPRINKLE_MIN_CYCLE_DAYS} days`,
+    gaps.every((g) => g.length === 2 && g[1] - g[0] === SPRINKLE_MIN_CYCLE_DAYS),
+    gaps,
+  );
+  check("…and on some days none at all", small.some((p) => p.length === 0));
+  check("empty pool: nothing", pickSprinkle([], V, days[0]).length === 0);
+}
+
+console.log("fill: more like what you watch");
 {
   const rec = (id: number, popularity: number, votes = 100) => ({ ...tv(id), popularity, vote_average: 7, vote_count: votes });
   const d = deriveRecommendations(page([rec(1, 5), rec(2, 9, 3), { ...rec(3, 1), adult: true }, { ...rec(4, 1), poster_path: null }]));
@@ -421,50 +483,59 @@ console.log("source 3: more like what you watch");
   check("reason names the first seed", merged[0].because.join() === "Severance,Andor" && merged[2].because.join() === "Andor");
 }
 
-console.log("compose: priority, exclusions, dismissals, cap, daily shuffle");
+console.log("compose: social first, sprinkle, fill, exclusions, dismissals, cap, daily shuffle");
 {
-  const item = (id: number, source: DiscoverItem["source"], reason: string | null = "r"): DiscoverItem => ({
+  const person = { avatar: "https://cdn.bsky.app/img/avatar/plain/did:plc:x/a@jpeg", name: "Sam" };
+  const item = (id: number, source: DiscoverItem["source"], people = source === "friends" ? [person] : []): DiscoverItem => ({
     tmdbId: id,
     title: `Show ${id}`,
     year: null,
     posterUrl: `https://image.tmdb.org/t/p/w342/p${id}.jpg`,
     source,
-    reason,
+    people,
   });
   const trending = deriveTrendingTv(page(Array.from({ length: 30 }, (_, i) => tv(500 + i))));
   const input = {
-    season: [item(1, "season"), item(2, "season")],
-    friends: [item(100, "friends"), item(101, "friends"), item(1, "friends"), item(102, "friends")],
+    friends: [item(100, "friends"), item(101, "friends"), item(1, "friends"), item(102, "friends"), item(103, "friends"), item(104, "friends")],
+    sprinkle: [item(300, "favorite"), item(301, "favorite")],
+    season: [item(1, "season"), item(2, "season"), item(3, "season")],
     similar: [item(200, "similar"), item(100, "similar"), item(201, "similar"), item(202, "similar")],
     trending,
     exclude: [1, 102, 501],
-    dismissed: [2, 201, 503],
+    dismissed: [2, 201, 503, 104],
     seed: dailySeed("did:plc:viewer", "2026-12-10"),
   };
   const row = composeDiscover(input);
   const ids = row.map((r) => r.tmdbId);
-  check("source-1 items first, even though logged; dismissed one left out", ids[0] === 1 && !ids.includes(2), ids);
-  check("deduped by show (friends wins over similar)", ids.filter((i) => i === 100).length === 1 && row.find((r) => r.tmdbId === 100)?.source === "friends");
-  check("excluded (logged / on a list) left out of other sources", !ids.includes(102) && !ids.includes(501));
-  check("dismissed left out of every source", !ids.includes(201) && !ids.includes(503));
-  check(`capped at ${PERSONAL_MAX}, trending fills`, row.length === PERSONAL_MAX && row.filter((r) => r.source === "trending").length === PERSONAL_MAX - 5, row.length);
-  const tailSources = row.slice(1).map((r) => r.source);
-  const lastPersonal = Math.max(...tailSources.map((s, i) => (s !== "trending" ? i : -1)));
-  check("the rest interleaved, not block by source", lastPersonal > 4, tailSources);
-  check("trending items carry no reason", row.filter((r) => r.source === "trending").every((r) => r.reason === null));
+  check("social picks first, in score order (excluded / dismissed left out)", ids.slice(0, 3).join() === "100,101,103", ids);
+  check("the sprinkle set in at 3 and after the picks", row[3].source === "favorite" && ids[3] === 300 && ids[4] === 301, ids);
+  check("then the fill: new seasons (own shows, even logged), dismissed one left out", ids[5] === 1 && ids[6] === 3 && !ids.includes(2), ids);
+  check("excluded (logged / on a list) left out of the social picks and the fill", !ids.slice(0, 5).includes(1) && !ids.includes(102) && !ids.includes(501));
+  check("dismissed left out of every source", !ids.includes(201) && !ids.includes(503) && !ids.includes(104));
+  check("deduped by show (the social pick wins)", ids.filter((i) => i === 100).length === 1 && row.find((r) => r.tmdbId === 100)?.source === "friends");
+  check(`capped at ${PERSONAL_MAX}, trending fills`, row.length === PERSONAL_MAX, row.length);
+  const tailSources = row.slice(7).map((r) => r.source);
+  check("similar and trending interleaved after that", tailSources.includes("similar") && tailSources.includes("trending") && tailSources[0] !== tailSources[tailSources.length - 1], tailSources);
+  check("avatars ride along; trending without anyone has none", row[0].people.length === 1 && row.filter((r) => r.source === "trending").every((r) => r.people.length === 0));
   const again = composeDiscover(input).map((r) => r.tmdbId);
   check("stable for a viewer within a day", JSON.stringify(again) === JSON.stringify(ids));
   const days = ["2026-12-11", "2026-12-12", "2026-12-13"].map((d) =>
     JSON.stringify(composeDiscover({ ...input, seed: dailySeed("did:plc:viewer", d) }).map((r) => r.tmdbId)),
   );
-  check("changes across days", days.some((d) => d !== JSON.stringify(ids)), days);
-  check("…and between viewers", JSON.stringify(composeDiscover({ ...input, seed: dailySeed("did:plc:other", "2026-12-10") }).map((r) => r.tmdbId)) !== JSON.stringify(ids));
+  check("the fill changes across days", days.some((d) => d !== JSON.stringify(ids)), days);
   check("the day is the UTC date", dayKey(Date.parse("2026-12-10T23:59:00Z")) === "2026-12-10" && dayKey(Date.parse("2026-12-11T00:00:00Z")) === "2026-12-11");
-  const onlyTrending = composeDiscover({ season: [], friends: [], similar: [], trending, exclude: [], dismissed: [], seed: 1 });
-  check("nothing personal: trending fills the row", onlyTrending.length === PERSONAL_MAX && onlyTrending.every((r) => r.source === "trending"));
+
   const many = Array.from({ length: 30 }, (_, i) => item(1000 + i, "friends"));
-  const noTrend = composeDiscover({ season: [], friends: many, similar: [], trending: [], exclude: [], dismissed: [], seed: 1 });
-  check("trending exhausted: a capped source fills the rest", noTrend.length === PERSONAL_MAX);
+  const lots = composeDiscover({ ...input, friends: many, sprinkle: [item(300, "favorite")] });
+  check(`at most ${SOCIAL_MAX} social picks before the fill`, lots.slice(0, SOCIAL_MAX + 1).filter((r) => r.source === "friends").length === SOCIAL_MAX, lots.map((r) => r.source));
+  check("…with the sprinkle at position 3", lots[3].tmdbId === 300);
+  const sprinkleOnly = composeDiscover({ ...input, friends: [] });
+  check("no social picks: the sprinkle leads, then the fill", sprinkleOnly[0].tmdbId === 300 && sprinkleOnly[1].tmdbId === 301 && sprinkleOnly[2].tmdbId === 1);
+
+  const nobody = composeDiscover({ friends: [], sprinkle: [], season: [], similar: [item(200, "similar")], trending, exclude: [], dismissed: [], seed: 1 });
+  check("follows nobody: the row is still full (similar + trending)", nobody.length === PERSONAL_MAX && nobody.some((r) => r.source === "similar"));
+  const noTrend = composeDiscover({ friends: many, sprinkle: [], season: [], similar: [], trending: [], exclude: [], dismissed: [], seed: 1 });
+  check("trending exhausted: more social picks fill the rest", noTrend.length === PERSONAL_MAX);
 }
 
 console.log("guest / no history / time budget");
@@ -481,7 +552,7 @@ console.log("guest / no history / time budget");
   check("a failed lookup: fallback, no throw", failed === "fallback");
 }
 
-console.log("store: the viewer's inputs, friends' shows, dismissals");
+console.log("store: the viewer's inputs, followed people's logs and favorites, dismissals");
 {
   const s = openStore(":memory:");
   const V = "did:plc:viewer";
@@ -535,14 +606,83 @@ console.log("store: the viewer's inputs, friends' shows, dismissals");
   nl("did:plc:stranger", "c1", 302, NOW - D); // not followed
   s.networkEventUpsert(F2, "at.stim.tv.favorite", { rkey: "e1", kind: "favorite", tmdbId: 303, season: null, episode: null, createdMs: NOW - 3 * D }, NOW);
   s.networkEventUpsert(F2, "at.stim.tv.listItem", { rkey: "e2", kind: "watchlist", tmdbId: 304, season: null, episode: null, createdMs: NOW - 3 * D }, NOW);
-  check("no follows: no rows", s.friendShowRows(V, NOW - 60 * D, 100).length === 0);
+  // F2's favorites: one indexed from their repo (they signed in here), one
+  // kept in a space (never used), and a season favorite on the feed.
+  s.applyUpsert(F2, FAVORITE, "305", "cf2", "repo", { tmdbId: "305", mediaType: "tv", title: "Fav", createdAt: "2025-01-01T00:00:00Z" });
+  s.applyUpsert(F2, FAVORITE, "306", "cf3", "space", { tmdbId: "306", mediaType: "tv", title: "Private", createdAt: "2025-01-01T00:00:00Z" });
+  s.networkEventUpsert(F1, "at.stim.tv.favoriteSeason", { rkey: "e3", kind: "favorite", tmdbId: 300, season: 2, episode: null, createdMs: NOW - 3 * D }, NOW);
+  const none = s.discoverFriendSignals(V, NOW - 30 * D, 100);
+  check("no follows: nothing", none.logs.length === 0 && none.favorites.length === 0, none);
   s.setTvlogRowFollows(V, [F1, F2]);
-  const rows = s.friendShowRows(V, NOW - 60 * D, 100);
-  const key = rows.map((r) => `${r.tmdbId}:${r.did === F1 ? "f1" : "f2"}`).sort().join();
-  check("logs and favorites of followed people in the window, one row per show and person", key === "300:f1,300:f2,303:f2", rows);
-  check("…with that person's latest time", rows.find((r) => r.tmdbId === 300 && r.did === F1)?.atMs === NOW - D);
-  const ranked = rankFriendShows(rows);
-  check("ranked: two people first", ranked[0].tmdbId === 300 && ranked[0].people.length === 2);
+  const sig = s.discoverFriendSignals(V, NOW - 30 * D, 100);
+  const tag = (d: string) => (d === F1 ? "f1" : "f2");
+  const logKey = sig.logs.map((r) => `${r.tmdbId}:${tag(r.did)}`).sort().join();
+  check("logs: followed people in the window, one row per show and person", logKey === "300:f1,300:f2", sig.logs);
+  check("…with that person's latest log", sig.logs.find((r) => r.tmdbId === 300 && r.did === F1)?.atMs === NOW - D);
+  check("…a stranger's log is not there", !sig.logs.some((r) => r.tmdbId === 302));
+  const favKey = sig.favorites.map((r) => `${r.tmdbId}:${tag(r.did)}:${r.show ? "show" : "part"}`).sort().join();
+  check(
+    "favorites: the feed's and the repo index's, show or part; never a space; a Watchlist add is not one",
+    favKey === "300:f1:part,303:f2:show,305:f2:show",
+    sig.favorites,
+  );
+
+  // The acceptance case: the viewer follows one person who just watched
+  // show X (244447) and hasn't watched it themself: X is first, with them on it.
+  const X = 244447;
+  const W = "did:plc:watcher";
+  const OWNER = "did:plc:owner";
+  s.upsertAccount({ did: W, handle: "w.test", pds: "https://pds.test", routing: "public", diarySpace: null, watchlistSpace: null });
+  s.applyUpsert(W, WATCH, "3x1", "cx1", "repo", { tmdbId: "1399", mediaType: "tv", season: 1, episode: 1, watchedAt: "2026-11-01T00:00:00Z" });
+  s.setTvlogRowFollows(W, [OWNER]);
+  s.networkUpsert(OWNER, { rkey: "o1", note: null, tmdbId: X, season: 2, episode: 3, watchedMs: NOW - HOUR, watchedAtPrecision: null, createdMs: NOW - HOUR }, NOW, 100);
+  s.networkUpsert(OWNER, { rkey: "o2", note: null, tmdbId: 1399, season: 1, episode: 1, watchedMs: NOW - HOUR, watchedAtPrecision: null, createdMs: NOW - HOUR }, NOW, 100);
+  for (const [i, id] of [133342, 204284, 60625].entries()) {
+    s.networkEventUpsert(OWNER, "at.stim.tv.favorite", { rkey: `of${i}`, kind: "favorite", tmdbId: id, season: null, episode: null, createdMs: NOW - 2 * D }, NOW);
+  }
+  const wsig = s.discoverFriendSignals(W, NOW - 30 * D, 1000);
+  const viewer = s.discoverViewer(W, 40);
+  const exclude = new Set([...viewer.logged, ...viewer.watchlist, ...viewer.listed]);
+  const friendShows = scoreFriendShows(wsig.logs, wsig.favorites, NOW).filter((f) => !exclude.has(f.tmdbId));
+  const watchers = watchersByShow(wsig.logs, wsig.favorites);
+  const asItem = (id: number, source: DiscoverItem["source"]): DiscoverItem => ({
+    tmdbId: id,
+    title: `Show ${id}`,
+    year: null,
+    posterUrl: `https://image.tmdb.org/t/p/w342/p${id}.jpg`,
+    source,
+    people: (watchers.get(id) ?? []).slice(0, MAX_AVATARS).map((d) => ({ avatar: null, name: d === OWNER ? "Owner" : null })),
+  });
+  const sprinkle = pickSprinkle(
+    wsig.favorites.filter((f) => f.show && !exclude.has(f.tmdbId)).map((f) => f.tmdbId),
+    W,
+    dayKey(NOW),
+  );
+  const accept = composeDiscover({
+    friends: friendShows.map((f) => asItem(f.tmdbId, "friends")),
+    sprinkle: sprinkle.map((id) => asItem(id, "favorite")),
+    season: [],
+    similar: [],
+    trending: deriveTrendingTv(page(Array.from({ length: 30 }, (_, i) => tv(500 + i)))),
+    exclude,
+    dismissed: s.discoverDismissed(W),
+    seed: dailySeed(W, dayKey(NOW)),
+  });
+  check("acceptance: X is first in the friend's row", accept[0]?.tmdbId === X, accept.slice(0, 5).map((r) => r.tmdbId));
+  check("…with the person who watched it on it", accept[0]?.people.length === 1 && accept[0].people[0].name === "Owner", accept[0]?.people);
+  check("…a show the friend already watched is not there", !accept.some((r) => r.tmdbId === 1399));
+  s.dismissDiscover(W, X, NOW);
+  const after = composeDiscover({
+    friends: friendShows.map((f) => asItem(f.tmdbId, "friends")),
+    sprinkle: [],
+    season: [],
+    similar: [],
+    trending: [],
+    exclude,
+    dismissed: s.discoverDismissed(W),
+    seed: 1,
+  });
+  check("…and once dismissed, it is gone", !after.some((r) => r.tmdbId === X));
   s.close();
 }
 
