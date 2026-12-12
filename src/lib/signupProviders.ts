@@ -56,13 +56,6 @@ export const SIGNUP_PROVIDERS: readonly SignupProvider[] = [
     note: "Community-run",
     signUpUrl: "https://selfhosted.social",
   },
-  {
-    id: "northsky",
-    name: "Northsky",
-    host: "northsky.social",
-    note: "Invite code needed",
-    signUpUrl: "https://northskysocial.ca",
-  },
 ];
 
 /** The provider preselected in the chooser. */

@@ -100,7 +100,7 @@ Invariants worth knowing without reading code:
 
 ## Create an account
 
-tvlog hosts no accounts. `/login`'s quiet **Create an account** opens a bottom sheet (`src/components/SignupSheet.tsx`) listing account providers from one data module, `src/lib/signupProviders.ts` (name, host, an optional one-line note, the provider's own sign-up page): Bluesky first and preselected, then Blacksky, Eurosky, selfhosted.social and Northsky (invite code needed). **Continue** goes to `GET /api/auth/signup?provider=<id>`, which starts the ordinary OAuth flow against that provider's server instead of a handle, with `prompt=create` (OpenID Connect Prompt Create, implemented by the reference atproto authorization server), so the provider opens its sign-up step (`…/oauth/authorize?client_id=…&request_uri=…#step=sign-up`). Finishing there returns through `/api/auth/callback` like any sign-in; a first sign-in lands in `/welcome`.
+tvlog hosts no accounts. `/login`'s quiet **Create an account** opens a bottom sheet (`src/components/SignupSheet.tsx`) listing account providers from one data module, `src/lib/signupProviders.ts` (name, host, an optional one-line note, the provider's own sign-up page): Bluesky first and preselected, then Blacksky, Eurosky and selfhosted.social. **Continue** goes to `GET /api/auth/signup?provider=<id>`, which starts the ordinary OAuth flow against that provider's server instead of a handle, with `prompt=create` (OpenID Connect Prompt Create, implemented by the reference atproto authorization server), so the provider opens its sign-up step (`…/oauth/authorize?client_id=…&request_uri=…#step=sign-up`). Finishing there returns through `/api/auth/callback` like any sign-in; a first sign-in lands in `/welcome`.
 
 ```mermaid
 flowchart LR
