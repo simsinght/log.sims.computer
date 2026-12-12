@@ -815,7 +815,7 @@ console.log("lexicons, scope, names");
   // which also changes the default).
   check("editors start only the grant sign-in (for=grant) for Friends and Private, never the private-notes upgrade", !/auth\/upgrade/.test(src("../src/components/LogDialog.tsx")) && !/auth\/upgrade/.test(src("../src/components/DiaryNotes.tsx")) && /\["for", "grant"\]/.test(src("../src/components/NoteVisibility.tsx")) && (src("../src/components/NoteVisibility.tsx").match(/form\.action = "\/api\/auth\/upgrade"/g) ?? []).length === 1);
   const nv = src("../src/components/NoteVisibility.tsx");
-  check("editors show the control only when the server offered the choice", /return options\.length > 1 && options\.includes\(choice\.default\) \? choice\.default : null;/.test(nv) && /\{shownVisibility && \(/.test(src("../src/components/LogDialog.tsx")) && /\{visibility && \(/.test(src("../src/components/DiaryNotes.tsx")));
+  check("editors show the control only when the server offered the choice", /return options\.length > 1 && options\.includes\(choice\.default\) \? choice\.default : null;/.test(nv) && /\{(noteText && )?shownVisibility && \(/.test(src("../src/components/LogDialog.tsx")) && /\{visibility && \(/.test(src("../src/components/DiaryNotes.tsx")));
   check("catch-up and import write no notes", !/\bnote\b/.test(src("../src/app/api/log/catch-up/route.ts")) && !/\bnote\b/.test(src("../src/lib/import/importer.ts")));
 }
 
