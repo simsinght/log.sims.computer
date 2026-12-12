@@ -110,9 +110,9 @@ function parseTags(raw: string): string[] {
 // without watchedAt).
 type When = "now" | "other";
 
-// The log sheet's precision row (the edit sheet, which shows a time, keeps
-// all four).
-const LOG_SHEET_PRECISIONS = ["day", "month", "year"] as const;
+// The log sheet's precision row: Time (exact, with the picker's hour
+// wheel) · Day · Month · Year.
+const LOG_SHEET_PRECISIONS = ["exact", "day", "month", "year"] as const;
 
 // One diary log of the episode, as GET /api/log/watches returns it.
 interface ExistingWatch {
@@ -246,10 +246,9 @@ export default function LogDialog({
   const watchesSeq = useRef(0);
   const [when, setWhen] = useState<When>("now");
   const [pickedDate, setPickedDate] = useState<Date>(() => todayNoon());
-  // The log sheet's Earlier picker has no time control, so it offers Day,
-  // Month and Year only (no Exact) and starts on Day: an Earlier log is
-  // written as its local day's start with watchedAtPrecision "day". "Now" is
-  // the exact log.
+  // The log sheet's Earlier picker starts on Day: an Earlier log is written
+  // as its local day's start with watchedAtPrecision "day". At Time it is
+  // "exact": the chosen local hour, no precision, like a "Now" log.
   const [pickedPrecision, setPickedPrecision] = useState<PickPrecision>("day");
   const [pickedUndated, setPickedUndated] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -1111,10 +1110,10 @@ export default function LogDialog({
               onUndatedChange={setPickedUndated}
               precisions={LOG_SHEET_PRECISIONS}
             />
-            {airDate && pickedPrecision === "day" && (
+            {airDate && (pickedPrecision === "day" || pickedPrecision === "exact") && (
               <button
                 type="button"
-                onClick={() => setPickedDate(airDate)}
+                onClick={() => setPickedDate(onDayAt(airDate, pickedDate))}
                 aria-label="Use air date"
                 className={`${textButtonClass} mx-auto -mb-2`}
               >
@@ -1283,7 +1282,6 @@ export default function LogDialog({
           <WheelDatePicker
             value={editDate}
             onChange={setEditDate}
-            showTime
             precision={editPrecision}
             onPrecisionChange={setEditPrecision}
             undated={editUndated}
