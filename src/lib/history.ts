@@ -15,7 +15,10 @@ const ROW_IMAGE_SIZE = "w300";
 
 // One /history row: an episode watch. tvlog is TV only, so a movie log in
 // the diary (an earlier import's) never becomes a row (toWatchRecord skips it).
-export type HistoryEntry = RecentWatch;
+// `hasNote`: the log has a note of the owner's (public, friends-only or
+// private; a flag only, never the text): the public one from the record
+// here, the other two added by src/lib/historyNotes.ts.
+export type HistoryEntry = RecentWatch & { hasNote?: boolean };
 
 export interface HistoryPage {
   entries: HistoryEntry[];
@@ -77,10 +80,10 @@ export async function historyEntries(
   watches: WatchRecord[],
   order: "watchedAt" | "as-given" = "watchedAt",
 ): Promise<HistoryEntry[]> {
-  const entries = await enrichEpisodeWatches(
-    watches.filter(isEpisodeRow),
-    ROW_IMAGE_SIZE,
-  );
+  const noted = new Set(watches.filter((w) => w.note?.trim()).map((w) => w.uri));
+  const entries: HistoryEntry[] = (
+    await enrichEpisodeWatches(watches.filter(isEpisodeRow), ROW_IMAGE_SIZE)
+  ).map((e) => (noted.has(e.uri) ? { ...e, hasNote: true } : e));
   if (order === "as-given") {
     const at = new Map(watches.map((w, i) => [w.uri, i]));
     return entries.sort((a, b) => (at.get(a.uri) ?? 0) - (at.get(b.uri) ?? 0));
