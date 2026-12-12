@@ -49,6 +49,7 @@ import { FAVORITE, LIST_ITEM, WATCH } from "../src/lib/appview/derive.ts";
 import { openStore } from "../src/lib/appview/store.ts";
 import { readListItemsCached } from "../src/lib/atproto/listItemCache.ts";
 import { FRIENDS_MAX, RETENTION_MS, collapseEvents, collapseFriendsItems } from "../src/lib/friends/feed.ts";
+import { HOLD_MS, MOVE_SLOP_PX, createHoldTracker, isMenuKey } from "../src/lib/discoverHold.ts";
 import { emptyKind, emptyLine, type EmptyKind, type EmptyPart } from "../src/lib/homeEmpty.ts";
 
 let failures = 0;
@@ -730,6 +731,86 @@ console.log("store: the viewer's inputs, followed people's logs and favorites, d
   s.dismissDiscover(W, X, NOW);
   check("…and once dismissed, it is gone", !rowFor(cardsB).some((r) => r.tmdbId === X));
   s.close();
+}
+
+console.log("press and hold for the menu: the gesture and the row's source");
+{
+  // A fake clock for the tracker's timer.
+  let t = 0;
+  let pending: { at: number; fn: () => void } | null = null;
+  const timers = {
+    set: (fn: () => void, ms: number) => (pending = { at: t + ms, fn }),
+    clear: (h: unknown) => {
+      if (pending === h) pending = null;
+    },
+  };
+  const advance = (ms: number) => {
+    t += ms;
+    if (pending && pending.at <= t) {
+      const p = pending;
+      pending = null;
+      p.fn();
+    }
+  };
+  let holds = 0;
+  const h = createHoldTracker(() => holds++, timers);
+
+  h.down(10, 10, "touch", 0);
+  advance(HOLD_MS - 1);
+  check("not yet a hold just before HOLD_MS", holds === 0 && h.pending());
+  advance(1);
+  check(`a still touch for ${HOLD_MS} ms is a hold`, holds === 1);
+  check("…and the click that ends it is swallowed", h.up() === true);
+
+  holds = 0;
+  h.down(10, 10, "touch", 0);
+  advance(100);
+  check("a quick tap is not a hold, and its click goes through (opens the show)", h.up() === false && holds === 0);
+  advance(HOLD_MS);
+  check("…no hold fires later", holds === 0);
+
+  h.down(10, 10, "touch", 0);
+  h.move(10 + MOVE_SLOP_PX, 10);
+  advance(HOLD_MS);
+  check(`moving ${MOVE_SLOP_PX} px still holds`, holds === 1);
+  h.up();
+  holds = 0;
+  h.down(10, 10, "touch", 0);
+  h.move(10 + MOVE_SLOP_PX + 1, 10);
+  advance(HOLD_MS);
+  check("a horizontal drag past the slop (scrolling the row) never holds", holds === 0 && h.up() === false);
+  h.down(10, 10, "touch", 0);
+  h.move(10, 10 + MOVE_SLOP_PX + 1);
+  advance(HOLD_MS);
+  check("…nor a vertical one", holds === 0);
+  h.up();
+  h.down(10, 10, "touch", 0);
+  advance(200);
+  h.cancel(); // pointercancel: the browser took the touch for its scroll
+  advance(HOLD_MS);
+  check("pointercancel abandons the hold", holds === 0 && h.up() === false);
+  h.down(10, 10, "mouse", 2);
+  advance(HOLD_MS);
+  check("a mouse's right button is not a hold (right-click has its own path)", holds === 0 && !h.pending());
+  h.down(10, 10, "mouse", 0);
+  advance(HOLD_MS);
+  check("a left mouse press held still is a hold", holds === 1);
+  h.up();
+  check("menu keys: ContextMenu and Shift+F10 only", isMenuKey({ key: "ContextMenu", shiftKey: false }) && isMenuKey({ key: "F10", shiftKey: true }) && !isMenuKey({ key: "F10", shiftKey: false }) && !isMenuKey({ key: "Enter", shiftKey: false }));
+
+  const row = fs.readFileSync(new URL("../src/components/DiscoverRow.tsx", import.meta.url), "utf8");
+  const code = row.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+  check("no control on the posters: no always-visible x (the close icon is only in the menu)", (code.match(/<CloseIcon/g) ?? []).length === 1 && /function PosterMenu[\s\S]*<CloseIcon/.test(code));
+  check("the menu: watchlist toggle first, 'Not interested' last", /Add to watchlist/.test(code) && /On watchlist/.test(code) && code.indexOf("Add to watchlist") < code.indexOf("Not interested"));
+  check("…a real menu of menuitems, opened from a hold, right-click, the menu key, or a hidden button", /role="menu"/.test(code) && (code.match(/type="button" role="menuitem"/g) ?? []).length === 2 && /onContextMenu/.test(code) && /isMenuKey\(e\)/.test(code) && /className="sr-only"/.test(code));
+  check("…the same APIs as before: /api/watchlist and /api/discover/dismiss", /\/api\/watchlist/.test(code) && /\/api\/discover\/dismiss/.test(code));
+  check("dismissed by Escape, a tap outside, any scroll", /"Escape"/.test(code) && /bg-black\/60" onClick=\{onClose\}/.test(code) && /addEventListener\("scroll"/.test(code));
+  check("iOS callout, selection and image drag suppressed", /\[-webkit-touch-callout:none\]/.test(code) && /select-none/.test(code) && /\[-webkit-user-drag:none\]/.test(code) && /draggable: false/.test(code));
+  check("contextmenu prevented", /onContextMenu: \(e\) => \{\s*e\.preventDefault\(\)/.test(code));
+  check("pointercancel handled; the row's native scroll left alone", /onPointerCancel/.test(code) && !/touch-action|touch-none|onTouch(Start|Move)/.test(code) && !/onPointer(Down|Move): \(e\) => \{[^}]*preventDefault/.test(code));
+  check("the press that opens the menu opens nothing", (code.match(/swallowNextClick\(\)/g) ?? []).length >= 2);
+  const poster = fs.readFileSync(new URL("../src/components/PosterRow.tsx", import.meta.url), "utf8");
+  check("the row passes draggable=false to the poster image", /draggable=\{item\.linkProps\?\.draggable === false/.test(poster));
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });
