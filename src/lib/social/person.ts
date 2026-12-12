@@ -22,7 +22,13 @@
  * on someone else's shows, never the shared one.
  */
 import { getStore, indexReadiness } from "@/lib/appview/service";
-import { customListFromIndex, customListsFromIndex, recentSeasonKeysFromIndex } from "@/lib/appview/readers";
+import {
+  customListFromIndex,
+  customListsFromIndex,
+  publicHistoryPage,
+  publicHistoryStore,
+  recentSeasonKeysFromIndex,
+} from "@/lib/appview/readers";
 import { toWatchRecord, WATCH_COLLECTION } from "@/lib/atproto/records";
 import { SETTINGS_COLLECTION, SETTINGS_RKEY, defaultMode, modeFromRecord } from "@/lib/atproto/diaryMode";
 import { isSpacesPdsUrl } from "@/lib/atproto/spaces-hosts";
@@ -59,6 +65,7 @@ import { cleanDisplayName } from "@/lib/displayName";
 import { singleton } from "@/lib/singleton";
 import { ttlCache } from "@/lib/ttlCache";
 import { HISTORY_PAGE_SIZE, historyEntries, type HistoryPage } from "@/lib/history";
+import { isFilterActive, type HistoryFilter } from "@/lib/historyFilter";
 
 /** Read caps per view (PDS path). */
 export const PERSON_LIMITS = {
@@ -331,9 +338,6 @@ export async function personList(
 // --- their full history ---------------------------------------------------------------
 
 
-/** Index cursors start with this (a keyset position); anything else is their PDS's listRecords cursor. */
-const PERSON_INDEX_CURSOR = "ix:";
-
 /** PDS pages read on past a page with no episode rows (movie logs only), to find a row. */
 const PERSON_HISTORY_EMPTY_PAGES = 5;
 
@@ -341,20 +345,19 @@ const PUBLIC_DIARY = singleton("__tvlogPeopleDiaryPublic", () => ({
   cache: ttlCache<string, boolean>({ ttlMs: CACHE_TTL_MS, max: CACHE_MAX }),
 }));
 
-/** The index, when it may answer `did`'s history: a public-repo diary, fully read (a walk it started: once ever read). */
-function historyStore(did: string, continuing: boolean) {
-  const store = getStore();
-  if (!store) return null;
-  const acct = store.getAccount(did);
-  if (!acct || acct.routing !== "public") return null;
-  if (continuing) return acct.backfillCompletedAt ? store : null;
-  return indexReadiness(did).ready ? store : null;
-}
-
 function watchRecordsOf(did: string, records: { rkey: string; value: Record<string, unknown> }[]) {
   return records.flatMap(
     (r) => toWatchRecord({ uri: `at://${did}/${WATCH_COLLECTION}/${r.rkey}`, value: r.value }) ?? [],
   );
+}
+
+/**
+ * Whether someone's history page can be /history in full (Episodes /
+ * Seasons / Shows, search, filters): only from the index (publicHistoryStore).
+ * Otherwise it is the plain Episodes list, read live a page at a time.
+ */
+export function personHistoryIndexed(did: string): boolean {
+  return publicHistoryStore(did) !== null;
 }
 
 /**
@@ -370,29 +373,22 @@ function watchRecordsOf(did: string, records: { rkey: string; value: Record<stri
 export async function personHistoryPage(
   did: string,
   cursor?: string,
+  filter?: HistoryFilter,
 ): Promise<{ ok: true; page: HistoryPage } | { ok: false; reason: "slow-down" | "unavailable" }> {
-  const fromIndex = cursor?.startsWith(PERSON_INDEX_CURSOR) ?? false;
+  const filtered = filter !== undefined && isFilterActive(filter);
+  const fromIndex = (cursor?.startsWith("ix:") ?? false) || (filtered && cursor !== undefined);
   try {
-    const store = fromIndex || !cursor ? historyStore(did, fromIndex) : null;
-    if (store) {
-      const page = store.watchRecordsPage(did, {
-        limit: HISTORY_PAGE_SIZE,
-        cursor: fromIndex ? cursor!.slice(PERSON_INDEX_CURSOR.length) : null,
-      });
-      return {
-        ok: true,
-        page: {
-          entries: await historyEntries(watchRecordsOf(did, page.records), "as-given"),
-          ...(page.cursor ? { cursor: PERSON_INDEX_CURSOR + page.cursor } : {}),
-          ordered: true,
-        },
-      };
-    }
+    // A new walk (no cursor) or one the index began; a search/filter only
+    // ever runs on the index (the page offers none otherwise).
+    const store = fromIndex || !cursor ? publicHistoryStore(did, fromIndex) : null;
+    if (store) return { ok: true, page: await publicHistoryPage(store, did, cursor, filtered ? filter : undefined) };
+    if (filtered) return { ok: true, page: { entries: [] } };
   } catch (err) {
     console.warn("[person] index history read failed; reading the PDS", { error: errName(err) });
   }
   // The PDS has no position for an index cursor: start its walk over (the
   // client de-duplicates rows it already has).
+  if (filtered) return { ok: false, reason: "unavailable" };
   let next = fromIndex ? undefined : cursor;
   if (!(await takeGuestProfileRead())) return { ok: false, reason: "slow-down" };
   try {

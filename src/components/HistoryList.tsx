@@ -5,7 +5,8 @@ import Link from "next/link";
 import EpisodeArt from "@/components/EpisodeArt";
 import HistoryNoteGlyph from "@/components/HistoryNoteGlyph";
 import type { HistoryEntry, HistoryPage } from "@/lib/history";
-import { episodeHref } from "@/lib/routes";
+import { episodeHref, noteHref } from "@/lib/routes";
+import { rkeyOfUri } from "@/lib/historyNotesCore";
 import { UNDATED_LABEL, groupByTimeBucket } from "@/lib/timeBuckets";
 import { useHistoryView } from "@/components/HistoryView";
 import { smallSectionHeading } from "@/components/ui/headings";
@@ -100,7 +101,7 @@ export default function HistoryList({
   initial: HistoryPage;
   initialQuery?: string;
 }) {
-  const { query, view } = useHistoryView();
+  const { query, view, api, noteAuthor } = useHistoryView();
   // Back on /history: the rows (and pages) as they were left.
   const restored = useRestoredList<HistoryEntry>("episodes");
   const [entries, setEntries] = useState(restored?.rows ?? initial.entries);
@@ -114,11 +115,11 @@ export default function HistoryList({
     setShownQuery(q);
     setCursor(page.cursor);
   }, []);
-  const { load, loading, failed, started } = usePagedLoad("/api/history", land);
+  const { load, loading, failed, started } = usePagedLoad(api, land);
   let ordered = false;
   useKeptPages<HistoryEntry>({
     view: "episodes",
-    endpoint: "/api/history",
+    endpoint: api,
     active: view === "episodes",
     restored,
     part: { rows: entries, cursor, shownQuery },
@@ -184,7 +185,12 @@ export default function HistoryList({
             {rows.map(({ item: entry, stamp: time }) => (
               <li key={entry.uri}>
                 <Link
-                  href={episodeHref(entry.tmdbId, entry.season, entry.episode)}
+                  href={
+                    // Someone else's log with their public note: the note's page.
+                    noteAuthor && entry.hasNote
+                      ? noteHref(noteAuthor, rkeyOfUri(entry.uri))
+                      : episodeHref(entry.tmdbId, entry.season, entry.episode)
+                  }
                   prefetch={false}
                   className={rowClass}
                 >
