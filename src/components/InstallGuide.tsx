@@ -17,19 +17,19 @@ const OPTIONS: { v: SafariSteps; label: string; icon: ReactNode; note: string }[
   {
     v: "27",
     label: "Menu",
-    icon: <PageMenuIcon className="h-4 w-4" />,
+    icon: <PageMenuIcon className="h-5 w-5" />,
     note: "A menu button at the left of the address bar: iOS 27.",
   },
   {
     v: "26",
     label: "More",
-    icon: <MoreIcon className="h-4 w-4" />,
+    icon: <MoreIcon className="h-5 w-5" />,
     note: "A ··· button at the right of the bottom bar: iOS 26.",
   },
   {
     v: "18",
     label: "Share",
-    icon: <IosShareIcon className="h-4 w-4" />,
+    icon: <IosShareIcon className="h-5 w-5" />,
     note: "A Share button in the toolbar: iOS 18 or earlier, iPad, or Safari set to the Bottom or Top tab layout.",
   },
 ];
@@ -101,34 +101,42 @@ export default function InstallGuide({
       {lead && <p className="mt-6 text-sm text-gray-300">{lead}</p>}
 
       <section aria-labelledby="iphone-steps" className="mt-8">
-        <h2 id="iphone-steps" className="text-sm text-gray-400">
+        <h2 id="iphone-steps" className="text-base text-gray-300">
           On iPhone or iPad, in Safari. Which button do you see?
         </h2>
+        {/* The date sheet's Time · Day · Month · Year row (WheelDatePicker),
+            at the page's scale: three equal columns across the width, the
+            chosen one bright with an underline, the others muted. */}
         <div
           role="radiogroup"
           aria-label="Which button Safari shows"
-          className="-mx-2 mt-1 flex flex-wrap items-center"
+          className="mt-2 grid grid-cols-3"
         >
-          {OPTIONS.map(({ v, label, icon }) => (
-            <button
-              key={v}
-              type="button"
-              role="radio"
-              aria-checked={steps === v}
-              onClick={() => {
-                setSteps(v);
-                setTouched(true);
-              }}
-              className={`flex min-h-11 items-center gap-1.5 px-2 text-sm transition-colors ${
-                steps === v ? "font-semibold text-white" : "text-gray-500 hover:text-gray-200"
-              }`}
-            >
-              {icon}
-              {label}
-            </button>
-          ))}
+          {OPTIONS.map(({ v, label, icon }) => {
+            const on = steps === v;
+            return (
+              <button
+                key={v}
+                type="button"
+                role="radio"
+                aria-checked={on}
+                onClick={() => {
+                  setSteps(v);
+                  setTouched(true);
+                }}
+                className={`flex h-12 items-center justify-center gap-2 text-lg transition-colors ${
+                  on
+                    ? "font-semibold text-white underline decoration-white/40 underline-offset-[6px]"
+                    : "text-gray-500 hover:text-gray-300"
+                }`}
+              >
+                {icon}
+                {label}
+              </button>
+            );
+          })}
         </div>
-        <p className="text-xs text-gray-500">{note}</p>
+        <p className="mt-1 text-sm text-gray-500">{note}</p>
         <p className="mt-1 text-xs text-gray-500">
           Opened from another app, like Bluesky? If Share has no Add to Home
           Screen, open the page in Safari first.
