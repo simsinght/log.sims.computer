@@ -3,6 +3,17 @@ import { Agent, AtpAgent } from "@atproto/api";
 import { getSession } from "@/lib/session";
 import { guardedFetch } from "@/lib/net/safeFetch";
 import { getSessionOAuthClient } from "@/lib/atproto/oauth";
+import {
+  TokenInvalidError,
+  TokenRefreshError,
+  TokenRevokedError,
+} from "@atproto/oauth-client-node";
+import {
+  SessionUnavailableError,
+  classifyRestoreError,
+  sessionIsGone,
+} from "@/lib/atproto/restoreErrors";
+import { count } from "@/lib/metrics/counters";
 import { errFields } from "@/lib/errors";
 import {
   forgetPasswordSession,
@@ -26,16 +37,24 @@ export const getAuthedAgent = cache(async function getAuthedAgent(): Promise<Age
       const oauthSession = await client.restore(session.did);
       return new Agent(oauthSession);
     } catch (err) {
+      const kind = classifyRestoreError(err, { TokenRefreshError, TokenRevokedError, TokenInvalidError });
+      count(`auth.restoreFailed.${kind}`);
+      if (!sessionIsGone(kind)) {
+        // Passing (the PDS or its authorization server unreachable, slow or
+        // answering 5xx): the stored session is still there, so the cookie
+        // stays and the caller shows "try again" (/api/auth/expired).
+        // Clearing it here used to sign people out over a blip.
+        console.error("[agent] oauth session restore failed; keeping the session", { kind, ...errFields(err) });
+        throw new SessionUnavailableError(kind, { cause: err });
+      }
       // A cookie the server can't back is a signed-out user, not an error:
-      // the session was revoked or failed to refresh, or (without
+      // the session was revoked or its refresh refused, or (without
       // TVLOG_DATA_DIR) the in-memory store was wiped by a restart ("session
       // was deleted by another process" on restore).
-      console.error(
-        "[agent] oauth session restore failed; treating as signed out",
-        errFields(err),
-      );
+      console.error("[agent] oauth session restore failed; treating as signed out", { kind, ...errFields(err) });
       try {
         session.destroy();
+        count(`auth.cookieCleared.${kind}`);
       } catch {
         // Server components can't modify cookies; the cookie then dies on the
         // next route-handler request instead.

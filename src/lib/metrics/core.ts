@@ -13,6 +13,7 @@
  * Only relative imports with .ts extensions (strip-types).
  */
 import { COUNTERS, HTTP_GROUPS, TMDB_KINDS } from "./counters.ts";
+import { RESTORE_FAILURE_KINDS } from "../atproto/restoreErrors.ts";
 
 export const SAMPLE_VERSION = 1;
 export const MINUTE = 60_000;
@@ -246,6 +247,8 @@ export interface Digest {
   };
   http: Record<string, { requests: number; errors: number; avgMs: number | null }>;
   imports: { started: number; finished: number; failed: number; recordsWritten: number };
+  /** Failed OAuth session restores and cleared cookies, by class; "try again" pages shown. */
+  auth: { restoreFailed: Record<string, number>; cookieCleared: Record<string, number>; retryShown: number };
   db: {
     mb: number | null;
     walMb: number | null;
@@ -378,6 +381,11 @@ export function summarize(samples: Sample[]): Digest {
       bulkPausedMin: round(get("pds.bulkPausedMs") / MINUTE, 1),
     },
     http,
+    auth: {
+      restoreFailed: Object.fromEntries(RESTORE_FAILURE_KINDS.map((k) => [k, get(`auth.restoreFailed.${k}`)])),
+      cookieCleared: Object.fromEntries(RESTORE_FAILURE_KINDS.map((k) => [k, get(`auth.cookieCleared.${k}`)])),
+      retryShown: get("auth.retryShown"),
+    },
     imports: {
       started: get("import.started"),
       finished: get("import.finished"),
@@ -423,6 +431,12 @@ export function summarize(samples: Sample[]): Digest {
   const db = digest.db;
   L.push(
     `db: ${db.mb === null ? "off" : `${fmt(db.mb)} MB`}${db.mbPerDay === null ? "" : `, ${db.mbPerDay >= 0 ? "+" : ""}${fmt(db.mbPerDay)} MB/day`}; ${db.writeTx} write tx (${fmt(db.writeTxCpuPct)}% of wall), ${db.backfills} backfills (${db.backfillRecords} records), ${db.reconciles} reconciles`,
+  );
+  const au = digest.auth;
+  const nonZero = (r: Record<string, number>) =>
+    Object.entries(r).filter(([, n]) => n > 0).map(([k, n]) => `${k} ${n}`).join(", ") || "none";
+  L.push(
+    `auth: restore failures ${nonZero(au.restoreFailed)}; cookies cleared ${nonZero(au.cookieCleared)}; try-again pages ${au.retryShown}`,
   );
   const im = digest.imports;
   if (im.started || im.finished || im.failed) {

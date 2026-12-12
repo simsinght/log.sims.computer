@@ -7,6 +7,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { getAuthedAgent } from "@/lib/atproto/agent";
 import { hasDid, type AuthedAgent } from "@/lib/authedAgent";
 import { upstreamError, type UpstreamErrorOptions } from "@/lib/apiErrors";
+import { isSessionUnavailable } from "@/lib/atproto/restoreErrors";
 
 export type { AuthedAgent };
 
@@ -20,7 +21,11 @@ export function errorJson(error: string, status = 400): NextResponse {
   return NextResponse.json({ error }, { status });
 }
 
-/** The signed-in account's agent, or null (no cookie, or a session the server can't restore). */
+/**
+ * The signed-in account's agent, or null (no cookie, or a session that is
+ * gone). Throws SessionUnavailableError when it couldn't be restored for a
+ * passing reason (withAuth answers 503).
+ */
 export async function authedAgent(): Promise<AuthedAgent | null> {
   const agent = await getAuthedAgent();
   return hasDid(agent) ? agent : null;
@@ -40,7 +45,14 @@ export function withAuth<Ctx>(
   handler: (agent: AuthedAgent, request: NextRequest, ctx: Ctx) => Promise<Response>,
 ): (request: NextRequest, ctx: Ctx) => Promise<Response> {
   return async (request, ctx) => {
-    const agent = await authedAgent();
+    let agent: AuthedAgent | null;
+    try {
+      agent = await authedAgent();
+    } catch (err) {
+      // The account's server couldn't be reached: still signed in, try again.
+      if (isSessionUnavailable(err)) return errorJson("Couldn't reach your account's server. Try again.", 503);
+      throw err;
+    }
     if (!agent) return notAuthenticated();
     return handler(agent, request, ctx);
   };
