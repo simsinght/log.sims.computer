@@ -124,8 +124,8 @@ export default async function ShowNotesPage({
             {what && ` · ${what}`}
           </Link>
         </p>
-        <PageTitle>Notes</PageTitle>
-        <div className="mt-4">
+        <div className="mb-2 flex items-center justify-between gap-3">
+          <PageTitle>Notes</PageTitle>
           <TabsControl
             tab={who}
             hrefs={{

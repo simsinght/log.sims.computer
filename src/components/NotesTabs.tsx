@@ -70,7 +70,7 @@ export function TabsControl({
       onChange={onChoose}
       hrefFor={hrefs ? (v) => hrefs[v] : undefined}
       panelId={panelId}
-      className="mt-2"
+      size="compact"
     />
   );
 }
@@ -105,7 +105,7 @@ interface Extra {
 
 /**
  * The Notes section of a show, season or episode page: All | Following |
- * You, each a preview of three notes (newest first; one per person while
+ * You (a compact segmented control right of the heading), each a preview of three notes (newest first; one per person while
  * that fills it) and "All notes" when there are more. All three segments
  * always (a tab with nothing says so in one quiet line); no section when no
  * tab has a note. It starts on Following when that has notes, else All,
@@ -174,10 +174,12 @@ function View({
   const hasMore = lists[tab].length > rows.length || (tab === "following" && more);
   return (
     <section id="notes" aria-labelledby={headingId} className="mt-8 scroll-mt-20" data-notes-here={tab}>
-      <h2 id={headingId} className={sectionHeading}>
-        Notes
-      </h2>
-      <TabsControl tab={tab} onChoose={setTab} panelId={panelId} />
+      <div className="flex items-center justify-between gap-3">
+        <h2 id={headingId} className={sectionHeading}>
+          Notes
+        </h2>
+        <TabsControl tab={tab} onChoose={setTab} panelId={panelId} />
+      </div>
       <div id={panelId} role="tabpanel" aria-label={SEGMENTS.find((x) => x.value === tab)?.label}>
         {rows.length > 0 ? (
           <ul className="divide-y divide-gray-800/70">

@@ -9,9 +9,12 @@ export interface Segment<T extends string> {
 }
 
 /**
- * A full-width segmented control: a dark rounded track across the content
- * width, equal segments, the chosen one a filled white block (the Cast |
- * Crew control's look, a size up: 44px tall, 15px semibold labels).
+ * A segmented control: a dark rounded track, the chosen segment a filled
+ * white block (the Cast | Crew control's look). `size`:
+ *  - "full": across the content width, equal segments, 44px, 15px labels;
+ *  - "compact": sized to its labels (beside a heading), 32px tall with 14px
+ *    labels; each segment's hit area reaches 44px tall (a pseudo-element)
+ *    without the control growing.
  * Tab semantics (tablist / tab, arrow keys, Home / End). Either buttons
  * (`onChange`) or links (`hrefFor`: the URL holds the choice, e.g. a full
  * page's tabs). `panelId`: the element the tabs control.
@@ -23,6 +26,7 @@ export default function SegmentedControl<T extends string>({
   onChange,
   hrefFor,
   panelId,
+  size = "full",
   className = "",
 }: {
   label: string;
@@ -31,8 +35,10 @@ export default function SegmentedControl<T extends string>({
   onChange?: (v: T) => void;
   hrefFor?: (v: T) => string;
   panelId?: string;
+  size?: "full" | "compact";
   className?: string;
 }) {
+  const compact = size === "compact";
   const refs = useRef<(HTMLElement | null)[]>([]);
   const onKeyDown = (e: KeyboardEvent<HTMLElement>, i: number) => {
     let next: number | null = null;
@@ -46,11 +52,20 @@ export default function SegmentedControl<T extends string>({
     if (!hrefFor) onChange?.(segments[next].value);
   };
   const cls = (on: boolean) =>
-    `flex h-11 min-w-0 flex-1 basis-0 items-center justify-center whitespace-nowrap rounded-[10px] px-2 text-[15px] font-semibold transition-[background-color,color,transform] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${
+    `${
+      compact
+        ? "relative h-7 flex-none px-3 text-sm before:absolute before:inset-x-0 before:-inset-y-2 before:content-[''] rounded-lg"
+        : "h-11 min-w-0 flex-1 basis-0 px-2 text-[15px] rounded-[10px]"
+    } flex items-center justify-center whitespace-nowrap font-semibold transition-[background-color,color,transform] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${
       on ? "bg-white text-black active:bg-gray-200" : "text-gray-400 hover:text-gray-200 active:bg-white/[0.08]"
     }`;
   return (
-    <div role="tablist" aria-label={label} className={`flex gap-1 rounded-xl bg-white/[0.06] p-1 ${className}`} data-segmented>
+    <div
+      role="tablist"
+      aria-label={label}
+      className={`${compact ? "inline-flex gap-0.5 rounded-[10px] p-0.5" : "flex gap-1 rounded-xl p-1"} bg-white/[0.06] ${className}`}
+      data-segmented={size}
+    >
       {segments.map((s, i) => {
         const on = s.value === value;
         const common = {
