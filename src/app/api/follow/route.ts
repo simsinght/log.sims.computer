@@ -28,9 +28,9 @@ async function write(did: unknown, op: "put" | "delete"): Promise<Response> {
   if (!agent) return notAuthenticated();
   const parsed = parseFollowSubject(did, agent.did);
   if (!parsed.ok) return errorJson(parsed.error);
+  let rkey: string;
   try {
-    if (op === "put") await putFollow(agent, agent.did, parsed.did);
-    else await deleteFollow(agent, agent.did, parsed.did);
+    rkey = (op === "put" ? await putFollow(agent, agent.did, parsed.did) : await deleteFollow(agent, agent.did, parsed.did)).rkey;
   } catch (err) {
     return followErrorResponse(err);
   }
@@ -39,8 +39,22 @@ async function write(did: unknown, op: "put" | "delete"): Promise<Response> {
   // unfollow takes that back. The appview's write-through does the same for
   // an account it has registered; this covers one it hasn't yet (dedupe makes
   // the second a no-op).
+  //
+  // The edge first, then the notification: the follower's index may not
+  // have taken the record in (no write-through for an account not
+  // registered here yet, e.g. one still signing up), and the followed
+  // person's home reads its "Follows you" tile from the edges; it refreshes
+  // when the bell sees the notification (HomeFreshness), so the edge must
+  // already be there.
   const store = getStore();
   if (store) {
+    try {
+      if (op === "put") {
+        if (!store.tvFollows(agent.did, parsed.did)) store.ownFollowApply(agent.did, rkey, parsed.did, Date.now());
+      } else store.ownFollowApply(agent.did, rkey, null, 0);
+    } catch {
+      // the index catches up from the record (backfill, the network feed)
+    }
     if (op === "put") notifyFollow(store, agent.did, parsed.did);
     else retractFollow(store, agent.did, parsed.did);
   }

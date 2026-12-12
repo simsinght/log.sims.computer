@@ -14,6 +14,7 @@ import { notifyFollow, notifyLike, retractFollow, retractLike } from "../src/lib
 import { createFriends } from "../src/lib/friends/core.ts";
 import { buildFollowRecord, followRkey } from "../src/lib/follows.ts";
 import type { JetEvent } from "../src/lib/appview/jetstream.ts";
+import { BELL_MIN_GAP_MS, BELL_POLL_MS, HOME_HIDDEN_REFRESH_MS, refreshWouldDisturb } from "../src/lib/client/notifyStamp.ts";
 
 let failures = 0;
 function check(name: string, cond: boolean, detail?: unknown): void {
@@ -202,6 +203,56 @@ console.log("wiring (source)");
   check("the bell's dot comes from /api/notifications/unread, no number", /\/api\/notifications\/unread/.test(bell) && /data-unread-dot/.test(bell) && !/\{count\}/.test(bell));
   check("no dot on the home's Activity row any more", !/data-unread-dot|unread/.test(src("src/components/FriendsRow.tsx")) && !/hasUnreadNotifications/.test(src("src/app/page.tsx")));
   check("the hidden-suggestions list is not used as a block list", !/dismissedSuggestions|suggest_dismissed/.test(sql + src("src/lib/notifications/server.ts") + src("src/lib/notifications/record.ts")));
+}
+
+console.log("the home follows the bell: stamp, refresh rules");
+{
+  const s = fresh();
+  const seen = new Set<string>();
+  const step = (name: string) => {
+    const st = s.notificationsStamp(A);
+    check(name, !seen.has(st), st);
+    seen.add(st);
+  };
+  step("a stamp with none");
+  notifyFollow(s, B, A, T0);
+  step("a follow changes the stamp");
+  notifyLike(s, C, A, LOG, T0 + 5_000);
+  step("a like changes it again");
+  retractFollow(s, B, A, T0 + 9_000);
+  step("an unfollow (retraction) changes it");
+  notifyFollow(s, B, A, T0 + 12_000);
+  step("a re-follow (the row revived with its old date) changes it");
+  check("…per recipient", s.notificationsStamp(B) === "0.0.0.0");
+  const before = s.notificationsStamp(A);
+  s.markNotificationsSeen(A, T0 + 20_000);
+  check("marking seen does not change it (the page's data did not change)", s.notificationsStamp(A) === before);
+  s.close();
+
+  // The app's own follow by an account the index doesn't hold yet: the edge is there
+  // as soon as the notification, so the followed person's "Follows you" tile can show.
+  const t = fresh();
+  check("before: no edge for an unregistered follower", t.tvFollowers(A, 10).length === 0);
+  check("ownFollowApply adds the edge", t.ownFollowApply(B, followRkey(A), A, T0) && t.tvFollowers(A, 10).map((f) => f.did).join() === B);
+  check("…idempotent", !t.ownFollowApply(B, followRkey(A), A, T0 + 1) && t.tvFollowers(A, 10).length === 1);
+  check("…and the unfollow removes it", t.ownFollowApply(B, followRkey(A), null, 0) && t.tvFollowers(A, 10).length === 0);
+  t.close();
+  const route = src("src/app/api/follow/route.ts");
+  check("/api/follow: the edge before the notification", route.indexOf("ownFollowApply(agent.did, rkey, parsed.did") > 0 && route.indexOf("ownFollowApply(agent.did, rkey, parsed.did") < route.indexOf("notifyFollow(store, agent.did, parsed.did)"));
+
+  const doc = (dialog: boolean, active: { tagName: string; isContentEditable?: boolean } | null) =>
+    ({ querySelector: () => (dialog ? ({} as Element) : null), activeElement: active }) as unknown as Pick<Document, "querySelector" | "activeElement">;
+  check("refresh may run: nothing open, nothing focused", !refreshWouldDisturb(doc(false, null)) && !refreshWouldDisturb(doc(false, { tagName: "A" })));
+  check("…not while a sheet or dialog is open", refreshWouldDisturb(doc(true, null)));
+  check("…not while typing", ["INPUT", "TEXTAREA", "SELECT"].every((t) => refreshWouldDisturb(doc(false, { tagName: t }))) && refreshWouldDisturb(doc(false, { tagName: "DIV", isContentEditable: true })));
+  check("timings: bell polls every 60 s, at most every 15 s on return; home refreshes after 60 s hidden", BELL_POLL_MS === 60_000 && BELL_MIN_GAP_MS === 15_000 && HOME_HIDDEN_REFRESH_MS === 60_000);
+
+  const bell = src("src/components/NotificationsBell.tsx");
+  check("the bell asks on return to the foreground and on an interval, and publishes", /visibilitychange/.test(bell) && /pageshow/.test(bell) && /setInterval\(/.test(bell) && /publishNotifyState\(/.test(bell));
+  const page = src("src/app/page.tsx");
+  check("the home reads the stamp before its rows and renders HomeFreshness with it", page.indexOf("notificationsStamp(session.did)") > 0 && page.indexOf("notificationsStamp(session.did)") < page.indexOf("friendsRowFor(session.did)") && /<HomeFreshness stamp=\{notifyStamp\} \/>/.test(page));
+  const hf = src("src/components/HomeFreshness.tsx");
+  check("HomeFreshness: router.refresh, guarded, on a newer stamp or a long absence", /router\.refresh\(\)/.test(hf) && /refreshWouldDisturb\(document\)/.test(hf) && /s\.stamp !== rendered\.current/.test(hf) && /HOME_HIDDEN_REFRESH_MS/.test(hf) && /lastNotifyState\(\)/.test(hf));
 }
 
 console.log(failures === 0 ? "\nall notifications checks passed" : `\n${failures} check(s) FAILED`);
