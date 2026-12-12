@@ -198,22 +198,24 @@ function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
+// The small text after "Catch up" on its one line, so it reads on from it
+// (lower case, short enough for a phone's row).
 function catchUpHelperText(
   plan: CatchUpPlan | null,
   targetLabel: string,
 ): string {
-  if (!plan) return "Also log every earlier episode you haven't watched";
-  if (plan.state === "counting") return "Counting…";
-  if (plan.state === "error") return "Couldn't count earlier episodes";
-  if (plan.count === 0) return `You're already caught up before ${targetLabel}`;
+  if (!plan) return "also log previous unwatched episodes";
+  if (plan.state === "counting") return "counting…";
+  if (plan.state === "error") return "couldn't count earlier episodes";
+  if (plan.count === 0) return `already caught up before ${targetLabel}`;
   const range =
     plan.first && plan.last
       ? plan.first.season === plan.last.season &&
         plan.first.episode === plan.last.episode
         ? ` (${positionLabel(plan.first)})`
-        : ` (${positionLabel(plan.first)} – ${positionLabel(plan.last)})`
+        : ` (${positionLabel(plan.first)}–${positionLabel(plan.last)})`
       : "";
-  return `Also logs ${plural(plan.count, "earlier episode")}${range}`;
+  return `also logs ${plural(plan.count, "earlier episode")}${range}`;
 }
 
 export default function LogDialog({
@@ -296,6 +298,7 @@ export default function LogDialog({
   const [catchUp, setCatchUp] = useState(false);
   const [catchUpPlan, setCatchUpPlan] = useState<CatchUpPlan | null>(null);
   const dryRunSeq = useRef(0);
+  const catchUpId = useId();
 
   // "Catch up" is offered only when ticking it would backfill at least one
   // episode. The opener's watch progress usually answers that outright; when
@@ -1260,17 +1263,20 @@ export default function LogDialog({
         })}
 
         {catchUpEligible && (
-          <label className="flex min-h-[44px] cursor-pointer items-start gap-3 py-2.5">
+          // One line, like the other rows: "Catch up", then what it does (or,
+          // once ticked, what it will log) in the small grey text.
+          <label className="flex min-h-[44px] cursor-pointer items-center gap-3">
             <input
               type="checkbox"
               checked={catchUp}
               onChange={(e) => onToggleCatchUp(e.target.checked)}
               aria-label="Catch up"
-              className="mt-0.5 h-4 w-4 shrink-0 rounded accent-white"
+              aria-describedby={catchUpId}
+              className="h-4 w-4 shrink-0 rounded accent-white"
             />
-            <span className="min-w-0">
-              <span className="block text-sm text-gray-200">Catch up</span>
-              <span className="mt-0.5 block text-xs text-gray-500">
+            <span className="flex min-w-0 items-baseline gap-2 whitespace-nowrap">
+              <span className="shrink-0 text-sm text-gray-200">Catch up</span>
+              <span id={catchUpId} className="truncate text-xs text-gray-500">
                 {catchUpHelperText(catchUpPlan, episodeLabel)}
               </span>
             </span>
