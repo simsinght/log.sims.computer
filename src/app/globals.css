@@ -475,6 +475,11 @@ body:has(.hero-under-header) .top-edge-strip {
    scroll area (.sheet-pad-bottom), or an empty spacer (.sheet-spacer). */
 .sheet-pad-bottom { padding-bottom: calc(env(safe-area-inset-bottom) + 16px); }
 .sheet-spacer { height: calc(env(safe-area-inset-bottom) + 8px); }
+/* The log sheet's footer coming back once the keyboard has settled. */
+@keyframes sheetFooterIn { from { opacity: 0; } to { opacity: 1; } }
+.sheet-footer-in { animation: sheetFooterIn .15s ease-out; }
+@media (prefers-reduced-motion: reduce) { .sheet-footer-in { animation: none; } }
+
 /* A note in a list (NoteText): at most six lines, the ellipsis trailing the
    sixth. */
 .note-clamp {

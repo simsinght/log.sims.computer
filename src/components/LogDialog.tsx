@@ -110,6 +110,9 @@ const EXPANDED_HEIGHT = "calc(100dvh - env(safe-area-inset-top, 0px) - 10px)";
 // a flick.
 const DETENT_SHARE = 0.3;
 const DETENT_FLICK_PX_PER_MS = 0.5;
+// After focus leaves the fields, the longest the sheet waits for the
+// keyboard to report itself gone before settling anyway.
+const KEYBOARD_SETTLE_MS = 600;
 // The note's count shows from here on (near the limit).
 const NOTE_COUNT_FROM = MAX_NOTE_GRAPHEMES - 100;
 
@@ -729,30 +732,65 @@ export default function LogDialog({
       const el = document.activeElement;
       return el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && el.type !== "checkbox");
     };
+    // A keyboard "session": from a text field's keyboard covering more than
+    // 120pt until, after focus has left the fields, both measures are back
+    // to (near) zero for two frames in a row, or KEYBOARD_SETTLE_MS have
+    // passed. In between the sheet follows the keyboard's actual height,
+    // also while it slides away, so nothing jumps when the session ends.
+    // Assumed order on iOS: blur first, then the viewport's resize events
+    // (late, often several during the slide); hence the frame-by-frame
+    // watch after blur and the timeout if they never come.
+    const session = { on: false, zeroFrames: 0, leftAt: 0 };
     const measure = () => {
       frame = 0;
       // Pinch-zoomed: leave it where it is rather than chase the zoom.
       if (vv.scale > 1.01) return;
+      const t = typing();
       // The layout height with no keyboard: taken while nothing is being
-      // typed into (and again after a rotation).
-      if (!typing() || window.innerWidth !== fullWidth) {
+      // typed into and no keyboard session is under way (and again after a
+      // rotation); during one it only ever grows.
+      if ((!t && !session.on) || window.innerWidth !== fullWidth) {
         fullHeight = window.innerHeight;
         fullWidth = window.innerWidth;
+      } else if (window.innerHeight > fullHeight) {
+        fullHeight = window.innerHeight;
       }
       const inset = Math.max(0, Math.round(window.innerHeight - (vv.height + vv.offsetTop)));
       const resized = Math.max(0, Math.round(fullHeight - window.innerHeight));
       const visible = Math.round(vv.height);
+      if (!session.on) {
+        if (!(t && inset + resized > 120)) {
+          setKeyboard(null);
+          return;
+        }
+        session.on = true;
+        session.zeroFrames = 0;
+        session.leftAt = 0;
+      }
+      if (t) session.leftAt = 0;
+      else if (!session.leftAt) session.leftAt = performance.now();
+      session.zeroFrames = inset + resized <= 2 ? session.zeroFrames + 1 : 0;
+      const gone = !t && session.zeroFrames >= 2;
+      const timedOut = !t && performance.now() - session.leftAt > KEYBOARD_SETTLE_MS;
+      if (gone || timedOut) {
+        session.on = false;
+        session.zeroFrames = 0;
+        session.leftAt = 0;
+        fullHeight = window.innerHeight;
+        setKeyboard(null);
+        return;
+      }
       setKeyboard((prev) =>
-        inset + resized <= 120
-          ? null
-          : prev && prev.inset === inset && prev.visible === visible && prev.resized === resized
-            ? prev
-            : { inset, visible, resized },
+        prev && prev.inset === inset && prev.visible === visible && prev.resized === resized
+          ? prev
+          : { inset, visible, resized },
       );
+      // Focus has left the fields: watch every frame until it settles.
+      if (!t) schedule();
     };
-    const schedule = () => {
+    function schedule() {
       if (!frame) frame = requestAnimationFrame(measure);
-    };
+    }
     vv.addEventListener("resize", schedule);
     vv.addEventListener("scroll", schedule);
     window.addEventListener("resize", schedule);
@@ -794,10 +832,29 @@ export default function LogDialog({
       : "";
   }, [keyboard]);
   // Writing the note with the on-screen keyboard: the visibility line and
-  // Log watch / Save step aside for the note (back once the keyboard goes,
-  // e.g. iOS's checkmark, or focus leaves the note).
+  // Log watch / Save step aside for the note. They come back only in their
+  // resting place: when focus moves to the tag field (the keyboard stays,
+  // so above it), or once the keyboard has gone and the sheet has settled
+  // (the session above ends: same render as the keyboard padding going), never
+  // while the keyboard is still sliding away. `writingOnKeyboard` keeps its
+  // name for "the footer is stepped aside".
   const [noteFocused, setNoteFocused] = useState(false);
-  const writingOnKeyboard = keyboardUp && noteFocused;
+  const writingOnKeyboard = keyboardUp && (noteFocused || !tagFocused);
+  // A short fade as they come back (none with reduced motion: globals.css).
+  const footerRef = useRef<HTMLDivElement>(null);
+  const visibilityRowRef = useRef<HTMLDivElement>(null);
+  const footerWasAside = useRef(writingOnKeyboard);
+  useLayoutEffect(() => {
+    if (footerWasAside.current && !writingOnKeyboard) {
+      for (const el of [footerRef.current, visibilityRowRef.current]) {
+        if (!el) continue;
+        el.classList.remove("sheet-footer-in");
+        void el.offsetWidth;
+        el.classList.add("sheet-footer-in");
+      }
+    }
+    footerWasAside.current = writingOnKeyboard;
+  }, [writingOnKeyboard]);
   // With the keyboard up (and in the tall detent) the rows are a column in
   // which only the note gives way: it shrinks down to a line and scrolls
   // inside itself, so no row is ever cut off by the sheet's edge.
@@ -1662,6 +1719,7 @@ export default function LogDialog({
             back (-mt-2) so it sits close under the text. */}
         {noteText && shownVisibility && (
           <div
+            ref={visibilityRowRef}
             className={`${expanded ? "" : "-mt-2"} ${writingOnKeyboard ? "hidden" : "flex"} items-center justify-between gap-3`}
           >
             <span className="text-sm text-gray-500">Note visibility</span>
@@ -2050,6 +2108,7 @@ export default function LogDialog({
         {/* With the keyboard up the home indicator is under it: no safe-area
             padding; while the note is being written the footer steps aside. */}
         <div
+          ref={footerRef}
           className={
             writingOnKeyboard && (view.kind === "log" || view.kind === "edit")
               ? "hidden"
