@@ -8,6 +8,7 @@ import { smallSectionHeading } from "@/components/ui/headings";
 import { initials } from "@/lib/format";
 import { activityAnchor } from "@/lib/friends/feed";
 import { episodeHref, noteHref, profileHref, seasonHref, showHref } from "@/lib/routes";
+import NoteText from "@/components/NoteText";
 import ActivityGlyphs from "@/components/ActivityGlyphs";
 import { HeartIcon } from "@/components/ui/icons/HeartIcon";
 import { Poster } from "@/components/ui/Poster";
@@ -344,11 +345,9 @@ function NoteBody({ note, label, author }: { note: ActivityNote; label: string |
       className="-mx-2 mb-1 block min-h-11 rounded-md px-2 py-1.5 transition-opacity active:opacity-60"
       data-note-row
     >
-      <span className="line-clamp-4 whitespace-pre-wrap break-words text-sm leading-relaxed text-gray-300">
-        {/* In a run, the episode leads the note's own text, quietly. */}
-        {label && <span className="text-gray-500">{label} · </span>}
-        {note.text}
-      </span>
+      {/* In a run, the episode heads its note, quietly. */}
+      {label && <span className="block text-xs text-gray-500">{label}</span>}
+      <NoteText text={note.text} />
     </Link>
   );
 }

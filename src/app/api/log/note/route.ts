@@ -13,20 +13,12 @@ import { friendsActivity, prepareFriendsEdit, recordFriendsNoteWrite } from "@/l
 import { preparePrivateNote } from "@/lib/privateNotesSpace";
 import { forgetNoteLikes } from "@/lib/likesServer";
 import { forgetNoteReplies } from "@/lib/repliesServer";
+import { checkNote } from "@/lib/watchEdit";
 
 export const runtime = "nodejs";
 
-// The app's note editor limit (the lexicon allows 3000 since 2026-12-06).
-const MAX_NOTE_GRAPHEMES = 300;
-
 // A record key as atproto allows it (diary records use TIDs).
 const RKEY_RE = /^[A-Za-z0-9._:~-]{1,512}$/;
-
-function graphemeCount(s: string): number {
-  return Array.from(
-    new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(s),
-  ).length;
-}
 
 /**
  * What the note editors offer: GET /api/log/note answers
@@ -87,13 +79,12 @@ export const PUT = withAuth(async (agent, request) => {
 
   const rkey = typeof body.rkey === "string" ? body.rkey : "";
   if (!RKEY_RE.test(rkey) || rkey === "." || rkey === "..") return errorJson("Invalid rkey");
-  if (typeof body.note !== "string") return errorJson("Invalid note");
+  // The shared note limit (MAX_NOTE_GRAPHEMES in @/lib/watchEdit).
+  const checked = checkNote(body.note);
+  if (!checked.ok) return errorJson(checked.error);
   const visibility = parseNoteVisibility(body.noteVisibility);
   if (!visibility.ok) return errorJson("Invalid noteVisibility");
-  const note = body.note.trim();
-  if (graphemeCount(note) > MAX_NOTE_GRAPHEMES) {
-    return errorJson(`Notes can be up to ${MAX_NOTE_GRAPHEMES} characters.`);
-  }
+  const note = checked.value;
 
   try {
     const routing = await resolveRouting(agent, await getSession());

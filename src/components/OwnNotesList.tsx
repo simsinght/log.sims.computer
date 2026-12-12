@@ -2,6 +2,7 @@
 
 import { useCallback, useState } from "react";
 import Link from "next/link";
+import NoteText from "@/components/NoteText";
 import { WatchDate } from "@/components/DiaryNotes";
 import { startFriendsGrant } from "@/components/NoteVisibility";
 import { FilterStatus, PagedEmpty, PagedRows, useKeptPages, usePagedLoad } from "@/components/HistoryPaging";
@@ -48,7 +49,7 @@ function combine(have: OwnNoteEntry[], rows: OwnNoteEntry[]): OwnNoteEntry[] {
 
 /**
  * One note: what it is on (title, with the date at the right; episode), and
- * the text (four lines at most), the whole row one link to the note's page,
+ * the text (six lines at most, NoteText), the whole row one link to the note's page,
  * where its likes, replies and editing live.
  */
 function NoteEntry({ entry }: { entry: OwnNoteEntry }) {
@@ -71,9 +72,7 @@ function NoteEntry({ entry }: { entry: OwnNoteEntry }) {
         </span>
         {entry.title && <span className="block truncate text-xs text-gray-400">{entry.episodeLine}</span>}
         {entry.note !== null ? (
-          <span className="mt-1.5 line-clamp-4 whitespace-pre-wrap break-words text-sm leading-relaxed text-gray-300">
-            {entry.note}
-          </span>
+          <NoteText text={entry.note} className="mt-1.5" />
         ) : (
           <span className="mt-1.5 block text-sm text-gray-600">Couldn’t load this note just now.</span>
         )}

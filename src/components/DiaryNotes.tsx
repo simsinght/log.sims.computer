@@ -18,10 +18,11 @@ import { sectionHeading } from "@/components/ui/headings";
 import { apiFetch, readJson } from "@/lib/client/apiFetch";
 import { noteHref } from "@/lib/routes";
 import { tagLine } from "@/lib/tags";
+import NoteText from "@/components/NoteText";
+import { MAX_NOTE_GRAPHEMES } from "@/lib/watchEdit";
 
-// The lexicon's limit on at.stim.tv.log#note (also enforced by
-// PUT /api/log/note).
-const MAX_NOTE = 300;
+// The app's note limit, shared with the log sheet and the write routes.
+const MAX_NOTE = MAX_NOTE_GRAPHEMES;
 
 
 export interface NoteWatch {
@@ -269,7 +270,8 @@ function NoteRow({ href, note, meta, tags }: { href: string; note: string; meta:
         data-note-row
       >
         {meta}
-        <span className="block whitespace-pre-wrap break-words text-sm leading-relaxed text-gray-300">{note}</span>
+        {/* Six lines at most, like every list of notes (NoteText); the note's page has it all. */}
+        <NoteText text={note} />
         {tagText && (
           <span className="mt-1 block truncate text-xs text-gray-500" data-note-tags>
             {tagText}
