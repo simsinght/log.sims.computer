@@ -207,19 +207,3 @@ export function takeReturn<T>(store: DraftStorage, did: string, path: string, no
   clearDraft(store, key);
   return r;
 }
-
-/**
- * Whether closing the sheet should ask first ("Discard this note?"): the
- * note holds more than a few words that aren't saved. `saved` is the note as
- * the log has it (the edit sheet) or "" (a new log). A few words means 4 or
- * more; text without spaces (e.g. Japanese, Chinese) counts as more than a
- * few from 20 characters.
- */
-export function needsDiscardConfirm(note: string, saved = ""): boolean {
-  const text = note.trim();
-  if (!text || text === saved.trim()) return false;
-  const words = text.split(/\s+/).filter(Boolean).length;
-  if (words >= 4) return true;
-  const chars = Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text)).length;
-  return !/\s/.test(text) && chars >= 20;
-}

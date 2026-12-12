@@ -35,7 +35,6 @@ import {
   isEmptyDraft,
   loadDraft,
   markReturn,
-  needsDiscardConfirm,
   saveDraft,
   type LogDraft,
 } from "@/lib/logDraft";
@@ -1013,12 +1012,8 @@ export default function LogDialog({
     }
     const flicked = state.velocity > FLICK_PX_PER_MS && state.dy > FLICK_MIN_PX;
     if (state.dy > DISMISS_PX || flicked) {
-      if (!askBeforeClose) {
-        onClose();
-        return;
-      }
-      // A note worth keeping: spring back and ask first.
-      requestClose();
+      onClose();
+      return;
     }
     panel.style.transition = "transform .2s cubic-bezier(.32,.72,0,1)";
     panel.style.transform = "translateY(0)";
@@ -1500,71 +1495,6 @@ export default function LogDialog({
     const key = draftKeyFor(rkey);
     if (store && key) clearDraft(store, key);
   }
-  // Closing with a note worth keeping asks first (X, drag down, backdrop,
-  // Escape, Back): "Discard this note?". Below the threshold it closes as
-  // before and the short draft stays autosaved. A successful log or save
-  // closes without asking; leaving for the sheet's own sign-in isn't closing.
-  const savedNote = view.kind === "edit" ? (view.watch.note ?? "") : "";
-  const askBeforeClose =
-    (view.kind === "log" || view.kind === "edit") &&
-    !submitting &&
-    needsDiscardConfirm(note, savedNote);
-  const [discardAsk, setDiscardAsk] = useState(false);
-  const discardThen = useRef<{ action: () => void; closes: boolean }>({ action: () => {}, closes: true });
-  const focusBefore = useRef<HTMLElement | null>(null);
-  const keepButtonRef = useRef<HTMLButtonElement>(null);
-  // The text field that last lost focus: a tap on X or a drag of the header
-  // blurs the note (and on iOS drops the keyboard) before the ask; "Keep
-  // writing" puts focus back there.
-  const lastField = useRef<{ el: HTMLElement; at: number } | null>(null);
-  useEffect(() => {
-    const onOut = (e: FocusEvent) => {
-      const t = e.target;
-      if (t instanceof HTMLTextAreaElement || t instanceof HTMLInputElement) {
-        lastField.current = { el: t, at: Date.now() };
-      }
-    };
-    document.addEventListener("focusout", onOut);
-    return () => document.removeEventListener("focusout", onOut);
-  }, []);
-  function guardDismiss(action: () => void, closes = true) {
-    // Escape or the backdrop while asking: keep writing.
-    if (discardAsk) {
-      keepWriting();
-      return;
-    }
-    if (!askBeforeClose) {
-      action();
-      return;
-    }
-    discardThen.current = { action, closes };
-    const active = document.activeElement;
-    const recent = lastField.current && Date.now() - lastField.current.at < 1500 ? lastField.current.el : null;
-    focusBefore.current =
-      active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement ? active : recent;
-    setDiscardAsk(true);
-  }
-  function requestClose() {
-    guardDismiss(onClose);
-  }
-  function keepWriting() {
-    setDiscardAsk(false);
-    const el = focusBefore.current;
-    // Back where they were, keyboard and all (the tap is a user gesture).
-    if (el && el.isConnected) el.focus();
-  }
-  function discardNote() {
-    const { action, closes } = discardThen.current;
-    setDiscardAsk(false);
-    const store = draftStore();
-    const key = draftKeyFor(view.kind === "edit" ? view.watch.rkey : undefined);
-    if (store && key) clearDraft(store, key);
-    if (closes) draftDone.current = true;
-    action();
-  }
-  useEffect(() => {
-    if (discardAsk) keepButtonRef.current?.focus();
-  }, [discardAsk]);
 
   // Leaving for the Friends / Private sign-in: keep the draft now and note
   // where to reopen the sheet on the way back (LogDraftReopener).
@@ -2043,7 +1973,7 @@ export default function LogDialog({
         <div className="-mb-2 mt-1 flex justify-between">
           <button
             type="button"
-            onClick={() => guardDismiss(() => backFromEdit(siblings), Boolean(editRkey))}
+            onClick={() => backFromEdit(siblings)}
             disabled={submitting}
             className={`${textButtonClass} -ml-3`}
           >
@@ -2066,7 +1996,7 @@ export default function LogDialog({
 
   return (
     <Sheet
-      onClose={requestClose}
+      onClose={onClose}
       panelRef={panelRef}
       maxHeight="sheet-tall"
       labelledBy={headingId}
@@ -2103,11 +2033,11 @@ export default function LogDialog({
               {target.episodeName ? ` · ${target.episodeName}` : ""}
             </p>
           </div>
-          <SheetClose onClick={requestClose} />
+          <SheetClose onClick={onClose} />
         </div>
       </div>
 
-      <div className="relative flex min-h-0 flex-1 flex-col">
+      <div className="flex min-h-0 flex-1 flex-col">
         <div
           ref={scrollRef}
           className={`min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-5 ${
@@ -2119,29 +2049,6 @@ export default function LogDialog({
 
         {/* With the keyboard up the home indicator is under it: no safe-area
             padding; while the note is being written the footer steps aside. */}
-        {discardAsk && (
-          // Asked in the sheet itself, over its content, before it closes.
-          <div
-            role="alertdialog"
-            aria-modal="true"
-            aria-labelledby={`${headingId}-discard`}
-            className="sheet-pad-bottom absolute inset-x-0 bottom-0 z-20 border-t border-white/[0.07] bg-sheet px-5 pt-4"
-          >
-            <p id={`${headingId}-discard`} className="pb-3 text-center text-sm text-gray-200">
-              Discard this note?
-            </p>
-            <button ref={keepButtonRef} type="button" onClick={keepWriting} className={primaryClass}>
-              Keep writing
-            </button>
-            <button
-              type="button"
-              onClick={discardNote}
-              className={`${textButtonClass} -mb-2 mt-1 w-full !text-red-300`}
-            >
-              Discard
-            </button>
-          </div>
-        )}
         <div
           className={
             writingOnKeyboard && (view.kind === "log" || view.kind === "edit")
