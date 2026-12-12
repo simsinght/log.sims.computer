@@ -6,6 +6,10 @@ import Link from "next/link";
 export interface Segment<T extends string> {
   value: T;
   label: string;
+  // A secondary number after the label (smaller, greyer), e.g. how many.
+  count?: number;
+  // The tab's element id (for a panel's aria-labelledby).
+  id?: string;
 }
 
 /**
@@ -25,6 +29,15 @@ export interface Segment<T extends string> {
  * (`onChange`) or links (`hrefFor`: the URL holds the choice, e.g. a full
  * page's tabs). `panelId`: the element the tabs control.
  */
+function countOf<T extends string>(s: Segment<T>, on: boolean) {
+  if (s.count === undefined) return null;
+  return (
+    <span className={`text-xs font-normal tabular-nums transition-colors duration-200 motion-reduce:transition-none ${on ? "text-black/45" : "text-gray-600"}`}>
+      {s.count}
+    </span>
+  );
+}
+
 export default function SegmentedControl<T extends string>({
   label,
   segments,
@@ -93,7 +106,7 @@ export default function SegmentedControl<T extends string>({
       compact
         ? "relative h-7 min-w-14 flex-none px-4 text-sm before:absolute before:inset-x-0 before:-inset-y-2 before:content-[''] rounded-full"
         : "h-11 min-w-0 flex-1 basis-0 px-2 text-[15px] rounded-[10px]"
-    } relative z-[1] flex items-center justify-center whitespace-nowrap font-semibold transition-colors duration-200 ease-out motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${
+    } relative z-[1] flex items-center justify-center gap-1.5 whitespace-nowrap font-semibold transition-colors duration-200 ease-out motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${
       on
         ? `${box ? "" : "bg-white"} text-black active:bg-black/[0.06]`
         : "text-gray-400 hover:text-gray-200 active:bg-white/[0.08]"
@@ -123,6 +136,7 @@ export default function SegmentedControl<T extends string>({
           "aria-selected": on,
           "aria-controls": panelId,
           tabIndex: on ? 0 : -1,
+          id: s.id,
           onKeyDown: (e: KeyboardEvent<HTMLElement>) => onKeyDown(e, i),
           className: cls(on),
         };
@@ -139,6 +153,7 @@ export default function SegmentedControl<T extends string>({
             {...common}
           >
             {s.label}
+            {countOf(s, on)}
           </Link>
         ) : (
           <button
@@ -151,6 +166,7 @@ export default function SegmentedControl<T extends string>({
             {...common}
           >
             {s.label}
+            {countOf(s, on)}
           </button>
         );
       })}
