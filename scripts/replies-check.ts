@@ -446,6 +446,10 @@ console.log("the note page: who reads which note");
   const wire = src("src/lib/notePage.ts");
   check("the page's friends source is friendNoteText (mutual + index + the viewer's credential)", /friendsText: \(\) => friendNoteText\(agent, viewer, author, rkey\)/.test(wire) && /!st\.tvMutual\(viewer, author\) \|\| !st\.hasFriendsNote\(author, rkey\)\) return null/.test(src("src/lib/friendsNotes/server.ts")));
   check("the page's thread is threadFor (the same per-reply rule; a 404 there is the page's not-found)", /threadFor\(agent, viewer, social\)/.test(wire) && /if \(!thread\) return null/.test(wire));
+  {
+    const own = src("src/lib/ownNotes.ts");
+    check("the author's own season- or show-level note opens too: ownNote looks the single log up when the episode list hasn't it", /if \(c\) \{[\s\S]*?return ownLogNote\(agent, routing, rkey\);/.test(own) && /recordValue\(did, LOG_COLLECTION, rkey\)/.test(own) && /getRecord\(agent, routing\.diary, \{ repo: did, collection: LOG_COLLECTION, rkey \}\)/.test(own) && /home: "private", text: priv\.trim\(\)/.test(own) && /home: "friends", text: fr\.trim\(\)/.test(own));
+  }
   check("the author's own note comes from ownNote (their own session, every home)", /own: async \(\) => \{\s*const o = await ownNote\(/.test(wire));
   check("a private note gets no likes or replies (none read, none shown)", /const social = audience !== "private"/.test(wire) && /like: social \?/.test(wire));
   const view = src("src/components/NotePage.tsx");

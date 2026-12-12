@@ -25,6 +25,9 @@ import { asWatchRecord, isFilterableWatch } from "@/lib/historySearch";
 import { historyEntries } from "@/lib/history";
 import { episodeHref } from "@/lib/routes";
 import { getStore } from "@/lib/appview/service";
+import { deriveWatch } from "@/lib/appview/derive";
+import { getRecord } from "@/lib/atproto/write";
+import { LOG_COLLECTION } from "@/lib/likes";
 import type { EpisodeWatch } from "@/lib/watchIndex";
 import type { WatchPrecision } from "@/lib/watchDate";
 import {
@@ -152,21 +155,67 @@ export async function ownNotesCount(agent: Caller, routing: RecordRouting): Prom
   return (await candidates(agent, routing)).length;
 }
 
+/** One of the owner's own notes as the note page needs it (any log: episode, season or show level). */
+export interface OwnNote {
+  home: NoteHome;
+  text: string;
+  tmdbId: string;
+  season: number | null;
+  episode: number | null;
+  watchedAt: string;
+  tags?: string[];
+}
+
 /**
  * One of the owner's own notes by its log's rkey, in whichever home it is
- * kept (the note page, src/lib/notePage.ts): the log, the home, the text.
- * Null when the log has no note this sign-in can read. A diary kept in a
- * space has no public log: its notes count as private (candidates()).
+ * kept (the note page, src/lib/notePage.ts). Episode logs come from the same
+ * list as /profile/notes; any other log (a note on a season or the whole
+ * show, which that list leaves out) is looked up on its own: the index's
+ * copy of the record, else one read from the diary's home. Null when the
+ * log has no note this sign-in can read. A diary kept in a space has no
+ * public log: its notes count as private (as candidates() does).
  */
-export async function ownNote(
-  agent: Caller,
-  routing: RecordRouting,
-  rkey: string,
-): Promise<{ watch: EpisodeWatch; home: NoteHome; text: string } | null> {
+export async function ownNote(agent: Caller, routing: RecordRouting, rkey: string): Promise<OwnNote | null> {
   const c = (await candidates(agent, routing)).find((x) => x.watch.rkey === rkey);
-  if (!c) return null;
-  const text =
-    c.home === "friends" ? ((await ownFriendsNoteTexts(agent, agent.did, [rkey])).get(rkey) ?? null) : (c.text ?? null);
-  if (!text?.trim()) return null;
-  return { watch: c.watch, home: c.home, text: text.trim() };
+  if (c) {
+    const text =
+      c.home === "friends" ? ((await ownFriendsNoteTexts(agent, agent.did, [rkey])).get(rkey) ?? null) : (c.text ?? null);
+    if (!text?.trim()) return null;
+    const w = c.watch;
+    return { home: c.home, text: text.trim(), tmdbId: w.tmdbId, season: w.season, episode: w.episode, watchedAt: w.watchedAt, ...(w.tags ? { tags: w.tags } : {}) };
+  }
+  return ownLogNote(agent, routing, rkey);
+}
+
+/** A log the episode list leaves out (season or show level): its note, by home, read directly. */
+async function ownLogNote(agent: Caller, routing: RecordRouting, rkey: string): Promise<OwnNote | null> {
+  const did = agent.did;
+  let st: ReturnType<typeof getStore> | null = null;
+  try {
+    st = getStore();
+  } catch {
+    st = null;
+  }
+  const value =
+    st?.recordValue(did, LOG_COLLECTION, rkey)?.value ??
+    (await getRecord(agent, routing.diary, { repo: did, collection: LOG_COLLECTION, rkey }).catch(() => null))?.value ??
+    null;
+  const w = value ? deriveWatch(rkey, value) : null;
+  if (!w || w.mediaType !== "tv" || !w.tmdbId) return null;
+  const base = {
+    tmdbId: w.tmdbId,
+    season: w.season,
+    episode: w.episode,
+    watchedAt: w.watchedAt,
+    ...(w.tags.filter((t) => t !== "").length > 0 ? { tags: w.tags.filter((t) => t !== "") } : {}),
+  };
+  if (routing.diary.kind !== "publicRepo") return w.note?.trim() ? { ...base, home: "private", text: w.note.trim() } : null;
+  const space = routing.notes.spaceUri;
+  const priv = space ? (await privateNotesFor(agent, did, space)).get(rkey) : undefined;
+  if (priv?.trim()) return { ...base, home: "private", text: priv.trim() };
+  if (routing.notes.friends?.access === "ok" && st?.hasFriendsNote(did, rkey)) {
+    const fr = (await ownFriendsNoteTexts(agent, did, [rkey])).get(rkey);
+    if (fr?.trim()) return { ...base, home: "friends", text: fr.trim() };
+  }
+  return w.note?.trim() ? { ...base, home: "public", text: w.note.trim() } : null;
 }
