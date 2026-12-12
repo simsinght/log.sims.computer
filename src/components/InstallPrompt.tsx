@@ -4,6 +4,9 @@ import { useEffect, useState, type MouseEvent } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { IosShareIcon } from "@/components/ui/icons/IosShareIcon";
+import { MoreIcon } from "@/components/ui/icons/MoreIcon";
+import { PageMenuIcon } from "@/components/ui/icons/PageMenuIcon";
+import { installPlatform, type InstallPlatform } from "@/lib/installPlatform";
 
 const DISMISS_KEY = "tvlog.installPromptDismissed";
 
@@ -20,12 +23,32 @@ function isStandalone(): boolean {
   return nav.standalone === true;
 }
 
-function isIos(): boolean {
-  const nav = window.navigator;
-  if (/iPhone|iPad|iPod/.test(nav.userAgent)) return true;
-  // iPadOS 13+ reports a desktop Safari UA on MacIntel; touch points tell an
-  // iPad apart from a real Mac.
-  return nav.platform === "MacIntel" && nav.maxTouchPoints > 1;
+const ICON = "inline-block h-3.5 w-3.5 align-[-2px]";
+
+/** The banner's one-line start of the /install steps for this browser. */
+function IosHint({ platform }: { platform: InstallPlatform }) {
+  if (platform.kind === "ios-in-app") {
+    return <>Open this page in Safari, then add it to your home screen</>;
+  }
+  if (platform.kind === "ios-safari" && platform.steps === "27") {
+    return (
+      <>
+        Tap <PageMenuIcon className={ICON} /> in the address bar, then Share
+      </>
+    );
+  }
+  if (platform.kind === "ios-safari" && platform.steps === "26") {
+    return (
+      <>
+        Tap <MoreIcon className={ICON} />, then Share, then &quot;Add to Home Screen&quot;
+      </>
+    );
+  }
+  return (
+    <>
+      Tap <IosShareIcon className={ICON} /> Share, then &quot;Add to Home Screen&quot;
+    </>
+  );
 }
 
 function wasDismissed(): boolean {
@@ -55,6 +78,7 @@ export default function InstallPrompt({
   const pathname = usePathname();
   const router = useRouter();
   const [mode, setMode] = useState<Mode>("none");
+  const [platform, setPlatform] = useState<InstallPlatform | null>(null);
   const [deferred, setDeferred] = useState<BeforeInstallPromptEvent | null>(
     null,
   );
@@ -62,7 +86,10 @@ export default function InstallPrompt({
   useEffect(() => {
     if (isStandalone() || wasDismissed()) return;
 
-    if (isIos()) {
+    // iPadOS 13+ sends a Mac UA; touch points tell an iPad from a Mac.
+    const p = installPlatform(navigator.userAgent, navigator.maxTouchPoints);
+    if (p.kind.startsWith("ios")) {
+      setPlatform(p);
       setMode("ios");
       return;
     }
@@ -129,7 +156,7 @@ export default function InstallPrompt({
               Add it to your home screen for one-tap logging.
             </p>
             <p className="mt-1.5 text-xs text-gray-300">
-              Tap <IosShareIcon className="inline-block h-3.5 w-3.5 align-[-2px]" /> Share, then &quot;Add to Home Screen&quot;
+              {platform && <IosHint platform={platform} />}
               <span className="ml-2 font-semibold text-white">How &rarr;</span>
             </p>
           </Link>
