@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { refreshOnReturn } from "@/components/RouterSettle";
 import NoteLike from "@/components/NoteLike";
 import { NoteEditor } from "@/components/DiaryNotes";
+import LogDialog from "@/components/LogDialog";
 import { useNoteChoice } from "@/components/NoteVisibility";
 import { NoteThread } from "@/components/NoteReplies";
 import { noteControlsEnd } from "@/components/ui/noteControls";
@@ -20,8 +21,9 @@ import { isOwnTag } from "@/lib/tags";
  * review: the episode's still full bleed at the top, then who wrote it,
  * what it is on (the show small, the episode large; each a link) and when
  * it was watched ("Friends" or "Private" once), with the show's poster at
- * the right; then the text in reading type, then Edit (your own) and the
- * heart, the replies
+ * the right; then the text in reading type, then Edit (your own: the log
+ * sheet, opened on this log, as everywhere a log is edited; a season or show
+ * note, which the sheet doesn't take, an inline editor) and the heart, the replies
  * and the composer (NoteThread) on a public or friends-only note. On your
  * own note, "Edit" opens the same editor the note rows used to (text,
  * Public / Friends / Private, "Delete note", and the same sign-in-again
@@ -30,7 +32,10 @@ import { isOwnTag } from "@/lib/tags";
  */
 export default function NoteView({ note, viewer }: { note: NotePageData; viewer: string }) {
   const router = useRouter();
+  // Your own episode note is edited in the log sheet (LogDialog, opened on
+  // this log); a season or show note, which that sheet doesn't edit, inline.
   const [editing, setEditing] = useState(false);
+  const [sheet, setSheet] = useState(false);
   // Asked now so the editor opens with its visibility line in place.
   useNoteChoice();
   const social = note.audience !== "private";
@@ -174,7 +179,7 @@ export default function NoteView({ note, viewer }: { note: NotePageData; viewer:
             {note.own && (
               <button
                 type="button"
-                onClick={() => setEditing(true)}
+                onClick={() => (ep ? setSheet(true) : setEditing(true))}
                 aria-label={`Edit note for ${label}`}
                 // As tall as the heart beside it (44px to tap, no taller in the
                 // row), so the replies start as close below.
@@ -216,6 +221,28 @@ export default function NoteView({ note, viewer }: { note: NotePageData; viewer:
             partial={note.partial}
           />
         </div>
+      )}
+      {sheet && ep && note.season !== null && note.episode !== null && (
+        <LogDialog
+          target={{
+            tmdbId: note.tmdbId,
+            mediaType: "tv",
+            title: note.title ?? "",
+            year: null,
+            season: note.season,
+            episode: note.episode,
+            ...(note.episodeTitle ? { episodeName: note.episodeTitle } : {}),
+          }}
+          editRkey={note.rkey}
+          refreshAfter={false}
+          onClose={() => setSheet(false)}
+          onEdited={({ deleted, noteRemoved }) => {
+            // The note (or the whole log) is gone: back where you came from.
+            // Otherwise this page shows the new text, tags, date and home.
+            if (deleted || noteRemoved) leave();
+            else router.refresh();
+          }}
+        />
       )}
     </article>
   );

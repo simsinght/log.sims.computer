@@ -246,6 +246,8 @@ export default function LogDialog({
   onClose,
   onLogged,
   onEdited,
+  editRkey,
+  refreshAfter = true,
 }: {
   target: LogTarget;
   onClose: () => void;
@@ -253,12 +255,19 @@ export default function LogDialog({
   // precision once the log succeeded.
   onLogged?: (when: WatchWhen) => void;
   // Called after an existing log was saved or deleted; `unwatched` when that
-  // delete took the episode off the shelf.
-  onEdited?: (result: { unwatched: boolean }) => void;
+  // delete took the episode off the shelf; `deleted` when the log itself
+  // went; `noteRemoved` when a save cleared its note (the log stays).
+  onEdited?: (result: { unwatched: boolean; deleted?: boolean; noteRemoved?: boolean }) => void;
+  // Open straight on editing this log (the note page's Edit): the sheet has
+  // no logging view then, and Back closes it.
+  editRkey?: string;
+  // router.refresh() after a save or delete (off when the opener refreshes,
+  // or leaves the page, itself).
+  refreshAfter?: boolean;
 }) {
   const router = useRouter();
   const headingId = useId();
-  const [view, setView] = useState<View>({ kind: "log" });
+  const [view, setView] = useState<View>(editRkey ? { kind: "loading" } : { kind: "log" });
   const [editDate, setEditDate] = useState<Date>(() => new Date());
   const [editPrecision, setEditPrecision] = useState<PickPrecision>("exact");
   // The edited log has (or is being given) no date (Year wheel on "Unknown").
@@ -944,6 +953,12 @@ export default function LogDialog({
     scrollRef.current?.scrollTo({ top: 0 });
   }
 
+  // Opened for one log (the note page's Edit): load it once, on mount.
+  useEffect(() => {
+    if (editRkey) void onEditExisting();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editRkey]);
+
   function openEdit(watch: ExistingWatch, siblings: ExistingWatch[]) {
     const t = Date.parse(watch.watchedAt);
     setEditDate(Number.isNaN(t) ? todayNoon() : new Date(t));
@@ -963,6 +978,10 @@ export default function LogDialog({
   }
 
   function backFromEdit(siblings: ExistingWatch[]) {
+    if (editRkey) {
+      onClose();
+      return;
+    }
     if (siblings.length > 1) {
       resetFields();
       setView({ kind: "list", watches: siblings });
@@ -990,6 +1009,17 @@ export default function LogDialog({
         ? body.watches
         : [];
       if (seq !== watchesSeq.current) return;
+      if (editRkey) {
+        const one = watches.find((w) => w.rkey === editRkey);
+        if (!one) {
+          setView({ kind: "failed", message: "Couldn't find this log. Try again in a moment." });
+          return;
+        }
+        openEdit(one, [one]);
+        // A long note opens in the tall writing space.
+        if ((one.note ?? "").length > 280 || (one.note ?? "").split("\n").length > 6) setDetent(true);
+        return;
+      }
       if (watches.length === 0) setView({ kind: "none" });
       else if (watches.length === 1) openEdit(watches[0], watches);
       else setView({ kind: "list", watches });
@@ -1079,9 +1109,9 @@ export default function LogDialog({
         { method: "PUT", json: { rkey: watch.rkey, ...changes } },
         "Failed to save",
       );
-      showToast(`Saved ${episodeLabel}.`);
-      onEdited?.({ unwatched: false });
-      router.refresh();
+      showToast(changes.note === "" ? `Removed the note on ${episodeLabel}.` : `Saved ${episodeLabel}.`);
+      onEdited?.({ unwatched: false, noteRemoved: changes.note === "" });
+      if (refreshAfter) router.refresh();
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save");
@@ -1112,8 +1142,8 @@ export default function LogDialog({
       );
       if (typeof body.warning === "string") showToast(body.warning, "warning");
       else showToast(`Deleted a log of ${episodeLabel}.`);
-      onEdited?.({ unwatched: body.unwatched === true });
-      router.refresh();
+      onEdited?.({ unwatched: body.unwatched === true, deleted: true });
+      if (refreshAfter) router.refresh();
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to delete");
@@ -1370,6 +1400,13 @@ export default function LogDialog({
             {noteCount}/{MAX_NOTE_GRAPHEMES}
           </p>
         )}
+        {/* Editing a log whose note was emptied: saving removes the note
+            (the log, its date and tags stay); "Delete log" is the other thing. */}
+        {editing && editing.watch.note && !noteText && (
+          <p className="-mt-1 pb-2 text-xs text-gray-500" data-note-removal>
+            Saving removes the note. The log stays.
+          </p>
+        )}
         {/* Who can read the note: only once there is one to read, labelled so
             the choice reads as the note's. Its 44px targets' slack is taken
             back (-mt-2) so it sits close under the text. */}
@@ -1547,7 +1584,7 @@ export default function LogDialog({
       </p>
     );
     footer = (
-      <button type="button" onClick={backToLog} className={`${textButtonClass} -my-2 w-full`}>
+      <button type="button" onClick={editRkey ? onClose : backToLog} className={`${textButtonClass} -my-2 w-full`}>
         Back
       </button>
     );
