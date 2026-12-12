@@ -8,6 +8,7 @@ import { startFriendsGrant } from "@/components/NoteVisibility";
 import { apiFetch, readJson } from "@/lib/client/apiFetch";
 import { useKeyboardLift } from "@/lib/client/useKeyboardLift";
 import { initials, shortAgo } from "@/lib/format";
+import { MoreIcon } from "@/components/ui/icons/MoreIcon";
 import { profileHref } from "@/lib/routes";
 import type { NoteAudience } from "@/lib/likes";
 import type { ReplyItem } from "@/lib/repliesServer";
@@ -156,18 +157,83 @@ function ReplyRow({ item, onDelete }: { item: ThreadItem; onDelete: () => void }
             <span className="shrink-0 tabular-nums">{item.pending ? "sending" : shortAgo(item.createdMs, now)}</span>
           </>
         )}
-        {item.own && !item.pending && (
-          <button
-            type="button"
-            onClick={onDelete}
-            className="-my-3 -mr-2 ml-auto min-h-11 px-2 text-xs text-gray-600 transition-colors hover:text-red-300"
-          >
-            Delete
-          </button>
-        )}
+        {item.own && !item.pending && <ReplyMenu onDelete={onDelete} />}
       </div>
       <p className="whitespace-pre-wrap break-words pt-1 text-[15px] leading-relaxed text-gray-200">{item.text}</p>
     </li>
+  );
+}
+
+/**
+ * A reply's options behind three quiet dots (only on a reply the viewer may
+ * delete): a small menu with "Delete", which acts at once (as the old Delete
+ * button did; the reply comes back if the delete fails). Tap outside or
+ * Escape closes it; Escape puts focus back on the dots.
+ */
+function ReplyMenu({ onDelete }: { onDelete: () => void }) {
+  const [open, setOpen] = useState(false);
+  const wrap = useRef<HTMLSpanElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const first = useRef<HTMLButtonElement>(null);
+  const menuId = useId();
+
+  useEffect(() => {
+    if (!open) return;
+    first.current?.focus();
+    const onDown = (e: PointerEvent) => {
+      if (!wrap.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setOpen(false);
+        button.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  return (
+    <span ref={wrap} className="relative -my-3 -mr-3 ml-auto flex shrink-0">
+      <button
+        ref={button}
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        aria-label="Reply options"
+        className="flex min-h-11 min-w-11 items-center justify-center text-gray-600 transition-colors hover:text-gray-300"
+        data-reply-options
+      >
+        <MoreIcon size={18} className="block" />
+      </button>
+      {open && (
+        <div
+          id={menuId}
+          role="menu"
+          aria-label="Reply options"
+          className="absolute right-2 top-full z-20 -mt-1 min-w-32 rounded-xl bg-sheet py-1 shadow-lg ring-1 ring-white/10"
+        >
+          <button
+            ref={first}
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onDelete();
+            }}
+            className="flex h-11 w-full items-center px-4 text-left text-[15px] text-red-300 outline-none active:bg-white/[0.12] focus-visible:bg-white/[0.08]"
+          >
+            Delete
+          </button>
+        </div>
+      )}
+    </span>
   );
 }
 

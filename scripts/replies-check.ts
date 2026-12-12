@@ -488,6 +488,10 @@ console.log("wiring (source)");
     check("note page: the episode is the title (S2E4 its quiet prefix), the show a link above it", /data-note-episode/.test(v) && /note\.episodeTitle/.test(v) && /episodeTitle: episodes\.find/.test(src("src/lib/notePage.ts")));
     check("note page tags are tag-shaped labels (.note-tag), not links yet", /className="note-tag"/.test(v) && /\.note-tag \{[\s\S]*clip-path: polygon/.test(src("src/app/globals.css")) && /\.note-tag::before/.test(src("src/app/globals.css")));
   }
+  {
+    const ui = src("src/components/NoteReplies.tsx");
+    check("a reply you may delete shows three dots (a labelled menu button), Delete only inside its menu", /\{item\.own && !item\.pending && <ReplyMenu onDelete=\{onDelete\} \/>\}/.test(ui) && /aria-haspopup="menu"[\s\S]{0,80}aria-expanded=\{open\}[\s\S]{0,120}aria-label="Reply options"/.test(ui) && /role="menuitem"/.test(ui) && (ui.match(/>\s*Delete\s*</g) ?? []).length === 1);
+  }
   check("the note page says where its note is kept, once", /const home = note\.audience === "friends" \? "Friends" : note\.audience === "private" \? "Private" : null/.test(src("src/components/NotePage.tsx")));
   check("note rows link to the note's page (show/season/episode notes, friends' notes, your notes, Activity)", /href=\{noteHref\(author, w\.rkey\)\}/.test(src("src/components/DiaryNotes.tsx")) && /href=\{noteHref\(author, item\.rkey\)\}/.test(src("src/components/DiaryNotes.tsx")) && /noteHref: noteHref\(it\.did, it\.rkey\)/.test(src("src/components/ShowNotes.tsx")) && /href=\{noteHref\(entry\.author, entry\.rkey\)\}/.test(src("src/components/OwnNotesList.tsx")) && /href=\{noteHref\(author, note\.rkey\)\}/.test(src("src/components/ActivityFeed.tsx")));
   const feed = src("src/components/ActivityFeed.tsx");
