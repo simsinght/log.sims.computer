@@ -12,9 +12,9 @@ import { NoteThread, type NoteThreadHandle } from "@/components/NoteReplies";
 import { ReplyIcon } from "@/components/ui/icons/ReplyIcon";
 import { NOTE_GLYPH, noteControl, noteControlsEnd } from "@/components/ui/noteControls";
 import { initials, shortAgo } from "@/lib/format";
-import { episodeHref, profileHref, showHref } from "@/lib/routes";
+import { episodeHref, profileHref, seasonHref, showHref } from "@/lib/routes";
 import type { NotePageData } from "@/lib/notePage";
-import { tagLine } from "@/lib/tags";
+import { isOwnTag } from "@/lib/tags";
 
 /**
  * /note/<author>/<rkey>, the one place a note is acted on: what it is on
@@ -55,25 +55,44 @@ export default function NoteView({ note, viewer }: { note: NotePageData; viewer:
 
   return (
     <article data-note-page={note.audience}>
-      <h1 className="text-xl font-bold leading-snug tracking-tight">
-        <Link href={showHref(note.tmdbId)} prefetch={false} className="transition-colors hover:text-gray-300">
-          {note.title ?? "Show"}
-        </Link>
-      </h1>
-      <p className="mt-0.5 text-sm text-gray-500">
-        {ep && (
-          <Link href={epHref} prefetch={false} className="text-gray-400 transition-colors hover:text-gray-200">
-            {ep}
-          </Link>
-        )}
-        {ep && home && <span className="text-gray-600"> · </span>}
-        {home && <span data-note-home>{home}</span>}
-      </p>
-      {/* Your own log's tags, with its meta (never on someone else's note). */}
-      {note.own && tagLine(note.tags) && (
-        <p className="mt-0.5 truncate text-xs text-gray-500" data-note-tags>
-          {tagLine(note.tags)}
-        </p>
+      {/* What it is on, as the episode page heads itself: the show (a link)
+          small above, the episode large with "S2E4" as its quiet prefix. A
+          note on a season or the whole show: the show is the title. */}
+      {ep ? (
+        <>
+          <p className="text-sm text-gray-400">
+            <Link href={showHref(note.tmdbId)} prefetch={false} className="transition-colors hover:text-gray-200">
+              {note.title ?? "Show"}
+            </Link>
+            {home && <span className="text-gray-600"> · </span>}
+            {home && <span className="text-gray-500" data-note-home>{home}</span>}
+          </p>
+          <h1 className="mt-0.5 text-xl font-bold leading-snug tracking-tight">
+            <Link href={epHref} prefetch={false} className="transition-colors hover:text-gray-300" data-note-episode>
+              <span className="font-semibold text-gray-500">{ep}</span>
+              {note.episodeTitle && <span> · {note.episodeTitle}</span>}
+            </Link>
+          </h1>
+        </>
+      ) : (
+        <>
+          <h1 className="text-xl font-bold leading-snug tracking-tight">
+            <Link href={showHref(note.tmdbId)} prefetch={false} className="transition-colors hover:text-gray-300">
+              {note.title ?? "Show"}
+            </Link>
+          </h1>
+          {(note.season !== null || home) && (
+            <p className="mt-0.5 text-sm text-gray-500">
+              {note.season !== null && (
+                <Link href={seasonHref(note.tmdbId, note.season)} prefetch={false} className="text-gray-400 transition-colors hover:text-gray-200">
+                  Season {note.season}
+                </Link>
+              )}
+              {note.season !== null && home && <span className="text-gray-600"> · </span>}
+              {home && <span data-note-home>{home}</span>}
+            </p>
+          )}
+        </>
       )}
 
       <div className="mt-5 flex items-center gap-2 text-sm">
@@ -124,6 +143,8 @@ export default function NoteView({ note, viewer }: { note: NotePageData; viewer:
           <p className="mt-3 whitespace-pre-wrap break-words text-base leading-relaxed text-gray-100" data-note-text>
             {note.text}
           </p>
+          {/* Your own log's tags, with the note (never on someone else's). */}
+          {note.own && <NoteTags tags={note.tags} />}
           <div className="mt-3 flex items-center">
             {note.own && (
               <button
@@ -181,5 +202,25 @@ export default function NoteView({ note, viewer }: { note: NotePageData; viewer:
         </div>
       )}
     </article>
+  );
+}
+
+/**
+ * The log's tags as luggage tags: each a small label with a pointed, punched
+ * left end (.note-tag in globals.css), wrapping to more lines when there are
+ * many. Not links yet: each <li> holds one tag, so wrapping its label in a
+ * link to that tag's watches later is a one-line change.
+ */
+function NoteTags({ tags }: { tags?: string[] }) {
+  const own = (tags ?? []).filter(isOwnTag);
+  if (own.length === 0) return null;
+  return (
+    <ul className="mt-3 flex flex-wrap gap-1.5" aria-label="Tags" data-note-tags>
+      {own.map((t) => (
+        <li key={t} className="min-w-0 max-w-full">
+          <span className="note-tag">{t}</span>
+        </li>
+      ))}
+    </ul>
   );
 }

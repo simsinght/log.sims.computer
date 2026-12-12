@@ -31,7 +31,7 @@ import { friendName, isPlausibleDid, isPlausibleRkey } from "@/lib/friends/feed"
 import { LOG_COLLECTION, type LikeView } from "@/lib/likes";
 import { likeViewsFor } from "@/lib/likesServer";
 import { ReplyError, threadFor, type ReplyItem } from "@/lib/repliesServer";
-import { getShowDetailShared } from "@/lib/tmdb";
+import { getSeasonEpisodesShared, getShowDetailShared } from "@/lib/tmdb";
 import { count } from "@/lib/metrics/counters";
 
 export interface NotePageData {
@@ -47,6 +47,8 @@ export interface NotePageData {
   /** What it is on: the show (title when TMDB answered) and the episode, when the log names one. */
   tmdbId: number;
   title: string | null;
+  /** The episode's title (TMDB), when the note is on an episode and TMDB answered. */
+  episodeTitle: string | null;
   season: number | null;
   episode: number | null;
   /** The note's date (the log's creation; for your own, when you watched). */
@@ -105,9 +107,12 @@ export async function notePageFor(agent: Agent, viewer: string, author: string, 
   }
   const { audience, text, tmdbId, own } = resolved;
   const social = audience !== "private" ? { author, rkey, audience } : null;
-  const [profiles, show, thread] = await Promise.all([
+  const [profiles, show, episodes, thread] = await Promise.all([
     profilesFor([author], 800).catch(() => new Map()),
     getShowDetailShared(tmdbId).catch(() => null),
+    resolved.season !== null && resolved.episode !== null
+      ? getSeasonEpisodesShared(tmdbId, resolved.season).catch(() => [])
+      : Promise.resolve([]),
     social
       ? threadFor(agent, viewer, social).catch((err) => {
           // Your own note always opens (its thread may just not be readable yet).
@@ -131,6 +136,7 @@ export async function notePageFor(agent: Agent, viewer: string, author: string, 
     ...(own && resolved.tags ? { tags: resolved.tags } : {}),
     tmdbId,
     title: show?.title ?? null,
+    episodeTitle: episodes.find((e) => e.episodeNumber === resolved.episode)?.name?.trim() || null,
     season: resolved.season,
     episode: resolved.episode,
     createdMs: Number.isFinite(created) ? created : null,

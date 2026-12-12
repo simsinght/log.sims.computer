@@ -487,3 +487,37 @@ body:has(.hero-under-header) .top-edge-strip {
 /* The log sheet's date wheels (WheelDatePicker) scroll without a scrollbar. */
 .wheel-col { scrollbar-width: none; -ms-overflow-style: none; }
 .wheel-col::-webkit-scrollbar { display: none; }
+
+/*
+ * A tag on the note page, shaped like a luggage tag: a small label whose left
+ * end is cut to a point, with a punched hole near that end (the page's own
+ * background showing through). Quiet grey on the dark ground; grows with its
+ * text, and a long one truncates. Not interactive (yet).
+ */
+.note-tag {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: top;
+  padding: 2px 8px 2px 18px;
+  font-size: 0.75rem;
+  line-height: 1.25rem;
+  color: rgb(209 213 219); /* gray-300 */
+  background: rgb(255 255 255 / 0.1);
+  border-radius: 0 4px 4px 0;
+  clip-path: polygon(8px 0, 100% 0, 100% 100%, 8px 100%, 0 50%);
+}
+.note-tag::before {
+  content: "";
+  position: absolute;
+  left: 7px;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  margin-top: -2px;
+  border-radius: 9999px;
+  background: #0a0a0a; /* the page (tailwind `background`) */
+}
