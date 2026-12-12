@@ -58,6 +58,7 @@ import { didDocInfo, getPublicRecord, listPublicRecords, type RemoteRecord } fro
 import { cleanDisplayName } from "@/lib/displayName";
 import { singleton } from "@/lib/singleton";
 import { ttlCache } from "@/lib/ttlCache";
+import { HISTORY_PAGE_SIZE, historyEntries, type HistoryPage } from "@/lib/history";
 
 /** Read caps per view (PDS path). */
 export const PERSON_LIMITS = {
@@ -323,6 +324,92 @@ export async function personList(
     };
   } catch (err) {
     console.warn("[person] list read failed", { error: errName(err) });
+    return { ok: false, reason: "unavailable" };
+  }
+}
+
+// --- their full history ---------------------------------------------------------------
+
+
+/** Index cursors start with this (a keyset position); anything else is their PDS's listRecords cursor. */
+const PERSON_INDEX_CURSOR = "ix:";
+
+/** PDS pages read on past a page with no episode rows (movie logs only), to find a row. */
+const PERSON_HISTORY_EMPTY_PAGES = 5;
+
+const PUBLIC_DIARY = singleton("__tvlogPeopleDiaryPublic", () => ({
+  cache: ttlCache<string, boolean>({ ttlMs: CACHE_TTL_MS, max: CACHE_MAX }),
+}));
+
+/** The index, when it may answer `did`'s history: a public-repo diary, fully read (a walk it started: once ever read). */
+function historyStore(did: string, continuing: boolean) {
+  const store = getStore();
+  if (!store) return null;
+  const acct = store.getAccount(did);
+  if (!acct || acct.routing !== "public") return null;
+  if (continuing) return acct.backfillCompletedAt ? store : null;
+  return indexReadiness(did).ready ? store : null;
+}
+
+function watchRecordsOf(did: string, records: { rkey: string; value: Record<string, unknown> }[]) {
+  return records.flatMap(
+    (r) => toWatchRecord({ uri: `at://${did}/${WATCH_COLLECTION}/${r.rkey}`, value: r.value }) ?? [],
+  );
+}
+
+/**
+ * One page of someone else's PUBLIC watch history (their full-history page),
+ * newest first, HISTORY_PAGE_SIZE logs a page. The same sources and rule as
+ * their profile's Recently watched row (personData): the index when it holds
+ * the account with its diary in its public repo (true watched order), else
+ * their public repo read live (one listRecords page, through ./remote.ts:
+ * safeFetch, bounded, a guest paying one profile read a page). A diary kept
+ * in a space is never read: no rows. `hasNote` is the log's own public note
+ * only (friends-only and private notes live elsewhere and are never read).
+ */
+export async function personHistoryPage(
+  did: string,
+  cursor?: string,
+): Promise<{ ok: true; page: HistoryPage } | { ok: false; reason: "slow-down" | "unavailable" }> {
+  const fromIndex = cursor?.startsWith(PERSON_INDEX_CURSOR) ?? false;
+  try {
+    const store = fromIndex || !cursor ? historyStore(did, fromIndex) : null;
+    if (store) {
+      const page = store.watchRecordsPage(did, {
+        limit: HISTORY_PAGE_SIZE,
+        cursor: fromIndex ? cursor!.slice(PERSON_INDEX_CURSOR.length) : null,
+      });
+      return {
+        ok: true,
+        page: {
+          entries: await historyEntries(watchRecordsOf(did, page.records), "as-given"),
+          ...(page.cursor ? { cursor: PERSON_INDEX_CURSOR + page.cursor } : {}),
+          ordered: true,
+        },
+      };
+    }
+  } catch (err) {
+    console.warn("[person] index history read failed; reading the PDS", { error: errName(err) });
+  }
+  // The PDS has no position for an index cursor: start its walk over (the
+  // client de-duplicates rows it already has).
+  let next = fromIndex ? undefined : cursor;
+  if (!(await takeGuestProfileRead())) return { ok: false, reason: "slow-down" };
+  try {
+    let publicDiary = PUBLIC_DIARY.cache.get(did);
+    if (publicDiary === undefined) publicDiary = PUBLIC_DIARY.cache.set(did, await diaryIsPublic(did));
+    if (!publicDiary) return { ok: true, page: { entries: [] } };
+    for (let read = 1; ; read++) {
+      const r = await listPublicRecords(did, WATCH_COLLECTION, { limit: HISTORY_PAGE_SIZE, maxPages: 1, cursor: next });
+      next = r.complete ? undefined : r.cursor;
+      const watches = watchRecordsOf(did, r.records);
+      const entries = await historyEntries(watches);
+      if (entries.length > 0 || !next || read >= PERSON_HISTORY_EMPTY_PAGES) {
+        return { ok: true, page: { entries, ...(next ? { cursor: next } : {}) } };
+      }
+    }
+  } catch (err) {
+    console.warn("[person] history read failed", { error: errName(err) });
     return { ok: false, reason: "unavailable" };
   }
 }

@@ -75,6 +75,11 @@ export function personFollowingHref(actor: string): string {
   return `${profileHref(actor)}/following`;
 }
 
+// Someone else's full public watch history (their Recently watched "See all").
+export function personHistoryHref(actor: string): string {
+  return `${profileHref(actor)}/history`;
+}
+
 // One note (the text of a log by `author`, a DID) and its replies:
 // /note/<author DID>/<log rkey>. Readable as the note is (a friends-only one
 // by its author and their mutual friends only; src/lib/notePage.ts).

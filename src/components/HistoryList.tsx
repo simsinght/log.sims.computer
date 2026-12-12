@@ -27,7 +27,7 @@ function merge(have: HistoryEntry[], page: HistoryPage): HistoryEntry[] {
   return page.ordered ? all : all.sort(byWatchedAtDesc);
 }
 
-function RowBody({ entry, time }: { entry: HistoryEntry; time: string }) {
+export function RowBody({ entry, time }: { entry: HistoryEntry; time: string }) {
   const subtitle = `S${entry.season}E${entry.episode}${entry.episodeName ? ` · ${entry.episodeName}` : ""}`;
   return (
     <>
@@ -44,9 +44,9 @@ function RowBody({ entry, time }: { entry: HistoryEntry; time: string }) {
         <p className="truncate text-sm font-medium" title={entry.title}>
           {entry.title}
         </p>
-        {/* A note of yours on this log: the Activity rows' quiet note glyph
-            (12px, grey) after the episode line. The row opens the episode,
-            where the note is. */}
+        {/* A note on this log: the Activity rows' quiet note glyph (12px,
+            grey) after the episode line. The row opens the episode, where
+            the note is (on someone else's history: their note's page). */}
         <p className="flex min-w-0 items-center gap-1.5 text-xs text-gray-400">
           <span className="truncate" title={subtitle}>
             {subtitle}
@@ -61,7 +61,7 @@ function RowBody({ entry, time }: { entry: HistoryEntry; time: string }) {
   );
 }
 
-const rowClass = "flex min-h-14 items-center gap-3 py-2";
+export const rowClass = "flex min-h-14 items-center gap-3 py-2";
 
 export function HistorySkeleton({ rows = 8 }: { rows?: number }) {
   return (
