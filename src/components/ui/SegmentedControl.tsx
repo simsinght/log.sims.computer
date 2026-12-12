@@ -46,6 +46,7 @@ export default function SegmentedControl<T extends string>({
   hrefFor,
   panelId,
   size = "full",
+  dense = false,
   className = "",
 }: {
   label: string;
@@ -55,6 +56,9 @@ export default function SegmentedControl<T extends string>({
   hrefFor?: (v: T) => string;
   panelId?: string;
   size?: "full" | "compact";
+  // Compact only: 12px padding instead of 16 (three segments with counts
+  // beside a heading on a 360pt phone).
+  dense?: boolean;
   className?: string;
 }) {
   const compact = size === "compact";
@@ -104,7 +108,7 @@ export default function SegmentedControl<T extends string>({
   const cls = (on: boolean) =>
     `${
       compact
-        ? "relative h-7 min-w-14 flex-none px-4 text-sm before:absolute before:inset-x-0 before:-inset-y-2 before:content-[''] rounded-full"
+        ? `relative h-7 min-w-14 flex-none ${dense ? "px-3" : "px-4"} text-sm before:absolute before:inset-x-0 before:-inset-y-2 before:content-[''] rounded-full`
         : "h-11 min-w-0 flex-1 basis-0 px-2 text-[15px] rounded-[10px]"
     } relative z-[1] flex items-center justify-center gap-1.5 whitespace-nowrap font-semibold transition-colors duration-200 ease-out motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${
       on

@@ -1,5 +1,6 @@
 /**
- * Test and debug surfaces: /api/auth/test-login, /api/debug/**, and the
+ * Test and debug surfaces: /api/auth/test-login, /api/debug/**, fixture
+ * pages under /debug/** (each checks debugRoutesEnabled itself), and the
  * Settings "Load sample export" button (with its /api/import path). On under
  * `next dev`; in a production build (next start, the container) only with
  * TVLOG_DEBUG_ROUTES=on, which the Aviator preview script sets

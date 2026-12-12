@@ -314,7 +314,7 @@ export default async function EpisodePage({
             <PeopleRow
               idPrefix="episode-people"
               groups={[
-                { id: "guests", label: "Guest stars", people: detail.guestStars },
+                { id: "guests", label: "Guests", people: detail.guestStars },
                 { id: "cast", label: "Cast", people: detail.cast },
                 { id: "crew", label: "Crew", people: detail.crew },
               ]}

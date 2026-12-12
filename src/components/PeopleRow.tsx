@@ -99,23 +99,23 @@ export default function PeopleRow({
     <section aria-labelledby={headingId} className="mt-8">
       {tabbed ? (
         <>
-          <h2 id={headingId} className="sr-only">
-            {label}
-          </h2>
-          {/* The shared control (src/components/ui/SegmentedControl.tsx),
-              compact like the Notes section's: a capsule sized to its
-              labels, each with its count, the selection sliding. It heads
-              the row itself, left-aligned: on an episode page three
-              segments with counts leave no room for a heading beside them. */}
-          <SegmentedControl
-            label={label}
-            segments={visible.map((g) => ({ value: g.id, label: g.label, count: g.people.length, id: tabId(g) }))}
-            value={selected.id}
-            onChange={setSelectedId}
-            panelId={panelId}
-            size="compact"
-            className="mb-3"
-          />
+          {/* A header row like the Notes section's: "People" on the left,
+              the shared compact control at the right (the same size as
+              Notes'), each segment with its count, the selection sliding. */}
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <h2 id={headingId} className={`shrink-0 ${sectionHeading}`}>
+              People
+            </h2>
+            <SegmentedControl
+              label={label}
+              segments={visible.map((g) => ({ value: g.id, label: g.label, count: g.people.length, id: tabId(g) }))}
+              value={selected.id}
+              onChange={setSelectedId}
+              panelId={panelId}
+              size="compact"
+              dense={visible.length > 2}
+            />
+          </div>
         </>
       ) : (
         <h2 id={headingId} className={`mb-3 ${sectionHeading}`}>
