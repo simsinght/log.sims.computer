@@ -18,6 +18,32 @@ import {
 
 export const historySnapshots = createSnapshotStore();
 
+// Someone else's history (/profile/<actor>/history) keeps its place in a
+// store of its own, keyed by whose history it is (its API base), so visiting
+// theirs never replaces the slot of your own /history. A few kept, newest last.
+const OTHER_HISTORIES_KEPT = 4;
+const otherHistories = new Map<string, SnapshotStore>();
+
+/** The snapshot store for a history: yours (`null`), or someone else's by key. */
+export function historySnapshotsFor(key: string | null): SnapshotStore {
+  if (key === null) return historySnapshots;
+  let s = otherHistories.get(key);
+  if (s) {
+    otherHistories.delete(key);
+  } else {
+    s = createSnapshotStore();
+    while (otherHistories.size >= OTHER_HISTORIES_KEPT) otherHistories.delete(otherHistories.keys().next().value as string);
+  }
+  otherHistories.set(key, s);
+  return s;
+}
+
+/**
+ * The store the hooks below use when none is passed: History's, or the one
+ * HistoryViewProvider provides for the history on screen.
+ */
+export const SnapshotStoreContext = createContext<SnapshotStore>(historySnapshots);
+
 // The same machinery for another paged list that should come back as it was
 // left (/profile/notes): its own store, passed to the hooks below in place
 // of History's (`store`, History's by default).
@@ -89,8 +115,10 @@ export function useRestoredList<Row>(view: SnapshotView): ListPart<Row> | null {
 export function useKeepList<Row>(
   view: SnapshotView,
   part: ListPart<Row> | null,
-  store: SnapshotStore = historySnapshots,
+  given?: SnapshotStore,
 ): void {
+  const ctx = useContext(SnapshotStoreContext);
+  const store = given ?? ctx;
   const { rows, cursor, shownQuery } = part ?? {};
   useEffect(() => {
     if (rows) store.patchList(here(), view, { rows, cursor, shownQuery: shownQuery ?? null });
@@ -101,8 +129,10 @@ export function useKeepList<Row>(
 export function useKeepPage(
   part: Parameters<typeof historySnapshots.patch>[1],
   deps: unknown[],
-  store: SnapshotStore = historySnapshots,
+  given?: SnapshotStore,
 ): void {
+  const ctx = useContext(SnapshotStoreContext);
+  const store = given ?? ctx;
   useEffect(() => {
     store.patch(here(), part);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -114,7 +144,9 @@ export function useKeepPage(
  * keeps it in the snapshot while the page is up. A layout effect, so it stops
  * listening before the next page scrolls to its top.
  */
-export function useKeepScroll(restore: HistorySnapshot | null, store: SnapshotStore = historySnapshots): void {
+export function useKeepScroll(restore: HistorySnapshot | null, given?: SnapshotStore): void {
+  const ctx = useContext(SnapshotStoreContext);
+  const store = given ?? ctx;
   const target = useRef(restore?.scrollY ?? null);
   useLayoutEffect(() => {
     const y = target.current;
@@ -140,7 +172,7 @@ export function useKeepScroll(restore: HistorySnapshot | null, store: SnapshotSt
       cancelAnimationFrame(raf);
       cancelAnimationFrame(fix);
     };
-    // `store` is a module constant: this still runs once per mount.
+    // `store` is fixed for a page (a module constant, or its history's): this still runs once per mount.
   }, [store]);
 }
 

@@ -166,5 +166,45 @@ console.log("wiring");
   }
 }
 
+console.log("saved place: keyed by whose history");
+{
+  const U = await import("../src/lib/useHistorySnapshot.ts");
+  const own = U.historySnapshotsFor(null);
+  check("your own history keeps History's store", own === U.historySnapshots);
+  own.begin("did:plc:viewer", "/history");
+  own.patch("/history", { view: "episodes", scrollY: 1234 });
+  const theirs = U.historySnapshotsFor("/api/profile/did:plc:them/history");
+  check("someone else's history has its own store", theirs !== own && U.historySnapshotsFor("/api/profile/did:plc:them/history") === theirs);
+  theirs.begin("did:plc:viewer", "/profile/did:plc:them/history");
+  theirs.patch("/profile/did:plc:them/history", { view: "shows", scrollY: 50 });
+  check("visiting theirs leaves your own slot as it was", own.peek()?.href === "/history" && own.peek()?.scrollY === 1234 && own.peek()?.view === "episodes", own.peek());
+  check("a different person, a different store", U.historySnapshotsFor("/api/profile/did:plc:other/history") !== theirs);
+  const view = code("src/components/HistoryView.tsx");
+  check("the provider picks the store by its API base and hands it to every hook", /historySnapshotsFor\(api === OWN_API \? null : api\)/.test(view) && /useRestoreDecision\(account, store\)/.test(view) && /<SnapshotStoreContext\.Provider value=\{store\}>/.test(view));
+  const hooks = code("src/lib/useHistorySnapshot.ts");
+  check("useKeepList / useKeepPage / useKeepScroll default to the provided store", (hooks.match(/const store = given \?\? ctx;/g) ?? []).length === 3);
+}
+
+console.log("note page tags");
+{
+  const C = await import("../src/lib/notePageCore.ts");
+  check("publicLogTags: strings only, trimmed, distinct", JSON.stringify(C.publicLogTags({ tags: [" comfy ", "comfy", 3, "", "with-sam"] })) === JSON.stringify(["comfy", "with-sam"]));
+  const A = "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa", V = "did:plc:vvvvvvvvvvvvvvvvvvvvvvvv";
+  const log = { tmdbId: "1399", mediaType: "tv", season: 1, episode: 1, watchedAt: "2025-03-01T20:00:00Z", createdAt: "2025-03-01T20:00:00Z", tags: ["comfy"] };
+  const base = { own: async () => null, hasFriendsNote: false, friendsText: async () => null };
+  const pub = await C.resolveNote(V, A, "3abcdefghij22", { ...base, publicLog: async () => ({ ...log, note: "Public." }) });
+  check("someone else's public note: its log's tags", JSON.stringify(pub?.tags) === '["comfy"]' && pub?.own === false, pub);
+  const fr = await C.resolveNote(V, A, "3abcdefghij22", { ...base, hasFriendsNote: true, friendsText: async () => "Friends text", publicLog: async () => log });
+  check("a friends-only note (mutual): tags from the PUBLIC log record only", fr?.audience === "friends" && JSON.stringify(fr?.tags) === '["comfy"]', fr);
+  const none = await C.resolveNote(V, A, "3abcdefghij22", { ...base, publicLog: async () => log });
+  check("no readable note (e.g. someone's private one): no page at all", none === null);
+  const np = code("src/lib/notePage.ts");
+  check("note page: tags for any viewer; links own -> /history, indexed author -> their history, else none", /\.\.\.\(resolved\.tags \? \{ tags: resolved\.tags \} : \{\}\)/.test(np) && /tagLinks: own \? "own" : personHistoryIndexed\(author\) \? "person" : "none"/.test(np));
+  const page = code("src/components/NotePage.tsx");
+  check("NotePage: tags shown for every note, each link from tagLinks (none: plain labels)", /<NoteTags\s+tags=\{note\.tags\}/.test(page) && /personTagHistoryHref\(note\.author\.handle \?\? note\.author\.did, t\)/.test(page) && /hrefFor \? \(/.test(page) && !/note\.own && <NoteTags/.test(page));
+  const { personTagHistoryHref } = await import("../src/lib/routes.ts");
+  check("personTagHistoryHref", personTagHistoryHref("mk.bsky.social", "Comfy") === "/profile/mk.bsky.social/history?tag=comfy", personTagHistoryHref("mk.bsky.social", "Comfy"));
+}
+
 console.log(failures === 0 ? "\nall person-history checks passed" : `\n${failures} person-history check(s) FAILED`);
 process.exit(failures === 0 ? 0 : 1);

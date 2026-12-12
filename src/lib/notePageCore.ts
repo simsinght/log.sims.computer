@@ -60,8 +60,29 @@ export interface ResolvedNote {
   rewatch?: boolean;
   /** The viewer wrote it (the page offers editing). */
   own: boolean;
-  /** The log's tags: only on the viewer's own note (never someone else's). */
+  /**
+   * The log's tags. Yours: from your own log. Someone else's: from their
+   * PUBLIC log record, where tags always live (a friends-only note keeps only
+   * its text in the friends space; the log and its tags are public either
+   * way), so showing them exposes nothing that isn't public.
+   */
   tags?: string[];
+}
+
+// Tags read off someone's public log: strings, trimmed, distinct, at most this many.
+const NOTE_TAGS_MAX = 20;
+
+/** The tags on a public log record (the lexicon's `tags`), cleaned; [] when none. */
+export function publicLogTags(log: Record<string, unknown>): string[] {
+  const raw = Array.isArray(log.tags) ? log.tags : [];
+  const out: string[] = [];
+  for (const t of raw) {
+    if (typeof t !== "string") continue;
+    const v = t.trim();
+    if (v && v.length <= 640 && !out.includes(v)) out.push(v);
+    if (out.length >= NOTE_TAGS_MAX) break;
+  }
+  return out;
 }
 
 export async function resolveNote(viewer: string, author: string, rkey: string, src: NoteSources): Promise<ResolvedNote | null> {
@@ -88,6 +109,7 @@ export async function resolveNote(viewer: string, author: string, rkey: string, 
   }
   const tmdbId = Number(watch.tmdbId);
   if (!audience || !text || !Number.isInteger(tmdbId) || tmdbId <= 0) return null;
+  const tags = log ? publicLogTags(log) : [];
   return {
     audience,
     text,
@@ -98,5 +120,6 @@ export async function resolveNote(viewer: string, author: string, rkey: string, 
     ...(watch.watchedAtPrecision ? { precision: watch.watchedAtPrecision } : {}),
     rewatch: watch.rewatch,
     own: false,
+    ...(tags.length > 0 ? { tags } : {}),
   };
 }

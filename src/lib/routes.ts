@@ -80,6 +80,11 @@ export function personHistoryHref(actor: string): string {
   return `${profileHref(actor)}/history`;
 }
 
+// Someone else's history filtered by one of their tags (their note page's tag links).
+export function personTagHistoryHref(actor: string, tag: string): string {
+  return `${personHistoryHref(actor)}?${new URLSearchParams({ tag: tag.toLowerCase() })}`;
+}
+
 // One note (the text of a log by `author`, a DID) and its replies:
 // /note/<author DID>/<log rkey>. Readable as the note is (a friends-only one
 // by its author and their mutual friends only; src/lib/notePage.ts).

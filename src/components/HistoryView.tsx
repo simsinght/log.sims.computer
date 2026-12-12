@@ -5,6 +5,8 @@ import HistoryShows, { HistorySeasons } from "@/components/HistoryShows";
 import { NO_FILTER, filterQuery, parseHistoryFilter, type HistoryFilter } from "@/lib/historyFilter";
 import {
   RestoreContext,
+  SnapshotStoreContext,
+  historySnapshotsFor,
   useKeepPage,
   useKeepScroll,
   useRestoreDecision,
@@ -74,12 +76,14 @@ export function HistoryViewProvider({
   api?: string;
   noteAuthor?: string | null;
 }) {
-  const restore = useRestoreDecision(account);
+  // Where this history keeps its place: yours, or theirs (by API base).
+  const [store] = useState(() => historySnapshotsFor(api === OWN_API ? null : api));
+  const restore = useRestoreDecision(account, store);
   const [view, setViewState] = useState<HistoryViewName | null>(restore?.view ?? null);
   const [filter, setFilterState] = useState<HistoryFilter>(restore?.filter ?? initialFilter);
   const query = filterQuery(filter);
-  useKeepPage({ view, filter }, [view, filter]);
-  useKeepScroll(restore);
+  useKeepPage({ view, filter }, [view, filter], store);
+  useKeepScroll(restore, store);
 
   const setFilter = useCallback((f: HistoryFilter) => {
     setFilterState(f);
@@ -115,11 +119,13 @@ export function HistoryViewProvider({
   }
 
   return (
+    <SnapshotStoreContext.Provider value={store}>
     <RestoreContext.Provider value={restore}>
       <HistoryViewContext.Provider value={{ view, setView, filter, query, setFilter, api, noteAuthor }}>
         {children}
       </HistoryViewContext.Provider>
     </RestoreContext.Provider>
+    </SnapshotStoreContext.Provider>
   );
 }
 

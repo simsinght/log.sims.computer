@@ -12,7 +12,7 @@ import { useNoteChoice } from "@/components/NoteVisibility";
 import { NoteThread } from "@/components/NoteReplies";
 import { noteControlsEnd } from "@/components/ui/noteControls";
 import { initials } from "@/lib/format";
-import { episodeHref, profileHref, seasonHref, showHref, tagHistoryHref } from "@/lib/routes";
+import { episodeHref, personTagHistoryHref, profileHref, seasonHref, showHref, tagHistoryHref } from "@/lib/routes";
 import type { NotePageData } from "@/lib/notePage";
 import { isOwnTag } from "@/lib/tags";
 
@@ -173,8 +173,19 @@ export default function NoteView({ note, viewer }: { note: NotePageData; viewer:
               </p>
             ))}
           </div>
-          {/* Your own log's tags, with the note (never on someone else's). */}
-          {note.own && <NoteTags tags={note.tags} />}
+          {/* The log's tags, with the note: yours link to your History by
+              tag; someone else's (from their public log) to their history
+              by tag when it has filters, else they are plain labels. */}
+          <NoteTags
+            tags={note.tags}
+            hrefFor={
+              note.tagLinks === "own"
+                ? tagHistoryHref
+                : note.tagLinks === "person"
+                  ? (t) => personTagHistoryHref(note.author.handle ?? note.author.did, t)
+                  : null
+            }
+          />
           <div className="mt-3 flex items-center">
             {note.own && (
               <button
@@ -251,23 +262,27 @@ export default function NoteView({ note, viewer }: { note: NotePageData; viewer:
 /**
  * The log's tags as luggage tags: each a small label with a pointed, punched
  * left end (.note-tag in globals.css), wrapping to more lines when there are
- * many. Not links yet: each <li> holds one tag, so wrapping its label in a
- * link to that tag's watches later is a one-line change.
+ * many. Each links to that tag's watches (`hrefFor`: your History, or the
+ * author's history, filtered by it); with no `hrefFor`, plain labels.
  */
-function NoteTags({ tags }: { tags?: string[] }) {
+function NoteTags({ tags, hrefFor }: { tags?: string[]; hrefFor: ((tag: string) => string) | null }) {
   const own = (tags ?? []).filter(isOwnTag);
   if (own.length === 0) return null;
   return (
     <ul className="mt-3 flex flex-wrap gap-1.5" aria-label="Tags" data-note-tags>
       {own.map((t) => (
         <li key={t} className="min-w-0 max-w-full">
-          {/* Your logs with this tag: History, filtered by it (one list,
-              its active-filter line says so and clears it). The link's
-              padding, taken back by the margin, makes a ~40px tap target
-              without changing the tag's look. */}
-          <Link href={tagHistoryHref(t)} className="note-tag-link -my-2 block max-w-full py-2" data-note-tag-link>
-            <span className="note-tag">{t}</span>
-          </Link>
+          {/* The link's padding, taken back by the margin, makes a ~40px tap
+              target without changing the tag's look. */}
+          {hrefFor ? (
+            <Link href={hrefFor(t)} className="note-tag-link -my-2 block max-w-full py-2" data-note-tag-link>
+              <span className="note-tag">{t}</span>
+            </Link>
+          ) : (
+            <span className="block max-w-full py-0">
+              <span className="note-tag">{t}</span>
+            </span>
+          )}
         </li>
       ))}
     </ul>
