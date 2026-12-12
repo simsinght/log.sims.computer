@@ -484,6 +484,11 @@ body:has(.hero-under-header) .top-edge-strip {
   line-clamp: 6;
   overflow: hidden;
 }
+/* The Notes section's preview rows (show / season / episode pages): three. */
+.note-clamp.note-clamp-3 {
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
 /* A sheet that may grow to near full height (the log sheet's writing
    detent): never past the status bar, with a small gap like iOS's large
    detent. LogDialog's EXPANDED_HEIGHT is the same value. */

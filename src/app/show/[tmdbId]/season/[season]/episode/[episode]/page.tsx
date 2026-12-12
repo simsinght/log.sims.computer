@@ -20,7 +20,7 @@ import EpisodeTitleRow, {
 import { favoriteRkey } from "@/lib/favorites";
 import PeopleRow from "@/components/PeopleRow";
 import ClampedText from "@/components/ClampedText";
-import { EpisodeNote, FriendNotes } from "@/components/ShowNotes";
+import { EpisodeNote, NotesHere, WatchedBy } from "@/components/ShowNotes";
 import { getShowWatchState } from "@/lib/showState";
 import { adjacentEpisodes } from "@/lib/episodeNav";
 import {
@@ -298,6 +298,17 @@ export default async function EpisodePage({
           {episode.overview && (
             <ClampedText text={episode.overview} className="mt-4" />
           )}
+          {/* Who you follow on tvlog watched it: a quiet line, index only. */}
+          {state.signedIn && (
+            <Suspense fallback={null}>
+              <WatchedBy
+                tmdbId={show.tmdbId}
+                season={seasonNumber}
+                episode={episodeNumber}
+                what={`${show.title} · S${seasonNumber}E${episodeNumber}`}
+              />
+            </Suspense>
+          )}
 
           {detail ? (
             <PeopleRow
@@ -324,10 +335,10 @@ export default async function EpisodePage({
               />
             </Suspense>
           )}
-          {/* Friends' notes on this episode: their own boundary, a hard time budget, nothing on failure. */}
+          {/* Notes on this episode: Friends | You (friends' notes have a hard time budget). */}
           {state.signedIn && (
             <Suspense fallback={null}>
-              <FriendNotes tmdbId={show.tmdbId} season={seasonNumber} episode={episodeNumber} />
+              <NotesHere tmdbId={show.tmdbId} season={seasonNumber} episode={episodeNumber} />
             </Suspense>
           )}
 

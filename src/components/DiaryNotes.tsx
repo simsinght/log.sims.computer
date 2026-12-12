@@ -39,12 +39,6 @@ export interface NoteWatch {
   tags?: string[];
 }
 
-export interface NoteListItem extends NoteWatch {
-  note: string;
-  // "S2 · E4 — Title"
-  label: string;
-}
-
 function graphemes(s: string): number {
   try {
     return Array.from(
@@ -259,7 +253,7 @@ export function NoteEditor({
  * (/note/<author>/<rkey>), where its likes, replies and (for your own)
  * editing live. Nothing else on the row is interactive.
  */
-function NoteRow({ href, note, meta, tags }: { href: string; note: string; meta: React.ReactNode; tags?: string[] }) {
+export function NoteRow({ href, note, meta, tags, short = false }: { href: string; note: string; meta: React.ReactNode; tags?: string[]; short?: boolean }) {
   const tagText = tagLine(tags);
   return (
     <li>
@@ -271,7 +265,7 @@ function NoteRow({ href, note, meta, tags }: { href: string; note: string; meta:
       >
         {meta}
         {/* Six lines at most, like every list of notes (NoteText); the note's page has it all. */}
-        <NoteText text={note} />
+        <NoteText text={note} className={short ? "note-clamp-3" : ""} />
         {tagText && (
           <span className="mt-1 block truncate text-xs text-gray-500" data-note-tags>
             {tagText}
@@ -282,8 +276,8 @@ function NoteRow({ href, note, meta, tags }: { href: string; note: string; meta:
   );
 }
 
-const metaLine = "block pb-1 pt-3 text-xs text-gray-500";
-const metaRow = `${metaLine} flex gap-1.5`;
+export const metaLine = "block pb-1 pt-3 text-xs text-gray-500";
+export const metaRow = `${metaLine} flex gap-1.5`;
 
 /** The "Notes" heading and the hairline-divided rows under it. */
 function NotesList({
@@ -386,56 +380,7 @@ export function EpisodeNotes({
   );
 }
 
-/**
- * The "Notes" section at the bottom of the show and season pages: every note
- * the user wrote on the show's (or season's) episodes, in episode order, each
- * headed by its episode and date, each opening the note's page. Renders
- * nothing when there are none.
- */
-export function NotesSection({ author, items }: { author: string; items: NoteListItem[] }) {
-  if (items.length === 0) return null;
-  return (
-    <NotesList className="mt-8">
-      {items.map((item) => (
-        <NoteRow
-          key={item.rkey}
-          href={noteHref(author, item.rkey)}
-          note={item.note}
-          tags={item.tags}
-          meta={
-            <span className={metaRow}>
-              <span className="min-w-0 truncate">{item.label}</span>
-              {item.watchedAt && (
-                <>
-                  <span className="text-gray-600">·</span>
-                  <span className="shrink-0">
-                    <WatchDate iso={item.watchedAt} precision={item.watchedAtPrecision} />
-                  </span>
-                </>
-              )}
-            </span>
-          }
-        />
-      ))}
-    </NotesList>
-  );
-}
-
-/** One friend's note as the page hands it over (src/components/ShowNotes.tsx FriendNotes). */
-export interface FriendNoteEntry {
-  key: string;
-  name: string;
-  avatar: string | null;
-  text: string;
-  // When it was last written (ISO), for the date.
-  at: string;
-  // On show and season pages: "S2 · E4 — Title".
-  label?: string;
-  // The note's page (/note/<author>/<rkey>).
-  noteHref: string;
-}
-
-function Avatar({ url, name }: { url: string | null; name: string }) {
+export function Avatar({ url, name }: { url: string | null; name: string }) {
   return (
     <span className="relative inline-flex h-4 w-4 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#2a2a2a] text-[8px] font-semibold leading-none text-gray-300">
       {url ? (
@@ -444,53 +389,6 @@ function Avatar({ url, name }: { url: string | null; name: string }) {
         <span aria-hidden>{initials(name).slice(0, 1)}</span>
       )}
     </span>
-  );
-}
-
-/**
- * Friends' notes (friends-only notes of the viewer's tvlog mutuals), in the
- * notes area under the viewer's own: the same flat rows, each headed by the
- * author (avatar and name), then the episode on show and season pages, then
- * the date, each opening the note's page. Newest first; a
- * quiet line when more were left out.
- */
-export function FriendNotesSection({ items, more }: { items: FriendNoteEntry[]; more: boolean }) {
-  const headingId = useId();
-  if (items.length === 0) return null;
-  return (
-    <section aria-labelledby={headingId} className="mt-8">
-      <h2 id={headingId} className={`mb-1 ${sectionHeading}`}>
-        Friends&rsquo; notes
-      </h2>
-      <ul className="divide-y divide-gray-800/70">
-        {items.map((it) => (
-          <NoteRow
-            key={it.key}
-            href={it.noteHref}
-            note={it.text}
-            meta={
-              <span className={`${metaLine} flex items-center gap-1.5`}>
-                <span className="flex min-w-0 shrink items-center gap-1 text-gray-400">
-                  <Avatar url={it.avatar} name={it.name} />
-                  <span className="min-w-0 truncate">{it.name}</span>
-                </span>
-                {it.label && (
-                  <>
-                    <span className="text-gray-600">·</span>
-                    <span className="shrink-0">{it.label}</span>
-                  </>
-                )}
-                <span className="text-gray-600">·</span>
-                <span className="shrink-0">
-                  <WatchDate iso={it.at} />
-                </span>
-              </span>
-            }
-          />
-        ))}
-      </ul>
-      {more && <p className="pt-1 text-xs text-gray-600">More from friends not shown.</p>}
-    </section>
   );
 }
 

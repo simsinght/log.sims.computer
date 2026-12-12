@@ -12,6 +12,7 @@
  *   ./favoritesStore.ts      favorite reads
  *   ./privateNotesStore.ts   private notes (owner-only)
  *   ./friendNotesStore.ts    friends-note metadata, friend_spaces
+ *   ./peopleHereStore.ts     mutuals' public notes and who watched, per page
  *   ./followsStore.ts        tvlog follows (tv_follows)
  *   ./suggestionsStore.ts    Bluesky suggestions (suggest_*, bsky_follows, follow_lists)
  *   ./networkStore.ts        the Activity row's network index (network_*, follows)
@@ -45,6 +46,7 @@ import { accountsStore } from "./accountsStore.ts";
 import { favoritesStore } from "./favoritesStore.ts";
 import { followsStore } from "./followsStore.ts";
 import { friendNotesStore } from "./friendNotesStore.ts";
+import { peopleHereStore } from "./peopleHereStore.ts";
 import { listsStore } from "./listsStore.ts";
 import { membersStore } from "./membersStore.ts";
 import { networkStore } from "./networkStore.ts";
@@ -658,6 +660,7 @@ function makeStore(db: DatabaseSync, file: string) {
     ...privateNotesStore(q, tx),
     ...friendNotesStore(q, tx),
     ...followsStore(q),
+    ...peopleHereStore(q),
     ...suggestionsStore(q, tx),
     ...networkStore(q, tx),
     ...discoverStore(q, tx),

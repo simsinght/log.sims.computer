@@ -27,7 +27,7 @@ import PeopleRow from "@/components/PeopleRow";
 import PersonEpisodes, {
   personEpisodeGroups,
 } from "@/components/PersonEpisodes";
-import { FriendNotes, ShowNotes } from "@/components/ShowNotes";
+import { NotesHere, WatchedBy } from "@/components/ShowNotes";
 import { getShowWatchState } from "@/lib/showState";
 import { getShowDiaryWatches } from "@/lib/showNotes";
 import { firstWatchedAt } from "@/lib/watchIndex";
@@ -244,6 +244,12 @@ export default async function ShowPage({
               {show.overview}
             </p>
           )}
+          {/* Who you follow on tvlog watched it: a quiet line, index only. */}
+          {state.signedIn && (
+            <Suspense fallback={null}>
+              <WatchedBy tmdbId={show.tmdbId} what={show.title} />
+            </Suspense>
+          )}
         </div>
 
         {personFilter && personGroups && (
@@ -305,13 +311,10 @@ export default async function ShowPage({
 
         {!unfurled && people}
 
-        {/* Streams in after the page: the first read builds the diary index. */}
+        {/* Notes: Friends | You. Streams in after the page (the first read
+            builds the diary index; friends' notes have a hard time budget). */}
         <Suspense fallback={null}>
-          <ShowNotes tmdbId={show.tmdbId} diary={diary} />
-        </Suspense>
-        {/* Friends' notes: their own boundary, a hard time budget, nothing on failure. */}
-        <Suspense fallback={null}>
-          <FriendNotes tmdbId={show.tmdbId} />
+          <NotesHere tmdbId={show.tmdbId} diary={diary} />
         </Suspense>
       </div>
     </Page>
