@@ -24,7 +24,7 @@ import { apiFetch, apiJson } from "@/lib/client/apiFetch";
 import { tagEditBetween } from "@/lib/tagEdit";
 import { tagSuggestions } from "@/lib/tags";
 import { useRowLimit } from "@/lib/client/useRowLimit";
-import { dateRowLabel } from "@/lib/dateRowLabel";
+import { dateRowLabel, type DateRowValue } from "@/lib/dateRowLabel";
 
 export interface LogTarget {
   tmdbId: number;
@@ -247,6 +247,9 @@ export default function LogDialog({
   // no precision, like a "Now" log); the Year wheel's "Unknown" writes no
   // watchedAt at all.
   const [pickedSet, setPickedSet] = useState(false);
+  // A new log's Date row spells out the moment the sheet opened; saving
+  // still writes the time of the save (currentWhen).
+  const [openedAt] = useState(() => new Date());
   const [pickedDate, setPickedDate] = useState<Date>(() => todayNoon());
   const [pickedPrecision, setPickedPrecision] = useState<PickPrecision>("day");
   const [pickedUndated, setPickedUndated] = useState(false);
@@ -589,6 +592,14 @@ export default function LogDialog({
   const drag = useRef<SheetDrag | null>(null);
   const noteRef = useRef<HTMLTextAreaElement>(null);
   const tagInputRef = useRef<HTMLInputElement>(null);
+  const chipsRef = useRef<HTMLDivElement>(null);
+  // A chip added (or the field focused) in a scrolled tag row: bring the
+  // end of the row, where the new chip and the field are, into view.
+  const chipCount = chips.length;
+  useEffect(() => {
+    const el = chipsRef.current;
+    if (el && tagFocused) el.scrollTop = el.scrollHeight;
+  }, [chipCount, tagFocused]);
 
   // With the iOS keyboard up, the panel rides above it and fits the visible
   // area, so Log watch / Save stay reachable while a field has focus (the
@@ -641,7 +652,7 @@ export default function LogDialog({
     const from = e.target as HTMLElement;
     // The wheel columns scroll themselves and the fields need their own
     // pointer handling, so gestures starting there are never sheet drags.
-    if (from.closest(".wheel-col, input, textarea")) return;
+    if (from.closest(".wheel-col, .tag-chips, input, textarea")) return;
     const fromHeader = headerRef.current?.contains(from) ?? false;
     const atTop = (scrollRef.current?.scrollTop ?? 0) <= 0;
     if (!fromHeader && !atTop) return;
@@ -1023,12 +1034,15 @@ export default function LogDialog({
   const tagsAndNote = (
     <>
       <div>
-        {/* The whole row (44pt at rest) takes the tap and focuses the field. */}
+        {/* The whole row (44pt at rest) takes the tap and focuses the field.
+            At most two rows of chips show; past that the row scrolls inside
+            itself (the newest chip and the field kept in view). */}
         <div
+          ref={chipsRef}
           onClick={(e) => {
             if (e.target === e.currentTarget) tagInputRef.current?.focus();
           }}
-          className="flex min-h-[44px] flex-wrap items-center gap-1.5 py-1.5"
+          className="tag-chips flex max-h-[104px] min-h-[44px] flex-wrap items-center gap-1.5 overflow-y-auto overscroll-contain py-1.5"
         >
           {chips.map((tag) => (
             <span
@@ -1118,11 +1132,12 @@ export default function LogDialog({
           placeholder="Add note…"
           className="block min-h-[44px] w-full resize-none bg-transparent py-3 text-sm leading-5 placeholder-gray-500 outline-none"
         />
-        {/* Who can read the note: only once there is one to read. Its 44px
-            targets' slack is taken back (-mt-2) so it sits close under the
-            text. */}
+        {/* Who can read the note: only once there is one to read, labelled so
+            the choice reads as the note's. Its 44px targets' slack is taken
+            back (-mt-2) so it sits close under the text. */}
         {noteText && shownVisibility && (
-          <div className="-mt-2 flex justify-end">
+          <div className="-mt-2 flex items-center justify-between gap-3">
+            <span className="text-sm text-gray-500">Note visibility</span>
             <NoteVisibilityPicker
               value={shownVisibility}
               onChange={setNoteVisPicked}
@@ -1152,7 +1167,7 @@ export default function LogDialog({
   // picker under it (precisions, wheels, the "Unknown" year row, and the
   // Now / air-date shortcuts) and another tap folds it away again.
   function dateSection(opts: {
-    label: string;
+    value: DateRowValue;
     picker: React.ReactNode;
     onNow?: () => void;
     onAirDate?: () => void;
@@ -1168,7 +1183,14 @@ export default function LogDialog({
         >
           <span className="text-gray-200">Date</span>
           <span className="flex min-w-0 items-center gap-1.5 text-gray-400">
-            <span className="truncate tabular-nums">{opts.label}</span>
+            {/* Spelled out on one line; a narrow phone drops the weekday
+                before the year. */}
+            <span className="truncate tabular-nums max-[359px]:hidden">
+              {dateRowLabel(opts.value)}
+            </span>
+            <span className="truncate tabular-nums min-[360px]:hidden">
+              {dateRowLabel(opts.value, { weekday: false })}
+            </span>
             <ChevronDownIcon
               className={`h-4 w-4 shrink-0 transition-transform ${dateOpen ? "rotate-180" : ""}`}
             />
@@ -1211,16 +1233,12 @@ export default function LogDialog({
   let footer: React.ReactNode;
 
   if (view.kind === "log") {
-    const now = new Date();
     body = (
       <div className="divide-y divide-white/[0.07]">
         {dateSection({
-          label: dateRowLabel(
-            pickedSet
-              ? { date: pickedDate, precision: pickedPrecision, undated: pickedUndated }
-              : { now: true },
-            now,
-          ),
+          value: pickedSet
+            ? { date: pickedDate, precision: pickedPrecision, undated: pickedUndated }
+            : { date: openedAt, precision: "exact" },
           picker: (
             <WheelDatePicker
               key={pickerKey}
@@ -1231,6 +1249,7 @@ export default function LogDialog({
               undated={pickedUndated}
               onUndatedChange={pickUndated}
               precisions={LOG_SHEET_PRECISIONS}
+              showReadout={false}
             />
           ),
           onNow: pickedSet ? backToNow : undefined,
@@ -1381,10 +1400,7 @@ export default function LogDialog({
     body = (
       <div className="divide-y divide-white/[0.07]">
         {dateSection({
-          label: dateRowLabel(
-            { date: editDate, precision: editPrecision, undated: editUndated },
-            new Date(),
-          ),
+          value: { date: editDate, precision: editPrecision, undated: editUndated },
           picker: (
             <WheelDatePicker
               value={editDate}
@@ -1393,6 +1409,7 @@ export default function LogDialog({
               onPrecisionChange={setEditPrecision}
               undated={editUndated}
               onUndatedChange={setEditUndated}
+              showReadout={false}
             />
           ),
           onAirDate:
@@ -1457,11 +1474,6 @@ export default function LogDialog({
           <div id={headingId} className="min-w-0">
             <h2 className="text-lg font-semibold leading-tight">
               {target.title}
-              {target.year && (
-                <span className="ml-2 text-sm font-normal text-gray-500">
-                  {target.year}
-                </span>
-              )}
             </h2>
             <p className="mt-0.5 text-sm text-gray-400">
               {episodeLabel}
