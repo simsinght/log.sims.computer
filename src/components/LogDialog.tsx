@@ -690,27 +690,28 @@ export default function LogDialog({
     if (el && tagFocused) el.scrollTop = el.scrollHeight;
   }, [chipCount, tagFocused]);
 
-  // With the iOS keyboard up, the panel rides above it and fits the visible
-  // area, so Log watch / Save stay reachable while a field has focus (the
-  // fields scroll inside). The keyboard's height is how much of the layout
-  // viewport the visual viewport no longer covers (as HistoryControls).
+  // The iOS keyboard: how much of the layout viewport the visual viewport no
+  // longer covers (the keyboard and its accessory bar), measured as
+  // HistoryControls does; null while it is down (or a hardware keyboard is
+  // used, which shrinks nothing).
+  const [keyboard, setKeyboard] = useState<{ inset: number; visible: number } | null>(null);
   useEffect(() => {
-    const panel = panelRef.current;
     const vv = window.visualViewport;
-    if (!panel || !vv) return;
+    if (!vv) return;
     let frame = 0;
     const measure = () => {
       frame = 0;
       // Pinch-zoomed: leave it where it is rather than chase the zoom.
       if (vv.scale > 1.01) return;
-      const kb = Math.max(0, Math.round(window.innerHeight - (vv.height + vv.offsetTop)));
-      if (kb > 120) {
-        panel.style.marginBottom = `${kb}px`;
-        panel.style.maxHeight = `${Math.round(vv.height) - 8}px`;
-      } else {
-        panel.style.marginBottom = "";
-        panel.style.maxHeight = "";
-      }
+      const inset = Math.max(0, Math.round(window.innerHeight - (vv.height + vv.offsetTop)));
+      const visible = Math.round(vv.height);
+      setKeyboard((prev) =>
+        inset <= 120
+          ? null
+          : prev && prev.inset === inset && prev.visible === visible
+            ? prev
+            : { inset, visible },
+      );
     };
     const schedule = () => {
       if (!frame) frame = requestAnimationFrame(measure);
@@ -727,6 +728,33 @@ export default function LogDialog({
     };
   }, []);
 
+  // With the keyboard up the panel stays anchored to the bottom of the
+  // screen, its surface running on behind the keyboard and its accessory bar
+  // (so the page never shows through them), while its content sits above
+  // them: bottom padding of the keyboard's height, and a cap that keeps the
+  // content inside the visible area with a small gap at the top.
+  const keyboardUp = keyboard !== null;
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    if (!panel) return;
+    if (!keyboard) {
+      panel.style.paddingBottom = "";
+      panel.style.maxHeight = "";
+      return;
+    }
+    panel.style.paddingBottom = `${keyboard.inset}px`;
+    panel.style.maxHeight = `${keyboard.visible + keyboard.inset - 8}px`;
+  }, [keyboard]);
+  // Writing the note with the on-screen keyboard: the visibility line and
+  // Log watch / Save step aside for the note (back once the keyboard goes,
+  // e.g. iOS's checkmark, or focus leaves the note).
+  const [noteFocused, setNoteFocused] = useState(false);
+  const writingOnKeyboard = keyboardUp && noteFocused;
+  // With the keyboard up (and in the tall detent) the rows are a column in
+  // which only the note gives way: it shrinks down to a line and scrolls
+  // inside itself, so no row is ever cut off by the sheet's edge.
+  const fitted = expanded || keyboardUp;
+
   // The note field is two lines at rest and grows with its text (to a cap;
   // past that it scrolls inside itself). Expanded, it fills the spare height.
   useLayoutEffect(() => {
@@ -737,8 +765,9 @@ export default function LogDialog({
       return;
     }
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
-  }, [note, view.kind, expanded]);
+    // With the keyboard up the column decides how much of it shows.
+    el.style.height = `${keyboardUp ? el.scrollHeight : Math.min(el.scrollHeight, 200)}px`;
+  }, [note, view.kind, expanded, keyboardUp]);
 
   // The px height of the expanded detent right now (it follows the viewport).
   function expandedPx(panel: HTMLElement): number {
@@ -1283,6 +1312,14 @@ export default function LogDialog({
     ? Object.keys(editChanges(editing.watch)).length > 0
     : false;
 
+  // The log / edit body as a column when fitted: every row keeps its height
+  // except the note's.
+  const fittedBody = expanded
+    ? "flex flex-1 flex-col [&>*]:shrink-0"
+    : keyboardUp
+      ? "flex min-h-0 flex-col [&>*]:shrink-0"
+      : "";
+
   // Tags and note: the same rows when logging and when editing a log, always
   // shown (no disclosure), each a plain row between hairlines.
   const noteText = note.trim();
@@ -1375,7 +1412,15 @@ export default function LogDialog({
         )}
       </div>
 
-      <div className={expanded ? "flex min-h-0 flex-1 flex-col" : undefined}>
+      <div
+        className={
+          expanded
+            ? "flex min-h-0 flex-1 flex-col !shrink"
+            : keyboardUp
+              ? "flex min-h-0 flex-col !shrink"
+              : undefined
+        }
+      >
         <label htmlFor={noteId} className="sr-only">
           Note
         </label>
@@ -1384,10 +1429,12 @@ export default function LogDialog({
           id={noteId}
           value={note}
           onChange={(e) => setNote(e.target.value)}
+          onFocus={() => setNoteFocused(true)}
+          onBlur={() => setNoteFocused(false)}
           rows={2}
           placeholder="Add note…"
           className={`block w-full resize-none bg-transparent py-3 text-sm leading-5 placeholder-gray-500 outline-none ${
-            expanded ? "min-h-[120px] flex-1" : "min-h-[64px]"
+            expanded ? "min-h-[120px] flex-1" : keyboardUp ? "min-h-[44px] shrink" : "min-h-[64px]"
           }`}
         />
         {/* How much is left, only near the limit (the note editors' style). */}
@@ -1411,7 +1458,9 @@ export default function LogDialog({
             the choice reads as the note's. Its 44px targets' slack is taken
             back (-mt-2) so it sits close under the text. */}
         {noteText && shownVisibility && (
-          <div className={`${expanded ? "" : "-mt-2"} flex items-center justify-between gap-3`}>
+          <div
+            className={`${expanded ? "" : "-mt-2"} ${writingOnKeyboard ? "hidden" : "flex"} items-center justify-between gap-3`}
+          >
             <span className="text-sm text-gray-500">Note visibility</span>
             <NoteVisibilityPicker
               value={shownVisibility}
@@ -1421,7 +1470,7 @@ export default function LogDialog({
             />
           </div>
         )}
-        <NoteGrantLine visibility={noteText ? shownVisibility : null} />
+        <NoteGrantLine visibility={noteText && !writingOnKeyboard ? shownVisibility : null} />
       </div>
     </>
   );
@@ -1509,7 +1558,7 @@ export default function LogDialog({
 
   if (view.kind === "log") {
     body = (
-      <div className={`divide-y divide-white/[0.07] ${expanded ? "flex flex-1 flex-col" : ""}`}>
+      <div className={`divide-y divide-white/[0.07] ${fittedBody}`}>
         {dateSection({
           value: pickedSet
             ? { date: pickedDate, precision: pickedPrecision, undated: pickedUndated }
@@ -1676,7 +1725,7 @@ export default function LogDialog({
   } else {
     const { watch, siblings } = view;
     body = (
-      <div className={`divide-y divide-white/[0.07] ${expanded ? "flex flex-1 flex-col" : ""}`}>
+      <div className={`divide-y divide-white/[0.07] ${fittedBody}`}>
         {dateSection({
           value: { date: editDate, precision: editPrecision, undated: editUndated },
           picker: (
@@ -1779,13 +1828,25 @@ export default function LogDialog({
         <div
           ref={scrollRef}
           className={`min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-5 ${
-            expanded ? "flex flex-col" : ""
+            fitted ? "flex flex-col" : ""
           }`}
         >
           {body}
         </div>
 
-        <div className="sheet-pad-bottom px-5 pt-2">{footer}</div>
+        {/* With the keyboard up the home indicator is under it: no safe-area
+            padding; while the note is being written the footer steps aside. */}
+        <div
+          className={
+            writingOnKeyboard && (view.kind === "log" || view.kind === "edit")
+              ? "hidden"
+              : keyboardUp
+                ? "px-5 pb-2 pt-2"
+                : "sheet-pad-bottom px-5 pt-2"
+          }
+        >
+          {footer}
+        </div>
       </div>
     </Sheet>
   );
