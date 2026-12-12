@@ -39,6 +39,7 @@ const HEADER_IMAGE_SIZE = "w1280";
 const POSTER_SIZE = "w342";
 import { count } from "@/lib/metrics/counters";
 import { personHistoryIndexed } from "@/lib/social/person";
+import { handleAsName } from "@/lib/displayName";
 
 export interface NotePageData {
   author: { did: string; name: string; handle: string | null; avatar: string | null };
@@ -154,7 +155,7 @@ export async function notePageFor(agent: Agent, viewer: string, author: string, 
   const rewatch =
     resolved.rewatch ?? (st.recordValue(author, LOG_COLLECTION, rkey)?.value as { rewatch?: unknown } | undefined)?.rewatch === true;
   return {
-    author: { did: author, name: friendName(p) ?? handle ?? "Someone", handle, avatar: p?.avatar ?? null },
+    author: { did: author, name: friendName(p) ?? handleAsName(handle) ?? "Someone", handle, avatar: p?.avatar ?? null },
     rkey,
     audience,
     text,

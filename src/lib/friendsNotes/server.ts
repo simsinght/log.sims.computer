@@ -64,6 +64,7 @@ import { inRoot } from "@/lib/rootContext";
 import { singleton } from "@/lib/singleton";
 import { errName } from "@/lib/errors";
 import { ttlCache, type TtlCache } from "@/lib/ttlCache";
+import { handleAsName } from "@/lib/displayName";
 
 const MINUTE = 60_000;
 const NEGATIVE_TTL_MS = 2 * MINUTE;
@@ -806,7 +807,7 @@ export async function friendNotesForPage(opts: {
         episode: r.episode,
         text,
         updatedMs: r.updatedMs,
-        name: friendName(p) ?? handle ?? "Friend",
+        name: friendName(p) ?? handleAsName(handle) ?? "Friend",
         handle,
         avatar: p?.avatar ?? null,
       });

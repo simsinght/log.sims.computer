@@ -201,7 +201,7 @@ console.log("note page tags");
   const np = code("src/lib/notePage.ts");
   check("note page: tags for any viewer; links own -> /history, indexed author -> their history, else none", /\.\.\.\(resolved\.tags \? \{ tags: resolved\.tags \} : \{\}\)/.test(np) && /tagLinks: own \? "own" : personHistoryIndexed\(author\) \? "person" : "none"/.test(np));
   const page = code("src/components/NotePage.tsx");
-  check("NotePage: tags shown for every note, each link from tagLinks (none: plain labels)", /<NoteTags\s+tags=\{note\.tags\}/.test(page) && /personTagHistoryHref\(note\.author\.handle \?\? note\.author\.did, t\)/.test(page) && /hrefFor \? \(/.test(page) && !/note\.own && <NoteTags/.test(page));
+  check("NotePage: tags shown for every note, each link from tagLinks (by the author's DID, which always resolves; none: plain labels)", /<NoteTags\s+tags=\{note\.tags\}/.test(page) && /personTagHistoryHref\(note\.author\.did, t\)/.test(page) && /hrefFor \? \(/.test(page) && !/note\.own && <NoteTags/.test(page));
   const { personTagHistoryHref } = await import("../src/lib/routes.ts");
   check("personTagHistoryHref", personTagHistoryHref("mk.bsky.social", "Comfy") === "/profile/mk.bsky.social/history?tag=comfy", personTagHistoryHref("mk.bsky.social", "Comfy"));
 }

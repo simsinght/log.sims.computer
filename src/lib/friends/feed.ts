@@ -8,9 +8,10 @@
  * dates and the public note (capped, plain text; /activity shows it) is
  * kept — never tags or any other free text.
  *
- * Erasable TS with no imports, so scripts/friends-check.ts loads it under
- * Node's strip-types.
+ * Erasable TS whose only import (../displayName.ts) is relative and pure,
+ * so scripts/friends-check.ts loads it under Node's strip-types.
  */
+import { handleAsName } from "../displayName.ts";
 
 export const NETWORK_COLLECTION = "at.stim.tv.log";
 
@@ -298,7 +299,7 @@ export function deriveProfile(raw: unknown): FriendProfile | null {
  * skipped). The same order as src/lib/displayName.ts personName.
  */
 export function friendName(p: FriendProfile | null | undefined): string | null {
-  return p?.tvDisplayName || p?.displayName || p?.handle || null;
+  return p?.tvDisplayName || p?.displayName || handleAsName(p?.handle) || null;
 }
 
 // --- favorites and Watchlist adds (Activity kinds) ------------------------------

@@ -5,6 +5,7 @@ import { requireAgent } from "@/lib/requireAuth";
 import { parseActor, resolveActor, type Actor } from "@/lib/social/actor";
 import { personHistoryIndexed, personHistoryPage } from "@/lib/social/person";
 import { memberDisplayName } from "@/lib/displayNameServer";
+import { handleAsName } from "@/lib/displayName";
 import { personHistoryHref, profileHref } from "@/lib/routes";
 import { SLOW_DOWN_MESSAGE } from "@/lib/tiers/messages";
 import HistoryList, { HistorySkeleton } from "@/components/HistoryList";
@@ -88,7 +89,7 @@ export default async function PersonHistoryPage({
       </>,
     );
   }
-  const name = memberDisplayName(actor.did) ?? actor.displayName ?? actor.handle ?? actor.did;
+  const name = memberDisplayName(actor.did) ?? actor.displayName ?? handleAsName(actor.handle) ?? actor.did;
   // Whose: their name under the title, back to their profile (the switch's
   // labels hang down at the right on phones, so it stays left).
   const whose = (

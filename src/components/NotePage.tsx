@@ -175,14 +175,15 @@ export default function NoteView({ note, viewer }: { note: NotePageData; viewer:
           </div>
           {/* The log's tags, with the note: yours link to your History by
               tag; someone else's (from their public log) to their history
-              by tag when it has filters, else they are plain labels. */}
+              by tag when it has filters (by DID: an unverified handle may
+              not resolve), else they are plain labels. */}
           <NoteTags
             tags={note.tags}
             hrefFor={
               note.tagLinks === "own"
                 ? tagHistoryHref
                 : note.tagLinks === "person"
-                  ? (t) => personTagHistoryHref(note.author.handle ?? note.author.did, t)
+                  ? (t) => personTagHistoryHref(note.author.did, t)
                   : null
             }
           />

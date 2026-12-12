@@ -78,6 +78,7 @@ import {
   type FriendProfile,
   type FriendsItem,
 } from "./feed.ts";
+import { handleAsName } from "../displayName.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -1155,7 +1156,7 @@ export function createFriends(deps: FriendsDeps) {
         const p = profiles.get(d);
         // No Bluesky profile name: the handle the index has (signed in here).
         const handle = p?.handle ?? store.getAccount(d)?.handle ?? null;
-        const name = friendName(p) || handle;
+        const name = friendName(p) || handleAsName(handle);
         if (!name) continue;
         const j = joined.get(d) ?? null;
         out.push({
