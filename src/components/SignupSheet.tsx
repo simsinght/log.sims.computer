@@ -15,17 +15,10 @@ import {
 
 const DRAG_START_PX = 8;
 
-// The provider's mark (or a neutral monogram), one size and corner for all
-// rows. Decorative: the name is beside it.
+// The provider's mark, one size and corner for all rows. Decorative: the
+// name is beside it.
 function ProviderIcon({ icon }: { icon: SignupProviderIcon }) {
   const box = "flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-[10px] ring-1 ring-inset ring-white/10";
-  if (icon.kind === "monogram") {
-    return (
-      <span aria-hidden="true" className={`${box} bg-white/[0.08] text-lg font-semibold text-gray-300`}>
-        {icon.letter}
-      </span>
-    );
-  }
   return (
     <span aria-hidden="true" className={`${box} ${icon.tile === "light" ? "bg-gray-100 p-2" : ""}`}>
       {/* eslint-disable-next-line @next/next/no-img-element -- a small local static file */}
@@ -138,7 +131,7 @@ export function SignupSheet({
                       <span className={`shrink-0 text-[15px] ${on ? "text-foreground" : "text-gray-300"}`}>
                         {p.name}
                       </span>
-                      {/* The host, unless it is the name (selfhosted.social). */}
+                      {/* The host, unless it is the name. */}
                       {p.host !== p.name && (
                         <span className="min-w-0 truncate text-[13px] text-gray-500">{p.host}</span>
                       )}

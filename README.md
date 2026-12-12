@@ -57,7 +57,7 @@ but new accounts are capped, and things change often.
 Everything you write lives in your atproto account (with Bluesky, another provider or your own
 PDS), not in tvlog. Sign-in is atproto OAuth, asking only for tvlog's own record types: tvlog can't
 see or touch your Bluesky posts, follows or profile. Without an account, "Create an account" on the
-sign-in screen makes one with a provider you choose (Bluesky, Blacksky, Eurosky, and others); tvlog
+sign-in screen makes one with a provider you choose (Bluesky, Blacksky or Eurosky); tvlog
 never hosts it. If tvlog disappeared, your history would still be in your account.
 
 | NSID | Kind | Where it lives |

@@ -19,18 +19,19 @@
  *   (never reworded); `blurbSource` is where they say it, to refresh from
  *   (the full sentence is in the comment above each).
  * - `icon`: the provider's own mark, a file in public/signup-providers/
- *   (never hot-linked), unaltered apart from size; `tile: "light"` puts a dark
+ *   (never hot-linked), unaltered apart from size; `tile: "light"` puts the
  *   mark on a light tile so it reads on the dark sheet. `iconSource` is where
- *   the file came from. A provider with no usable mark (none published, or
- *   its terms need permission tvlog doesn't have) gets a neutral monogram.
+ *   the file came from.
  * - `signUpUrl`: the provider's own sign-up page, linked if the in-app flow
  *   can't start (provider down, request refused).
  *
  * Standalone-loadable (no imports) for the check script and client code.
  */
-export type SignupProviderIcon =
-  | { kind: "image"; src: string; tile: "light" | "none"; iconSource: string }
-  | { kind: "monogram"; letter: string };
+export interface SignupProviderIcon {
+  src: string;
+  tile: "light" | "none";
+  iconSource: string;
+}
 
 export interface SignupProvider {
   id: string;
@@ -52,10 +53,13 @@ export const SIGNUP_PROVIDERS: readonly SignupProvider[] = [
     // some fun again."
     blurb: "Social media as it should be. Find your community among millions of users.",
     blurbSource: "https://bsky.social",
-    // Bluesky's trademark policy (https://bsky.social/about/support/trademarks,
-    // §5.3) needs written permission to use the butterfly in a project or
-    // tool; its official files are at https://bsky.social/about/support/icons.
-    icon: { kind: "monogram", letter: "B" },
+    // The butterfly in its official colour, from
+    // https://bsky.social/about/support/icons.
+    icon: {
+      src: "/signup-providers/bluesky.svg",
+      tile: "light",
+      iconSource: "https://bsky.social/about/brand-assets/butterfly/bluesky_media_kit_logo_transparent_1.svg",
+    },
     signUpUrl: "https://bsky.app",
   },
   {
@@ -68,7 +72,6 @@ export const SIGNUP_PROVIDERS: readonly SignupProvider[] = [
     blurb: "Social media built for community power, culture, and collective freedom.",
     blurbSource: "https://blacksky.community",
     icon: {
-      kind: "image",
       src: "/signup-providers/blacksky.svg",
       tile: "light",
       iconSource: "https://blacksky.community/static/safari-pinned-tab.svg",
@@ -85,26 +88,11 @@ export const SIGNUP_PROVIDERS: readonly SignupProvider[] = [
     blurb: "Building open social web infrastructure and apps in Europe.",
     blurbSource: "https://bsky.app/profile/eurosky.social",
     icon: {
-      kind: "image",
       src: "/signup-providers/eurosky.png",
       tile: "none",
       iconSource: "https://eurosky.tech/apple-touch-icon.png",
     },
     signUpUrl: "https://eurosky.tech",
-  },
-  {
-    id: "selfhosted",
-    name: "selfhosted.social",
-    host: "selfhosted.social",
-    // The official account's bio: "An independent ATProto PDS open to the
-    // public, no invite code required. Follow for official communications
-    // and updates."
-    blurb: "An independent ATProto PDS open to the public, no invite code required.",
-    blurbSource: "https://bsky.app/profile/selfhosted.social",
-    // No mark published: the site's favicon and the account's avatar are a
-    // photo, not a logo.
-    icon: { kind: "monogram", letter: "S" },
-    signUpUrl: "https://selfhosted.social",
   },
 ];
 

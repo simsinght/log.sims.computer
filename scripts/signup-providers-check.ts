@@ -32,6 +32,10 @@ console.log("provider data");
 const ids = SIGNUP_PROVIDERS.map((p) => p.id);
 const hosts = SIGNUP_PROVIDERS.map((p) => p.host);
 check("at least two providers", SIGNUP_PROVIDERS.length >= 2);
+check(
+  "every icon file in public/signup-providers/ is used",
+  fs.readdirSync(new URL("../public/signup-providers/", import.meta.url)).every((f) => SIGNUP_PROVIDERS.some((p) => p.icon.src === `/signup-providers/${f}`)),
+);
 check("ids unique", new Set(ids).size === ids.length, ids);
 check("hosts unique", new Set(hosts).size === hosts.length, hosts);
 check("ids are plain slugs", ids.every((id) => /^[a-z0-9-]+$/.test(id)), ids);
@@ -50,20 +54,19 @@ check(
 );
 check("every blurb names its source (an https URL)", SIGNUP_PROVIDERS.every((p) => { try { return new URL(p.blurbSource).protocol === "https:"; } catch { return false; } }));
 check(
-  "every icon is a local file that exists (from an https source), or a one-letter monogram",
-  SIGNUP_PROVIDERS.every((p) =>
-    p.icon.kind === "monogram"
-      ? /^[A-Z0-9]$/.test(p.icon.letter)
-      : /^\/signup-providers\/[a-z0-9-]+\.(svg|png)$/.test(p.icon.src) &&
-        fs.existsSync(new URL(`../public${p.icon.src}`, import.meta.url)) &&
-        new URL(p.icon.iconSource).protocol === "https:",
+  "every provider has an icon: a local file that exists, from an https source",
+  SIGNUP_PROVIDERS.every(
+    (p) =>
+      /^\/signup-providers\/[a-z0-9-]+\.(svg|png)$/.test(p.icon.src) &&
+      fs.existsSync(new URL(`../public${p.icon.src}`, import.meta.url)) &&
+      new URL(p.icon.iconSource).protocol === "https:",
   ),
   SIGNUP_PROVIDERS.map((p) => p.icon),
 );
 check(
   "SVG marks carry no script or external reference",
   SIGNUP_PROVIDERS.every((p) => {
-    if (p.icon.kind !== "image" || !p.icon.src.endsWith(".svg")) return true;
+    if (!p.icon.src.endsWith(".svg")) return true;
     const svg = fs.readFileSync(new URL(`../public${p.icon.src}`, import.meta.url), "utf8");
     return !/<script|\bon[a-z]+=|href=|url\((?!#)/i.test(svg);
   }),
