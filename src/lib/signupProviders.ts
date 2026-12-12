@@ -16,8 +16,9 @@
  *   resolves the server's metadata through the SSRF guard and checks the
  *   issuer exactly as for a sign-in.
  * - `blurb`: the provider's own words about itself, trimmed only for length
- *   (never reworded); `blurbSource` is where they say it, to refresh from
- *   (the full sentence is in the comment above each).
+ *   (never reworded), unless the comment above it says it is tvlog's own
+ *   description; `blurbSource` is where they say it (or the reference for
+ *   ours), to refresh from. The full source sentence is in the comment.
  * - `icon`: the provider's own mark, a file in public/signup-providers/
  *   (never hot-linked), unaltered apart from size; `tile: "light"` puts the
  *   mark on a light tile so it reads on the dark sheet. `iconSource` is where
@@ -48,10 +49,8 @@ export const SIGNUP_PROVIDERS: readonly SignupProvider[] = [
     id: "bluesky",
     name: "Bluesky",
     host: "bsky.social",
-    // The site's meta description: "Social media as it should be. Find your
-    // community among millions of users, unleash your creativity, and have
-    // some fun again."
-    blurb: "Social media as it should be. Find your community among millions of users.",
+    // tvlog's own description, not a quote (blurbSource is the reference).
+    blurb: "The largest provider on the network, home to millions of users.",
     blurbSource: "https://bsky.social",
     // The butterfly in its official colour, from
     // https://bsky.social/about/support/icons.
