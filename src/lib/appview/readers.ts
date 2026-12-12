@@ -20,6 +20,7 @@ import {
   listWatchlist,
   LIST_ITEM_COLLECTION,
   toCurrentlyWatching,
+  toRecentWatchlistAdds,
   toWatchlistShows,
   type WatchlistShow,
   pickShowItem,
@@ -66,7 +67,7 @@ import {
   watchingFrom,
   type WatchingResult,
 } from "@/lib/watching";
-import { watchingCutoffMs } from "@/lib/watchingRank";
+import { watchingCutoffMs, watchlistAddsSinceMs } from "@/lib/watchingRank";
 import { getStore, indexReadiness, noteIndexReadFailure, readyListStore, readyStore } from "./service";
 import { overlayFriendsNotes, overlayNotes } from "@/lib/atproto/privateNotes";
 import { ownFriendsNotesFor } from "@/lib/friendsNotes/server";
@@ -700,13 +701,13 @@ export async function watching(agent: Caller, routing: RecordRouting): Promise<W
     store,
     (store) => {
       const now = Date.now();
-      const { items, lastWatched } = watchingInputsFromIndex(store, did, now);
+      const { items, lastWatched, recentAdds } = watchingInputsFromIndex(store, did, now);
       const knownTmdbIds = store
         .knownTvIds(did)
         .map(Number)
         .filter((id) => Number.isInteger(id) && id > 0);
       const flags = store.homeFlags(did);
-      return watchingFrom(items, lastWatched, now).then((r) => ({ ...r, knownTmdbIds, ...flags }));
+      return watchingFrom(items, lastWatched, now, recentAdds).then((r) => ({ ...r, knownTmdbIds, ...flags }));
     },
     () => getWatching(agent, did, routing.diary),
   );
@@ -721,11 +722,12 @@ export function watchingInputsFromIndex(store: Store, did: string, nowMs: number
   // Currently Watching plus the watchlist (a watchlisted show with watched
   // episodes is in progress too: toCurrentlyWatching picks), merged back
   // into listRecords order (newest rkey first) as the PDS scan meets them.
-  const items = [
-    ...store.listItemRecords(did, { listType: "currently_watching_tv_shows" }),
-    ...store.listItemRecords(did, { listType: "tv_show_watchlist" }),
-  ].sort((a, b) => (a.rkey < b.rkey ? 1 : a.rkey > b.rkey ? -1 : 0));
-  return { items: toCurrentlyWatching(items), lastWatched };
+  const watchlist = store.listItemRecords(did, { listType: "tv_show_watchlist" });
+  const items = [...store.listItemRecords(did, { listType: "currently_watching_tv_shows" }), ...watchlist].sort((a, b) =>
+    a.rkey < b.rkey ? 1 : a.rkey > b.rkey ? -1 : 0,
+  );
+  // Recent watchlist adds come from the same rows: no extra query.
+  return { items: toCurrentlyWatching(items), lastWatched, recentAdds: toRecentWatchlistAdds(watchlist, watchlistAddsSinceMs(nowMs)) };
 }
 
 /**

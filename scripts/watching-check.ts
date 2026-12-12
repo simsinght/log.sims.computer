@@ -6,14 +6,20 @@
  * in-memory database. Run: node scripts/watching-check.ts (Node >= 22.18).
  * Exits non-zero on any failed check.
  */
+import "./app-loader.ts";
 import { WATCH } from "../src/lib/appview/derive.ts";
+import { pickNextEpisode } from "../src/lib/nextEpisode.ts";
 import { openStore } from "../src/lib/appview/store.ts";
 import {
   WATCHING_FIRST_WAVE,
   WATCHING_MAX_CARDS,
   WATCHING_MAX_NEXT_LOOKUPS,
   WATCHING_STALE_DAYS,
+  NEXT_UP_FRESH_DAYS,
+  WATCHLIST_ADD_DAYS,
+  WATCHLIST_ADD_MAX,
   lastDatedTvWatches,
+  nextUpCandidates,
   pickWatchingCards,
   recentInProgress,
   watchingCutoffMs,
@@ -185,6 +191,65 @@ console.log("cards: cap and lookup bound (stubbed TMDB)");
   const { calls, lookup } = stubLookup();
   const cards = await pickWatchingCards(recentInProgress(items, map, NOW), lookup);
   check("big import: lookups only for recent shows", ids(cards) === "7,300,499" && calls.length === 3, calls);
+}
+
+console.log("Next up: recent watchlist adds");
+{
+  const records = await import("../src/lib/atproto/records.ts");
+  const ms = (iso: string) => Date.parse(iso);
+  const li = (tmdbId: number, listType: string, addedAt: string, eps: [number, number][] = []) => ({
+    value: {
+      identifiers: { tmdbId: String(tmdbId) },
+      creativeWorkType: "tv_show",
+      listType,
+      title: `Show ${tmdbId}`,
+      addedAt,
+      ...(eps.length ? { watchedEpisodes: eps.map(([s, e]) => ({ seasonNumber: s, episodeNumber: e })) } : {}),
+    },
+  });
+  const EDGE = 105248;
+  const s1: [number, number][] = Array.from({ length: 10 }, (_, i) => [1, i + 1]);
+  const raw = [
+    li(1, "currently_watching_tv_shows", ago(100), [[1, 1]]), // logged 2 days ago: fresh
+    li(2, "currently_watching_tv_shows", ago(100), [[1, 1]]), // logged 40 days ago: older
+    li(EDGE, "tv_show_watchlist", ago(0, 2), s1), // S1 seen long ago, added today
+    li(10, "tv_show_watchlist", ago(1)), // never watched, added yesterday
+    li(11, "tv_show_watchlist", ago(3)),
+    li(12, "tv_show_watchlist", ago(5)),
+    li(13, "tv_show_watchlist", ago(WATCHLIST_ADD_DAYS + 1)), // too old
+    li(14, "tv_show_watchlist", "not a date"),
+    li(15, "watched_tv_shows", ago(0)), // not the watchlist
+    li(16, "tv_show_watchlist", ago(2), [[1, 1]]), // also logged 1 day ago: a fresh (1)
+  ];
+  const adds = records.toRecentWatchlistAdds(raw, NOW - WATCHLIST_ADD_DAYS * DAY);
+  check("adds: the watchlist only, within the window, parseable addedAt", ids(adds.sort((a, b) => a.tmdbId - b.tmdbId)) === `10,11,12,16,${EDGE}`, ids(adds));
+  const last = new Map<number, number>([
+    [1, NOW - 2 * DAY],
+    [2, NOW - 40 * DAY],
+    [16, NOW - 1 * DAY],
+  ]); // Edgerunners' S1 was 300 days ago: past the 180-day cut, so not here
+  const inProgress = records.toCurrentlyWatching(raw);
+  const recent = recentInProgress(inProgress, last, NOW);
+  check("Edgerunners is not 'in progress lately' (its last watch is past 180 days): why it was missing", !recent.some((r) => r.tmdbId === EDGE) && inProgress.some((r) => r.tmdbId === EDGE));
+  const order = nextUpCandidates(recent, last, adds, NOW);
+  const o = order.map((c) => `${c.item.tmdbId}${c.fromWatchlist ? "w" : ""}`).join(",");
+  check(`order: logged this week (${NEXT_UP_FRESH_DAYS} d), then the ${WATCHLIST_ADD_MAX} newest adds, then older logged`, o === `16,1,${EDGE}w,10w,11w,2`, o);
+  check("cap: at most 3 adds (12, the 4th newest, left out)", !order.some((c) => c.item.tmdbId === 12));
+  check("dedupe: a show both added and logged this week appears once, as logged", order.filter((c) => c.item.tmdbId === 16).length === 1 && !order.find((c) => c.item.tmdbId === 16)!.fromWatchlist);
+  check("an add never outranks a show logged this week", order.findIndex((c) => c.fromWatchlist) > order.findIndex((c) => c.item.tmdbId === 1));
+  const older = nextUpCandidates(recent, last, [{ ...adds.find((a) => a.tmdbId === 10)!, tmdbId: 2 }], NOW);
+  check("an add of a show logged long ago (but within 180 d) moves up to the adds, once", older.map((c) => c.item.tmdbId).join() === "16,1,2" && older[2].fromWatchlist);
+  check("future-dated adds are ignored", nextUpCandidates<{ tmdbId: number }>([], new Map(), [{ ...adds[0], addedMs: NOW + 3 * DAY }], NOW).length === 0);
+  // The cards: S2E1 for Edgerunners (S1 all seen), S1E1 for a never-watched add.
+  const season = (n: number, count: number) => ({ seasonNumber: n, episodes: Array.from({ length: count }, (_, i) => ({ episodeNumber: i + 1, name: `E${i + 1}`, airDate: "2025-01-01" })) });
+  const edge = adds.find((a) => a.tmdbId === EDGE)!;
+  const nextEdge = pickNextEpisode(edge.watchedEpisodes, [season(1, 10), season(2, 6)], "2026-12-06");
+  check("Edgerunners → S2E1", nextEdge?.seasonNumber === 2 && nextEdge.episodeNumber === 1, nextEdge);
+  const scratch = pickNextEpisode([{ seasonNumber: 1, episodeNumber: 0 }], [season(1, 8)], "2026-12-06");
+  check("a never-watched add → S1E1 (the scratch start computeNext uses)", scratch?.seasonNumber === 1 && scratch.episodeNumber === 1, scratch);
+  const unaired = pickNextEpisode([{ seasonNumber: 1, episodeNumber: 0 }], [{ seasonNumber: 1, episodes: [{ episodeNumber: 1, name: "E1", airDate: "2027-03-01" }] }], "2026-12-06");
+  check("…but not one that hasn't aired (no card)", unaired === null);
+  check("addedMs parsed", edge.addedMs === ms(ago(0, 2)));
 }
 
 if (failures > 0) {
