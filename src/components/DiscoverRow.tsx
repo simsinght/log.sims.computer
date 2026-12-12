@@ -11,6 +11,7 @@ import { showToast } from "@/components/Toaster";
 import type { DiscoverItem, DiscoverPerson } from "@/lib/discover";
 import { createHoldTracker, isMenuKey, type HoldTracker } from "@/lib/discoverHold";
 import { apiFetch, apiJson } from "@/lib/client/apiFetch";
+import { haptic } from "@/lib/client/haptic";
 import { showHref } from "@/lib/routes";
 
 /** How long a swallowed click is waited for after the press that opens the menu. */
@@ -21,6 +22,15 @@ const GAP = 8;
 const EDGE = 12;
 
 type WatchState = "none" | "watchlist" | "busy";
+
+/**
+ * When the hold's haptic plays (lib/client/haptic): "open", the moment the
+ * menu opens (from the hold's timer, finger still down: iOS may refuse a
+ * haptic outside a user-activation window there), or "release", when the
+ * finger lifts (pointerup is an activation-triggering event, so iOS should
+ * allow it, but the tap comes after the menu has appeared).
+ */
+const HAPTIC_AT: "open" | "release" = "open";
 
 /**
  * The home's Discover row (lib/discover, lib/discoverServer): posters only,
@@ -86,7 +96,10 @@ export default function DiscoverRow({ shows }: { shows: DiscoverItem[] }) {
   function tracker(show: DiscoverItem): HoldTracker {
     let t = trackers.current.get(show.tmdbId);
     if (!t) {
-      t = createHoldTracker(() => open(show, links.current.get(show.tmdbId) ?? null, false), {
+      t = createHoldTracker(() => {
+        if (HAPTIC_AT === "open") haptic();
+        open(show, links.current.get(show.tmdbId) ?? null, false);
+      }, {
         set: (fn, ms) => setTimeout(fn, ms),
         clear: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
       });
@@ -124,7 +137,9 @@ export default function DiscoverRow({ shows }: { shows: DiscoverItem[] }) {
               },
               onPointerMove: (e) => t().move(e.clientX, e.clientY),
               onPointerUp: () => {
-                if (t().up()) swallowNextClick();
+                if (!t().up()) return;
+                if (HAPTIC_AT === "release") haptic();
+                swallowNextClick();
               },
               onPointerCancel: () => t().cancel(),
               onPointerLeave: () => t().cancel(),
@@ -285,7 +300,8 @@ function PosterMenu({
  */
 function swallowNextClick(): void {
   const onClick = (e: MouseEvent) => {
-    if ((e.target as Element | null)?.closest?.("[data-discover-menu] [role=menu]")) return;
+    // The menu's own items, and the haptic switch's label (lib/client/haptic).
+    if ((e.target as Element | null)?.closest?.("[data-discover-menu] [role=menu], [data-haptic]")) return;
     e.preventDefault();
     e.stopPropagation();
     done();

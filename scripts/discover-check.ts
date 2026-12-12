@@ -809,6 +809,10 @@ console.log("press and hold for the menu: the gesture and the row's source");
   check("contextmenu prevented", /onContextMenu: \(e\) => \{\s*e\.preventDefault\(\)/.test(code));
   check("pointercancel handled; the row's native scroll left alone", /onPointerCancel/.test(code) && !/touch-action|touch-none|onTouch(Start|Move)/.test(code) && !/onPointer(Down|Move): \(e\) => \{[^}]*preventDefault/.test(code));
   check("the press that opens the menu opens nothing", (code.match(/swallowNextClick\(\)/g) ?? []).length >= 2);
+  const hap = fs.readFileSync(new URL("../src/lib/client/haptic.ts", import.meta.url), "utf8");
+  check("haptic: vibrate where it exists, else a hidden native switch toggled through its label", /navigator\.vibrate\(10\)/.test(hap) && /setAttribute\("switch", ""\)/.test(hap) && /l\.click\(\)/.test(hap));
+  check("…never visible, focusable or announced, never throws", /tabIndex = -1/.test(hap) && (hap.match(/aria-hidden/g) ?? []).length >= 2 && /opacity:0;pointer-events:none/.test(hap) && /try \{[\s\S]*\} catch/.test(hap));
+  check("…played when the hold opens the menu; its click is never swallowed", /if \(HAPTIC_AT === "open"\) haptic\(\)/.test(code) && /\[data-haptic\]/.test(code));
   const poster = fs.readFileSync(new URL("../src/components/PosterRow.tsx", import.meta.url), "utf8");
   check("the row passes draggable=false to the poster image", /draggable=\{item\.linkProps\?\.draggable === false/.test(poster));
 }
