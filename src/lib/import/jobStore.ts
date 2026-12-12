@@ -266,7 +266,7 @@ function makeStore(db: DatabaseSync): ImportJobStore {
     claim(did, owner, now, leaseMs) {
       const r = q(
         `UPDATE jobs SET lease_owner = ?, lease_until = ?
-         WHERE did = ? AND (lease_owner IS NULL OR lease_owner = ? OR lease_until IS NULL OR lease_until < ?)`,
+         WHERE did = ? AND (lease_owner IS NULL OR lease_owner = ? OR lease_until IS NULL OR lease_until <= ?)`,
       ).run(owner, now + leaseMs, did, owner, now);
       return Number(r.changes) === 1;
     },
@@ -307,7 +307,7 @@ function makeStore(db: DatabaseSync): ImportJobStore {
     pruneIdleBefore(cutoff, now) {
       return Number(
         q(
-          `DELETE FROM jobs WHERE updated_at < ? AND (lease_owner IS NULL OR lease_until IS NULL OR lease_until < ?)`,
+          `DELETE FROM jobs WHERE updated_at < ? AND (lease_owner IS NULL OR lease_until IS NULL OR lease_until <= ?)`,
         ).run(cutoff, now).changes,
       );
     },

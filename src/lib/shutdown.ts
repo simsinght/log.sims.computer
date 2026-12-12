@@ -1,16 +1,21 @@
 /**
- * Process shutdown hooks. Docker stops the container with SIGTERM (node is
- * PID 1, infra/Dockerfile); Next's standalone server answers it by closing
- * the HTTP server, waiting for in-flight requests and exiting. Background work
- * that outlives a request (a running import) registers a hook here to stop
- * taking new work and record where it got to before that exit.
+ * Process shutdown hooks: run once, on the first SIGTERM or SIGINT.
  *
- * Hooks are synchronous and quick: they run on the first SIGTERM/SIGINT, in
- * registration order, before Next's exit can land. Errors are swallowed.
- * State lives on globalThis so dev HMR doesn't register a second set.
+ * Next's standalone server already handles those signals itself: it stops
+ * accepting connections, waits for in-flight requests, then exits
+ * (node_modules/next/dist/server/lib/start-server.js; skipped only with
+ * NEXT_MANUAL_SIG_HANDLE). The hooks here run alongside it, synchronously,
+ * so background work (stream sockets, timers, job leases) stops at once
+ * instead of running on while the last requests drain. They must not
+ * keep the process alive: Next exits when the requests are done.
  *
- * Erasable TS, no imports (Node strip-types).
+ * State lives on globalThis ("__tvlogShutdown"): the instrumentation bundle
+ * and the route chunks each load their own copy of this module, and there
+ * must be one set of hooks and one pair of listeners per process.
+ *
+ * No imports, so scripts loaded under Node's strip-types can use it too.
  */
+
 interface ShutdownState {
   stopping: boolean;
   hooks: (() => void)[];
@@ -18,33 +23,44 @@ interface ShutdownState {
 }
 
 function state(): ShutdownState {
-  const g = globalThis as unknown as { __tvlogShutdown?: ShutdownState };
-  g.__tvlogShutdown ??= { stopping: false, hooks: [], installed: false };
-  return g.__tvlogShutdown;
+  const g = globalThis as unknown as Record<string, ShutdownState | undefined>;
+  return (g.__tvlogShutdown ??= { stopping: false, hooks: [], installed: false });
 }
 
-/** Whether the process has been told to stop. */
+/** True once a SIGTERM/SIGINT has been received. */
 export function isShuttingDown(): boolean {
   return state().stopping;
 }
 
-/** Runs `fn` once, synchronously, on the first SIGTERM/SIGINT. */
+function runHook(fn: () => void): void {
+  try {
+    fn();
+  } catch {
+    // A hook's failure must not stop the others or the exit.
+  }
+}
+
+function runShutdown(): void {
+  const s = state();
+  if (s.stopping) return;
+  s.stopping = true;
+  for (const fn of s.hooks.splice(0)) runHook(fn);
+}
+
+/**
+ * Run `fn` once on the first SIGTERM/SIGINT (at once if one already came).
+ * Synchronous; errors are swallowed. Installs the signal listeners on first
+ * use.
+ */
 export function onShutdown(fn: () => void): void {
   const s = state();
+  if (s.stopping) {
+    runHook(fn);
+    return;
+  }
   s.hooks.push(fn);
   if (s.installed) return;
   s.installed = true;
-  const run = () => {
-    if (s.stopping) return;
-    s.stopping = true;
-    for (const h of s.hooks) {
-      try {
-        h();
-      } catch {
-        // a hook never stops the others or the exit
-      }
-    }
-  };
-  process.on("SIGTERM", run);
-  process.on("SIGINT", run);
+  process.on("SIGTERM", runShutdown);
+  process.on("SIGINT", runShutdown);
 }

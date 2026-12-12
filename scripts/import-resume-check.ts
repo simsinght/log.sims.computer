@@ -200,6 +200,9 @@ function nextProcess(): void {
   (g.__importControllers as Map<string, unknown>).clear();
 }
 const store = () => durable.importJobStore()!;
+// The stopped run has settled (it stops at its next write, after a pause).
+const settled = (did: string) =>
+  until(() => !(globalThis as unknown as { __importControllers: Map<string, unknown> }).__importControllers.has(did));
 
 console.log("resume after a kill between a write and its checkpoint");
 {
@@ -217,7 +220,7 @@ console.log("resume after a kill between a write and its checkpoint");
   job.runJobInBackground(j, pds.agent, DID, plan, "friend", "all");
   check("stored before the first write", store().head(DID)?.state === "run" && store().head(DID)?.leaseOwner === durable.leaseOwner());
   await until(() => !job.runsHere(DID) || pds.batches >= 2);
-  await sleep(300);
+  await settled(DID);
   const writtenAtKill = logs(pds).length;
   const cp = store().head(DID)?.progress as { watchesWritten: number } | null;
   check("killed mid-way: two batches at the PDS", writtenAtKill === 400, writtenAtKill);
@@ -256,7 +259,7 @@ console.log("no stored sign-in: waits, then resumes at the next visit");
   };
   job.runJobInBackground(job.beginJob(DID), pds.agent, DID, plan, "friend", "all");
   await until(() => pds.batches >= 1);
-  await sleep(300);
+  await settled(DID);
   pds.afterBatch = null;
   store().cutLeases(durable.leaseOwner(), Date.now());
   nextProcess();
@@ -283,7 +286,7 @@ console.log("a failed resume backs off and keeps the job");
   };
   job.runJobInBackground(job.beginJob(DID), pds.agent, DID, plan, "friend", "all");
   await until(() => pds.batches >= 1);
-  await sleep(300);
+  await settled(DID);
   pds.afterBatch = null;
   store().cutLeases(durable.leaseOwner(), Date.now());
   nextProcess();
