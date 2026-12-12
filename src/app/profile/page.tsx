@@ -208,10 +208,6 @@ export default async function ProfilePage() {
           <Favorites agent={agent} />
         </Suspense>
 
-        <Suspense fallback={null}>
-          <Lists agent={agent} />
-        </Suspense>
-
         <section aria-labelledby="watchlist-heading" className="mt-8">
           <div className="mb-3 flex items-center justify-between">
             <h2 id="watchlist-heading" className={sectionHeading}>
@@ -223,6 +219,11 @@ export default async function ProfilePage() {
             <Watchlist agent={agent} session={session} />
           </Suspense>
         </section>
+
+        {/* Directly under Watchlist. */}
+        <Suspense fallback={null}>
+          <Lists agent={agent} />
+        </Suspense>
 
         {/* Last on the page, below every section. */}
         <Suspense fallback={null}>
