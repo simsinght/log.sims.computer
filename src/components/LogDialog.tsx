@@ -35,7 +35,6 @@ import {
   isEmptyDraft,
   loadDraft,
   markReturn,
-  needsDiscardConfirm,
   saveDraft,
   type LogDraft,
 } from "@/lib/logDraft";
@@ -111,6 +110,9 @@ const EXPANDED_HEIGHT = "calc(100dvh - env(safe-area-inset-top, 0px) - 10px)";
 // a flick.
 const DETENT_SHARE = 0.3;
 const DETENT_FLICK_PX_PER_MS = 0.5;
+// After focus leaves the fields, the longest the sheet waits for the
+// keyboard to report itself gone before settling anyway.
+const KEYBOARD_SETTLE_MS = 600;
 // The note's count shows from here on (near the limit).
 const NOTE_COUNT_FROM = MAX_NOTE_GRAPHEMES - 100;
 
@@ -730,30 +732,65 @@ export default function LogDialog({
       const el = document.activeElement;
       return el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && el.type !== "checkbox");
     };
+    // A keyboard "session": from a text field's keyboard covering more than
+    // 120pt until, after focus has left the fields, both measures are back
+    // to (near) zero for two frames in a row, or KEYBOARD_SETTLE_MS have
+    // passed. In between the sheet follows the keyboard's actual height,
+    // also while it slides away, so nothing jumps when the session ends.
+    // Assumed order on iOS: blur first, then the viewport's resize events
+    // (late, often several during the slide); hence the frame-by-frame
+    // watch after blur and the timeout if they never come.
+    const session = { on: false, zeroFrames: 0, leftAt: 0 };
     const measure = () => {
       frame = 0;
       // Pinch-zoomed: leave it where it is rather than chase the zoom.
       if (vv.scale > 1.01) return;
+      const t = typing();
       // The layout height with no keyboard: taken while nothing is being
-      // typed into (and again after a rotation).
-      if (!typing() || window.innerWidth !== fullWidth) {
+      // typed into and no keyboard session is under way (and again after a
+      // rotation); during one it only ever grows.
+      if ((!t && !session.on) || window.innerWidth !== fullWidth) {
         fullHeight = window.innerHeight;
         fullWidth = window.innerWidth;
+      } else if (window.innerHeight > fullHeight) {
+        fullHeight = window.innerHeight;
       }
       const inset = Math.max(0, Math.round(window.innerHeight - (vv.height + vv.offsetTop)));
       const resized = Math.max(0, Math.round(fullHeight - window.innerHeight));
       const visible = Math.round(vv.height);
+      if (!session.on) {
+        if (!(t && inset + resized > 120)) {
+          setKeyboard(null);
+          return;
+        }
+        session.on = true;
+        session.zeroFrames = 0;
+        session.leftAt = 0;
+      }
+      if (t) session.leftAt = 0;
+      else if (!session.leftAt) session.leftAt = performance.now();
+      session.zeroFrames = inset + resized <= 2 ? session.zeroFrames + 1 : 0;
+      const gone = !t && session.zeroFrames >= 2;
+      const timedOut = !t && performance.now() - session.leftAt > KEYBOARD_SETTLE_MS;
+      if (gone || timedOut) {
+        session.on = false;
+        session.zeroFrames = 0;
+        session.leftAt = 0;
+        fullHeight = window.innerHeight;
+        setKeyboard(null);
+        return;
+      }
       setKeyboard((prev) =>
-        inset + resized <= 120
-          ? null
-          : prev && prev.inset === inset && prev.visible === visible && prev.resized === resized
-            ? prev
-            : { inset, visible, resized },
+        prev && prev.inset === inset && prev.visible === visible && prev.resized === resized
+          ? prev
+          : { inset, visible, resized },
       );
+      // Focus has left the fields: watch every frame until it settles.
+      if (!t) schedule();
     };
-    const schedule = () => {
+    function schedule() {
       if (!frame) frame = requestAnimationFrame(measure);
-    };
+    }
     vv.addEventListener("resize", schedule);
     vv.addEventListener("scroll", schedule);
     window.addEventListener("resize", schedule);
@@ -795,10 +832,29 @@ export default function LogDialog({
       : "";
   }, [keyboard]);
   // Writing the note with the on-screen keyboard: the visibility line and
-  // Log watch / Save step aside for the note (back once the keyboard goes,
-  // e.g. iOS's checkmark, or focus leaves the note).
+  // Log watch / Save step aside for the note. They come back only in their
+  // resting place: when focus moves to the tag field (the keyboard stays,
+  // so above it), or once the keyboard has gone and the sheet has settled
+  // (the session above ends: same render as the keyboard padding going), never
+  // while the keyboard is still sliding away. `writingOnKeyboard` keeps its
+  // name for "the footer is stepped aside".
   const [noteFocused, setNoteFocused] = useState(false);
-  const writingOnKeyboard = keyboardUp && noteFocused;
+  const writingOnKeyboard = keyboardUp && (noteFocused || !tagFocused);
+  // A short fade as they come back (none with reduced motion: globals.css).
+  const footerRef = useRef<HTMLDivElement>(null);
+  const visibilityRowRef = useRef<HTMLDivElement>(null);
+  const footerWasAside = useRef(writingOnKeyboard);
+  useLayoutEffect(() => {
+    if (footerWasAside.current && !writingOnKeyboard) {
+      for (const el of [footerRef.current, visibilityRowRef.current]) {
+        if (!el) continue;
+        el.classList.remove("sheet-footer-in");
+        void el.offsetWidth;
+        el.classList.add("sheet-footer-in");
+      }
+    }
+    footerWasAside.current = writingOnKeyboard;
+  }, [writingOnKeyboard]);
   // While a press on the header's Log / Save is under way: keeps that button
   // in place even if the press blurs the note first (see headerCta below).
   const [ctaHeld, setCtaHeld] = useState(false);
@@ -1016,12 +1072,8 @@ export default function LogDialog({
     }
     const flicked = state.velocity > FLICK_PX_PER_MS && state.dy > FLICK_MIN_PX;
     if (state.dy > DISMISS_PX || flicked) {
-      if (!askBeforeClose) {
-        onClose();
-        return;
-      }
-      // A note worth keeping: spring back and ask first.
-      requestClose();
+      onClose();
+      return;
     }
     panel.style.transition = "transform .2s cubic-bezier(.32,.72,0,1)";
     panel.style.transform = "translateY(0)";
@@ -1503,71 +1555,6 @@ export default function LogDialog({
     const key = draftKeyFor(rkey);
     if (store && key) clearDraft(store, key);
   }
-  // Closing with a note worth keeping asks first (X, drag down, backdrop,
-  // Escape, Back): "Discard this note?". Below the threshold it closes as
-  // before and the short draft stays autosaved. A successful log or save
-  // closes without asking; leaving for the sheet's own sign-in isn't closing.
-  const savedNote = view.kind === "edit" ? (view.watch.note ?? "") : "";
-  const askBeforeClose =
-    (view.kind === "log" || view.kind === "edit") &&
-    !submitting &&
-    needsDiscardConfirm(note, savedNote);
-  const [discardAsk, setDiscardAsk] = useState(false);
-  const discardThen = useRef<{ action: () => void; closes: boolean }>({ action: () => {}, closes: true });
-  const focusBefore = useRef<HTMLElement | null>(null);
-  const keepButtonRef = useRef<HTMLButtonElement>(null);
-  // The text field that last lost focus: a tap on X or a drag of the header
-  // blurs the note (and on iOS drops the keyboard) before the ask; "Keep
-  // writing" puts focus back there.
-  const lastField = useRef<{ el: HTMLElement; at: number } | null>(null);
-  useEffect(() => {
-    const onOut = (e: FocusEvent) => {
-      const t = e.target;
-      if (t instanceof HTMLTextAreaElement || t instanceof HTMLInputElement) {
-        lastField.current = { el: t, at: Date.now() };
-      }
-    };
-    document.addEventListener("focusout", onOut);
-    return () => document.removeEventListener("focusout", onOut);
-  }, []);
-  function guardDismiss(action: () => void, closes = true) {
-    // Escape or the backdrop while asking: keep writing.
-    if (discardAsk) {
-      keepWriting();
-      return;
-    }
-    if (!askBeforeClose) {
-      action();
-      return;
-    }
-    discardThen.current = { action, closes };
-    const active = document.activeElement;
-    const recent = lastField.current && Date.now() - lastField.current.at < 1500 ? lastField.current.el : null;
-    focusBefore.current =
-      active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement ? active : recent;
-    setDiscardAsk(true);
-  }
-  function requestClose() {
-    guardDismiss(onClose);
-  }
-  function keepWriting() {
-    setDiscardAsk(false);
-    const el = focusBefore.current;
-    // Back where they were, keyboard and all (the tap is a user gesture).
-    if (el && el.isConnected) el.focus();
-  }
-  function discardNote() {
-    const { action, closes } = discardThen.current;
-    setDiscardAsk(false);
-    const store = draftStore();
-    const key = draftKeyFor(view.kind === "edit" ? view.watch.rkey : undefined);
-    if (store && key) clearDraft(store, key);
-    if (closes) draftDone.current = true;
-    action();
-  }
-  useEffect(() => {
-    if (discardAsk) keepButtonRef.current?.focus();
-  }, [discardAsk]);
 
   // Leaving for the Friends / Private sign-in: keep the draft now and note
   // where to reopen the sheet on the way back (LogDraftReopener).
@@ -1735,6 +1722,7 @@ export default function LogDialog({
             back (-mt-2) so it sits close under the text. */}
         {noteText && shownVisibility && (
           <div
+            ref={visibilityRowRef}
             className={`${expanded ? "" : "-mt-2"} ${writingOnKeyboard ? "hidden" : "flex"} items-center justify-between gap-3`}
           >
             <span className="text-sm text-gray-500">Note visibility</span>
@@ -2046,7 +2034,7 @@ export default function LogDialog({
         <div className="-mb-2 mt-1 flex justify-between">
           <button
             type="button"
-            onClick={() => guardDismiss(() => backFromEdit(siblings), Boolean(editRkey))}
+            onClick={() => backFromEdit(siblings)}
             disabled={submitting}
             className={`${textButtonClass} -ml-3`}
           >
@@ -2110,7 +2098,7 @@ export default function LogDialog({
 
   return (
     <Sheet
-      onClose={requestClose}
+      onClose={onClose}
       panelRef={panelRef}
       maxHeight="sheet-tall"
       labelledBy={headingId}
@@ -2148,14 +2136,15 @@ export default function LogDialog({
             </p>
           </div>
           {/* A fixed slot, so the title never reflows when the X and the
-              header's Log / Save swap. */}
+              header's Log / Save swap (they swap with the footer: only once
+              the keyboard has settled). */}
           <div className="flex w-16 shrink-0 justify-end">
-            {headerCta ?? <SheetClose onClick={requestClose} />}
+            {headerCta ?? <SheetClose onClick={onClose} />}
           </div>
         </div>
       </div>
 
-      <div className="relative flex min-h-0 flex-1 flex-col">
+      <div className="flex min-h-0 flex-1 flex-col">
         <div
           ref={scrollRef}
           className={`min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-5 ${
@@ -2167,30 +2156,8 @@ export default function LogDialog({
 
         {/* With the keyboard up the home indicator is under it: no safe-area
             padding; while the note is being written the footer steps aside. */}
-        {discardAsk && (
-          // Asked in the sheet itself, over its content, before it closes.
-          <div
-            role="alertdialog"
-            aria-modal="true"
-            aria-labelledby={`${headingId}-discard`}
-            className="sheet-pad-bottom absolute inset-x-0 bottom-0 z-20 border-t border-white/[0.07] bg-sheet px-5 pt-4"
-          >
-            <p id={`${headingId}-discard`} className="pb-3 text-center text-sm text-gray-200">
-              Discard this note?
-            </p>
-            <button ref={keepButtonRef} type="button" onClick={keepWriting} className={primaryClass}>
-              Keep writing
-            </button>
-            <button
-              type="button"
-              onClick={discardNote}
-              className={`${textButtonClass} -mb-2 mt-1 w-full !text-red-300`}
-            >
-              Discard
-            </button>
-          </div>
-        )}
         <div
+          ref={footerRef}
           className={
             writingOnKeyboard && (view.kind === "log" || view.kind === "edit")
               ? "hidden"
