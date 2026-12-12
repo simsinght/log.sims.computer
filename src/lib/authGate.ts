@@ -63,6 +63,7 @@ const PUBLIC_PREFIXES = [
   // shell itself (src/lib/preview/targets.ts).
   "/og/",
   "/install/", // install-page screenshots
+  "/signup-providers/", // provider marks in /login's "Create an account"
   "/_next/static/", // build assets (the login page needs them)
   "/_next/webpack-hmr", // dev only
   "/__nextjs", // dev overlay endpoints (dev only)

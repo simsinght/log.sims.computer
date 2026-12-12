@@ -43,7 +43,32 @@ check(
 check("Bluesky first and preselected", SIGNUP_PROVIDERS[0].host === "bsky.social" && DEFAULT_SIGNUP_PROVIDER === SIGNUP_PROVIDERS[0]);
 check("Blacksky listed (blacksky.app)", SIGNUP_PROVIDERS.some((p) => p.id === "blacksky" && p.host === "blacksky.app"));
 check("names present and short", SIGNUP_PROVIDERS.every((p) => p.name.trim().length > 0 && p.name.length <= 24));
-check("notes, when present, one short line", SIGNUP_PROVIDERS.every((p) => p.note === undefined || (p.note.length > 0 && p.note.length <= 28 && !/[\n.!]$/.test(p.note))));
+check(
+  "every provider has a blurb of 20-90 characters on one line",
+  SIGNUP_PROVIDERS.every((p) => p.blurb.length >= 20 && p.blurb.length <= 90 && p.blurb === p.blurb.trim() && !/\n/.test(p.blurb)),
+  SIGNUP_PROVIDERS.map((p) => [p.id, p.blurb.length]),
+);
+check("every blurb names its source (an https URL)", SIGNUP_PROVIDERS.every((p) => { try { return new URL(p.blurbSource).protocol === "https:"; } catch { return false; } }));
+check(
+  "every icon is a local file that exists (from an https source), or a one-letter monogram",
+  SIGNUP_PROVIDERS.every((p) =>
+    p.icon.kind === "monogram"
+      ? /^[A-Z0-9]$/.test(p.icon.letter)
+      : /^\/signup-providers\/[a-z0-9-]+\.(svg|png)$/.test(p.icon.src) &&
+        fs.existsSync(new URL(`../public${p.icon.src}`, import.meta.url)) &&
+        new URL(p.icon.iconSource).protocol === "https:",
+  ),
+  SIGNUP_PROVIDERS.map((p) => p.icon),
+);
+check(
+  "SVG marks carry no script or external reference",
+  SIGNUP_PROVIDERS.every((p) => {
+    if (p.icon.kind !== "image" || !p.icon.src.endsWith(".svg")) return true;
+    const svg = fs.readFileSync(new URL(`../public${p.icon.src}`, import.meta.url), "utf8");
+    return !/<script|\bon[a-z]+=|href=|url\((?!#)/i.test(svg);
+  }),
+);
+check("the marks are served to signed-out visitors", /"\/signup-providers\/"/.test(fs.readFileSync(new URL("../src/lib/authGate.ts", import.meta.url), "utf8")));
 check("fallback sign-up pages are https URLs", SIGNUP_PROVIDERS.every((p) => { try { return new URL(p.signUpUrl).protocol === "https:"; } catch { return false; } }));
 
 console.log("lookups");
