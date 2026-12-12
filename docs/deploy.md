@@ -53,7 +53,11 @@ serves all three domains (`docs/architecture.md` → Hosts).
   `/api/auth/test-login`, `/api/debug/**` and the settings "Load sample
   export" button answer 404 in a production build unless
   `TVLOG_DEBUG_ROUTES=on` (the Aviator preview script sets it); test-login
-  and the sample import also need the `ATP_TEST_*` credentials.
+  and the sample import also need the `ATP_TEST_*` credentials. Password
+  sign-in (`/api/auth/password-login`) is off in production too; for live
+  tests with the test or probe accounts, set `TVLOG_PASSWORD_SIGNIN_KEY` (a
+  random 32+ character secret, in the project's `.env` only) and use
+  `/login?password=<key>`. Leave it unset otherwise.
   `restart: unless-stopped` gives start-on-boot; no Task Scheduler needed.
 - **Ingress on the NAS**: either a Web Station web portal bound to the
   Container Manager project (hostname `tvlog.sims.computer` → container 3000),

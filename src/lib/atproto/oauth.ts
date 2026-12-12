@@ -319,13 +319,18 @@ export async function authorizeWithFallback(
   tag: OAuthClientTag,
   input: string,
   origin: string = PRIMARY_ORIGIN,
+  // `prompt: "create"` (OpenID Connect Prompt Create, which the reference
+  // atproto authorization server implements): open the provider's sign-up
+  // step instead of its sign-in ("Create an account", /api/auth/signup).
+  // Sent in the pushed authorization request with everything else.
+  extra: { prompt?: "create" } = {},
 ): Promise<URL> {
   const client = await getOAuthClient(tag, origin);
   const { request, fallbacks } = clientScopes(tag);
   const attempts = [request, ...fallbacks];
   for (let i = 0; ; i++) {
     try {
-      return await client.authorize(input, { scope: attempts[i] });
+      return await client.authorize(input, { ...extra, scope: attempts[i] });
     } catch (err) {
       if (!isInvalidScope(err) || i === attempts.length - 1) throw err;
       console.warn("[oauth] scope refused; retrying with the next scope", {

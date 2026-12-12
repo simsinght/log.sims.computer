@@ -260,7 +260,7 @@ console.log("client metadata and authorize");
   const oauth = src("src/lib/atproto/oauth.ts");
   check("metadata: spaces client declares clientScopes(spaces)", /"spaces-client-metadata\.json", scope: clientScopes\("spaces"\)\.metadata/.test(oauth));
   check("metadata: default client declares clientScopes(default)", /"client-metadata\.json", scope: clientScopes\("default"\)\.metadata/.test(oauth));
-  check("authorize asks for clientScopes' request, then its fallbacks", /const \{ request, fallbacks \} = clientScopes\(tag\)/.test(oauth) && /client\.authorize\(input, \{ scope: attempts\[i\] \}\)/.test(oauth));
+  check("authorize asks for clientScopes' request, then its fallbacks", /const \{ request, fallbacks \} = clientScopes\(tag\)/.test(oauth) && /client\.authorize\(input, \{ \.\.\.extra, scope: attempts\[i\] \}\)/.test(oauth));
   check("oauth.ts defines no scope literal of its own", !/"atproto[ "]/.test(oauth));
   const direct = walk("src/app").filter((f) => /\.authorize\(/.test(src(f)));
   check("routes authorize only through authorizeWithFallback", direct.length === 0, direct);

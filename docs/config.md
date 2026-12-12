@@ -34,7 +34,8 @@ file. It also fails when the code reads a name this table doesn't list. Producti
 | `TVLOG_METRICS_INTERVAL_S` | 300 | Metrics sampling interval in seconds (min 1) | `config.ts` `metricsIntervalMs()`, for `src/lib/metrics/server.ts` |
 | `TVLOG_METRICS_TOKEN` | unset: only the owner's session can read `/api/metrics` | Bearer token for `/api/metrics` | `config.ts` `metricsToken()`, for `src/app/api/metrics/route.ts` |
 | `SPACES_PDS_HOSTS` | none (adds to the built-in list) | Extra comma-separated PDS hostnames whose accounts keep their diary in a space when they have no settings record | `config.ts` `extraSpacesHosts()`, for `src/lib/atproto/spaces-hosts.ts` |
-| `TVLOG_DEBUG_ROUTES` | off in a production build; always on under `next dev` | `on` serves `/api/auth/test-login`, `/api/debug/**` and the sample import in a production build. Only the Aviator preview sets it; never production | `src/lib/debugRoutes.ts` |
+| `TVLOG_DEBUG_ROUTES` | off in a production build; always on under `next dev` | `on` serves `/api/auth/test-login`, `/api/debug/**`, the sample import and password sign-in in a production build. Only the Aviator preview sets it; never production | `src/lib/debugRoutes.ts` |
+| `TVLOG_PASSWORD_SIGNIN_KEY` | unset: no password sign-in in production | A secret (32+ characters) that turns password sign-in on in production **for requests that present it**: `/login?password=<key>` shows a password form, or `POST /api/auth/password-login` with header `X-Tvlog-Password-Key: <key>`. For live tests with the test and probe accounts; everyone else signs in with OAuth and sees no password option. Without it, `/api/auth/password-login` answers 404. Keep it in the server's `.env` only, never in the repo or a log | `src/lib/debugRoutes.ts` `passwordSignInAllowed()` |
 
 ## Friends, guests and limits
 

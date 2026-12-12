@@ -405,6 +405,13 @@ export function createTiers(deps: TierDeps) {
     admitSignIn,
     /** Has this DID signed in here before (accounts-seen.json)? Read-only. */
     hasSeen: (did: string) => seen.has(did),
+    /**
+     * Is there a guest place left for an account tvlog has never seen? Read
+     * only. "Create an account" asks before sending someone to a provider:
+     * a brand-new account is always a new guest (the owner can't follow it
+     * yet), so with no place left it would be refused after signing up.
+     */
+    acceptingNewGuests: () => guestCount() < deps.guestCeiling,
     noteSeen,
     refresh,
     refreshForSignIn,

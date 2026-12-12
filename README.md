@@ -54,10 +54,11 @@ but new accounts are capped, and things change often.
 
 ## Your data
 
-Everything you write lives in your atproto account (on Bluesky's servers or your own PDS), not in
-tvlog. Sign-in is atproto OAuth, asking only for tvlog's own record types: tvlog can't see or touch
-your Bluesky posts, follows or profile. If tvlog disappeared, your history would still be in your
-account.
+Everything you write lives in your atproto account (with Bluesky, another provider or your own
+PDS), not in tvlog. Sign-in is atproto OAuth, asking only for tvlog's own record types: tvlog can't
+see or touch your Bluesky posts, follows or profile. Without an account, "Create an account" on the
+sign-in screen makes one with a provider you choose (Bluesky, Blacksky, Eurosky, and others); tvlog
+never hosts it. If tvlog disappeared, your history would still be in your account.
 
 | NSID | Kind | Where it lives |
 | --- | --- | --- |
@@ -134,7 +135,9 @@ npm run lint
 npm test           # typecheck + every scripts/*-check.* (offline, no secrets)
 ```
 
-Locally, sign in with an app password; OAuth needs the app on a public https URL. The feature
+Locally, sign in with a password at `/login?password` (password sign-in is for testing only:
+`next dev` and previews; production needs `TVLOG_PASSWORD_SIGNIN_KEY`, see docs/config.md); OAuth
+needs the app on a public https URL. The feature
 checks are plain scripts (`node scripts/<name>-check.ts`, or `npm test -- <name>`); CI
 (`.github/workflows/ci.yml`) runs typecheck, lint and `npm test` on every push to main and
 every pull request.
