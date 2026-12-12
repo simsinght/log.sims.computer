@@ -1,25 +1,17 @@
-import { Suspense } from "react";
-import { passwordSignInAllowed } from "@/lib/debugRoutes";
-import LoginForm from "./LoginForm";
+import { redirect } from "next/navigation";
+import type { SearchParams } from "./SignInScreen";
 
-// People sign in with OAuth (a handle, DID or PDS URL) or create an account
-// with a provider. The password form exists for testing only: rendered on
-// /login?password, and only when password sign-in is allowed for this request
-// (@/lib/debugRoutes passwordSignInAllowed: next dev, a preview, or the
-// operator's key as ?password=<key> in production). Otherwise the page has no
-// trace of it.
-export default async function LoginPage({
-  searchParams,
-}: {
-  searchParams: Promise<Record<string, string | string[] | undefined>>;
-}) {
+// /login is an alias: signing in happens at "/" (so an icon saved to the
+// home screen from the sign-in screen launches the app's home). The
+// middleware already redirects here first (signed in: on to `next`; signed
+// out: to "/" with the same query); this is the fallback for anything that
+// reaches the page anyway.
+export default async function LoginAlias({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const sp = await searchParams;
-  const raw = sp.password;
-  const key = typeof raw === "string" ? raw : null;
-  const passwordKey = key !== null && passwordSignInAllowed(key) ? key : null;
-  return (
-    <Suspense>
-      <LoginForm passwordKey={passwordKey} />
-    </Suspense>
-  );
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(sp)) {
+    if (typeof v === "string") q.set(k, v);
+  }
+  const qs = q.toString();
+  redirect(qs ? `/?${qs}` : "/");
 }

@@ -27,7 +27,7 @@ export async function GET(request: NextRequest) {
     // passing reason (SessionUnavailableError; it clears the cookie itself
     // when the session is gone): keep the cookie, offer to try again.
     count("auth.retryShown");
-    return retryPage(next);
+    return retryPage(next, (await getSession()).did ?? null);
   }
   const session = await getSession();
   session.destroy();

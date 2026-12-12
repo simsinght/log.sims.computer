@@ -155,11 +155,24 @@ function RememberedAccountTile({
 
 // The visible height: shrinks when the on-screen keyboard opens (iOS keeps the
 // layout viewport, and so 100dvh, at full height). Null before mount.
+//
+// Never more than the layout viewport: an installed iPhone app whose status
+// bar is not translucent can report a visual viewport (and 100dvh) as tall
+// as the whole screen while the page itself starts below the status bar, so
+// a page that tall overflows by the status bar's height and its bottom line
+// ("Create an account") ends up under the home indicator.
 function useVisibleHeight(): number | null {
   const [height, setHeight] = useState<number | null>(null);
   useEffect(() => {
     const vv = window.visualViewport;
-    const update = () => setHeight(vv ? vv.height : window.innerHeight);
+    const update = () =>
+      setHeight(
+        Math.min(
+          vv ? vv.height : Infinity,
+          window.innerHeight,
+          document.documentElement.clientHeight || Infinity,
+        ),
+      );
     update();
     (vv ?? window).addEventListener("resize", update);
     return () => (vv ?? window).removeEventListener("resize", update);
@@ -181,7 +194,10 @@ const PENDING_RESET_MS = 20_000;
 
 export default function LoginForm({ passwordKey }: { passwordKey: string | null }) {
   const searchParams = useSearchParams();
-  const errorCode = searchParams.get("error");
+  // Read once: the one-off params (error, signup, password) leave the
+  // address bar right after (below), so an icon saved from here, or a later
+  // launch, never shows a stale error.
+  const [errorCode] = useState(() => searchParams.get("error"));
   const message = errorCode ? ERROR_MESSAGES[errorCode] : null;
   const isNotice = !!errorCode && NOTICE_CODES.has(errorCode);
   // Where to land after sign-in (set by the auth gate); same-origin paths only.
@@ -199,16 +215,19 @@ export default function LoginForm({ passwordKey }: { passwordKey: string | null 
   const passwordSectionRef = useRef<HTMLElement>(null);
   // "Create an account": open on arrival when a sign-up start came back
   // failed (?signup=<provider id>, or ?signup=error).
-  const signupParam = searchParams.get("signup");
+  const [signupParam] = useState(() => searchParams.get("signup"));
   const [signupOpen, setSignupOpen] = useState(signupParam !== null);
   const signupFailed = signupProviderById(signupParam);
   const passwordForm = passwordKey !== null;
-  // The operator's key (?password=<key>, production testing only) doesn't stay
-  // in the address bar; the form keeps it to send with the sign-in.
+  // One-off params leave the address bar once read: an error or a failed
+  // sign-up start (shown from state above), and the operator's key
+  // (?password=<key>, production testing only; the form keeps it to send
+  // with the sign-in). `next` stays: the sign-in still needs it.
   useEffect(() => {
-    if (!passwordKey) return;
     const url = new URL(window.location.href);
-    url.searchParams.delete("password");
+    const drop = ["error", "signup", ...(passwordKey ? ["password"] : [])].filter((k) => url.searchParams.has(k));
+    if (!drop.length) return;
+    for (const k of drop) url.searchParams.delete(k);
     window.history.replaceState(window.history.state, "", url.toString());
   }, [passwordKey]);
   // Read after mount (localStorage isn't there during the server render).

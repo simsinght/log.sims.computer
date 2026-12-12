@@ -74,7 +74,7 @@ check("agent: destroy only behind sessionIsGone", /if \(!sessionIsGone\(kind\)\)
 check("agent: counts every failure and every cleared cookie by class", /count\(`auth\.restoreFailed\.\$\{kind\}`\)/.test(oauthBranch) && /count\(`auth\.cookieCleared\.\$\{kind\}`\)/.test(oauthBranch));
 const expired = read("src/app/api/auth/expired/route.ts");
 const catchBlock = expired.slice(expired.indexOf("} catch"), expired.indexOf("const session = await getSession()"));
-check("expired: a passing failure answers the retry page, no destroy, no /login", /return retryPage\(next\)/.test(catchBlock) && !/destroy|loginPath/.test(catchBlock));
+check("expired: a passing failure answers the retry page, no destroy, no /login", /return retryPage\(next, /.test(catchBlock) && !/destroy|loginPath/.test(catchBlock));
 const retry = read("src/app/api/auth/expired/retryPage.ts");
 check("retry page: 503, no-store, Try again to next, no Set-Cookie", /status: 503/.test(retry) && /no-store/.test(retry) && /Try again/.test(retry) && !/set-cookie/i.test(retry));
 const route = read("src/lib/route.ts");

@@ -1,8 +1,6 @@
-import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getAuthedAgent } from "@/lib/atproto/agent";
 import { getSession } from "@/lib/session";
-import { TAGLINE } from "@/lib/siteCopy";
 import { resolveRouting } from "@/lib/atproto/routing";
 import { errFields } from "@/lib/errors";
 import type { WatchingResult } from "@/lib/watching";
@@ -21,27 +19,19 @@ import { DISCOVER_WAIT_MS, activityRowShows, trendingWithin, type DiscoverItem }
 import { discoverRowFor } from "@/lib/discoverServer";
 import type { RecordRouting } from "@/lib/atproto/routing";
 import { hasDid } from "@/lib/authedAgent";
+import SignInScreen, { type SearchParams } from "@/app/login/SignInScreen";
 
 export const dynamic = "force-dynamic";
 
-function Landing() {
-  return (
-    <div className="flex flex-1 flex-col items-center justify-center bg-background px-6 text-center text-foreground">
-      <h1 className="text-6xl font-bold tracking-tight">tvlog</h1>
-      <p className="mt-4 text-lg text-gray-400">{TAGLINE}</p>
-      <Link
-        href="/login"
-        className="mt-10 rounded-full bg-white px-8 py-3 text-base font-semibold text-black transition-colors hover:bg-gray-200"
-      >
-        Sign in
-      </Link>
-    </div>
-  );
-}
-
-export default async function Home() {
+export default async function Home({
+  searchParams,
+}: {
+  searchParams: Promise<SearchParams>;
+}) {
   const session = await getSession();
-  if (!session.did) return <Landing />;
+  // Signed out, "/" is the sign-in screen (so an icon saved from it launches
+  // here, and signed in, home).
+  if (!session.did) return <SignInScreen searchParams={await searchParams} />;
   // The account's first sign-in here: the welcome, once (src/lib/welcome.ts).
   if (session.welcome) redirect("/api/welcome/start");
 

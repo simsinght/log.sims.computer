@@ -28,7 +28,7 @@ export const runtime = "nodejs";
 //   back to /login, where the chooser links the provider's own sign-up page.
 
 function back(origin: string, query: string): NextResponse {
-  return NextResponse.redirect(new URL(`/login?${query}`, origin), { status: 302 });
+  return NextResponse.redirect(new URL(`/?${query}`, origin), { status: 302 });
 }
 
 export async function GET(request: NextRequest) {

@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import { loginPath } from "@/lib/authGate";
 
 function esc(s: string): string {
   return s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -10,9 +9,13 @@ function esc(s: string): string {
  * couldn't be reached: the session stays, nothing is cleared. Plain HTML in
  * the app's colours; `next` is already a safe same-origin path.
  */
-export function retryPage(next: string): NextResponse {
+export function retryPage(next: string, did: string | null): NextResponse {
   const again = esc(next);
-  const signIn = esc(loginPath(next));
+  // Signing in again for this same account (the sign-in screen itself would
+  // pass a signed-in visitor straight on to `next`).
+  const signIn = esc(
+    did ? `/api/auth/login?${new URLSearchParams({ handle: did, next })}` : "/",
+  );
   const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
