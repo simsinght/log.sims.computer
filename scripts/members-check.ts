@@ -188,7 +188,7 @@ console.log("the directory's refresh (fakes)");
 console.log("schema: v9 -> v10");
 {
   const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite");
-  check("ladder ends at v15", SCHEMA_VERSION === 15, SCHEMA_VERSION);
+  check("ladder ends at v16", SCHEMA_VERSION === 16, SCHEMA_VERSION);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "members-mig-"));
   const file = path.join(dir, "appview.sqlite");
   const s = openStore(file);
@@ -211,7 +211,7 @@ console.log("schema: v9 -> v10");
   check("set up: a v9 file with a reconciled account", (raw.prepare("SELECT last_reconcile_at AS t FROM accounts").get() as { t: number }).t === 99);
   raw.close();
   const m = openStore(file);
-  check("opens at v15", m.schemaVersion() === 15);
+  check("opens at v16", m.schemaVersion() === 16);
   check("every account re-reads (settings now indexed)", m.getAccount(A)?.lastReconcileAt === null && m.getAccount(A)?.settingsIndexedAt === null);
   check("an account only a tvlog follow explains is not a member", !m.isMember(B));
   check("an account with logs is", m.isMember(C) && m.isMember(A));

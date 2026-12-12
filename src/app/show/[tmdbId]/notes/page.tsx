@@ -7,9 +7,9 @@ import { getSession, type AppSession } from "@/lib/session";
 import { friendsRouteFor } from "@/lib/friendsNotes/access";
 import { currentTier, takeGuestProfileRead } from "@/lib/tiers/server";
 import { getShowDetail } from "@/lib/tmdb";
-import { PAGE_ROWS, friendsNotesHere, ownNotesHere, type HereNote, type Where } from "@/lib/notesHere";
+import { PAGE_ROWS, friendsOnlyHere, mergeNotes, ownNotesHere, publicNotesHere, type HereNote, type Where } from "@/lib/notesHere";
 import { episodeHref, notesHref, seasonHref, showHref } from "@/lib/routes";
-import { HereRow, TabsControl, type NotesTab } from "@/components/NotesTabs";
+import { EMPTY_LINE, HereRow, TabsControl, type NotesTab } from "@/components/NotesTabs";
 import { FriendNotesGrant } from "@/components/DiaryNotes";
 import { Page, PageTitle } from "@/components/ui/Page";
 
@@ -37,19 +37,24 @@ async function Rows({
   let items: HereNote[] = [];
   let needsGrant = false;
   try {
-    if (who === "friends") {
+    if (who === "following") {
       const route = await friendsRouteFor(agent, session);
       const tier = await currentTier();
-      const r = await friendsNotesHere({
-        agent,
-        viewer: agent.did,
-        access: route?.access,
-        where,
-        guest: tier?.tier === "guest" ? takeGuestProfileRead : undefined,
-        full: true,
-      });
-      items = r.items;
+      const [pub, r] = await Promise.all([
+        publicNotesHere(agent.did, where, "following", true),
+        friendsOnlyHere({
+          agent,
+          viewer: agent.did,
+          access: route?.access,
+          where,
+          guest: tier?.tier === "guest" ? takeGuestProfileRead : undefined,
+          full: true,
+        }),
+      ]);
+      items = mergeNotes(pub, r.items);
       needsGrant = r.needsGrant;
+    } else if (who === "all") {
+      items = await publicNotesHere(agent.did, where, "all", true);
     } else {
       items = await ownNotesHere(agent.did, where);
     }
@@ -61,7 +66,7 @@ async function Rows({
   if (slice.length === 0) {
     return (
       <>
-        <p className="py-3 text-sm text-gray-500">{who === "friends" ? "No notes from friends here yet." : "You haven’t written a note here yet."}</p>
+        <p className="py-4 text-sm text-gray-500" data-notes-empty>{EMPTY_LINE[who]}</p>
         {needsGrant && <FriendNotesGrant />}
       </>
     );
@@ -86,7 +91,7 @@ async function Rows({
 
 /**
  * Every note on a show, one season or one episode (the Notes section's "All
- * notes"), Friends | You, newest first, 30 a page (src/lib/notesHere.ts).
+ * notes"), All | Following | You, newest first, 30 a page (src/lib/notesHere.ts).
  */
 export default async function ShowNotesPage({
   params,
@@ -102,7 +107,7 @@ export default async function ShowNotesPage({
   const sp = await searchParams;
   const season = int(sp.season);
   const episode = season === undefined ? undefined : int(sp.episode);
-  const who: NotesTab = sp.who === "you" ? "you" : "friends";
+  const who: NotesTab = sp.who === "you" ? "you" : sp.who === "all" ? "all" : "following";
   const page = Math.max(1, Math.min(int(sp.page) ?? 1, 100));
   const show = await getShowDetail(tmdbId).catch(() => null);
   if (!show) notFound();
@@ -120,11 +125,12 @@ export default async function ShowNotesPage({
           </Link>
         </p>
         <PageTitle>Notes</PageTitle>
-        <div className="mt-2">
+        <div className="mt-4">
           <TabsControl
             tab={who}
             hrefs={{
-              friends: notesHref(tmdbId, { season, episode, who: "friends" }),
+              all: notesHref(tmdbId, { season, episode, who: "all" }),
+              following: notesHref(tmdbId, { season, episode, who: "following" }),
               you: notesHref(tmdbId, { season, episode, who: "you" }),
             }}
           />

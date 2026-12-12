@@ -89,11 +89,12 @@ export function tagHistoryHref(tag: string): string {
 
 /**
  * Every note on a show, one season or one episode (the Notes section's
- * "All notes"): `who` picks the tab, friends' or your own.
+ * "All notes"): `who` picks the tab: everyone's, the people you follow, or
+ * your own.
  */
 export function notesHref(
   tmdbId: number,
-  opts: { season?: number; episode?: number; who?: "friends" | "you" } = {},
+  opts: { season?: number; episode?: number; who?: "all" | "following" | "you" } = {},
 ): string {
   const p = new URLSearchParams();
   if (opts.season !== undefined) p.set("season", String(opts.season));

@@ -2,10 +2,11 @@
  * Offline checks for the Notes section's Friends | You and "Watched by" on
  * show / season / episode pages (src/lib/appview/peopleHereStore.ts,
  * src/lib/notesHere.ts, src/components/NotesTabs.tsx), on a temp SQLite:
- *  - Friends' public notes: current mutuals only (a one-way follow, either
- *    way, is not enough); never a diary kept in a space; the public diary of
- *    an account indexed here, else its network_logs; scoped to the show,
- *    season, episode; the viewer's own never;
+ *  - public notes, All (everyone) and Following (the viewer's tvlog
+ *    follows, as Activity and Watched by); never a diary kept in a space;
+ *    the public diary of an account indexed here, else its network_logs;
+ *    scoped to the show, season, episode; the viewer's own never; read
+ *    along the v16 indexes;
  *  - Watched by: the people the viewer follows on tvlog (the Activity row's
  *    `follows`), one per person, any episode of a show, newest first, with
  *    the total; their public note on an episode;
@@ -28,7 +29,7 @@ function check(name: string, cond: boolean, detail?: unknown): void {
 const src = (p: string) => fs.readFileSync(p, "utf8");
 const { openStore } = await import("../src/lib/appview/store.ts");
 const { WATCH } = await import("../src/lib/appview/derive.ts");
-const { previewRows } = await import("../src/lib/notesHere.ts");
+const { previewRows, mergeNotes } = await import("../src/lib/notesHereCore.ts");
 const { notesHref } = await import("../src/lib/routes.ts");
 
 const V = "did:plc:vvvvvvvvvvvvvvvvvvvvvvvv";
@@ -72,14 +73,20 @@ for (const d of [M, S, F, B, V]) s.commitStage(d, [], new Set(), { pages: 1, ms:
 s.networkUpsert(N, { rkey: "n1", note: "Network mutual note.", tmdbId: 100, season: 1, episode: 4, watchedMs: now - 30 * 60_000, watchedAtPrecision: null, createdMs: now - 30 * 60_000 }, now, 30);
 s.networkUpsert(M, { rkey: "m1", note: "Mutual public note S1E1.", tmdbId: 100, season: 1, episode: 1, watchedMs: now - 3600_000, watchedAtPrecision: null, createdMs: now - 3600_000 }, now, 30);
 
-const show = s.mutualPublicNotes(V, { tmdbId: 100 }, 50);
-check("show: mutuals' public notes, newest first (index + network_logs, no duplicates)", show.map((r) => r.rkey).join() === "n1,m1,m3,m2", show.map((r) => r.rkey));
-check("never a space diary, a one-way follow (either way) or the viewer's own", !show.some((r) => ["s1", "f1", "b1", "v1"].includes(r.rkey)));
-check("season scope", s.mutualPublicNotes(V, { tmdbId: 100, season: 2 }, 50).map((r) => r.rkey).join() === "m3");
-check("episode scope", s.mutualPublicNotes(V, { tmdbId: 100, season: 1, episode: 2 }, 50).map((r) => r.rkey).join() === "m2");
-check("a log without a note is no note", s.mutualPublicNotes(V, { tmdbId: 200 }, 50).length === 0);
-
 s.setTvlogRowFollows(V, [M, S, N, F]);
+const all = s.publicNotesHere(V, { tmdbId: 100 }, 50, "all");
+check("All: everyone's public notes, newest first (index + network_logs, no duplicates): followed, mutual, a fan", all.map((r) => r.rkey).join() === "n1,m1,m3,m2,b1,f1", all.map((r) => r.rkey));
+check("never a space diary or the viewer's own", !all.some((r) => ["s1", "v1"].includes(r.rkey)));
+const fol = s.publicNotesHere(V, { tmdbId: 100 }, 50, "following");
+check("Following: the people the viewer follows (Activity's follows: one-way counts), not someone who only follows the viewer", fol.map((r) => r.rkey).join() === "n1,m1,m3,m2,f1", fol.map((r) => r.rkey));
+check("signed out (no viewer): All has everyone, nobody excluded", s.publicNotesHere(null, { tmdbId: 100 }, 50, "all").map((r) => r.rkey).includes("v1"));
+check("season scope", s.publicNotesHere(V, { tmdbId: 100, season: 2 }, 50, "all").map((r) => r.rkey).join() === "m3");
+check("episode scope", s.publicNotesHere(V, { tmdbId: 100, season: 1, episode: 2 }, 50, "all").map((r) => r.rkey).join() === "m2");
+check("the limit keeps the newest", s.publicNotesHere(V, { tmdbId: 100 }, 2, "all").map((r) => r.rkey).join() === "n1,m1");
+check("a log without a note is no note", s.publicNotesHere(V, { tmdbId: 200 }, 50, "all").length === 0);
+check("the preview reads go along the new indexes", s.explain(`SELECT w.rkey FROM watches w WHERE w.has_note = 1 AND w.tmdb_id = ? ORDER BY w.watched_ms DESC LIMIT 12`, "100").some((l) => /watches_notes_by_show/.test(l)) && s.explain(`SELECT w.rkey FROM watches w WHERE w.has_note = 1 AND w.tmdb_id = ? AND w.season = ? AND w.episode = ? ORDER BY w.watched_ms DESC LIMIT 12`, "100", 1, 2).some((l) => /watches_notes_by_episode/.test(l)));
+
+
 const w = s.watchersHere(V, { tmdbId: 100 }, 50);
 check("watched by: the viewer's follows (Activity's rule), one row each, newest first; not a space diary", w.rows.map((r) => r.did).join() === [N, M, F].join() && w.total === 3, w);
 check("a show counts any episode (M: 3 logs of it)", w.rows.find((r) => r.did === M)?.logs === 3);
@@ -92,13 +99,20 @@ s.close();
 const note = (author: string, at: string) => ({ key: `${author}/${at}`, author, rkey: at, text: "x", at, home: "public" as const });
 const prev = previewRows([note("a", "5"), note("a", "4"), note("b", "3"), note("c", "2"), note("d", "1")]);
 check("preview: three, newest first, one per person", prev.map((n) => n.author).join() === "a,b,c");
+const thin = previewRows([note("a", "5"), note("a", "4"), note("b", "3"), note("a", "2")]);
+check("preview: fewer people than rows: their next notes fill it, newest first", thin.map((n) => n.key).join() === "a/5,a/4,b/3", thin.map((n) => n.key));
+check("Following merges its two halves, each note once, newest first", mergeNotes([note("a", "3"), note("b", "1")], [note("c", "2"), note("a", "3")]).map((n) => n.key).join() === "a/3,c/2,b/1");
 check("notesHref", notesHref(1, { season: 2, episode: 3, who: "you" }) === "/show/1/notes?season=2&episode=3&who=you" && notesHref(1) === "/show/1/notes");
 
 const tabs = src("src/components/NotesTabs.tsx");
-check("section: control only when both sides have notes; Friends first when they have any", /const both = friends\.length > 0 && you\.length > 0;/.test(tabs) && /useState<NotesTab>\(friends\.length > 0 \? "friends" : "you"\)/.test(tabs) && /\{both && <TabsControl/.test(tabs));
+check("section: all three segments always (a quiet line for an empty tab), none when no tab has a note; Following, else All, else You first", /<TabsControl tab=\{tab\} onChoose=\{setTab\} panelId=\{panelId\} \/>/.test(tabs) && /\{EMPTY_LINE\[tab\]\}/.test(tabs) && /if \(all\.length === 0 && following\.length === 0 && you\.length === 0\) return grantLine;/.test(tabs) && /useState<NotesTab>\(following\.length > 0 \? "following" : all\.length > 0 \? "all" : "you"\)/.test(tabs));
+const seg = src("src/components/ui/SegmentedControl.tsx");
+check("shared segmented control: tablist / tab semantics, arrow keys, full width, 44px, 15px semibold, pressed state", /role="tablist"/.test(seg) && /role: "tab" as const/.test(seg) && /"aria-selected": on/.test(seg) && /e\.key === "ArrowRight"/.test(seg) && /h-11 min-w-0 flex-1 basis-0/.test(seg) && /text-\[15px\] font-semibold/.test(seg) && /active:bg-white\/\[0\.08\]/.test(seg));
+check("public rows render at once; friends-only notes join from a promise in their own Suspense", /<Suspense fallback=\{view\(null\)\}>\s*<WithExtra extra=\{extra\}/.test(tabs) && /render\(use\(extra\)\)/.test(tabs));
 check("preview rows use the three-line clamp", /<HereRow key=\{it\.key\} it=\{it\} short \/>/.test(tabs) && /\.note-clamp\.note-clamp-3 \{\s*-webkit-line-clamp: 3;/.test(src("src/app/globals.css")));
 const here = src("src/lib/notesHere.ts");
 check("friends-only notes stay on their own path (viewer's credential; text never stored)", /friendNotesForPage\(\{/.test(here) && !/setFriendNote|INSERT/.test(here));
+check("the page section never waits on friends-only notes", /const extra = \(async \(\) => \{/.test(src("src/components/ShowNotes.tsx")) && !/await extra/.test(src("src/components/ShowNotes.tsx")));
 check("metrics carry counts only", !/count\([^)]*(did|text|note\b|name)/.test(here.replace(/count\("notesHere\.[a-zA-Z]+"(, [a-z.]+)?\)/g, "")));
 
 console.log(failures === 0 ? "\nall notes-here checks passed" : `\n${failures} notes-here check(s) FAILED`);

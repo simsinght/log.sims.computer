@@ -7,8 +7,8 @@ import type { EpisodeWatch } from "@/lib/watchIndex";
 import { notesHref } from "@/lib/routes";
 import NotesTabs from "@/components/NotesTabs";
 import WatchedByLine from "@/components/WatchedByLine";
-import { PREVIEW_ROWS, friendsNotesHere, ownNotesHere, previewRows, watchedByHere } from "@/lib/notesHere";
-import { EpisodeNotes, FriendNotesGrant } from "@/components/DiaryNotes";
+import { friendsOnlyHere, ownNotesHere, publicNotesHere, watchedByHere } from "@/lib/notesHere";
+import { EpisodeNotes } from "@/components/DiaryNotes";
 import { getAuthedAgent } from "@/lib/atproto/agent";
 import { getSession } from "@/lib/session";
 import { friendsRouteFor } from "@/lib/friendsNotes/access";
@@ -51,11 +51,13 @@ export async function EpisodeNote({
 
 
 /**
- * The Notes section of a show, season or episode page: Friends | You
- * (src/components/NotesTabs.tsx). Friends: public and friends-only notes of
- * current mutuals (src/lib/notesHere.ts); You: the viewer's own. Its own
- * <Suspense fallback={null}>: friends' notes have a hard time budget, and
- * anything that goes wrong renders nothing.
+ * The Notes section of a show, season or episode page: All | Following |
+ * You (src/components/NotesTabs.tsx, src/lib/notesHere.ts). The public rows
+ * (three indexed SQLite reads with a LIMIT, run together) render at once;
+ * the friends-only notes of mutuals go to the client as a promise and join
+ * the Following tab when they arrive (their own time budget). Its own
+ * <Suspense fallback={null}> on the page; anything that goes wrong renders
+ * nothing.
  */
 export async function NotesHere({
   tmdbId,
@@ -72,35 +74,37 @@ export async function NotesHere({
     const agent = await getAuthedAgent();
     const viewer = agent?.did;
     if (!agent || !viewer) return null;
-    const session = await getSession();
-    const route = await friendsRouteFor(agent, session);
-    // The viewer may be an author too: their member list, when due.
-    if (route?.access === "ok") friendsActivity(agent, viewer);
-    const tier = await currentTier();
     const where = { tmdbId, season, episode };
-    const [friends, mine] = await Promise.all([
-      friendsNotesHere({
+    const extra = (async () => {
+      const session = await getSession();
+      const route = await friendsRouteFor(agent, session);
+      // The viewer may be an author too: their member list, when due.
+      if (route?.access === "ok") friendsActivity(agent, viewer);
+      const tier = await currentTier();
+      return friendsOnlyHere({
         agent,
         viewer,
         access: route?.access,
         where,
         guest: tier?.tier === "guest" ? takeGuestProfileRead : undefined,
-      }).catch(() => ({ items: [], needsGrant: false, more: false })),
+      });
+    })().catch(() => ({ items: [], needsGrant: false, more: false }));
+    const [all, following, mine] = await Promise.all([
+      publicNotesHere(viewer, where, "all"),
+      publicNotesHere(viewer, where, "following"),
       ownNotesHere(viewer, where, diary).catch(() => []),
     ]);
-    const friendsPreview = previewRows(friends.items);
-    const youPreview = mine.slice(0, PREVIEW_ROWS);
     return (
       <NotesTabs
-        friends={friendsPreview}
-        you={youPreview}
-        friendsAll={
-          friends.items.length > friendsPreview.length || friends.more
-            ? notesHref(tmdbId, { season, episode, who: "friends" })
-            : null
-        }
-        youAll={mine.length > youPreview.length ? notesHref(tmdbId, { season, episode, who: "you" }) : null}
-        after={friends.needsGrant ? <FriendNotesGrant /> : undefined}
+        all={all}
+        following={following}
+        you={mine}
+        extra={extra}
+        hrefs={{
+          all: notesHref(tmdbId, { season, episode, who: "all" }),
+          following: notesHref(tmdbId, { season, episode, who: "following" }),
+          you: notesHref(tmdbId, { season, episode, who: "you" }),
+        }}
       />
     );
   } catch {

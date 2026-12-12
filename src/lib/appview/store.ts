@@ -538,6 +538,15 @@ const MIGRATIONS: string[] = [
   // 15: replies on notes (./repliesStore.ts): note_replies (DIDs, keys,
   // times; text only for a public reply, which is a public record).
   REPLIES_MIGRATION,
+  // 16: the Notes section of show / season / episode pages (All | Following
+  // | You, ./peopleHereStore.ts): everyone's public notes on one show, or one
+  // episode, newest first, read along an index in watch order with a LIMIT
+  // (the existing ones all lead with the account).
+  `
+  CREATE INDEX IF NOT EXISTS watches_notes_by_show ON watches (tmdb_id, watched_ms) WHERE has_note = 1;
+  CREATE INDEX IF NOT EXISTS watches_notes_by_episode ON watches (tmdb_id, season, episode, watched_ms) WHERE has_note = 1;
+  CREATE INDEX IF NOT EXISTS network_logs_by_show ON network_logs (tmdb_id, season, episode, watched_ms);
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

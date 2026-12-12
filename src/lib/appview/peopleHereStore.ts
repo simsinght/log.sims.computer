@@ -1,8 +1,10 @@
 /**
  * Other people's PUBLIC activity on one show (or season, or episode), for
- * that page: (1) public notes by the viewer's current tvlog mutuals, for the
- * Notes section's Friends tab; (2) who among the people the viewer follows
- * on tvlog logged it, for "Watched by". Public data only, from two sources:
+ * that page: (1) public notes, by everyone (the Notes section's All tab) or
+ * by the people the viewer follows on tvlog (Following); (2) who among the
+ * people the viewer follows logged it ("Watched by"). Following and Watched
+ * by share one audience: the Activity row's `follows`. Public data only,
+ * from two sources:
  *  - `watches` of accounts indexed here whose diary is in their PUBLIC repo
  *    (accounts.routing = 'public', backfill complete): their whole history.
  *    A diary kept in a space is private: never read here.
@@ -51,37 +53,44 @@ function scope(alias: string, where: { season?: number; episode?: number }): { s
 export function peopleHereStore(q: Q) {
   return {
     /**
-     * Public notes on this show / season / episode by `viewer`'s current
-     * mutuals (tv_follows both ways), newest watch first, at most `limit`.
-     * TV episode logs only; the viewer's own are never included.
+     * Public notes on this show / season / episode, newest watch first, at
+     * most `limit`: by everyone the index knows (`audience` "all"), or by
+     * the people `viewer` follows on tvlog ("following": the Activity row's
+     * `follows`). TV episode logs only; never the viewer's own (`viewer`
+     * null: a signed-out reader, nobody excluded). Each source is read with
+     * its own LIMIT along an index in watch order (watches_notes_by_show /
+     * _by_episode, network_logs_by_show; schema v16), then merged.
      */
-    mutualPublicNotes(
-      viewer: string,
+    publicNotesHere(
+      viewer: string | null,
       where: { tmdbId: number; season?: number; episode?: number },
       limit: number,
+      audience: "all" | "following",
     ): PublicNoteRow[] {
-      const mutuals = `SELECT a.subject FROM tv_follows a
-         JOIN tv_follows b ON b.did = a.subject AND b.subject = a.did WHERE a.did = ?`;
+      const me = viewer ?? "";
+      const followed = audience === "following" ? ` AND w.did IN (SELECT did FROM follows WHERE viewer = ?)` : "";
+      const followedN = audience === "following" ? ` AND n.did IN (SELECT did FROM follows WHERE viewer = ?)` : "";
+      const fArgs = audience === "following" ? [me] : [];
       const w = scope("w", where);
       const n = scope("n", where);
-      const rows = q(
-        `SELECT did, rkey, season, episode, note, watched_ms FROM (
-           SELECT w.did, w.rkey, w.season, w.episode, w.note, w.watched_ms FROM watches w
-            WHERE w.tmdb_id = ? AND w.media_type = 'tv' AND w.has_note = 1
-              AND w.season IS NOT NULL AND w.episode IS NOT NULL${w.sql}
-              AND w.did != ? AND w.did IN (${mutuals}) AND w.did IN (${PUBLIC_INDEXED})
-           UNION ALL
-           SELECT n.did, n.rkey, n.season, n.episode, n.note, n.watched_ms FROM network_logs n
-            WHERE n.tmdb_id = ? AND n.note IS NOT NULL AND n.note != ''${n.sql}
-              AND n.did != ? AND n.did IN (${mutuals}) AND n.did NOT IN (${PUBLIC_INDEXED})
-         ) ORDER BY watched_ms DESC, did, rkey LIMIT ?`,
-      ).all(
-        String(where.tmdbId), ...w.args, viewer, viewer,
-        where.tmdbId, ...n.args, viewer, viewer,
-        limit,
-      ) as { did: string; rkey: string; season: number; episode: number; note: string | null; watched_ms: number }[];
-      return rows
+      type Row = { did: string; rkey: string; season: number; episode: number; note: string | null; watched_ms: number };
+      const a = q(
+        `SELECT w.did, w.rkey, w.season, w.episode, w.note, w.watched_ms FROM watches w
+          WHERE w.has_note = 1 AND w.tmdb_id = ?${w.sql} AND w.media_type = 'tv'
+            AND w.season IS NOT NULL AND w.episode IS NOT NULL
+            AND w.did != ? AND w.did IN (${PUBLIC_INDEXED})${followed}
+          ORDER BY w.watched_ms DESC LIMIT ?`,
+      ).all(String(where.tmdbId), ...w.args, me, ...fArgs, limit) as Row[];
+      const b = q(
+        `SELECT n.did, n.rkey, n.season, n.episode, n.note, n.watched_ms FROM network_logs n
+          WHERE n.tmdb_id = ?${n.sql} AND n.note IS NOT NULL AND n.note != ''
+            AND n.did != ? AND n.did NOT IN (${PUBLIC_INDEXED})${followedN}
+          ORDER BY n.watched_ms DESC LIMIT ?`,
+      ).all(where.tmdbId, ...n.args, me, ...fArgs, limit) as Row[];
+      return [...a, ...b]
         .filter((r) => typeof r.note === "string" && r.note.trim() !== "")
+        .sort((x, y) => y.watched_ms - x.watched_ms || (x.did < y.did ? -1 : x.did > y.did ? 1 : x.rkey < y.rkey ? -1 : 1))
+        .slice(0, limit)
         .map((r) => ({ did: r.did, rkey: r.rkey, season: r.season, episode: r.episode, note: r.note as string, watchedMs: r.watched_ms }));
     },
 

@@ -3,16 +3,17 @@
  * (src/components/NotesHere.tsx), and the full notes page
  * (/show/<id>/notes). Server only.
  *
- * Friends (the Friends tab): notes by the viewer's CURRENT tvlog mutuals:
- *  - public notes, from the appview index (peopleHereStore.mutualPublicNotes:
- *    the public diary of mutuals indexed here, else their recent public logs
- *    in network_logs); mutuality is part of the query, so it is checked at
- *    render;
- *  - friends-only notes, the existing path (friendNotesForPage: metadata
- *    from friend_notes, text fetched with the viewer's own credential,
- *    mutuality checked again after the fetch, never stored in SQLite).
- * You (the You tab): the viewer's own notes (getShowDiaryWatches, as the
- * section always showed).
+ * All: public notes by everyone the index knows (peopleHereStore.
+ *   publicNotesHere: the public diary of accounts indexed here, else the
+ *   recent public logs of followed accounts in network_logs).
+ * Following: the people the viewer follows on tvlog (the Activity row's
+ *   `follows`, as Watched by): their public notes, plus friends-only notes
+ *   of those who are mutuals, the existing path (friendNotesForPage:
+ *   metadata from friend_notes, text fetched with the viewer's own
+ *   credential, mutuality checked again after the fetch, never stored in
+ *   SQLite). The page renders the public rows first; the friends-only ones
+ *   join when they arrive (NotesTabs).
+ * You: the viewer's own notes (getShowDiaryWatches, as before).
  * Watched by: the people the viewer follows on tvlog (the Activity row's
  * audience, one-way) who logged it publicly; index only, no PDS call.
  *
@@ -27,7 +28,8 @@ import { count } from "@/lib/metrics/counters";
 import { getShowDiaryWatches } from "@/lib/showNotes";
 import { getSeasonEpisodes } from "@/lib/tmdb";
 import type { EpisodeWatch } from "@/lib/watchIndex";
-import type { WatchPrecision } from "@/lib/watchDate";
+import type { HereNote } from "@/lib/notesHereCore";
+export { PREVIEW_ROWS, mergeNotes, previewRows, type HereNote } from "@/lib/notesHereCore";
 
 export interface Where {
   tmdbId: number;
@@ -35,25 +37,10 @@ export interface Where {
   episode?: number;
 }
 
-export interface HereNote {
-  key: string;
-  author: string;
-  rkey: string;
-  text: string;
-  // When (ISO): the watch for a public note, the last write for a friends-only one.
-  at: string;
-  atPrecision?: WatchPrecision;
-  // Episode label on show and season pages ("S2 · E4 — Title").
-  label?: string;
-  // The author, on friends' notes.
-  name?: string;
-  avatar?: string | null;
-  home: "public" | "friends" | "private";
-  tags?: string[];
-}
 
-// How many rows the page sections preview.
-export const PREVIEW_ROWS = 3;
+// How many rows each source reads for the preview (enough to pick three
+// people when one wrote a lot).
+const PREVIEW_READ = 12;
 // The full page's slice, and how far it reads.
 export const PAGE_ROWS = 30;
 const FULL_LIMIT = 300;
@@ -84,13 +71,68 @@ async function episodeNames(tmdbId: number, seasons: number[]): Promise<Map<stri
   return names;
 }
 
+type Store = NonNullable<ReturnType<typeof store>>;
+
+async function withNames(
+  st: Store,
+  where: Where,
+  rows: { did: string; rkey: string; season: number; episode: number; note: string; watchedMs: number }[],
+): Promise<HereNote[]> {
+  if (rows.length === 0) return [];
+  const onEpisode = where.episode !== undefined;
+  const [profiles, names] = await Promise.all([
+    profilesFor([...new Set(rows.map((r) => r.did))], 800).catch(() => new Map()),
+    onEpisode ? Promise.resolve(new Map<string, string>()) : episodeNames(where.tmdbId, rows.map((r) => r.season)),
+  ]);
+  return rows.map((r) => {
+    const p = profiles.get(r.did) ?? null;
+    const handle = p?.handle ?? accountHandle(st, r.did);
+    return {
+      key: `${r.did}/${r.rkey}`,
+      author: r.did,
+      rkey: r.rkey,
+      text: r.note,
+      at: new Date(r.watchedMs).toISOString(),
+      name: friendName(p) ?? handle ?? "Someone",
+      avatar: p?.avatar ?? null,
+      home: "public" as const,
+      ...(!onEpisode ? { label: episodeLabel(r.season, r.episode, names.get(`${r.season}-${r.episode}`)) } : {}),
+    };
+  });
+}
+
 /**
- * Friends' notes here, newest first: public notes and friends-only notes of
- * current mutuals, merged. `full`: the notes page (more rows); otherwise the
- * page section. Also whether friends-only notes exist that this sign-in
- * can't read.
+ * Public notes here, newest first: by everyone the index knows ("all") or
+ * by the people the viewer follows on tvlog ("following"). One SQLite read
+ * per source along an index with a LIMIT, then cached profiles. Never
+ * rejects.
  */
-export async function friendsNotesHere(opts: {
+export async function publicNotesHere(
+  viewer: string | null,
+  where: Where,
+  audience: "all" | "following",
+  full = false,
+): Promise<HereNote[]> {
+  const st = store();
+  if (!st || (audience === "following" && !viewer)) return [];
+  try {
+    const rows = st.publicNotesHere(viewer, where, full ? FULL_LIMIT : PREVIEW_READ, audience);
+    const items = await withNames(st, where, rows);
+    count("notesHere.publicRows", items.length);
+    return items;
+  } catch {
+    count("notesHere.publicReadFailures");
+    return [];
+  }
+}
+
+/**
+ * Friends-only notes here (the Following tab's other half): by the
+ * viewer's current mutuals, read with the viewer's own credential
+ * (friendNotesForPage: its own time budget; mutuality rechecked after the
+ * fetch; text never stored). Never rejects.
+ */
+export async function friendsOnlyHere(opts: {
   agent: Agent;
   viewer: string;
   access: "ok" | "reauth" | "unavailable" | undefined;
@@ -98,72 +140,36 @@ export async function friendsNotesHere(opts: {
   guest?: () => Promise<boolean>;
   full?: boolean;
 }): Promise<{ items: HereNote[]; needsGrant: boolean; more: boolean }> {
-  const st = store();
-  if (!st) return { items: [], needsGrant: false, more: false };
-  const onEpisode = opts.where.episode !== undefined;
-  let pub: ReturnType<typeof st.mutualPublicNotes> = [];
   try {
-    pub = st.mutualPublicNotes(opts.viewer, opts.where, opts.full ? FULL_LIMIT : 20);
-  } catch {
-    count("notesHere.publicReadFailures");
-  }
-  const [friendsOnly, profiles] = await Promise.all([
-    friendNotesForPage({
+    const onEpisode = opts.where.episode !== undefined;
+    const r = await friendNotesForPage({
       agent: opts.agent,
       viewer: opts.viewer,
       access: opts.access,
       where: opts.where,
       guest: opts.guest,
       ...(opts.full ? { perPage: 40 } : {}),
-    }),
-    profilesFor([...new Set(pub.map((r) => r.did))], 800).catch(() => new Map()),
-  ]);
-  const names = onEpisode
-    ? new Map<string, string>()
-    : await episodeNames(opts.where.tmdbId, [
-        ...pub.map((r) => r.season),
-        ...friendsOnly.items.flatMap((it) => (it.season === null ? [] : [it.season])),
-      ]);
-  const seen = new Set<string>();
-  const items: HereNote[] = [];
-  for (const it of friendsOnly.items) {
-    const key = `${it.did}/${it.rkey}`;
-    seen.add(key);
-    items.push({
-      key,
+    });
+    const names = onEpisode
+      ? new Map<string, string>()
+      : await episodeNames(opts.where.tmdbId, r.items.flatMap((it) => (it.season === null ? [] : [it.season])));
+    const items: HereNote[] = r.items.map((it) => ({
+      key: `${it.did}/${it.rkey}`,
       author: it.did,
       rkey: it.rkey,
       text: it.text,
       at: new Date(it.updatedMs || Date.now()).toISOString(),
       name: it.name,
       avatar: it.avatar,
-      home: "friends",
+      home: "friends" as const,
       ...(!onEpisode && it.season !== null && it.episode !== null
         ? { label: episodeLabel(it.season, it.episode, names.get(`${it.season}-${it.episode}`)) }
         : {}),
-    });
+    }));
+    return { items, needsGrant: r.needsGrant, more: r.more };
+  } catch {
+    return { items: [], needsGrant: false, more: false };
   }
-  for (const r of pub) {
-    const key = `${r.did}/${r.rkey}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const p = profiles.get(r.did) ?? null;
-    const handle = p?.handle ?? accountHandle(st, r.did);
-    items.push({
-      key,
-      author: r.did,
-      rkey: r.rkey,
-      text: r.note,
-      at: new Date(r.watchedMs).toISOString(),
-      name: friendName(p) ?? handle ?? "Friend",
-      avatar: p?.avatar ?? null,
-      home: "public",
-      ...(!onEpisode ? { label: episodeLabel(r.season, r.episode, names.get(`${r.season}-${r.episode}`)) } : {}),
-    });
-  }
-  items.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : a.key < b.key ? -1 : 1));
-  count("notesHere.friendRows", items.length);
-  return { items, needsGrant: friendsOnly.needsGrant, more: friendsOnly.more };
 }
 
 /** The viewer's own notes here, newest watch first. */
@@ -193,19 +199,6 @@ export async function ownNotesHere(
       ...(w.tags && w.tags.length > 0 ? { tags: w.tags } : {}),
     }))
     .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
-}
-
-/** The preview: newest first, at most PREVIEW_ROWS, one per person. */
-export function previewRows(items: readonly HereNote[]): HereNote[] {
-  const out: HereNote[] = [];
-  const people = new Set<string>();
-  for (const it of items) {
-    if (people.has(it.author)) continue;
-    people.add(it.author);
-    out.push(it);
-    if (out.length >= PREVIEW_ROWS) break;
-  }
-  return out;
 }
 
 export interface Watcher {

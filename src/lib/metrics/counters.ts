@@ -80,7 +80,7 @@ export const COUNTERS = [
   "friendsNotes.reconcileMs",
   "friendsNotes.renders",
   // The Notes section / "Watched by" of show, season and episode pages (src/lib/notesHere.ts).
-  "notesHere.friendRows",
+  "notesHere.publicRows",
   "notesHere.publicReadFailures",
   "notesHere.watchers",
   "notesHere.watchersReadFailures",
