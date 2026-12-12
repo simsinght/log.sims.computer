@@ -2,7 +2,7 @@
 
 import { useCallback, useState } from "react";
 import Link from "next/link";
-import ClampedText from "@/components/ClampedText";
+import NoteText from "@/components/NoteText";
 import { NoteEditor, WatchDate, type SavedNote } from "@/components/DiaryNotes";
 import { startFriendsGrant, useNoteChoice } from "@/components/NoteVisibility";
 import { FilterStatus, PagedEmpty, PagedRows, useKeptPages, usePagedLoad } from "@/components/HistoryPaging";
@@ -101,7 +101,7 @@ function NoteEntry({
             }}
           />
         ) : entry.note !== null ? (
-          <ClampedText text={entry.note} className="whitespace-pre-wrap break-words" />
+          <NoteText text={entry.note} />
         ) : (
           <p className="text-sm text-gray-600">Couldn’t load this note just now.</p>
         )}

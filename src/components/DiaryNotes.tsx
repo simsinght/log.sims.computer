@@ -17,6 +17,7 @@ import { PencilIcon } from "@/components/ui/icons/PencilIcon";
 import { sectionHeading } from "@/components/ui/headings";
 import { apiFetch, readJson } from "@/lib/client/apiFetch";
 import NoteLike, { type NoteLikeProps } from "@/components/NoteLike";
+import NoteText from "@/components/NoteText";
 import { MAX_NOTE_GRAPHEMES } from "@/lib/watchEdit";
 
 // The app's note limit, shared with the log sheet and the write routes.
@@ -274,14 +275,8 @@ function NoteRow({
 }) {
   const [editing, setEditing] = useState(false);
   const textId = useId();
-  const text = (
-    <span
-      id={textId}
-      className="block whitespace-pre-wrap break-words text-sm leading-relaxed text-gray-300"
-    >
-      {note}
-    </span>
-  );
+  // Six lines at most, like every list of notes (NoteText).
+  const text = <NoteText id={textId} text={note} />;
   return (
     <li className="pb-3">
       {aside ? (

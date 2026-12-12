@@ -438,6 +438,15 @@ body:has(.hero-under-header) .top-edge-strip {
    scroll area (.sheet-pad-bottom), or an empty spacer (.sheet-spacer). */
 .sheet-pad-bottom { padding-bottom: calc(env(safe-area-inset-bottom) + 16px); }
 .sheet-spacer { height: calc(env(safe-area-inset-bottom) + 8px); }
+/* A note in a list (NoteText): at most six lines, the ellipsis trailing the
+   sixth. */
+.note-clamp {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  line-clamp: 6;
+  overflow: hidden;
+}
 /* A sheet that may grow to near full height (the log sheet's writing
    detent): never past the status bar, with a small gap like iOS's large
    detent. LogDialog's EXPANDED_HEIGHT is the same value. */

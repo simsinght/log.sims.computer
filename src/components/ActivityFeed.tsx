@@ -8,7 +8,7 @@ import { smallSectionHeading } from "@/components/ui/headings";
 import { initials } from "@/lib/format";
 import { activityAnchor } from "@/lib/friends/feed";
 import { episodeHref, profileHref, seasonHref, showHref } from "@/lib/routes";
-import ClampedText from "@/components/ClampedText";
+import NoteText from "@/components/NoteText";
 import ActivityGlyphs from "@/components/ActivityGlyphs";
 import { HeartIcon } from "@/components/ui/icons/HeartIcon";
 import { Poster } from "@/components/ui/Poster";
@@ -350,7 +350,7 @@ function NoteBody({ note, label, author, viewer }: { note: ActivityNote; label: 
         // once the note is shown (a hidden note can't be liked unread).
         <div className="flex items-start gap-2">
           <div className="min-w-0 flex-1">
-            <ClampedText text={note.text} />
+            <NoteText text={note.text} />
           </div>
           {viewer && (
             <div className="flex">
