@@ -172,6 +172,21 @@ export async function friendsOnlyHere(opts: {
   }
 }
 
+/**
+ * The viewer's own notes as rows among other people's (the All tab): all of
+ * them, public, friends-only and private (only the viewer sees this page's
+ * All with them), headed by the viewer's name and avatar like everyone's,
+ * and marked `own` so a non-public one says where it is kept.
+ */
+export async function ownAsAuthor(viewer: string, mine: readonly HereNote[]): Promise<HereNote[]> {
+  if (mine.length === 0) return [];
+  const st = store();
+  const p = (await profilesFor([viewer], 800).catch(() => new Map())).get(viewer) ?? null;
+  const handle = p?.handle ?? (st ? accountHandle(st, viewer) : null);
+  const name = friendName(p) ?? handle ?? "You";
+  return mine.map((m) => ({ ...m, name, avatar: p?.avatar ?? null, own: true }));
+}
+
 /** The viewer's own notes here, newest watch first. */
 export async function ownNotesHere(
   author: string,

@@ -19,6 +19,9 @@ export interface HereNote {
   name?: string;
   avatar?: string | null;
   home: "public" | "friends" | "private";
+  // The viewer's own note shown among other people's (the All tab): its
+  // row names where it is kept when that isn't public.
+  own?: boolean;
   tags?: string[];
 }
 

@@ -7,7 +7,7 @@ import { getSession, type AppSession } from "@/lib/session";
 import { friendsRouteFor } from "@/lib/friendsNotes/access";
 import { currentTier, takeGuestProfileRead } from "@/lib/tiers/server";
 import { getShowDetail } from "@/lib/tmdb";
-import { PAGE_ROWS, friendsOnlyHere, mergeNotes, ownNotesHere, publicNotesHere, type HereNote, type Where } from "@/lib/notesHere";
+import { PAGE_ROWS, friendsOnlyHere, mergeNotes, ownAsAuthor, ownNotesHere, publicNotesHere, type HereNote, type Where } from "@/lib/notesHere";
 import { episodeHref, notesHref, seasonHref, showHref } from "@/lib/routes";
 import { EMPTY_LINE, HereRow, TabsControl, type NotesTab } from "@/components/NotesTabs";
 import { FriendNotesGrant } from "@/components/DiaryNotes";
@@ -54,7 +54,8 @@ async function Rows({
       items = mergeNotes(pub, r.items);
       needsGrant = r.needsGrant;
     } else if (who === "all") {
-      items = await publicNotesHere(agent.did, where, "all", true);
+      const [others, mine] = await Promise.all([publicNotesHere(agent.did, where, "all", true), ownNotesHere(agent.did, where)]);
+      items = mergeNotes(others, await ownAsAuthor(agent.did, mine));
     } else {
       items = await ownNotesHere(agent.did, where);
     }

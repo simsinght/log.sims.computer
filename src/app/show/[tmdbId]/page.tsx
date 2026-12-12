@@ -208,8 +208,18 @@ export default async function ShowPage({
               <h1 className="text-2xl font-bold leading-tight tracking-tight sm:text-3xl">
                 {show.title}
               </h1>
-              {show.year && (
-                <p className="mt-1 text-gray-400">{show.year}</p>
+              {/* The year, and on the same line, right-aligned, who you
+                  follow on tvlog watched it (the avatar stack; its 44px tap
+                  area hangs over the line without growing it). */}
+              {(show.year || state.signedIn) && (
+                <div className="mt-1 flex min-h-6 items-center justify-between gap-3">
+                  {show.year ? <p className="text-gray-400">{show.year}</p> : <span />}
+                  {state.signedIn && (
+                    <Suspense fallback={null}>
+                      <WatchedBy tmdbId={show.tmdbId} what={show.title} className="-my-2.5" />
+                    </Suspense>
+                  )}
+                </div>
               )}
               {/* Beside the poster, under the year: the watchlist control
                   and the heart on one line. */}
@@ -227,6 +237,7 @@ export default async function ShowPage({
                   )}
                 </div>
               )}
+
             </div>
             {/* Level with the title's first line, at the column's right
                 edge; the 44px tap target is pulled back in. */}
@@ -243,12 +254,6 @@ export default async function ShowPage({
             <p className="mt-4 text-sm leading-relaxed text-gray-300">
               {show.overview}
             </p>
-          )}
-          {/* Who you follow on tvlog watched it: a quiet line, index only. */}
-          {state.signedIn && (
-            <Suspense fallback={null}>
-              <WatchedBy tmdbId={show.tmdbId} what={show.title} />
-            </Suspense>
           )}
         </div>
 

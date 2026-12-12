@@ -290,24 +290,31 @@ export default async function EpisodePage({
                 </span>
               </span>
             </h1>
-            {meta && <p className="mt-1 text-sm text-gray-500">{meta}</p>}
+            {/* The air date and runtime, and on the same line who you follow
+                on tvlog watched it (the avatar stack; its 44px tap area hangs
+                over the line without growing it). */}
+            {(meta || state.signedIn) && (
+              <div className="mt-1 flex min-h-5 items-center gap-3">
+                {meta && <p className="text-sm text-gray-500">{meta}</p>}
+                {state.signedIn && (
+                  <Suspense fallback={null}>
+                    <WatchedBy
+                      tmdbId={show.tmdbId}
+                      season={seasonNumber}
+                      episode={episodeNumber}
+                      what={`${show.title} · S${seasonNumber}E${episodeNumber}`}
+                      className="-my-3"
+                    />
+                  </Suspense>
+                )}
+              </div>
+            )}
           </EpisodeTitleRow>
 
           {/* Straight under the title/Log control: below the people lists it
               sat a long scroll down on a phone. */}
           {episode.overview && (
             <ClampedText text={episode.overview} className="mt-4" />
-          )}
-          {/* Who you follow on tvlog watched it: a quiet line, index only. */}
-          {state.signedIn && (
-            <Suspense fallback={null}>
-              <WatchedBy
-                tmdbId={show.tmdbId}
-                season={seasonNumber}
-                episode={episodeNumber}
-                what={`${show.title} · S${seasonNumber}E${episodeNumber}`}
-              />
-            </Suspense>
           )}
 
           {detail ? (

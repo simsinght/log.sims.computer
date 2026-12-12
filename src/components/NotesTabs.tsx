@@ -32,6 +32,16 @@ export function HereRow({ it, short }: { it: HereNote; short?: boolean }) {
           <span className="shrink-0">{date}</span>
         </>
       )}
+      {/* Your own friends-only or private note among everyone's (All):
+          where it is kept, as the note's page says it. */}
+      {it.own && it.home !== "public" && (
+        <>
+          <span className="text-gray-600">·</span>
+          <span className="shrink-0" data-note-home-marker>
+            {it.home === "friends" ? "Friends" : "Private"}
+          </span>
+        </>
+      )}
     </span>
   ) : (
     <span className={metaRow}>

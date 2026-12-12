@@ -35,7 +35,7 @@ function Face({ p, size }: { p: Watcher; size: number }) {
  * visible label: the sheet a tap opens is titled "Watched by" and lists
  * them; screen readers get "Watched by N people you follow".
  */
-export default function WatchedByLine({ people, total, what }: { people: Watcher[]; total: number; what: string }) {
+export default function WatchedByLine({ people, total, what, className = "" }: { people: Watcher[]; total: number; what: string; className?: string }) {
   const [open, setOpen] = useState(false);
   if (people.length === 0) return null;
   const shown = people.slice(0, SHOWN);
@@ -46,7 +46,7 @@ export default function WatchedByLine({ people, total, what }: { people: Watcher
         type="button"
         onClick={() => setOpen(true)}
         aria-label={label}
-        className="-mx-1 mt-3 flex min-h-11 items-center gap-1.5 px-1 text-xs text-gray-500 transition-opacity active:opacity-70"
+        className={`-mx-1 flex min-h-11 items-center gap-1.5 px-1 text-xs text-gray-500 transition-opacity active:opacity-70 ${className}`}
         data-watched-by
       >
         <span className="flex items-center" aria-hidden>

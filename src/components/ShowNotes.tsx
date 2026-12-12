@@ -7,7 +7,7 @@ import type { EpisodeWatch } from "@/lib/watchIndex";
 import { notesHref } from "@/lib/routes";
 import NotesTabs from "@/components/NotesTabs";
 import WatchedByLine from "@/components/WatchedByLine";
-import { friendsOnlyHere, ownNotesHere, publicNotesHere, watchedByHere } from "@/lib/notesHere";
+import { friendsOnlyHere, mergeNotes, ownAsAuthor, ownNotesHere, publicNotesHere, watchedByHere } from "@/lib/notesHere";
 import { EpisodeNotes } from "@/components/DiaryNotes";
 import { getAuthedAgent } from "@/lib/atproto/agent";
 import { getSession } from "@/lib/session";
@@ -94,9 +94,11 @@ export async function NotesHere({
       publicNotesHere(viewer, where, "following"),
       ownNotesHere(viewer, where, diary).catch(() => []),
     ]);
+    // All holds the viewer's own notes too (every home: only they see them).
+    const allWithMine = mergeNotes(all, await ownAsAuthor(viewer, mine));
     return (
       <NotesTabs
-        all={all}
+        all={allWithMine}
         following={following}
         you={mine}
         extra={extra}
@@ -122,18 +124,20 @@ export async function WatchedBy({
   season,
   episode,
   what,
+  className,
 }: {
   tmdbId: number;
   season?: number;
   episode?: number;
   what: string;
+  className?: string;
 }) {
   try {
     const viewer = (await getSession()).did;
     if (!viewer) return null;
     const { people, total } = await watchedByHere(viewer, { tmdbId, season, episode });
     if (people.length === 0) return null;
-    return <WatchedByLine people={people} total={total} what={what} />;
+    return <WatchedByLine people={people} total={total} what={what} className={className} />;
   } catch {
     return null;
   }
