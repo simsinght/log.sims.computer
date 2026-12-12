@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { showToast } from "@/components/Toaster";
+import FavoriteButton from "@/components/FavoriteButton";
 import WheelDatePicker, { type PickPrecision } from "@/components/WheelDatePicker";
 import {
   NoteGrantLine,
@@ -22,6 +23,7 @@ import {
   type WatchWhen,
 } from "@/lib/watchDate";
 import { ChevronDownIcon } from "@/components/ui/icons/ChevronDownIcon";
+import { HeartIcon } from "@/components/ui/icons/HeartIcon";
 import { apiFetch, apiJson } from "@/lib/client/apiFetch";
 import { tagEditBetween } from "@/lib/tagEdit";
 import { MAX_NOTE_GRAPHEMES, checkNote, graphemeCount } from "@/lib/watchEdit";
@@ -352,6 +354,25 @@ export default function LogDialog({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [catchUp, setCatchUp] = useState(false);
+  // Whether this episode is a favorite (null: not read yet, or unreadable).
+  const [favoriteState, setFavoriteState] = useState<boolean | null>(null);
+  useEffect(() => {
+    let live = true;
+    const q = new URLSearchParams({
+      tmdbId: String(target.tmdbId),
+      season: String(target.season),
+      episode: String(target.episode),
+    });
+    apiFetch(`/api/favorite?${q}`, { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { favorite?: unknown } | null) => {
+        if (live && d && typeof d.favorite === "boolean") setFavoriteState(d.favorite);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [target.tmdbId, target.season, target.episode]);
   const [catchUpPlan, setCatchUpPlan] = useState<CatchUpPlan | null>(null);
   const dryRunSeq = useRef(0);
   const catchUpId = useId();
@@ -1822,6 +1843,28 @@ export default function LogDialog({
     </p>
   );
 
+  // The episode's favorite heart, left of Log watch / Save: the same
+  // FavoriteButton (glyph, states, optimistic toggle, re-sign-in) as the
+  // episode page's, favoriting this episode (at.stim.tv.favoriteEpisode).
+  // Its state is read when the sheet opens; until then an inert outline
+  // holds its place so the row doesn't shift.
+  const favoriteSubject = { tmdbId: target.tmdbId, season: target.season, episode: target.episode };
+  const favoriteHeart =
+    favoriteState === null ? (
+      <span aria-hidden="true" className="flex h-12 w-12 shrink-0 items-center justify-center text-gray-700">
+        <HeartIcon size={24} className="block" />
+      </span>
+    ) : (
+      <FavoriteButton
+        subject={favoriteSubject}
+        title={target.title}
+        initial={favoriteState}
+        name={`${target.title} ${episodeLabel}`}
+        size={24}
+        className="flex h-12 w-12 items-center justify-center"
+      />
+    );
+
   const primaryClass =
     "w-full rounded-xl bg-white px-4 py-3 text-[15px] font-semibold text-black transition-colors active:bg-gray-200 hover:bg-gray-200 disabled:opacity-50";
   // Plain text buttons under the primary: no pill, at least 44px to tap.
@@ -1952,9 +1995,12 @@ export default function LogDialog({
     );
     footer = (
       <>
-        <button onClick={onSubmit} disabled={submitting} className={primaryClass}>
-          {submitting ? "Logging…" : target.watched ? "Log again" : "Log watch"}
-        </button>
+        <div className="flex items-center gap-1">
+          {favoriteHeart}
+          <button onClick={onSubmit} disabled={submitting} className={`${primaryClass} min-w-0 flex-1`}>
+            {submitting ? "Logging…" : target.watched ? "Log again" : "Log watch"}
+          </button>
+        </div>
         {target.watched && (
           <button
             type="button"
@@ -2091,13 +2137,16 @@ export default function LogDialog({
     );
     footer = (
       <>
-        <button
-          onClick={() => onSave(watch)}
-          disabled={submitting || !editDirty}
-          className={primaryClass}
-        >
-          {submitting ? "Saving…" : "Save"}
-        </button>
+        <div className="flex items-center gap-1">
+          {favoriteHeart}
+          <button
+            onClick={() => onSave(watch)}
+            disabled={submitting || !editDirty}
+            className={`${primaryClass} min-w-0 flex-1`}
+          >
+            {submitting ? "Saving…" : "Save"}
+          </button>
+        </div>
         <div className="-mb-2 mt-1 flex justify-between">
           <button
             type="button"

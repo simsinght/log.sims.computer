@@ -51,6 +51,12 @@ export default function FavoriteButton({
   const busy = useRef(false);
   const resumed = useRef(false);
   const key = favoriteRkey(subject);
+  // The page's answer changed under it (another heart for the same thing,
+  // e.g. the log sheet's, toggled it and the page refreshed): follow it,
+  // unless this heart has its own request in flight.
+  useEffect(() => {
+    if (!busy.current) setOn(initial);
+  }, [initial]);
 
   async function toggle(afterSignIn = false) {
     if (busy.current) return;
