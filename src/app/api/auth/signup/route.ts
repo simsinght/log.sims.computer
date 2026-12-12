@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { authorizeWithFallback } from "@/lib/atproto/oauth";
+import { authorizeSignIn } from "@/lib/atproto/oauth";
 import { requestOrigin } from "@/lib/requestOrigin";
 import { NEXT_COOKIE, UPGRADE_COOKIE, safeNextPath } from "@/lib/authGate";
 import { tiers } from "@/lib/tiers/server";
@@ -18,9 +18,10 @@ export const runtime = "nodejs";
 //   a host, so this route can't be pointed anywhere else. The request then
 //   goes through the same client as a sign-in (SSRF guard, metadata and
 //   issuer checks, PKCE, DPoP, the state store); nothing is relaxed for it.
-// - The default client and its scopes: a new account has no settings record
-//   and none of these hosts is a spaces host, which is what a fresh sign-in
-//   picks for it too (/api/auth/login chooseClientTag).
+// - The full grant (notes permissions included), as every sign-in asks, with
+//   the basic grant as the fallback (@/lib/atproto/oauth authorizeSignIn). A
+//   new account has no settings record and none of these hosts is a spaces
+//   host, so its intent is "default".
 // - The guest ceiling first: a brand-new account is always a new guest, so
 //   with no place left it would be refused after signing up. The callback
 //   still decides authoritatively.
@@ -47,7 +48,10 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const url = await authorizeWithFallback("default", signupServiceUrl(provider), origin, {
+    // The full grant up front, like every sign-in, falling back to the basic
+    // one where the provider won't take it (@/lib/atproto/grantFallback).
+    const { url } = await authorizeSignIn(signupServiceUrl(provider), origin, {
+      intent: "default",
       prompt: "create",
     });
     const res = NextResponse.redirect(url, { status: 302 });

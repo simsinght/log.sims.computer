@@ -31,6 +31,11 @@ import {
   clientScopes,
 } from "@/lib/atproto/scopes";
 import { singleton } from "@/lib/singleton";
+import {
+  encodeSignInState,
+  isGrantRefusal,
+  type SpacesIntent,
+} from "@/lib/atproto/grantFallback";
 
 export type { OAuthClientTag, OAuthClientRef };
 export { resolveClientTagFromState };
@@ -323,7 +328,7 @@ export async function authorizeWithFallback(
   // atproto authorization server implements): open the provider's sign-up
   // step instead of its sign-in ("Create an account", /api/auth/signup).
   // Sent in the pushed authorization request with everything else.
-  extra: { prompt?: "create" } = {},
+  extra: { prompt?: "create"; state?: string } = {},
 ): Promise<URL> {
   const client = await getOAuthClient(tag, origin);
   const { request, fallbacks } = clientScopes(tag);
@@ -340,4 +345,39 @@ export async function authorizeWithFallback(
       });
     }
   }
+}
+
+/**
+ * Start a sign-in with the full grant (the spaces client: notes permissions
+ * included), falling back to the basic grant (the default client) when the
+ * account's authorization server refuses it at the authorization request
+ * (./grantFallback). `intent` is the client the account's own setup calls
+ * for, carried to the callback. Returns the authorize URL and which client
+ * it is for.
+ */
+export async function authorizeSignIn(
+  input: string,
+  origin: string,
+  opts: { intent: SpacesIntent; basicOnly?: boolean; prompt?: "create" },
+): Promise<{ url: URL; tag: OAuthClientTag }> {
+  const { intent, basicOnly, prompt } = opts;
+  if (!basicOnly) {
+    try {
+      const url = await authorizeWithFallback("spaces", input, origin, {
+        ...(prompt ? { prompt } : {}),
+        state: encodeSignInState({ full: true, retry: input, intent }),
+      });
+      return { url, tag: "spaces" };
+    } catch (err) {
+      if (!isGrantRefusal(err)) throw err;
+      console.warn("[oauth] full grant refused; signing in with the basic grant", {
+        description: (err as { errorDescription?: unknown }).errorDescription,
+      });
+    }
+  }
+  const url = await authorizeWithFallback("default", input, origin, {
+    ...(prompt ? { prompt } : {}),
+    state: encodeSignInState({ full: false, intent }),
+  });
+  return { url, tag: "default" };
 }
