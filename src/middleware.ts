@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { unsealData } from "iron-session";
 import { SESSION_COOKIE, sessionOptions } from "@/lib/sessionOptions";
-import { PATH_HEADER, isPublicPath, loginPath } from "@/lib/authGate";
+import { PATH_HEADER, isPublicPath, loginPath, safeNextPath } from "@/lib/authGate";
 import { originForHeaders } from "@/config/hosts";
 import { ACCOUNT_HEADER, BUILD_HEADER, BUILD_ID, accountKey } from "@/lib/offlineHeaders";
 import { debugRoutesEnabled } from "@/lib/debugRoutes";
@@ -59,6 +59,20 @@ export async function middleware(request: NextRequest) {
     if (pathname === "/") {
       const did = await sessionDid(request);
       if (did) return stampOffline(NextResponse.next(), did);
+    }
+    // /login when already signed in: on to `next` (or home). An installed
+    // app whose icon was added while on /login launches here every time and
+    // used to show the sign-in screen to someone signed in. Nothing in the
+    // app sends a signed-in person here on purpose (switching accounts goes
+    // through Sign out); ?switch=1 shows the screen anyway. A cookie whose
+    // session is gone doesn't loop: the page it lands on sends it to
+    // /api/auth/expired, which clears it and comes back here signed out.
+    if (pathname === "/login" && request.nextUrl.searchParams.get("switch") !== "1") {
+      const did = await sessionDid(request);
+      if (did) {
+        const next = safeNextPath(request.nextUrl.searchParams.get("next")) ?? "/";
+        return NextResponse.redirect(new URL(next, originForHeaders(request.headers)), { status: 307 });
+      }
     }
     return NextResponse.next();
   }
