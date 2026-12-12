@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { parseNewWhen } from "@/lib/watchEdit";
+import { checkNote, parseNewWhen } from "@/lib/watchEdit";
 import { errorJson, errorResponse, parseTmdbId, readJson, trimmedString, withAuth } from "@/lib/route";
 import { getSession } from "@/lib/session";
 import { resolveRouting } from "@/lib/atproto/routing";
@@ -87,10 +87,14 @@ export const POST = withAuth(async (agent, request) => {
   const { watchedAt, watchedAtPrecision } = when.value;
 
   const tags = normalizeTags(body.tags);
-  const note =
-    typeof body.note === "string" && body.note.trim()
-      ? body.note.trim()
-      : undefined;
+  // A note within the shared limit (MAX_NOTE_GRAPHEMES in @/lib/watchEdit),
+  // as PUT /api/log/watch and /api/log/note check it.
+  let note: string | undefined;
+  if (typeof body.note === "string" && body.note.trim()) {
+    const checked = checkNote(body.note);
+    if (!checked.ok) return errorJson(checked.error);
+    note = checked.value;
+  }
   // The owner's choice for this note ("public" / "private"); absent: the
   // account's default (routing.notes), as before.
   const visibility = parseNoteVisibility(body.noteVisibility);

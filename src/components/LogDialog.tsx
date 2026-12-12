@@ -11,7 +11,7 @@ import {
   type NoteVisibility,
 } from "@/components/NoteVisibility";
 import { hasEarlierUnwatched, type EpisodeRef } from "@/lib/nextEpisode";
-import { Sheet, SheetClose, SheetHandle } from "@/components/ui/Sheet";
+import { Sheet, SheetClose } from "@/components/ui/Sheet";
 import {
   formatWatchWhen,
   periodStart,
@@ -22,6 +22,7 @@ import {
 import { ChevronDownIcon } from "@/components/ui/icons/ChevronDownIcon";
 import { apiFetch, apiJson } from "@/lib/client/apiFetch";
 import { tagEditBetween } from "@/lib/tagEdit";
+import { MAX_NOTE_GRAPHEMES, checkNote, graphemeCount } from "@/lib/watchEdit";
 import { tagSuggestions } from "@/lib/tags";
 import { useRowLimit } from "@/lib/client/useRowLimit";
 import { dateRowLabel, type DateRowValue } from "@/lib/dateRowLabel";
@@ -89,8 +90,24 @@ const DISMISS_PX = 90;
 const FLICK_PX_PER_MS = 0.5;
 const FLICK_MIN_PX = 24;
 
+// The expanded ("writing") detent: near full height, a small gap under the
+// status bar like iOS's large detent. Also the panel's cap (.sheet-tall).
+const EXPANDED_HEIGHT = "calc(100dvh - env(safe-area-inset-top, 0px) - 10px)";
+// A resize drag snaps to the other detent past this share of the way, or on
+// a flick.
+const DETENT_SHARE = 0.3;
+const DETENT_FLICK_PX_PER_MS = 0.5;
+// The note's count shows from here on (near the limit).
+const NOTE_COUNT_FROM = MAX_NOTE_GRAPHEMES - 100;
+
 interface SheetDrag {
   pointerId: number;
+  // "dismiss": today's drag down to close (compact only). "resize": between
+  // the compact and expanded detents (from the handle or header only).
+  mode: "dismiss" | "resize" | null;
+  fromHeader: boolean;
+  // Panel height when a resize began.
+  startH: number;
   startX: number;
   startY: number;
   lastY: number;
@@ -627,6 +644,9 @@ export default function LogDialog({
   const scrollRef = useRef<HTMLDivElement>(null);
   const drag = useRef<SheetDrag | null>(null);
   const noteRef = useRef<HTMLTextAreaElement>(null);
+  // The sheet is at its tall "writing" detent (dragged up by the handle or
+  // header, or the handle pressed): the note takes all the spare height.
+  const [expanded, setExpanded] = useState(false);
   const tagInputRef = useRef<HTMLInputElement>(null);
   // The iOS software keyboard may send a delete as `beforeinput`
   // (deleteContentBackward) rather than a usable keydown, and may send no
@@ -698,14 +718,87 @@ export default function LogDialog({
     };
   }, []);
 
-  // The note field is one line at rest and grows with its text (to a cap;
-  // past that it scrolls).
+  // The note field is two lines at rest and grows with its text (to a cap;
+  // past that it scrolls inside itself). Expanded, it fills the spare height.
   useLayoutEffect(() => {
     const el = noteRef.current;
     if (!el) return;
+    if (expanded) {
+      el.style.height = "";
+      return;
+    }
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
-  }, [note, view.kind]);
+    el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
+  }, [note, view.kind, expanded]);
+
+  // The px height of the expanded detent right now (it follows the viewport).
+  function expandedPx(panel: HTMLElement): number {
+    const was = panel.style.height;
+    panel.style.height = EXPANDED_HEIGHT;
+    const px = panel.getBoundingClientRect().height;
+    panel.style.height = was;
+    return px;
+  }
+
+  // Animate the panel's height `from` -> `to` px, then leave it at `end`
+  // (the expanded calc, or "" for the compact detent's own height).
+  function settleHeight(panel: HTMLElement, from: number, to: number, end: string) {
+    panel.style.height = `${from}px`;
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduce || Math.abs(from - to) < 1) {
+      panel.style.transition = "";
+      panel.style.height = end;
+      return;
+    }
+    void panel.offsetHeight;
+    panel.style.transition = "height .28s cubic-bezier(.32,.72,0,1)";
+    panel.style.height = `${to}px`;
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      panel.removeEventListener("transitionend", finish);
+      panel.style.transition = "";
+      panel.style.height = end;
+    };
+    panel.addEventListener("transitionend", finish);
+    window.setTimeout(finish, 400);
+  }
+
+  // Switch detents. Expanding animates straight to the tall height;
+  // collapsing first lets the compact layout render, then animates from the
+  // tall height down to what it measures (useLayoutEffect below).
+  const collapseFrom = useRef<number | null>(null);
+  function setDetent(next: boolean, fromPx?: number) {
+    const panel = panelRef.current;
+    if (!panel) {
+      setExpanded(next);
+      return;
+    }
+    const from = fromPx ?? panel.getBoundingClientRect().height;
+    if (next) {
+      // The writing space is the note: fold the date picker away.
+      setDateOpen(false);
+      setExpanded(true);
+      settleHeight(panel, from, expandedPx(panel), EXPANDED_HEIGHT);
+    } else {
+      collapseFrom.current = from;
+      setExpanded(false);
+    }
+  }
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    const from = collapseFrom.current;
+    if (expanded || !panel || from === null) return;
+    collapseFrom.current = null;
+    panel.style.transition = "";
+    panel.style.height = "";
+    const to = panel.getBoundingClientRect().height;
+    settleHeight(panel, from, to, "");
+  }, [expanded]);
+
+  // A drag that moved the sheet must not also count as a tap on the handle.
+  const suppressHandleClick = useRef(false);
 
   function onPointerDown(e: React.PointerEvent<HTMLDivElement>) {
     if (!window.matchMedia("(max-width: 639px)").matches) return;
@@ -715,9 +808,13 @@ export default function LogDialog({
     if (from.closest(".wheel-col, .tag-chips, input, textarea")) return;
     const fromHeader = headerRef.current?.contains(from) ?? false;
     const atTop = (scrollRef.current?.scrollTop ?? 0) <= 0;
-    if (!fromHeader && !atTop) return;
+    // Expanded, only the handle and header move the sheet.
+    if (expanded ? !fromHeader : !fromHeader && !atTop) return;
     drag.current = {
       pointerId: e.pointerId,
+      mode: null,
+      fromHeader,
+      startH: 0,
       startX: e.clientX,
       startY: e.clientY,
       lastY: e.clientY,
@@ -726,9 +823,29 @@ export default function LogDialog({
       dy: 0,
       active: false,
     };
+    // Follow this pointer wherever it goes until it is released: a drag up
+    // from the handle leaves the panel at once (a finger's touch is
+    // captured implicitly; a mouse's is not), and the panel only captures
+    // the pointer once the drag is claimed.
+    const move = (ev: PointerEvent) => onPointerMove(ev);
+    const end = (ev: PointerEvent) => {
+      if (ev.pointerId !== e.pointerId) return;
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+      onPointerEnd(ev);
+      // A click that follows this gesture comes in the same task; a later
+      // one (a tap, Enter) is the handle's own again.
+      window.setTimeout(() => {
+        suppressHandleClick.current = false;
+      }, 0);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
   }
 
-  function onPointerMove(e: React.PointerEvent<HTMLDivElement>) {
+  function onPointerMove(e: PointerEvent) {
     const state = drag.current;
     const panel = panelRef.current;
     if (!state || !panel || e.pointerId !== state.pointerId) return;
@@ -736,17 +853,26 @@ export default function LogDialog({
     const dy = e.clientY - state.startY;
     const dx = e.clientX - state.startX;
     if (!state.active) {
-      // Claim the gesture only once it reads as a downward drag; an upward or
-      // sideways move belongs to the content and releases the sheet's claim.
-      if (dy > DRAG_START_PX && dy > Math.abs(dx)) {
+      // Claim the gesture only once it reads as a vertical drag the sheet
+      // owns: down to dismiss (compact) or to collapse (expanded, header
+      // only), up to expand (compact, header only). Anything else belongs to
+      // the content and releases the sheet's claim.
+      const down = dy > DRAG_START_PX && dy > Math.abs(dx);
+      const up = dy < -DRAG_START_PX && -dy > Math.abs(dx);
+      if (down || up) {
+        if (up && (expanded || !state.fromHeader)) {
+          drag.current = null;
+          return;
+        }
+        state.mode = down && !expanded ? "dismiss" : "resize";
         state.active = true;
+        state.startH = panel.getBoundingClientRect().height;
         panel.setPointerCapture(state.pointerId);
         panel.style.animation = "none";
         panel.style.transition = "none";
+        suppressHandleClick.current = true;
       } else {
-        if (dy < -DRAG_START_PX || Math.abs(dx) > DRAG_START_PX) {
-          drag.current = null;
-        }
+        if (Math.abs(dx) > DRAG_START_PX) drag.current = null;
         return;
       }
     }
@@ -757,11 +883,19 @@ export default function LogDialog({
       state.lastY = e.clientY;
       state.lastT = e.timeStamp;
     }
+    if (state.mode === "resize") {
+      // The panel follows the finger between the detents (never past them).
+      state.dy = dy;
+      const tall = expandedPx(panel);
+      const h = Math.min(tall, Math.max(expanded ? 200 : state.startH, state.startH - dy));
+      panel.style.height = `${h}px`;
+      return;
+    }
     state.dy = Math.max(0, dy);
     panel.style.transform = `translateY(${state.dy}px)`;
   }
 
-  function onPointerEnd(e: React.PointerEvent<HTMLDivElement>) {
+  function onPointerEnd(e: PointerEvent) {
     const state = drag.current;
     const panel = panelRef.current;
     if (!state || e.pointerId !== state.pointerId) return;
@@ -769,6 +903,26 @@ export default function LogDialog({
     if (!state.active || !panel) return;
     if (panel.hasPointerCapture(state.pointerId)) {
       panel.releasePointerCapture(state.pointerId);
+    }
+    if (state.mode === "resize") {
+      const h = panel.getBoundingClientRect().height;
+      const tall = expandedPx(panel);
+      if (!expanded) {
+        const share = (h - state.startH) / Math.max(1, tall - state.startH);
+        const grow =
+          state.velocity < -DETENT_FLICK_PX_PER_MS ||
+          (share > DETENT_SHARE && state.velocity <= DETENT_FLICK_PX_PER_MS);
+        if (grow) setDetent(true, h);
+        else settleHeight(panel, h, state.startH, "");
+      } else {
+        const shrink =
+          state.velocity > DETENT_FLICK_PX_PER_MS ||
+          (state.startH - h > (state.startH - 200) * DETENT_SHARE &&
+            state.velocity >= -DETENT_FLICK_PX_PER_MS);
+        if (shrink) setDetent(false, h);
+        else settleHeight(panel, h, tall, EXPANDED_HEIGHT);
+      }
+      return;
     }
     const flicked = state.velocity > FLICK_PX_PER_MS && state.dy > FLICK_MIN_PX;
     if (state.dy > DISMISS_PX || flicked) {
@@ -907,6 +1061,11 @@ export default function LogDialog({
   }
 
   async function onSave(watch: ExistingWatch) {
+    const checked = noteText ? checkNote(noteText) : null;
+    if (checked && !checked.ok) {
+      setError(checked.error);
+      return;
+    }
     const changes = editChanges(watch);
     if (Object.keys(changes).length === 0) {
       onClose();
@@ -1005,6 +1164,12 @@ export default function LogDialog({
   }
 
   async function onSubmit() {
+    // The shared note limit, before anything is sent (the route checks too).
+    const checked = noteText ? checkNote(noteText) : null;
+    if (checked && !checked.ok) {
+      setError(checked.error);
+      return;
+    }
     setSubmitting(true);
     setError(null);
     try {
@@ -1091,6 +1256,7 @@ export default function LogDialog({
   // Tags and note: the same rows when logging and when editing a log, always
   // shown (no disclosure), each a plain row between hairlines.
   const noteText = note.trim();
+  const noteCount = useMemo(() => graphemeCount(noteText), [noteText]);
   const tagsAndNote = (
     <>
       <div>
@@ -1179,7 +1345,7 @@ export default function LogDialog({
         )}
       </div>
 
-      <div>
+      <div className={expanded ? "flex min-h-0 flex-1 flex-col" : undefined}>
         <label htmlFor={noteId} className="sr-only">
           Note
         </label>
@@ -1188,15 +1354,27 @@ export default function LogDialog({
           id={noteId}
           value={note}
           onChange={(e) => setNote(e.target.value)}
-          rows={1}
+          rows={2}
           placeholder="Add note…"
-          className="block min-h-[44px] w-full resize-none bg-transparent py-3 text-sm leading-5 placeholder-gray-500 outline-none"
+          className={`block w-full resize-none bg-transparent py-3 text-sm leading-5 placeholder-gray-500 outline-none ${
+            expanded ? "min-h-[120px] flex-1" : "min-h-[64px]"
+          }`}
         />
+        {/* How much is left, only near the limit (the note editors' style). */}
+        {noteCount >= NOTE_COUNT_FROM && (
+          <p
+            className={`-mt-1 pb-1 text-right text-xs tabular-nums ${
+              noteCount > MAX_NOTE_GRAPHEMES ? "text-red-300" : "text-gray-600"
+            }`}
+          >
+            {noteCount}/{MAX_NOTE_GRAPHEMES}
+          </p>
+        )}
         {/* Who can read the note: only once there is one to read, labelled so
             the choice reads as the note's. Its 44px targets' slack is taken
             back (-mt-2) so it sits close under the text. */}
         {noteText && shownVisibility && (
-          <div className="-mt-2 flex items-center justify-between gap-3">
+          <div className={`${expanded ? "" : "-mt-2"} flex items-center justify-between gap-3`}>
             <span className="text-sm text-gray-500">Note visibility</span>
             <NoteVisibilityPicker
               value={shownVisibility}
@@ -1294,7 +1472,7 @@ export default function LogDialog({
 
   if (view.kind === "log") {
     body = (
-      <div className="divide-y divide-white/[0.07]">
+      <div className={`divide-y divide-white/[0.07] ${expanded ? "flex flex-1 flex-col" : ""}`}>
         {dateSection({
           value: pickedSet
             ? { date: pickedDate, precision: pickedPrecision, undated: pickedUndated }
@@ -1461,7 +1639,7 @@ export default function LogDialog({
   } else {
     const { watch, siblings } = view;
     body = (
-      <div className="divide-y divide-white/[0.07]">
+      <div className={`divide-y divide-white/[0.07] ${expanded ? "flex flex-1 flex-col" : ""}`}>
         {dateSection({
           value: { date: editDate, precision: editPrecision, undated: editUndated },
           picker: (
@@ -1521,19 +1699,32 @@ export default function LogDialog({
     <Sheet
       onClose={onClose}
       panelRef={panelRef}
-      maxHeight="max-h-[92dvh]"
+      maxHeight="sheet-tall"
       labelledBy={headingId}
       panelProps={{
         onPointerDown,
-        onPointerMove,
-        onPointerUp: onPointerEnd,
-        onPointerCancel: onPointerEnd,
       }}
     >
       <div ref={headerRef} className="shrink-0 touch-none">
-        <SheetHandle />
+        {/* The grab handle: drag it (or the header) up for a tall writing
+            space and down again; press it to do the same from a keyboard. */}
+        <button
+          type="button"
+          onClick={() => {
+            if (suppressHandleClick.current) {
+              suppressHandleClick.current = false;
+              return;
+            }
+            setDetent(!expanded);
+          }}
+          aria-expanded={expanded}
+          aria-label={expanded ? "Shrink the sheet" : "Expand for writing"}
+          className="mx-auto flex h-5 w-24 items-start justify-center pt-2 sm:hidden"
+        >
+          <span className="block h-[5px] w-9 rounded-full bg-white/20" />
+        </button>
 
-        <div className="flex items-start justify-between gap-3 px-5 pt-3 sm:pt-6">
+        <div className="flex items-start justify-between gap-3 px-5 pt-1 sm:pt-6">
           <div id={headingId} className="min-w-0">
             <h2 className="text-lg font-semibold leading-tight">
               {target.title}
@@ -1550,7 +1741,9 @@ export default function LogDialog({
       <div className="flex min-h-0 flex-1 flex-col">
         <div
           ref={scrollRef}
-          className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-5"
+          className={`min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-5 ${
+            expanded ? "flex flex-col" : ""
+          }`}
         >
           {body}
         </div>

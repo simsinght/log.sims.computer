@@ -438,6 +438,10 @@ body:has(.hero-under-header) .top-edge-strip {
    scroll area (.sheet-pad-bottom), or an empty spacer (.sheet-spacer). */
 .sheet-pad-bottom { padding-bottom: calc(env(safe-area-inset-bottom) + 16px); }
 .sheet-spacer { height: calc(env(safe-area-inset-bottom) + 8px); }
+/* A sheet that may grow to near full height (the log sheet's writing
+   detent): never past the status bar, with a small gap like iOS's large
+   detent. LogDialog's EXPANDED_HEIGHT is the same value. */
+.sheet-tall { max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 10px); }
 @media (min-width: 640px) {
   .sheet-panel { animation: sheetDialog .18s ease-out; }
   .sheet-pad-bottom { padding-bottom: 20px; }

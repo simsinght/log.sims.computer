@@ -17,10 +17,10 @@ import { PencilIcon } from "@/components/ui/icons/PencilIcon";
 import { sectionHeading } from "@/components/ui/headings";
 import { apiFetch, readJson } from "@/lib/client/apiFetch";
 import NoteLike, { type NoteLikeProps } from "@/components/NoteLike";
+import { MAX_NOTE_GRAPHEMES } from "@/lib/watchEdit";
 
-// The lexicon's limit on at.stim.tv.log#note (also enforced by
-// PUT /api/log/note).
-const MAX_NOTE = 300;
+// The app's note limit, shared with the log sheet and the write routes.
+const MAX_NOTE = MAX_NOTE_GRAPHEMES;
 
 
 export interface NoteWatch {
