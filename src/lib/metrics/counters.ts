@@ -196,6 +196,10 @@ export const COUNTERS = [
   "import.finished",
   "import.failed",
   "import.recordsWritten",
+  // Durable imports (src/lib/import/resume.ts): picked up again after a
+  // restart, and stopped by a SIGTERM for the next process to continue.
+  "import.resumed",
+  "import.stopped",
   // HTTP (./server.ts, node:diagnostics_channel)
   ...HTTP_GROUPS.map((g) => `http.${g}.requests` as const),
   ...HTTP_GROUPS.map((g) => `http.${g}.errors` as const),

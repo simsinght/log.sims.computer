@@ -1,14 +1,58 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/route";
 import { getJob, interruptedImport, queuePosition, summaryFields } from "@/lib/import/job";
+import { resumeOnVisit, storedImportStatus } from "@/lib/import/resume";
 
 export const runtime = "nodejs";
 
 export const GET = withAuth(async (agent) => {
   const job = getJob(agent.did);
   if (!job) {
-    // An import that was running when tvlog restarted (only counts survive;
-    // see src/lib/import/job.ts): the user re-uploads to continue.
+    // A stored import not running here (src/lib/import/resume.ts): about to
+    // resume, waiting for a sign-in, or running in another process during a
+    // deploy. Resume it with this request's sign-in (not awaited: it plans
+    // first) and show where it got to.
+    const stored = storedImportStatus(agent.did);
+    if (stored) {
+      void resumeOnVisit(agent.did, agent);
+      const p = stored.progress ?? {};
+      const n = (v: unknown) => (typeof v === "number" ? v : 0);
+      const written = n(p.watchesWritten);
+      const total = n(p.watchesTotal) || (stored.counts?.watchesToWrite ?? 0);
+      if (stored.waitingForSignIn) {
+        return NextResponse.json({
+          phase: "interrupted",
+          interrupted: { written, total, signIn: true },
+          summary: null,
+          progress: null,
+          result: null,
+          error: null,
+        });
+      }
+      return NextResponse.json({
+        phase: "importing",
+        resuming: true,
+        queuePosition: null,
+        summary: stored.counts ? summaryFields(stored.counts, stored.estimate, stored.scope) : null,
+        progress: {
+          subPhase: typeof p.phase === "string" ? p.phase : "listItems",
+          listItemsDone: n(p.listItemsDone),
+          listItemsTotal: n(p.listItemsTotal),
+          watchesWritten: written,
+          watchesTotal: total,
+          watchlistWritten: n(p.watchlistWritten),
+          watchlistTotal: n(p.watchlistTotal),
+          listsWritten: n(p.listsWritten),
+          listsTotal: n(p.listsTotal),
+          rateLimitedUntil: null,
+          pausedReason: null,
+        },
+        result: null,
+        error: null,
+      });
+    }
+    // An import a build from before durable jobs was running when tvlog
+    // restarted (only counts survive): the user re-uploads to continue.
     const stopped = interruptedImport(agent.did);
     if (stopped) {
       return NextResponse.json({

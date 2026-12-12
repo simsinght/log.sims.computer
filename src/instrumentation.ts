@@ -4,8 +4,9 @@
  * subscription, reconcile timer — and opens the TMDB response cache's disk
  * tier (src/lib/tmdbCache), on the Node runtime only. Both are no-ops
  * without TVLOG_DATA_DIR and never throw: the app serves either way. Also
- * loads the friend list (src/lib/tiers; in memory only without the data dir)
- * and starts the resource-metrics sampler (src/lib/metrics).
+ * loads the friend list (src/lib/tiers; in memory only without the data dir),
+ * starts the resource-metrics sampler (src/lib/metrics) and resumes stored
+ * imports (src/lib/import/resume.ts).
  */
 export async function register(): Promise<void> {
   // The import must sit inside this exact check: Next compiles this file for
@@ -76,6 +77,16 @@ export async function register(): Promise<void> {
       startTiers();
     } catch (err) {
       console.error("[tiers] failed to start", {
+        name: err instanceof Error ? err.name : typeof err,
+      });
+    }
+    try {
+      // Imports that were running when the last process stopped continue
+      // (src/lib/import/resume.ts); also stops running ones on SIGTERM.
+      const { startImportResume } = await import("@/lib/import/resume");
+      startImportResume();
+    } catch (err) {
+      console.error("[import] resume failed to start", {
         name: err instanceof Error ? err.name : typeof err,
       });
     }

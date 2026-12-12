@@ -20,11 +20,9 @@
  *  - Stranger-chosen hosts (the author's PDS from their DID document) are
  *    reached only through src/lib/net/safeFetch.ts.
  */
-import { Agent, AtpAgent } from "@atproto/api";
+import type { Agent } from "@atproto/api";
 import { getStore, observeFollowChanges } from "@/lib/appview/service";
-import { getSessionOAuthClient } from "@/lib/atproto/oauth";
-import { latestPasswordSession, savePasswordSession, forgetPasswordSession } from "@/lib/atproto/passwordTokens";
-import { resolveIdentity } from "@/lib/atproto/identity";
+import { agentForDid } from "@/lib/atproto/agentForDid";
 import {
   allMemberDids,
   ensureFriendsSpace,
@@ -44,7 +42,7 @@ import { SpaceCredentialManager, type SpaceTransport } from "@/lib/atproto/space
 import { grantedScope } from "@/lib/atproto/listCopy";
 import { scopeHasFriendsGrant } from "@/lib/atproto/scopes";
 import { didDocInfo } from "@/lib/social/remote";
-import { guardedFetch, guardedRequestJson } from "@/lib/net/safeFetch";
+import { guardedRequestJson } from "@/lib/net/safeFetch";
 import { profilesFor } from "@/lib/friends/server";
 import { friendName } from "@/lib/friends/feed";
 import { count, addMsSince } from "@/lib/metrics/counters";
@@ -146,38 +144,6 @@ function within<T>(p: Promise<T>, ms: number, fallback: T, onTimeout?: () => voi
 }
 
 // --- the author's own session, outside a request ---------------------------------
-
-/**
- * An agent for `did` from its stored sign-in (OAuth, else the app-password
- * tokens), for keeping its member list when it isn't the one asking. Null
- * when there is none or it can't be resumed.
- */
-async function agentForDid(did: string): Promise<Agent | null> {
-  try {
-    const { client } = await getSessionOAuthClient(did, undefined);
-    const session = await client.restore(did);
-    return new Agent(session);
-  } catch {
-    // no OAuth session (or it can't refresh); try app-password tokens
-  }
-  const saved = latestPasswordSession(did);
-  if (!saved) return null;
-  try {
-    const { pdsUrl } = await resolveIdentity(did);
-    const agent = new AtpAgent({
-      service: pdsUrl,
-      fetch: guardedFetch,
-      persistSession: (evt, data) => {
-        if ((evt === "create" || evt === "update") && data?.did === did) savePasswordSession(data);
-        else if (evt === "expired") forgetPasswordSession(did);
-      },
-    });
-    await agent.resumeSession(saved);
-    return agent;
-  } catch {
-    return null;
-  }
-}
 
 /** Whether this agent's sign-in may keep the friends space (OAuth: by its grant; app password: the PDS decides). */
 async function canKeep(agent: Agent, did: string): Promise<boolean> {

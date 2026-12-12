@@ -486,6 +486,18 @@ export interface ExecuteOptions {
   log?: Logger;
   onProgress?: (progress: ImportProgress) => void;
   pace?: ImportPace;
+  // Aborted when the server is stopping (src/lib/import/resume.ts): no new
+  // write starts after it; executeImport rejects with ImportStoppedError.
+  // A write already sent may still land; the resumed job's plan finds it.
+  signal?: AbortSignal;
+}
+
+/** executeImport stopped between writes because its signal was aborted. */
+export class ImportStoppedError extends Error {
+  constructor() {
+    super("Import stopped");
+    this.name = "ImportStoppedError";
+  }
 }
 
 function pause(ms: number | undefined): Promise<void> {
@@ -555,6 +567,17 @@ export async function executeImport(
       onResume: clearWait,
     });
 
+  // Before every write: stop here when the server is going down.
+  const stopIfAsked = () => {
+    if (opts.signal?.aborted) throw new ImportStoppedError();
+  };
+  const guardedBudget = async (minPoints: number) => {
+    stopIfAsked();
+    const allowed = await budget(minPoints);
+    stopIfAsked();
+    return allowed;
+  };
+
   const started = Date.now();
   let failures = 0;
   emit();
@@ -604,7 +627,7 @@ export async function executeImport(
             new Date().toISOString(),
             newEps,
           );
-          await budget(POINTS.create);
+          await guardedBudget(POINTS.create);
           const created = await withRateLimit(
             () =>
               writeCreate(agent, PUBLIC_REPO, {
@@ -638,7 +661,7 @@ export async function executeImport(
                 : new Date().toISOString(),
               merged,
             );
-            await budget(POINTS.update);
+            await guardedBudget(POINTS.update);
             const put = await withRateLimit(
               () =>
                 writePut(agent, PUBLIC_REPO, {
@@ -655,6 +678,7 @@ export async function executeImport(
           }
         }
       } catch (err) {
+        if (err instanceof ImportStoppedError) throw err;
         failures++;
         log(`  ! listItem failed for ${g.key}: ${(err as Error).message}`);
       }
@@ -690,7 +714,7 @@ export async function executeImport(
     // Batches sized to the budget: never more than the points the reserve
     // leaves (src/lib/atproto/writeBudget), never more than WRITE_BATCH.
     for (let i = 0; i < writes.length; ) {
-      const allowed = await budget(POINTS.create);
+      const allowed = await guardedBudget(POINTS.create);
       const n = Math.max(1, Math.min(WRITE_BATCH, Math.floor(allowed / POINTS.create)));
       const batch = writes.slice(i, i + n);
       i += batch.length;
@@ -711,6 +735,7 @@ export async function executeImport(
         log(`  watches: ${written}/${writes.length}`);
         await pause(pace.batchPauseMs ?? 250);
       } catch (err) {
+        if (err instanceof ImportStoppedError) throw err;
         failures += batch.length;
         log(`  ! batch failed: ${(err as Error).message}`);
       }
@@ -744,7 +769,7 @@ export async function executeImport(
             entry.listedAt,
             [],
           );
-          await budget(POINTS.create);
+          await guardedBudget(POINTS.create);
           await withRateLimit(
             () =>
               writeCreate(agent, PUBLIC_REPO, {
@@ -759,6 +784,7 @@ export async function executeImport(
           clearWait();
           wlWritten++;
         } catch (err) {
+          if (err instanceof ImportStoppedError) throw err;
           failures++;
           log(`  ! watchlist item failed for ${g.key}: ${(err as Error).message}`);
         }
@@ -775,7 +801,7 @@ export async function executeImport(
   const lists = await writeCustomLists(agent, did, plan.listPlans, {
     log,
     pace,
-    budget,
+    budget: guardedBudget,
     onWait,
     clearWait,
     onItem: (n) => {
@@ -857,6 +883,7 @@ async function writeCustomLists(
         uri = created.uri;
         out.created++;
       } catch (err) {
+        if (err instanceof ImportStoppedError) throw err;
         out.failures += 1 + p.toAdd.length;
         io.log(`  ! list failed: ${(err as Error).message}`);
         continue;
@@ -897,6 +924,7 @@ async function writeCustomLists(
         out.written++;
         io.onItem(out.written);
       } catch (err) {
+        if (err instanceof ImportStoppedError) throw err;
         out.failures++;
         io.log(`  ! list item failed for tv:${entry.tmdbId}: ${(err as Error).message}`);
       }

@@ -73,7 +73,8 @@ interface Status {
   // "ready": parsed and planned, waiting for the user's go (the preview).
   phase: "idle" | "parsing" | "ready" | "queued" | "importing" | "done" | "error" | "interrupted";
   // phase "interrupted": tvlog restarted mid-import; plays written of total.
-  interrupted?: { written: number; total: number } | null;
+  // signIn: the import is kept and continues once the account signs in again.
+  interrupted?: { written: number; total: number; signIn?: boolean } | null;
   // While queued: guest imports ahead of this one (0 = next).
   queuePosition?: number | null;
   summary: Summary | null;
@@ -827,7 +828,8 @@ function ImportSection({ sampleEnabled }: { sampleEnabled: boolean }) {
           {phase === "interrupted" && status?.interrupted && (
             <p role="status" className={`mt-3 ${errorClass}`}>
               Stopped at {fmt(status.interrupted.written)} of{" "}
-              {fmt(status.interrupted.total)} when tvlog restarted. {RESUME_HINT}
+              {fmt(status.interrupted.total)}
+              {status.interrupted.signIn ? ". Sign in again to continue." : ` when tvlog restarted. ${RESUME_HINT}`}
             </p>
           )}
           {phase === "error" && (

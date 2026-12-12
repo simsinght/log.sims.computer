@@ -245,7 +245,7 @@ export interface Digest {
     bulkPausedMin: number;
   };
   http: Record<string, { requests: number; errors: number; avgMs: number | null }>;
-  imports: { started: number; finished: number; failed: number; recordsWritten: number };
+  imports: { started: number; finished: number; failed: number; recordsWritten: number; resumed: number; stopped: number };
   db: {
     mb: number | null;
     walMb: number | null;
@@ -383,6 +383,8 @@ export function summarize(samples: Sample[]): Digest {
       finished: get("import.finished"),
       failed: get("import.failed"),
       recordsWritten: get("import.recordsWritten"),
+      resumed: get("import.resumed"),
+      stopped: get("import.stopped"),
     },
     db: {
       mb: typeof lastG.dbMb === "number" ? lastG.dbMb : null,
@@ -425,8 +427,10 @@ export function summarize(samples: Sample[]): Digest {
     `db: ${db.mb === null ? "off" : `${fmt(db.mb)} MB`}${db.mbPerDay === null ? "" : `, ${db.mbPerDay >= 0 ? "+" : ""}${fmt(db.mbPerDay)} MB/day`}; ${db.writeTx} write tx (${fmt(db.writeTxCpuPct)}% of wall), ${db.backfills} backfills (${db.backfillRecords} records), ${db.reconciles} reconciles`,
   );
   const im = digest.imports;
-  if (im.started || im.finished || im.failed) {
-    L.push(`imports: ${im.started} started, ${im.finished} finished, ${im.failed} failed, ${im.recordsWritten} records written`);
+  if (im.started || im.finished || im.failed || im.resumed) {
+    L.push(
+      `imports: ${im.started} started, ${im.resumed} resumed, ${im.finished} finished, ${im.failed} failed, ${im.recordsWritten} records written`,
+    );
   }
   if (digest.topConsumers.length) {
     L.push(`top: ${digest.topConsumers.map((c) => `${c.name} ${fmt(c.pctOfWall)}%`).join(", ")}`);
