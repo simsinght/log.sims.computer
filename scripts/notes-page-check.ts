@@ -112,7 +112,7 @@ console.log("\nEditors: Friends and Private alike");
   check("the sign-in line covers both (needsGrant)", /\(v === "friends" && c\.friends === "reauth"\) \|\| \(v === "private" && c\.private === "reauth"\)/.test(nv) && /Private notes need a new sign-in\./.test(nv));
   for (const f of ["LogDialog", "DiaryNotes"]) {
     const s = src(`../src/components/${f}.tsx`);
-    check(`${f} shows NoteGrantLine under its picker`, /<NoteGrantLine visibility=/.test(s) && !/FriendsGrantLine/.test(s));
+    check(`${f} shows NoteGrantLine under its picker`, /<NoteGrantLine\s+visibility=/.test(s) && !/FriendsGrantLine/.test(s));
   }
   const route = src("../src/app/api/log/note/route.ts");
   check("GET /api/log/note answers `private` beside `friends`", /private: priv,/.test(route) && /const priv = repo \? \(notes\.private \?\? "unavailable"\) : "unavailable";/.test(route));

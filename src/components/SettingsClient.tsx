@@ -1,5 +1,8 @@
 "use client";
 
+import { draftStore } from "@/lib/client/draftAccount";
+import { clearAllDrafts } from "@/lib/logDraft";
+import { buildInfo } from "@/lib/config";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -457,6 +460,10 @@ function AccountSection({
   const [signingOut, setSigningOut] = useState(false);
   async function onSignOut() {
     setSigningOut(true);
+    // Log sheet drafts are this device's copy of unsent writing: signing out
+    // removes them (@/lib/logDraft).
+    const store = draftStore();
+    if (store) clearAllDrafts(store);
     await fetch("/api/auth/logout", { method: "POST" });
     window.location.href = "/";
   }
@@ -474,6 +481,10 @@ function AccountSection({
         </button>
       </div>
       <p className="truncate font-mono text-xs text-gray-600">{did}</p>
+      {/* Which build this is, for "is the new version running?" questions. */}
+      <p className="font-mono text-xs text-gray-700">
+        Build {buildInfo().commit} · {buildInfo().id}
+      </p>
       <DisplayNameField initial={displayName} placeholder={blueskyName || handle} />
       {/* A public diary says nothing here: the Notes section below covers
           what is public. A whole diary in a space has no Notes section. */}
