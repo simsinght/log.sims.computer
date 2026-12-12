@@ -6,6 +6,8 @@ import { showToast } from "@/components/Toaster";
 import WheelDatePicker, { type PickPrecision } from "@/components/WheelDatePicker";
 import {
   NoteGrantLine,
+  needsGrant,
+  useNoteOptions,
   NoteVisibilityPicker,
   useNoteChoice,
   type NoteVisibility,
@@ -25,6 +27,18 @@ import { tagEditBetween } from "@/lib/tagEdit";
 import { MAX_NOTE_GRAPHEMES, checkNote, graphemeCount } from "@/lib/watchEdit";
 import { tagSuggestions } from "@/lib/tags";
 import { useRowLimit } from "@/lib/client/useRowLimit";
+import { draftAccount, draftStore } from "@/lib/client/draftAccount";
+import {
+  clearDraft,
+  draftKey,
+  editBase,
+  isEmptyDraft,
+  loadDraft,
+  markReturn,
+  needsDiscardConfirm,
+  saveDraft,
+  type LogDraft,
+} from "@/lib/logDraft";
 import { dateRowLabel, type DateRowValue } from "@/lib/dateRowLabel";
 import {
   backspacePressed,
@@ -248,6 +262,7 @@ export default function LogDialog({
   onEdited,
   editRkey,
   refreshAfter = true,
+  returnedFromSignIn = false,
 }: {
   target: LogTarget;
   onClose: () => void;
@@ -264,6 +279,9 @@ export default function LogDialog({
   // router.refresh() after a save or delete (off when the opener refreshes,
   // or leaves the page, itself).
   refreshAfter?: boolean;
+  // Reopened by LogDraftReopener after a sign-in round trip: say quietly
+  // that the draft came back.
+  returnedFromSignIn?: boolean;
 }) {
   const router = useRouter();
   const headingId = useId();
@@ -694,23 +712,43 @@ export default function LogDialog({
   // longer covers (the keyboard and its accessory bar), measured as
   // HistoryControls does; null while it is down (or a hardware keyboard is
   // used, which shrinks nothing).
-  const [keyboard, setKeyboard] = useState<{ inset: number; visible: number } | null>(null);
+  // The keyboard can show up two ways: over the page (the visual viewport
+  // shrinks inside an unchanged layout viewport: Safari's tab), or by the
+  // layout viewport itself shrinking (seen on iOS 27 home-screen apps, where
+  // the old measure alone read no keyboard at all). `inset` is the part over
+  // the layout viewport (padding); `resized` is how much the layout viewport
+  // shrank since a text field took focus (measured against its height with
+  // nothing being typed into). Either way, more than 120pt is a keyboard.
+  const [keyboard, setKeyboard] = useState<{ inset: number; visible: number; resized: number } | null>(null);
   useEffect(() => {
     const vv = window.visualViewport;
     if (!vv) return;
     let frame = 0;
+    let fullHeight = window.innerHeight;
+    let fullWidth = window.innerWidth;
+    const typing = () => {
+      const el = document.activeElement;
+      return el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && el.type !== "checkbox");
+    };
     const measure = () => {
       frame = 0;
       // Pinch-zoomed: leave it where it is rather than chase the zoom.
       if (vv.scale > 1.01) return;
+      // The layout height with no keyboard: taken while nothing is being
+      // typed into (and again after a rotation).
+      if (!typing() || window.innerWidth !== fullWidth) {
+        fullHeight = window.innerHeight;
+        fullWidth = window.innerWidth;
+      }
       const inset = Math.max(0, Math.round(window.innerHeight - (vv.height + vv.offsetTop)));
+      const resized = Math.max(0, Math.round(fullHeight - window.innerHeight));
       const visible = Math.round(vv.height);
       setKeyboard((prev) =>
-        inset <= 120
+        inset + resized <= 120
           ? null
-          : prev && prev.inset === inset && prev.visible === visible
+          : prev && prev.inset === inset && prev.visible === visible && prev.resized === resized
             ? prev
-            : { inset, visible },
+            : { inset, visible, resized },
       );
     };
     const schedule = () => {
@@ -719,12 +757,16 @@ export default function LogDialog({
     vv.addEventListener("resize", schedule);
     vv.addEventListener("scroll", schedule);
     window.addEventListener("resize", schedule);
+    window.addEventListener("focusin", schedule);
+    window.addEventListener("focusout", schedule);
     schedule();
     return () => {
       if (frame) cancelAnimationFrame(frame);
       vv.removeEventListener("resize", schedule);
       vv.removeEventListener("scroll", schedule);
       window.removeEventListener("resize", schedule);
+      window.removeEventListener("focusin", schedule);
+      window.removeEventListener("focusout", schedule);
     };
   }, []);
 
@@ -740,10 +782,17 @@ export default function LogDialog({
     if (!keyboard) {
       panel.style.paddingBottom = "";
       panel.style.maxHeight = "";
+      panel.style.boxShadow = "";
       return;
     }
     panel.style.paddingBottom = `${keyboard.inset}px`;
     panel.style.maxHeight = `${keyboard.visible + keyboard.inset - 8}px`;
+    // A layout viewport that shrank leaves the sheet's bottom above the
+    // keyboard's (translucent) accessory bar: carry the sheet's surface on
+    // below its edge, so the page doesn't show through there either.
+    panel.style.boxShadow = keyboard.resized
+      ? `0 ${keyboard.resized}px 0 0 ${getComputedStyle(panel).backgroundColor}`
+      : "";
   }, [keyboard]);
   // Writing the note with the on-screen keyboard: the visibility line and
   // Log watch / Save step aside for the note (back once the keyboard goes,
@@ -964,8 +1013,12 @@ export default function LogDialog({
     }
     const flicked = state.velocity > FLICK_PX_PER_MS && state.dy > FLICK_MIN_PX;
     if (state.dy > DISMISS_PX || flicked) {
-      onClose();
-      return;
+      if (!askBeforeClose) {
+        onClose();
+        return;
+      }
+      // A note worth keeping: spring back and ask first.
+      requestClose();
     }
     panel.style.transition = "transform .2s cubic-bezier(.32,.72,0,1)";
     panel.style.transform = "translateY(0)";
@@ -997,6 +1050,25 @@ export default function LogDialog({
     resetFields(watch);
     setDateOpen(false);
     setView({ kind: "edit", watch, siblings });
+    // A draft of this edit comes back only onto the same, unchanged log.
+    const store = draftStore();
+    const key = draftKeyFor(watch.rkey);
+    const d = store && key ? loadDraft(store, key, Date.now()) : null;
+    if (d && store && key) {
+      if (d.base === editBase(watch)) {
+        setNote(d.note);
+        setChips(d.chips);
+        setDraft(d.tagDraft);
+        setEditDate(new Date(d.date));
+        setEditPrecision(d.precision);
+        setEditUndated(d.undated);
+        setNoteVisPicked(d.visibility);
+        if (d.expanded) window.requestAnimationFrame(() => setDetent(true));
+        if (returnedFromSignIn) setRestoredNotice(true);
+      } else {
+        clearDraft(store, key);
+      }
+    }
   }
 
   function backToLog() {
@@ -1138,6 +1210,7 @@ export default function LogDialog({
         { method: "PUT", json: { rkey: watch.rkey, ...changes } },
         "Failed to save",
       );
+      finishDraft(watch.rkey);
       showToast(changes.note === "" ? `Removed the note on ${episodeLabel}.` : `Saved ${episodeLabel}.`);
       onEdited?.({ unwatched: false, noteRemoved: changes.note === "" });
       if (refreshAfter) router.refresh();
@@ -1171,6 +1244,7 @@ export default function LogDialog({
       );
       if (typeof body.warning === "string") showToast(body.warning, "warning");
       else showToast(`Deleted a log of ${episodeLabel}.`);
+      finishDraft(watch.rkey);
       onEdited?.({ unwatched: body.unwatched === true, deleted: true });
       if (refreshAfter) router.refresh();
       onClose();
@@ -1294,6 +1368,7 @@ export default function LogDialog({
             : `Logged ${target.title}.`,
         );
       }
+      finishDraft();
       onLogged?.({
         watchedAt: picked.watchedAt ?? "",
         ...(picked.watchedAtPrecision ? { watchedAtPrecision: picked.watchedAtPrecision } : {}),
@@ -1311,6 +1386,204 @@ export default function LogDialog({
   const editDirty = editing
     ? Object.keys(editChanges(editing.watch)).length > 0
     : false;
+
+  // ---- Drafts (@/lib/logDraft): what is written here survives closing the
+  // sheet, a reload and a sign-in round trip. Local to this device, keyed by
+  // account and episode (and log, for the edit sheet).
+  function draftKeyFor(rkey?: string): string | null {
+    const did = draftAccount();
+    if (!did) return null;
+    return draftKey(did, {
+      tmdbId: target.tmdbId,
+      season: target.season,
+      episode: target.episode,
+      ...(rkey ? { rkey } : {}),
+    });
+  }
+  const [restoredNotice, setRestoredNotice] = useState(false);
+  const noteOptions = useNoteOptions();
+  // Set once the log or save went through: nothing is saved after that.
+  const draftDone = useRef(false);
+
+  // A new log's draft comes back once, when the sheet opens on logging.
+  const restoredNew = useRef(false);
+  useEffect(() => {
+    if (restoredNew.current || view.kind !== "log") return;
+    restoredNew.current = true;
+    const store = draftStore();
+    const key = draftKeyFor();
+    const d = store && key ? loadDraft(store, key, Date.now()) : null;
+    if (!d) return;
+    setNote(d.note);
+    setChips(d.chips);
+    setDraft(d.tagDraft);
+    if (d.dateSet) {
+      setPickedSet(true);
+      setPickedDate(new Date(d.date));
+      setPickedPrecision(d.precision);
+      setPickedUndated(d.undated);
+      setPickerKey((k) => k + 1);
+    }
+    setNoteVisPicked(d.visibility);
+    if (d.catchUp) void onToggleCatchUp(true);
+    if (d.expanded) window.requestAnimationFrame(() => setDetent(true));
+    if (returnedFromSignIn) setRestoredNotice(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view.kind]);
+
+  // What the sheet holds now, as a draft (null: nothing to keep).
+  function currentDraft(): { key: string; draft: Omit<LogDraft, "savedAt"> | null } | null {
+    if (view.kind === "log") {
+      const key = draftKeyFor();
+      if (!key) return null;
+      const d = {
+        note,
+        chips,
+        tagDraft: draft,
+        dateSet: pickedSet,
+        date: pickedDate.toISOString(),
+        precision: pickedPrecision,
+        undated: pickedUndated,
+        visibility: noteVisPicked,
+        catchUp,
+        expanded,
+      };
+      return { key, draft: isEmptyDraft(d) ? null : d };
+    }
+    if (view.kind === "edit") {
+      const key = draftKeyFor(view.watch.rkey);
+      if (!key) return null;
+      return {
+        key,
+        draft: editDirty
+          ? {
+              note,
+              chips,
+              tagDraft: draft,
+              dateSet: true,
+              date: editDate.toISOString(),
+              precision: editPrecision,
+              undated: editUndated,
+              visibility: noteVisPicked,
+              catchUp: false,
+              expanded,
+              base: editBase(view.watch),
+            }
+          : null,
+      };
+    }
+    return null;
+  }
+  function flushDraft() {
+    if (draftDone.current) return;
+    const store = draftStore();
+    const cur = currentDraft();
+    if (!store || !cur) return;
+    if (cur.draft) saveDraft(store, cur.key, cur.draft, Date.now());
+    else clearDraft(store, cur.key);
+  }
+  const flushRef = useRef(flushDraft);
+  useEffect(() => {
+    flushRef.current = flushDraft;
+  });
+  // Saved a moment after each change (and once more as the sheet closes).
+  const draftSignature = JSON.stringify(currentDraft());
+  useEffect(() => {
+    const t = window.setTimeout(() => flushRef.current(), 400);
+    return () => window.clearTimeout(t);
+  }, [draftSignature]);
+  useEffect(() => () => flushRef.current(), []);
+  // The log or save went through: the draft is done with.
+  function finishDraft(rkey?: string) {
+    draftDone.current = true;
+    const store = draftStore();
+    const key = draftKeyFor(rkey);
+    if (store && key) clearDraft(store, key);
+  }
+  // Closing with a note worth keeping asks first (X, drag down, backdrop,
+  // Escape, Back): "Discard this note?". Below the threshold it closes as
+  // before and the short draft stays autosaved. A successful log or save
+  // closes without asking; leaving for the sheet's own sign-in isn't closing.
+  const savedNote = view.kind === "edit" ? (view.watch.note ?? "") : "";
+  const askBeforeClose =
+    (view.kind === "log" || view.kind === "edit") &&
+    !submitting &&
+    needsDiscardConfirm(note, savedNote);
+  const [discardAsk, setDiscardAsk] = useState(false);
+  const discardThen = useRef<{ action: () => void; closes: boolean }>({ action: () => {}, closes: true });
+  const focusBefore = useRef<HTMLElement | null>(null);
+  const keepButtonRef = useRef<HTMLButtonElement>(null);
+  // The text field that last lost focus: a tap on X or a drag of the header
+  // blurs the note (and on iOS drops the keyboard) before the ask; "Keep
+  // writing" puts focus back there.
+  const lastField = useRef<{ el: HTMLElement; at: number } | null>(null);
+  useEffect(() => {
+    const onOut = (e: FocusEvent) => {
+      const t = e.target;
+      if (t instanceof HTMLTextAreaElement || t instanceof HTMLInputElement) {
+        lastField.current = { el: t, at: Date.now() };
+      }
+    };
+    document.addEventListener("focusout", onOut);
+    return () => document.removeEventListener("focusout", onOut);
+  }, []);
+  function guardDismiss(action: () => void, closes = true) {
+    // Escape or the backdrop while asking: keep writing.
+    if (discardAsk) {
+      keepWriting();
+      return;
+    }
+    if (!askBeforeClose) {
+      action();
+      return;
+    }
+    discardThen.current = { action, closes };
+    const active = document.activeElement;
+    const recent = lastField.current && Date.now() - lastField.current.at < 1500 ? lastField.current.el : null;
+    focusBefore.current =
+      active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement ? active : recent;
+    setDiscardAsk(true);
+  }
+  function requestClose() {
+    guardDismiss(onClose);
+  }
+  function keepWriting() {
+    setDiscardAsk(false);
+    const el = focusBefore.current;
+    // Back where they were, keyboard and all (the tap is a user gesture).
+    if (el && el.isConnected) el.focus();
+  }
+  function discardNote() {
+    const { action, closes } = discardThen.current;
+    setDiscardAsk(false);
+    const store = draftStore();
+    const key = draftKeyFor(view.kind === "edit" ? view.watch.rkey : undefined);
+    if (store && key) clearDraft(store, key);
+    if (closes) draftDone.current = true;
+    action();
+  }
+  useEffect(() => {
+    if (discardAsk) keepButtonRef.current?.focus();
+  }, [discardAsk]);
+
+  // Leaving for the Friends / Private sign-in: keep the draft now and note
+  // where to reopen the sheet on the way back (LogDraftReopener).
+  function beforeSignIn() {
+    flushDraft();
+    const store = draftStore();
+    const did = draftAccount();
+    if (!store || !did) return;
+    markReturn(
+      store,
+      did,
+      {
+        path: `${window.location.pathname}${window.location.search}`,
+        target,
+        ...(view.kind === "edit" ? { rkey: view.watch.rkey } : {}),
+      },
+      Date.now(),
+    );
+  }
 
   // The log / edit body as a column when fitted: every row keeps its height
   // except the note's.
@@ -1470,7 +1743,17 @@ export default function LogDialog({
             />
           </div>
         )}
-        <NoteGrantLine visibility={noteText && !writingOnKeyboard ? shownVisibility : null} />
+        <NoteGrantLine
+          visibility={noteText && !writingOnKeyboard ? shownVisibility : null}
+          onBeforeSignIn={beforeSignIn}
+        />
+        {restoredNotice && !writingOnKeyboard && (
+          <p className="pb-2 text-xs text-gray-500">
+            {needsGrant(shownVisibility, noteOptions)
+              ? "Your note is still here."
+              : "Signed in. Your note is still here."}
+          </p>
+        )}
       </div>
     </>
   );
@@ -1760,7 +2043,7 @@ export default function LogDialog({
         <div className="-mb-2 mt-1 flex justify-between">
           <button
             type="button"
-            onClick={() => backFromEdit(siblings)}
+            onClick={() => guardDismiss(() => backFromEdit(siblings), Boolean(editRkey))}
             disabled={submitting}
             className={`${textButtonClass} -ml-3`}
           >
@@ -1783,7 +2066,7 @@ export default function LogDialog({
 
   return (
     <Sheet
-      onClose={onClose}
+      onClose={requestClose}
       panelRef={panelRef}
       maxHeight="sheet-tall"
       labelledBy={headingId}
@@ -1820,11 +2103,11 @@ export default function LogDialog({
               {target.episodeName ? ` · ${target.episodeName}` : ""}
             </p>
           </div>
-          <SheetClose onClick={onClose} />
+          <SheetClose onClick={requestClose} />
         </div>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col">
+      <div className="relative flex min-h-0 flex-1 flex-col">
         <div
           ref={scrollRef}
           className={`min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-5 ${
@@ -1836,6 +2119,29 @@ export default function LogDialog({
 
         {/* With the keyboard up the home indicator is under it: no safe-area
             padding; while the note is being written the footer steps aside. */}
+        {discardAsk && (
+          // Asked in the sheet itself, over its content, before it closes.
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby={`${headingId}-discard`}
+            className="sheet-pad-bottom absolute inset-x-0 bottom-0 z-20 border-t border-white/[0.07] bg-sheet px-5 pt-4"
+          >
+            <p id={`${headingId}-discard`} className="pb-3 text-center text-sm text-gray-200">
+              Discard this note?
+            </p>
+            <button ref={keepButtonRef} type="button" onClick={keepWriting} className={primaryClass}>
+              Keep writing
+            </button>
+            <button
+              type="button"
+              onClick={discardNote}
+              className={`${textButtonClass} -mb-2 mt-1 w-full !text-red-300`}
+            >
+              Discard
+            </button>
+          </div>
+        )}
         <div
           className={
             writingOnKeyboard && (view.kind === "log" || view.kind === "edit")

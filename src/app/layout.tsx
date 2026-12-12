@@ -7,6 +7,7 @@ import ServiceWorkerRegister from "@/components/ServiceWorkerRegister";
 import RouterSettle from "@/components/RouterSettle";
 import RememberAccount from "@/components/RememberAccount";
 import ReauthPrompt from "@/components/ReauthPrompt";
+import LogDraftReopener from "@/components/LogDraftReopener";
 import Toaster from "@/components/Toaster";
 import OfflineIndicator from "@/components/OfflineIndicator";
 import { accountKey } from "@/lib/offlineHeaders";
@@ -104,6 +105,7 @@ export default async function RootLayout({
           />
         )}
         {session.did && <ReauthPrompt did={session.did} />}
+        {session.did && <LogDraftReopener did={session.did} />}
         <Toaster />
         <OfflineIndicator />
       </body>

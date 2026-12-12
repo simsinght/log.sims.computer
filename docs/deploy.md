@@ -12,7 +12,7 @@ serves all three domains (`docs/architecture.md` → Hosts).
 - **Image**: built from `infra/Dockerfile` (multi-stage, Next standalone
   output, `unzip` installed for the import flow, runs as the non-root `node`
   user, serves on 3000). Build for the NAS from a Mac:
-  `docker buildx build --platform linux/amd64 -f infra/Dockerfile -t registry.sims.computer/tvlog:latest .`
+  `docker buildx build --platform linux/amd64 -f infra/Dockerfile --build-arg GIT_SHA=$(git rev-parse --short HEAD) -t registry.sims.computer/tvlog:latest .` (the `GIT_SHA` build arg is the commit Settings and `/api/healthz` report as the running build; without it they say "unknown")
 - **Delivery**: push to `registry.sims.computer` (a registry container on
   nimbus) and `docker compose pull` on the NAS — or, registry-free,
   `docker save … | gzip` → scp → `sudo docker load`.

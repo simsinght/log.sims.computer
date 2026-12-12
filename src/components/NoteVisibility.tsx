@@ -177,7 +177,15 @@ export function startFriendsGrant(): void {
  * can't keep such notes yet: one line and the sign-in, at the point of use
  * only. Saving without it is refused (never another home instead).
  */
-export function NoteGrantLine({ visibility }: { visibility: NoteVisibility | null }) {
+export function NoteGrantLine({
+  visibility,
+  onBeforeSignIn,
+}: {
+  visibility: NoteVisibility | null;
+  // Runs just before the page leaves for the sign-in (the log sheet saves
+  // its draft and marks where to reopen).
+  onBeforeSignIn?: () => void;
+}) {
   const options = useNoteOptions();
   if (!needsGrant(visibility, options)) return null;
   return (
@@ -185,7 +193,10 @@ export function NoteGrantLine({ visibility }: { visibility: NoteVisibility | nul
       <span>{visibility === "private" ? "Private notes need a new sign-in." : "Friends-only notes need a new sign-in."}</span>
       <button
         type="button"
-        onClick={startFriendsGrant}
+        onClick={() => {
+          onBeforeSignIn?.();
+          startFriendsGrant();
+        }}
         className="-mr-2 min-h-11 shrink-0 px-2 text-sm font-medium text-gray-300 transition-colors hover:text-white"
       >
         Sign in

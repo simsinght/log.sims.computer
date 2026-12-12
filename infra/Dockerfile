@@ -12,6 +12,10 @@ RUN npm ci
 FROM node:22-slim AS builder
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
+# The commit being built (`--build-arg GIT_SHA=$(git rev-parse --short HEAD)`):
+# shown in Settings and /api/healthz. The build context has no .git.
+ARG GIT_SHA=unknown
+ENV GIT_SHA=$GIT_SHA
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 RUN npm run build

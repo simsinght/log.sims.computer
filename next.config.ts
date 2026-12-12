@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { execSync } from "node:child_process";
 
 // One build id per `next build`, shared by Next (generateBuildId) and our own
 // code (inlined as process.env.TVLOG_BUILD_ID): the middleware stamps it on
@@ -7,6 +8,21 @@ import type { NextConfig } from "next";
 // process.env the first time this file is evaluated so the build's worker
 // processes, which inherit the env, agree on the same value.
 const buildId = (process.env.TVLOG_BUILD_ID ||= `b${Date.now().toString(36)}`);
+
+// The commit a build was made from, so "which build is this?" can be
+// answered from a phone (Settings' Account section, /api/healthz). Docker
+// builds get it as the GIT_SHA build arg (the build context has no .git);
+// other builds ask git; "unknown" otherwise.
+function buildCommit(): string {
+  const fromArg = process.env.GIT_SHA?.trim();
+  if (fromArg && fromArg !== "unknown") return fromArg.slice(0, 7);
+  try {
+    return execSync("git rev-parse --short=7 HEAD", { stdio: ["ignore", "pipe", "ignore"] }).toString().trim() || "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+const commit = (process.env.TVLOG_COMMIT ||= buildCommit());
 
 // Link-preview crawlers that get the page's <head> metadata in the initial
 // HTML (Next otherwise streams async metadata into the body for clients it
@@ -35,7 +51,7 @@ const nextConfig: NextConfig = {
   outputFileTracingIncludes: {
     "/og/**/*": ["./assets/og/fonts/Arimo-Bold-subset.ttf", "./assets/icon/tvlog-icon.svg"],
   },
-  env: { TVLOG_BUILD_ID: buildId },
+  env: { TVLOG_BUILD_ID: buildId, TVLOG_COMMIT: commit },
   async headers() {
     return [
       {

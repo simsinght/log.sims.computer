@@ -8,6 +8,7 @@ import { resourcesHealth } from '@/lib/metrics/server';
 import { friendsHealth } from '@/lib/friends/server';
 import { friendsNotesHealth } from '@/lib/friendsNotes/server';
 import { APP_ORIGINS } from '@/config/hosts';
+import { buildInfo } from '@/lib/config';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -39,6 +40,9 @@ export interface HealthCheckResponse {
   friendsNotes: ReturnType<typeof friendsNotesHealth>;
   // How many public origins (TVLOG_HOSTS) this instance answers on. A count.
   hosts: number;
+  // Which build is running: the commit it was built from (short SHA, or
+  // "unknown") and its build id (the one the service worker sees).
+  build: { commit: string; id: string };
 }
 
 export async function GET(): Promise<NextResponse<HealthCheckResponse>> {
@@ -53,6 +57,7 @@ export async function GET(): Promise<NextResponse<HealthCheckResponse>> {
       friends: friendsHealth(),
       friendsNotes: friendsNotesHealth(),
       hosts: APP_ORIGINS.length,
+      build: buildInfo(),
     },
     { status: 200 },
   );
