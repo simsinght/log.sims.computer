@@ -750,6 +750,9 @@ export default function LogDialog({
   // e.g. iOS's checkmark, or focus leaves the note).
   const [noteFocused, setNoteFocused] = useState(false);
   const writingOnKeyboard = keyboardUp && noteFocused;
+  // While a press on the header's Log / Save is under way: keeps that button
+  // in place even if the press blurs the note first (see headerCta below).
+  const [ctaHeld, setCtaHeld] = useState(false);
   // With the keyboard up (and in the tall detent) the rows are a column in
   // which only the note gives way: it shrinks down to a line and scrolls
   // inside itself, so no row is ever cut off by the sheet's edge.
@@ -843,7 +846,7 @@ export default function LogDialog({
     const from = e.target as HTMLElement;
     // The wheel columns scroll themselves and the fields need their own
     // pointer handling, so gestures starting there are never sheet drags.
-    if (from.closest(".wheel-col, .tag-chips, input, textarea")) return;
+    if (from.closest(".wheel-col, .tag-chips, input, textarea, [data-sheet-cta]")) return;
     const fromHeader = headerRef.current?.contains(from) ?? false;
     const atTop = (scrollRef.current?.scrollTop ?? 0) <= 0;
     // Expanded, only the handle and header move the sheet.
@@ -1781,6 +1784,47 @@ export default function LogDialog({
     );
   }
 
+  // While the note is being written on the on-screen keyboard the footer's
+  // Log watch / Save steps aside; the header's X becomes that button, in the
+  // same white style. It keeps the note focused through the tap: its
+  // mousedown / pointerdown default (moving focus) is prevented, so the note
+  // never blurs and the keyboard state can't flip mid-tap; and `ctaHeld`
+  // keeps it mounted until the click lands even if something blurs the note
+  // anyway.
+  const ctaWatch = view.kind === "edit" ? view.watch : null;
+  const headerCta =
+    (writingOnKeyboard || ctaHeld) && (view.kind === "log" || ctaWatch) ? (
+      <button
+        type="button"
+        data-sheet-cta
+        onPointerDown={(e) => {
+          e.preventDefault();
+          setCtaHeld(true);
+          // A press that ends elsewhere (no click) lets go on its own.
+          window.setTimeout(() => setCtaHeld(false), 1500);
+        }}
+        onPointerCancel={() => setCtaHeld(false)}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => {
+          window.setTimeout(() => setCtaHeld(false), 400);
+          if (ctaWatch) void onSave(ctaWatch);
+          else void onSubmit();
+        }}
+        disabled={submitting || (ctaWatch !== null && !editDirty)}
+        className="group -mr-2 -mt-2 flex h-11 shrink-0 items-center px-2 disabled:cursor-default"
+      >
+        <span className="block rounded-xl bg-white px-3.5 py-1.5 text-sm font-semibold text-black transition-colors group-hover:bg-gray-200 group-active:bg-gray-200 group-disabled:opacity-50">
+          {ctaWatch
+            ? submitting
+              ? "Saving…"
+              : "Save"
+            : submitting
+              ? "Logging…"
+              : "Log"}
+        </span>
+      </button>
+    ) : null;
+
   return (
     <Sheet
       onClose={onClose}
@@ -1820,7 +1864,11 @@ export default function LogDialog({
               {target.episodeName ? ` · ${target.episodeName}` : ""}
             </p>
           </div>
-          <SheetClose onClick={onClose} />
+          {/* A fixed slot, so the title never reflows when the X and the
+              header's Log / Save swap. */}
+          <div className="flex w-16 shrink-0 justify-end">
+            {headerCta ?? <SheetClose onClick={onClose} />}
+          </div>
         </div>
       </div>
 
