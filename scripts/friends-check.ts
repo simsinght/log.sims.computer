@@ -911,7 +911,7 @@ console.log("/activity: paging over the collapsed window (no run split or repeat
   check("a cursor whose item is gone resumes after its time", stale.items.every((i) => i.createdMs < T0 - DAY) && stale.items.length === 4);
 }
 
-console.log("/activity notes: who sees which, spoilers, retention, no text in logs/metrics");
+console.log("/activity notes: who sees which, retention, no text in logs/metrics");
 {
   const h = harness();
   const V = did(7900); // viewer
@@ -934,10 +934,8 @@ console.log("/activity notes: who sees which, spoilers, retention, no text in lo
   check("friends-only notes: only a current mutual's (M), not a one-way follow (F) or a stranger", fr.length === 1 && fr[0].did === M, fr.map((r) => r.did));
   h.store.applyDelete(M, "at.stim.tv.follow", V);
   check("...and not once the mutual unfollows", h.store.friendNotesForLogs(V, [{ did: M, rkey: rk(1) }]).length === 0);
-  // Spoilers: the viewer's own diary decides.
-  check("viewer hasn't logged S1E1 of 500: hidden", !h.store.hasWatchedEpisode(V, 500, 1, 1));
+  // No spoiler gating: whether the viewer logged the episode changes nothing (the note shows inline).
   h.store.applyUpsert(V, "at.stim.tv.log", rk(50), "bafyv", "repo", { tmdbId: "500", mediaType: "tv", season: 1, episode: 1, watchedAt: iso(T0) });
-  check("viewer logged S1E1 of 500: shown inline", h.store.hasWatchedEpisode(V, 500, 1, 1) && !h.store.hasWatchedEpisode(V, 500, 1, 2));
   // The activity page carries the run's member logs, so notes attach per episode.
   const page = h.f.activityPage(V, null, 30);
   const fItem = page.items.find((i) => i.did === F && i.kind === "log");
@@ -1051,7 +1049,7 @@ console.log("network follows (socket #2): edges touching a tvlog member, from ac
   check("an unfollow on the feed removes the edge", !h.store.tvFollows(S, M));
 }
 
-console.log("migration v10 -> v14: Bluesky-derived rows wiped, tvlog follows kept");
+console.log("migration v10 -> v15: Bluesky-derived rows wiped, tvlog follows kept");
 {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "friends-v11-"));
   const file = path.join(dir, "appview.sqlite");
@@ -1061,7 +1059,7 @@ console.log("migration v10 -> v14: Bluesky-derived rows wiped, tvlog follows kep
   const raw = new DatabaseSync(file);
   // Back to v10 as deployed: a viewer with a Bluesky list (via 1), a tvlog
   // follow (via 2), and one both (via 3); logs of all three.
-  raw.exec("DROP INDEX list_items_by_position; ALTER TABLE list_items DROP COLUMN position; DROP TABLE favorites; CREATE TABLE favorites (did TEXT NOT NULL, rkey TEXT NOT NULL, tmdb_id INTEGER NOT NULL, season INTEGER, episode INTEGER, title TEXT, poster_url TEXT, created_at TEXT NOT NULL, created_ms INTEGER NOT NULL, PRIMARY KEY (did, rkey)) WITHOUT ROWID; CREATE INDEX favorites_by_time ON favorites (did, created_ms DESC); DROP TABLE bsky_follows; DROP TABLE suggest_prefs; DROP TABLE suggest_dismissed; ALTER TABLE network_logs DROP COLUMN note; ALTER TABLE network_logs DROP COLUMN rewatch; DROP TABLE network_events; DROP TABLE note_likes; DROP TABLE notifications; DROP TABLE notifications_seen; PRAGMA user_version = 10;");
+  raw.exec("DROP INDEX list_items_by_position; ALTER TABLE list_items DROP COLUMN position; DROP TABLE favorites; CREATE TABLE favorites (did TEXT NOT NULL, rkey TEXT NOT NULL, tmdb_id INTEGER NOT NULL, season INTEGER, episode INTEGER, title TEXT, poster_url TEXT, created_at TEXT NOT NULL, created_ms INTEGER NOT NULL, PRIMARY KEY (did, rkey)) WITHOUT ROWID; CREATE INDEX favorites_by_time ON favorites (did, created_ms DESC); DROP TABLE bsky_follows; DROP TABLE suggest_prefs; DROP TABLE suggest_dismissed; ALTER TABLE network_logs DROP COLUMN note; ALTER TABLE network_logs DROP COLUMN rewatch; DROP TABLE network_events; DROP TABLE note_likes; DROP TABLE notifications; DROP TABLE notifications_seen; DROP TABLE note_replies; PRAGMA user_version = 10;");
   const V = did(1);
   const [Bs, Tv, Both] = [did(2), did(3), did(4)];
   raw.prepare("INSERT INTO follow_lists (viewer, fetched_at, follows, truncated) VALUES (?, ?, 2, 0)").run(V, T0);
@@ -1073,7 +1071,7 @@ console.log("migration v10 -> v14: Bluesky-derived rows wiped, tvlog follows kep
   raw.close();
   const m = openStore(file);
   const rowDids = new Set(m.friendsCandidates(V, 0, 100).map((l) => l.did));
-  check("schema is v14", m.schemaVersion() === 14);
+  check("schema is v15", m.schemaVersion() === 15);
   check("the row is tvlog follows only at once (Tv, Both; not Bs)", rowDids.has(Tv) && rowDids.has(Both) && !rowDids.has(Bs) && rowDids.size === 2, [...rowDids]);
   check("stored Bluesky lists deleted; nobody opted in", m.followList(V) === null && m.networkCounts().followLists === 0 && m.bskySuggest(V) === null && m.blueskyFollowsOnTvlog(V, 100).length === 0);
   check("logs only a Bluesky list kept are dropped, that account back to idle", rowsOf(m, Bs) === 0 && m.networkCounts().rows === 2 && m.networkCatchupsDue(T0, 0, 5, 10).length === 0);
@@ -1081,7 +1079,7 @@ console.log("migration v10 -> v14: Bluesky-derived rows wiped, tvlog follows kep
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
-console.log("schema: v4 migrates to the latest (v14)");
+console.log("schema: v4 migrates to the latest (v15)");
 {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "friends-mig-"));
   const file = path.join(dir, "appview.sqlite");
@@ -1090,10 +1088,10 @@ console.log("schema: v4 migrates to the latest (v14)");
   s.close();
   const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite");
   const raw = new DatabaseSync(file);
-  raw.exec("DROP INDEX list_items_by_position; ALTER TABLE list_items DROP COLUMN position; DROP TABLE network_logs; DROP TABLE network_accounts; DROP TABLE follow_lists; DROP TABLE follows; DROP TABLE network_profiles; DROP TABLE favorites; DROP TABLE tv_follows; ALTER TABLE accounts DROP COLUMN favorites_indexed_at; ALTER TABLE accounts DROP COLUMN follows_indexed_at; ALTER TABLE accounts DROP COLUMN settings_indexed_at; DROP TABLE friend_notes; DROP TABLE friend_spaces; DROP TABLE bsky_follows; DROP TABLE suggest_prefs; DROP TABLE suggest_dismissed; DROP TABLE network_events; DROP TABLE note_likes; DROP TABLE notifications; DROP TABLE notifications_seen; PRAGMA user_version = 4;");
+  raw.exec("DROP INDEX list_items_by_position; ALTER TABLE list_items DROP COLUMN position; DROP TABLE network_logs; DROP TABLE network_accounts; DROP TABLE follow_lists; DROP TABLE follows; DROP TABLE network_profiles; DROP TABLE favorites; DROP TABLE tv_follows; ALTER TABLE accounts DROP COLUMN favorites_indexed_at; ALTER TABLE accounts DROP COLUMN follows_indexed_at; ALTER TABLE accounts DROP COLUMN settings_indexed_at; DROP TABLE friend_notes; DROP TABLE friend_spaces; DROP TABLE bsky_follows; DROP TABLE suggest_prefs; DROP TABLE suggest_dismissed; DROP TABLE network_events; DROP TABLE note_likes; DROP TABLE notifications; DROP TABLE notifications_seen; DROP TABLE note_replies; PRAGMA user_version = 4;");
   raw.close();
   const m = openStore(file);
-  check("v4 -> v14, existing data kept, new tables usable", m.schemaVersion() === 14 && m.privateNotes(did(1)).get("3m1") === "p" && m.networkCounts().rows === 0 && m.tvFollowTotal() === 0);
+  check("v4 -> v15, existing data kept, new tables usable", m.schemaVersion() === 15 && m.privateNotes(did(1)).get("3m1") === "p" && m.networkCounts().rows === 0 && m.tvFollowTotal() === 0);
   m.close();
   fs.rmSync(dir, { recursive: true, force: true });
 }

@@ -5,7 +5,7 @@
     "main": {
       "type": "permission-set",
       "title": "tvlog",
-      "detail": "Read and write your tvlog diary, friends-only and private notes and lists, likes on friends-only notes, and shared watchlists",
+      "detail": "Read and write your tvlog diary, friends-only and private notes and lists, likes and replies on friends-only notes, and shared watchlists",
       "permissions": [
         {
           "type": "permission",
@@ -23,7 +23,7 @@
           "spaceType": "at.stim.tv.friends",
           "authority": "*",
           "skey": "friends",
-          "collection": ["at.stim.tv.note", "at.stim.tv.list", "at.stim.tv.listItem", "at.stim.tv.like"],
+          "collection": ["at.stim.tv.note", "at.stim.tv.list", "at.stim.tv.listItem", "at.stim.tv.like", "at.stim.tv.reply"],
           "action": ["read", "create", "update", "delete"],
           "manage": ["create", "update", "delete"]
         },

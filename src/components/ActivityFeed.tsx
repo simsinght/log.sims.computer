@@ -7,13 +7,12 @@ import EpisodeArt from "@/components/EpisodeArt";
 import { smallSectionHeading } from "@/components/ui/headings";
 import { initials } from "@/lib/format";
 import { activityAnchor } from "@/lib/friends/feed";
-import { episodeHref, profileHref, seasonHref, showHref } from "@/lib/routes";
-import ClampedText from "@/components/ClampedText";
+import { episodeHref, noteHref, profileHref, seasonHref, showHref } from "@/lib/routes";
+import NoteText from "@/components/NoteText";
 import ActivityGlyphs from "@/components/ActivityGlyphs";
 import { HeartIcon } from "@/components/ui/icons/HeartIcon";
 import { Poster } from "@/components/ui/Poster";
 import type { ActivityItem, ActivityNote } from "@/lib/friends/server";
-import NoteLike from "@/components/NoteLike";
 
 /**
  * /activity: what the people you follow on tvlog have logged, as a feed of
@@ -31,12 +30,9 @@ import NoteLike from "@/components/NoteLike";
 export default function ActivityFeed({
   initial,
   initialCursor,
-  viewer,
 }: {
   initial: ActivityItem[];
   initialCursor: string | null;
-  // The signed-in viewer (the notes' hearts).
-  viewer: string;
 }) {
   const [items, setItems] = useState(initial);
   const [cursor, setCursor] = useState(initialCursor);
@@ -103,7 +99,7 @@ export default function ActivityFeed({
                     {it.kind === "log" ? (
                       <>
                         <LogRow it={it} ago={day.today ? ago(it.createdMs, now) : null} />
-                        {it.notes.length > 0 && <Notes it={it} viewer={viewer} />}
+                        {it.notes.length > 0 && <Notes it={it} />}
                       </>
                     ) : (
                       <EventRow it={it} ago={day.today ? ago(it.createdMs, now) : null} />
@@ -310,15 +306,17 @@ function EventRow({ it, ago }: { it: EventItem; ago: string | null }) {
 // --- notes ----------------------------------------------------------------------
 
 /**
- * An item's notes: public ones, and friends-only ones by mutuals (a quiet
- * "Friends"). No spoilers: a note on an episode the viewer hasn't logged
- * stays behind a quiet "Note" until tapped. A run ("3 eps") shows "2 notes",
- * which opens them, each labelled with its episode, by the same rule.
+ * An item's notes: public ones, and friends-only ones by mutuals (where a
+ * note is kept is said on its page, not here). Each shows inline, clamped to four
+ * lines, and is one link to its page (/note/<did>/<rkey>: its likes,
+ * replies and the composer live there, not here). No spoiler gating (the
+ * owner's call: most notes aren't spoilers). A run ("3 eps") shows
+ * "2 notes", which opens them, each labelled with its episode.
  */
 // Notes sit full width under their entry row, from the still's left edge.
-function Notes({ it, viewer }: { it: LogItem; viewer: string }) {
+function Notes({ it }: { it: LogItem }) {
   const [open, setOpen] = useState(false);
-  if (it.episodes <= 1) return <NoteBody note={it.notes[0]} label={null} author={it.did} viewer={viewer} />;
+  if (it.episodes <= 1) return <NoteBody note={it.notes[0]} label={null} author={it.did} />;
   if (!open) {
     return (
       <button
@@ -333,49 +331,24 @@ function Notes({ it, viewer }: { it: LogItem; viewer: string }) {
   return (
     <div className="mb-1">
       {[...it.notes].sort((a, b) => a.season - b.season || a.episode - b.episode).map((n) => (
-        <NoteBody key={`${n.season}-${n.episode}`} note={n} label={`S${n.season}E${n.episode}`} author={it.did} viewer={viewer} />
+        <NoteBody key={`${n.season}-${n.episode}`} note={n} label={`S${n.season}E${n.episode}`} author={it.did} />
       ))}
     </div>
   );
 }
 
-function NoteBody({ note, label, author, viewer }: { note: ActivityNote; label: string | null; author: string; viewer: string }) {
-  const [shown, setShown] = useState(note.watched);
-  const meta = [label, note.friends ? "Friends" : null].filter(Boolean).join(" · ");
+function NoteBody({ note, label, author }: { note: ActivityNote; label: string | null; author: string }) {
   return (
-    <div className="mb-2">
-      {meta && <p className="text-xs text-gray-600">{meta}</p>}
-      {shown ? (
-        // The heart sits right of the text, level with its first line; only
-        // once the note is shown (a hidden note can't be liked unread).
-        <div className="flex items-start gap-2">
-          <div className="min-w-0 flex-1">
-            <ClampedText text={note.text} />
-          </div>
-          {viewer && (
-            <div className="flex">
-              <NoteLike
-                author={author}
-                rkey={note.rkey}
-                audience={note.friends ? "friends" : "public"}
-                view={note.like}
-                viewer={viewer}
-                label={`S${note.season}E${note.episode}`}
-              />
-            </div>
-          )}
-        </div>
-      ) : (
-        <button
-          type="button"
-          onClick={() => setShown(true)}
-          className="py-1 text-xs font-medium text-gray-400 hover:text-gray-200"
-          aria-label="Show note (you haven't logged this episode)"
-        >
-          Note
-        </button>
-      )}
-    </div>
+    <Link
+      href={noteHref(author, note.rkey)}
+      prefetch={false}
+      className="-mx-2 mb-1 block min-h-11 rounded-md px-2 py-1.5 transition-opacity active:opacity-60"
+      data-note-row
+    >
+      {/* In a run, the episode heads its note, quietly. */}
+      {label && <span className="block text-xs text-gray-500">{label}</span>}
+      <NoteText text={note.text} />
+    </Link>
   );
 }
 

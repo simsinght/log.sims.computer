@@ -168,18 +168,6 @@ export function watchesStore(q: Q) {
       return q("SELECT 1 FROM watches WHERE did = ? AND rkey = ? LIMIT 1").get(did, rkey) !== undefined;
     },
 
-    /** Has `did` logged this episode (their own diary in the index)? */
-    hasWatchedEpisode(did: string, tmdbId: number, season: number, episode: number): boolean {
-      return (
-        q("SELECT 1 FROM watches WHERE did = ? AND tmdb_id = ? AND season = ? AND episode = ? LIMIT 1").get(
-          did,
-          String(tmdbId),
-          season,
-          episode,
-        ) !== undefined
-      );
-    },
-
     /** The rkeys the in-memory watch index would hold (TV episode watches). */
     tvEpisodeWatchRkeys(did: string): string[] {
       return (

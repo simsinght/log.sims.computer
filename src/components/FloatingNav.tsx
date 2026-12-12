@@ -21,6 +21,8 @@ import { SettingsIcon } from "@/components/ui/icons/SettingsIcon";
  * - /history: no button; the page's own bottom bar (search field +
  *   Filters, HistoryControls) has the bottom row, and the header wordmark
  *   goes home. Only the marker stays, for the body padding.
+ * - /note/…: the same, for the reply composer fixed at the bottom
+ *   (NoteReplies; the page keeps its own room for it).
  *
  * The look: frosted glass (a light tint over a blur of what passes beneath,
  * a hairline rim, a soft shadow; .glass-float in globals.css, shared with
@@ -32,11 +34,11 @@ import { SettingsIcon } from "@/components/ui/icons/SettingsIcon";
  * scrolls down and while a text field has focus (the keyboard is up).
  */
 
-export type FloatingNavPage = "home" | "profile" | "history" | "other";
+export type FloatingNavPage = "home" | "profile" | "history" | "note" | "other";
 
 /** How far above the bottom safe area the stack's top edge sits (on /history, the bar's: 48px at 1.5rem). */
 export function stackClearance(page: FloatingNavPage): string {
-  if (page === "history") return "4.5rem";
+  if (page === "history" || page === "note") return "4.5rem";
   return page === "other" ? "5rem" : "8.5rem";
 }
 
@@ -144,7 +146,7 @@ export default function FloatingNav({ page }: { page: FloatingNavPage }) {
   const tucked = useTucked(page !== "home");
   const fade = tucked ? "pointer-events-none opacity-0" : "opacity-100";
 
-  if (page === "history") return <div data-floating-nav={page} />;
+  if (page === "history" || page === "note") return <div data-floating-nav={page} />;
 
   return (
     <div data-floating-nav={page} aria-hidden={tucked || undefined}>

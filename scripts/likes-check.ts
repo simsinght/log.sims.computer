@@ -287,11 +287,13 @@ console.log("the network socket: public likes, hostile input");
 
 console.log("wiring (source)");
 {
-  const notes = src("src/components/ShowNotes.tsx");
-  check("friends' notes get hearts with the friends audience", /audience: "friends" as const/.test(notes));
-  check("own notes: none on a private note", /filter\(\(r\) => !r\.notePrivate\)/.test(notes));
-  const feed = src("src/components/ActivityFeed.tsx");
-  check("Activity: the heart only once a note is shown (no liking an unread spoiler)", /shown \? \([\s\S]{0,400}<NoteLike/.test(feed));
+  // Hearts live on the note's page only (src/components/NotePage.tsx), never on a list of notes.
+  for (const f of ["src/components/ActivityFeed.tsx", "src/components/DiaryNotes.tsx", "src/components/OwnNotesList.tsx", "src/components/ShowNotes.tsx"]) {
+    check(`${f}: no heart on note rows`, !/<NoteLike\b|likeViewsFor/.test(src(f)));
+  }
+  const page = src("src/components/NotePage.tsx");
+  const wire = src("src/lib/notePage.ts");
+  check("the note page: a heart with the note's audience, none on a private note", /\{note\.like && \(\s*<NoteLike/.test(page) && /like: social \? \(likeViewsFor\(viewer, \[social\]\)/.test(wire) && /const social = audience !== "private" \? \{ author, rkey, audience \}/.test(wire));
   check("a liked note's heart is the Favorites rose (owner's choice)", /const ON = "text-rose-400"/.test(src("src/components/NoteLike.tsx")));
   const route = src("src/app/api/likes/route.ts");
   check("the API answers reauth without the global header", !/REAUTH_HEADER|headers\.set/.test(route) && /errorResponse\(err, \[LikeError\]\)/.test(route));

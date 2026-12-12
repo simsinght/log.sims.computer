@@ -115,6 +115,25 @@ export const COUNTERS = [
   "likes.network",
   "likes.networkIgnored",
   "likes.networkInvalid",
+  // Replies on notes (src/lib/replies): replies and deletes made here,
+  // refusals and rate-limit refusals, thread reads (and their time), friends
+  // space reads of reply text (and failures, time), rows whose text wasn't
+  // there, replies seen on the network feed. Counts only: never text or a DID.
+  "replies.replies",
+  "replies.deletes",
+  "replies.refused",
+  "replies.rateLimited",
+  "replies.threads",
+  "replies.notePages",
+  "replies.notePagesNotFound",
+  "replies.threadMs",
+  "replies.friendsFetches",
+  "replies.friendsFetchFailures",
+  "replies.friendsFetchMs",
+  "replies.missing",
+  "replies.network",
+  "replies.networkIgnored",
+  "replies.networkInvalid",
   // Notifications (src/lib/notifications): outcomes of each attempt to
   // record one, retractions, reads and failures. Counts only.
   "notifications.added",
@@ -123,6 +142,7 @@ export const COUNTERS = [
   "notifications.notLocal",
   "notifications.self",
   "notifications.rateLimited",
+  "notifications.collapsed",
   "notifications.retracted",
   "notifications.failures",
   "notifications.reads",

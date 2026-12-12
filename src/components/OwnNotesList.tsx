@@ -2,9 +2,9 @@
 
 import { useCallback, useState } from "react";
 import Link from "next/link";
-import ClampedText from "@/components/ClampedText";
-import { NoteEditor, WatchDate, type SavedNote } from "@/components/DiaryNotes";
-import { startFriendsGrant, useNoteChoice } from "@/components/NoteVisibility";
+import NoteText from "@/components/NoteText";
+import { WatchDate } from "@/components/DiaryNotes";
+import { startFriendsGrant } from "@/components/NoteVisibility";
 import { FilterStatus, PagedEmpty, PagedRows, useKeptPages, usePagedLoad } from "@/components/HistoryPaging";
 import {
   createSnapshotStore,
@@ -15,7 +15,9 @@ import {
 } from "@/lib/useHistorySnapshot";
 import type { ListPart } from "@/lib/historySnapshot";
 import type { OwnNoteEntry, OwnNotesPage } from "@/lib/ownNotes";
-import { noteHomeLabel, type NoteHome, type NotesFilter } from "@/lib/ownNotesCore";
+import type { NotesFilter } from "@/lib/ownNotesCore";
+import { noteHref } from "@/lib/routes";
+import { tagLine } from "@/lib/tags";
 
 const ENDPOINT = "/api/profile/notes";
 
@@ -45,70 +47,41 @@ function combine(have: OwnNoteEntry[], rows: OwnNoteEntry[]): OwnNoteEntry[] {
   return [...have, ...rows.filter((e) => !seen.has(e.rkey))];
 }
 
-function homeOf(saved: SavedNote): NoteHome {
-  return saved.notePrivate ? "private" : saved.noteFriends ? "friends" : "public";
-}
-
-function NoteEntry({
-  entry,
-  onSaved,
-}: {
-  entry: OwnNoteEntry;
-  onSaved: (saved: SavedNote) => void;
-}) {
-  const [editing, setEditing] = useState(false);
-  const label = noteHomeLabel(entry.home);
-  const name = entry.title ? `${entry.title} ${entry.episodeLine}` : entry.episodeLine;
+/**
+ * One note: what it is on (title, with the date at the right; episode), and
+ * the text (six lines at most, NoteText), the whole row one link to the note's page,
+ * where its likes, replies and editing live.
+ */
+function NoteEntry({ entry }: { entry: OwnNoteEntry }) {
   return (
-    <li className="py-3">
-      {/* Title and episode together are the link (a direct child of the
-          row, so a quiet refresh keeps the row on screen in place). */}
-      <Link href={entry.href} prefetch={false} className="block min-w-0 transition-colors hover:text-white">
-        {entry.title && <span className="block truncate text-sm font-medium text-gray-100">{entry.title}</span>}
-        <span className="block truncate text-xs text-gray-400">{entry.episodeLine}</span>
-      </Link>
-      <div className="flex items-center gap-1.5 pt-0.5 text-xs text-gray-500">
-        {entry.watchedAt && <WatchDate iso={entry.watchedAt} precision={entry.watchedAtPrecision} />}
-        {label && (
-          <>
-            {entry.watchedAt && <span className="text-gray-600">·</span>}
-            <span className="text-gray-600">{label}</span>
-          </>
-        )}
-        {!editing && entry.note !== null && (
-          <button
-            type="button"
-            onClick={() => setEditing(true)}
-            aria-label={`Edit note for ${name}`}
-            className="-my-3 -mr-2 ml-auto min-h-11 px-2 text-xs font-medium text-gray-400 transition-colors hover:text-white"
-          >
-            Edit
-          </button>
-        )}
-      </div>
-      <div className="mt-1.5">
-        {editing ? (
-          <NoteEditor
-            rkey={entry.rkey}
-            initial={entry.note ?? ""}
-            initialPrivate={entry.home === "private"}
-            initialFriends={entry.home === "friends"}
-            ariaLabel={`Note for ${name}`}
-            onCancel={() => setEditing(false)}
-            onDone={(saved) => {
-              setEditing(false);
-              onSaved(saved);
-            }}
-          />
-        ) : entry.note !== null ? (
-          <ClampedText text={entry.note} className="whitespace-pre-wrap break-words" />
+    <li>
+      <Link
+        href={noteHref(entry.author, entry.rkey)}
+        prefetch={false}
+        className="-mx-2 block rounded-md px-2 py-3 transition-opacity active:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+        data-note-row
+      >
+        {/* Title, and the date at the right end of its line (the title gives way). */}
+        <span className="flex items-baseline gap-3">
+          <span className="min-w-0 flex-1 truncate text-sm font-medium text-gray-100">{entry.title || entry.episodeLine}</span>
+          {entry.watchedAt && (
+            <span className="shrink-0 whitespace-nowrap text-xs text-gray-500">
+              <WatchDate iso={entry.watchedAt} precision={entry.watchedAtPrecision} short />
+            </span>
+          )}
+        </span>
+        {entry.title && <span className="block truncate text-xs text-gray-400">{entry.episodeLine}</span>}
+        {entry.note !== null ? (
+          <NoteText text={entry.note} className="mt-1.5" />
         ) : (
-          <p className="text-sm text-gray-600">Couldn’t load this note just now.</p>
+          <span className="mt-1.5 block text-sm text-gray-600">Couldn’t load this note just now.</span>
         )}
-        {!editing && entry.tags && entry.tags.length > 0 && (
-          <p className="mt-1 truncate text-xs text-gray-500">{entry.tags.join(" · ")}</p>
+        {tagLine(entry.tags) && (
+          <span className="mt-1 block truncate text-xs text-gray-500" data-note-tags>
+            {tagLine(entry.tags)}
+          </span>
         )}
-      </div>
+      </Link>
     </li>
   );
 }
@@ -131,9 +104,10 @@ export function NotesSkeleton({ rows = 5 }: { rows?: number }) {
 /**
  * The owner's notes, newest first across Public, Friends and Private: the
  * first page server-rendered (`initial`; null while restoring from the
- * loading fallback), "Load more" for the next. A text filter row (All ·
- * Public · Friends · Private) when notes sit in more than one home. Coming
- * back from an episode restores the rows, the filter and the scroll.
+ * loading fallback), "Load more" for the next, nothing after the last. A
+ * text filter row (All · Public · Friends · Private), all four whenever
+ * there are notes at all. Coming back from a note restores the rows, the
+ * filter and the scroll.
  */
 export default function OwnNotesList({
   initial,
@@ -146,8 +120,6 @@ export default function OwnNotesList({
   const [restored] = useState(() => (restore?.lists.episodes as ListPart<OwnNoteEntry> | undefined) ?? null);
   useKeepPage({ view: "episodes" }, [], notesSnapshots);
   useKeepScroll(restore, notesSnapshots);
-  // Asked now so the editor opens with its visibility line in place.
-  useNoteChoice();
 
   const [entries, setEntries] = useState<OwnNoteEntry[]>(restored?.rows ?? initial?.entries ?? []);
   const [cursor, setCursor] = useState<string | undefined>(restored ? restored.cursor : initial?.cursor);
@@ -189,18 +161,12 @@ export default function OwnNotesList({
     void load(q);
   }
 
-  const update = (rkey: string, saved: SavedNote) =>
-    setEntries((list) =>
-      saved.note
-        ? list.map((e) => (e.rkey === rkey ? { ...e, note: saved.note, home: homeOf(saved) } : e))
-        : list.filter((e) => e.rkey !== rkey),
-    );
-
-  // Only homes that hold notes, and only when there is a choice to make.
-  const homes = counts ? FILTERS.filter((f) => f.value === "all" || counts[f.value] > 0) : [];
-  const filterRow = homes.length > 2 && (
+  // All four homes, always, once there are notes at all (a home with none
+  // just shows its empty line): hiding one made it look unsupported.
+  const anyNotes = counts ? counts.all > 0 : entries.length > 0 || filter !== "all";
+  const filterRow = anyNotes && (
     <div role="radiogroup" aria-label="Which notes" className="-ml-2 flex items-center">
-      {homes.map((f) => (
+      {FILTERS.map((f) => (
         <button
           key={f.value}
           type="button"
@@ -237,7 +203,7 @@ export default function OwnNotesList({
         {hiddenLine}
         {filterRow}
         <PagedEmpty status={status} stale={stale}>
-          {filter === "all" ? "No notes yet." : "No notes here."}
+          {filter === "all" ? "No notes yet." : `No ${filter} notes.`}
         </PagedEmpty>
       </>
     );
@@ -255,18 +221,14 @@ export default function OwnNotesList({
         onMore={() => {
           if (cursor && !loading) void load(shownQuery, cursor);
         }}
+        endLine={false}
       >
         <ul className="divide-y divide-gray-800/70">
           {entries.map((e) => (
-            <NoteEntry key={e.rkey} entry={e} onSaved={(saved) => update(e.rkey, saved)} />
+            <NoteEntry key={e.rkey} entry={e} />
           ))}
         </ul>
       </PagedRows>
-      <p className="mt-4 text-center text-xs">
-        <Link href="/history" prefetch={false} className="text-gray-500 transition-colors hover:text-gray-300">
-          Search notes in History
-        </Link>
-      </p>
     </>
   );
 }

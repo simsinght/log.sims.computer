@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import Image from "next/image";
 import Link from "next/link";
 import { HeartIcon } from "@/components/ui/icons/HeartIcon";
+import { NOTE_GLYPH, noteControl } from "@/components/ui/noteControls";
 import { Sheet, SheetClose, SheetHandle } from "@/components/ui/Sheet";
 import { showToast } from "@/components/Toaster";
 import { startFriendsGrant } from "@/components/NoteVisibility";
@@ -26,8 +27,8 @@ export interface NoteLikeProps {
   label: string;
 }
 
-// Liked: the Favorite heart's rose, but smaller and on the note row (owner's
-// choice), so it reads as the same "liked" without being the Favorite control.
+// Liked: the Favorite heart's rose, on the note row (owner's choice), so it
+// reads as the same "liked" without being the Favorite control.
 const ON = "text-rose-400";
 const OFF = "text-gray-600 hover:text-gray-400";
 
@@ -54,10 +55,10 @@ export default function NoteLike({ author, rkey, audience, view, viewer, label }
           onClick={() => setListOpen(true)}
           aria-haspopup="dialog"
           aria-label={`${count} ${count === 1 ? "like" : "likes"} on your note for ${label}. Show who`}
-          className="-my-3 -mr-2 flex min-h-11 shrink-0 items-center gap-1 px-2 text-xs tabular-nums text-gray-500 transition-colors hover:text-gray-300"
+          className={`${noteControl} text-gray-500 hover:text-gray-300`}
           data-note-like="own"
         >
-          <HeartIcon filled size={13} className={`block ${ON}`} />
+          <HeartIcon filled size={NOTE_GLYPH} className={`block ${ON}`} />
           {count}
         </button>
         {listOpen && createPortal(<LikersSheet rkey={rkey} label={label} onClose={() => setListOpen(false)} />, document.body)}
@@ -102,16 +103,16 @@ export default function NoteLike({ author, rkey, audience, view, viewer, label }
   }
 
   return (
-    <span className="relative -my-3 -mr-2 flex shrink-0">
+    <span className="relative flex shrink-0">
       <button
         type="button"
         onClick={() => void toggle()}
         aria-pressed={liked}
         aria-label={liked ? `Unlike the note on ${label}` : `Like the note on ${label}`}
-        className={`flex min-h-11 items-center gap-1 px-2 text-xs tabular-nums transition-colors active:opacity-70 ${liked ? ON : OFF}`}
+        className={`${noteControl} ${liked ? ON : OFF}`}
         data-note-like={liked ? "on" : "off"}
       >
-        <HeartIcon filled={liked} size={13} className="block" />
+        <HeartIcon filled={liked} size={NOTE_GLYPH} className="block" />
         {count ? <span className="text-gray-500">{count}</span> : null}
       </button>
       {signIn && (

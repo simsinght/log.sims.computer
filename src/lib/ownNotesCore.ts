@@ -117,11 +117,6 @@ export function notesPage<C extends { watch: { watchedAt: string; rkey: string }
   return { items, ...(more && items.length > 0 ? { cursor: encodeNotesCursor(items[items.length - 1].watch) } : {}) };
 }
 
-/** The quiet word an entry carries: nothing for Public. */
-export function noteHomeLabel(home: NoteHome): "Friends" | "Private" | null {
-  return home === "friends" ? "Friends" : home === "private" ? "Private" : null;
-}
-
 /** "S2E9 · Episode title" (just "S2E9" without a title). */
 export function episodeLine(season: number, episode: number, name?: string | null): string {
   return `S${season}E${episode}${name ? ` · ${name}` : ""}`;

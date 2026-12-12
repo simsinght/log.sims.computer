@@ -53,6 +53,7 @@ import { privateNotesStore } from "./privateNotesStore.ts";
 import { recordsStore } from "./recordsStore.ts";
 import { suggestionsStore } from "./suggestionsStore.ts";
 import { watchesStore } from "./watchesStore.ts";
+import { REPLIES_MIGRATION, repliesStore } from "./repliesStore.ts";
 import { SOCIAL_MIGRATION, socialStore } from "./socialStore.ts";
 
 export type { AccountRow, BackfillState, RoutingKind } from "./accountsStore.ts";
@@ -532,6 +533,9 @@ const MIGRATIONS: string[] = [
   // note_likes (DIDs, keys and times; no text, whatever the visibility),
   // notifications (+ notifications_seen) for accounts signed in here.
   SOCIAL_MIGRATION,
+  // 15: replies on notes (./repliesStore.ts): note_replies (DIDs, keys,
+  // times; text only for a public reply, which is a public record).
+  REPLIES_MIGRATION,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
@@ -641,8 +645,10 @@ function makeStore(db: DatabaseSync, file: string) {
   return {
     file,
 
-    // Likes on notes and notifications (schema v13).
+    // Likes on notes and notifications (schema v14).
     ...socialStore(q, tx),
+    // Replies on notes (schema v15).
+    ...repliesStore(q, tx),
 
     ...accountsStore(q),
     ...membersStore(q, tx),

@@ -8,11 +8,15 @@ import { isWatchPrecision, type WatchPrecision } from "@/lib/watchDate";
 // A record key as atproto allows it (diary records use TIDs).
 const RKEY_RE = /^[A-Za-z0-9._:~-]{1,512}$/;
 
-// The app's own note editor limit. The lexicon allows more (3000 graphemes /
-// 30000 bytes since 2026-12-06); readers never cut a longer note, the editor
-// just won't write one yet.
-export const MAX_NOTE_GRAPHEMES = 300;
-const MAX_NOTE_BYTES = 3000;
+// The app's note limit, shared by every editor and write route (the log
+// sheet, the note editors, POST /api/log, PUT /api/log/watch and
+// /api/log/note). The lexicons allow more (at.stim.tv.log#note and
+// at.stim.tv.note#text: 3000 graphemes / 30000 bytes); readers never cut a
+// longer note, the editors just won't write one. The byte cap is the
+// lexicons' own, so a note within the grapheme limit is only refused when no
+// record could hold it.
+export const MAX_NOTE_GRAPHEMES = 1000;
+const MAX_NOTE_BYTES = 30000;
 export const MAX_TAGS = 64;
 const MAX_TAG_GRAPHEMES = 64;
 const MAX_TAG_BYTES = 640;

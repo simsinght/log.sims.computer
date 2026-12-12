@@ -52,3 +52,34 @@ export function retractLike(store: Store, actor: string, author: string, rkey: s
     }
   });
 }
+
+/**
+ * `actor` replied (reply `replyRkey`) on the note on `author`'s log `rkey`:
+ * the author is told (a burst by the same person on the same note collapses
+ * into one row). The author's own replies notify nobody.
+ */
+export function notifyReply(
+  store: Store,
+  actor: string,
+  author: string,
+  rkey: string,
+  replyRkey: string,
+  now: number = Date.now(),
+): void {
+  safely(() => {
+    const r = store.notifyReply({ recipient: author, actor, noteRkey: rkey, replyRkey, now });
+    count(`notifications.${r}`);
+  });
+}
+
+/**
+ * One of `actor`'s replies on the note went: when they have none left there,
+ * their reply notifications on it are retracted (otherwise "replied to your
+ * note" is still true and the row stays).
+ */
+export function retractReply(store: Store, actor: string, author: string, rkey: string, now: number = Date.now()): void {
+  safely(() => {
+    if (store.repliesByOn(actor, author, rkey) > 0) return;
+    if (store.notifyRetractReplies({ recipient: author, actor, noteRkey: rkey, now }) > 0) count("notifications.retracted");
+  });
+}

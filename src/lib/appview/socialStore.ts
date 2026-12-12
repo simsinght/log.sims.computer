@@ -1,5 +1,5 @@
 /**
- * The appview's SQL for likes on notes and notifications (schema v13), kept
+ * The appview's SQL for likes on notes and notifications (schema v14), kept
  * beside store.ts (which mixes it into the Store it returns: `...socialStore(q, tx)`),
  * so the two features read as one unit. Same rules as store.ts: typed
  * functions, no ORM, synchronous, nothing logged.
@@ -12,12 +12,15 @@
  *    always an account signed in here; `retracted_ms` marks an undone one
  *    (hidden; a tombstone for a week). notifications_seen: when each
  *    recipient last opened /notifications.
+ *  - replies on notes (note_replies, v15) are in ./repliesStore.ts; their
+ *    notifications (kind "reply") are here with the rest.
  *
  * Relative imports only (with .ts), for Node's strip-types.
  */
 import type { StatementSync } from "node:sqlite";
 import { NETWORK_LIKES_PER_LIKER, type LikeRow, type LikeVisibility } from "../likes.ts";
-import { NOTIFY_LIMITS, type NotificationKind } from "../notifications/core.ts";
+import { NOTIFY_LIMITS, replySubject, type NotificationKind } from "../notifications/core.ts";
+import { REPLY_LIMITS } from "../replies.ts";
 
 export const SOCIAL_MIGRATION = `
   CREATE TABLE note_likes (
@@ -55,7 +58,7 @@ export interface NotificationRow {
   createdMs: number;
 }
 
-export type NotifyResult = "added" | "revived" | "exists" | "notLocal" | "self" | "rateLimited";
+export type NotifyResult = "added" | "revived" | "exists" | "notLocal" | "self" | "rateLimited" | "collapsed";
 
 type Q = (sql: string) => StatementSync;
 type Tx = <T>(fn: () => T) => T;
@@ -76,6 +79,42 @@ export function socialStore(q: Q, tx: Tx) {
         ).run(now, recipient, kind, actor, subject).changes,
       ) > 0
     );
+  }
+
+  /**
+   * Records one notification. Only for a recipient signed in here, never
+   * about oneself, at most NOTIFY_LIMITS.perActorPerHour new ones per actor
+   * an hour; an existing row is left as it is, a retracted one revived
+   * (same date). Past perRecipient the recipient's oldest go.
+   */
+  function add(r: { recipient: string; kind: NotificationKind; actor: string; subject: string; now: number }): NotifyResult {
+    if (r.recipient === r.actor) return "self";
+    if (!isLocal(r.recipient)) return "notLocal";
+    return tx(() => {
+      const prev = q(
+        "SELECT retracted_ms FROM notifications WHERE recipient = ? AND kind = ? AND actor = ? AND subject = ?",
+      ).get(r.recipient, r.kind, r.actor, r.subject) as { retracted_ms: number | null } | undefined;
+      if (prev) {
+        if (prev.retracted_ms === null) return "exists";
+        q(
+          "UPDATE notifications SET retracted_ms = NULL WHERE recipient = ? AND kind = ? AND actor = ? AND subject = ?",
+        ).run(r.recipient, r.kind, r.actor, r.subject);
+        return "revived";
+      }
+      const recent = n(
+        q("SELECT COUNT(*) AS n FROM notifications WHERE actor = ? AND created_ms > ?").get(r.actor, r.now - 60 * 60_000),
+      );
+      if (recent >= NOTIFY_LIMITS.perActorPerHour) return "rateLimited";
+      q(
+        "INSERT INTO notifications (recipient, kind, actor, subject, created_ms, retracted_ms) VALUES (?, ?, ?, ?, ?, NULL)",
+      ).run(r.recipient, r.kind, r.actor, r.subject, r.now);
+      q(
+        `DELETE FROM notifications WHERE recipient = ?1 AND (kind, actor, subject) IN (
+           SELECT kind, actor, subject FROM notifications WHERE recipient = ?1
+           ORDER BY created_ms DESC, kind, actor, subject LIMIT -1 OFFSET ?2)`,
+      ).run(r.recipient, NOTIFY_LIMITS.perRecipient);
+      return "added";
+    });
   }
 
   return {
@@ -249,34 +288,46 @@ export function socialStore(q: Q, tx: Tx) {
      * an hour; an existing row is left as it is, a retracted one revived
      * (same date). Past perRecipient the recipient's oldest go.
      */
-    notifyAdd(r: { recipient: string; kind: NotificationKind; actor: string; subject: string; now: number }): NotifyResult {
+    notifyAdd: add,
+
+    /**
+     * A reply notification (kind "reply", subject `<note rkey>/<reply rkey>`):
+     * each reply is its own row, except that a burst (the same person on the
+     * same note within REPLY_LIMITS.burstMs of their last live one) updates
+     * that row's time instead ("collapsed": unread again, one row).
+     */
+    notifyReply(r: { recipient: string; actor: string; noteRkey: string; replyRkey: string; now: number }): NotifyResult {
       if (r.recipient === r.actor) return "self";
       if (!isLocal(r.recipient)) return "notLocal";
       return tx(() => {
-        const prev = q(
-          "SELECT retracted_ms FROM notifications WHERE recipient = ? AND kind = ? AND actor = ? AND subject = ?",
-        ).get(r.recipient, r.kind, r.actor, r.subject) as { retracted_ms: number | null } | undefined;
-        if (prev) {
-          if (prev.retracted_ms === null) return "exists";
-          q(
-            "UPDATE notifications SET retracted_ms = NULL WHERE recipient = ? AND kind = ? AND actor = ? AND subject = ?",
-          ).run(r.recipient, r.kind, r.actor, r.subject);
-          return "revived";
+        const prefix = replySubject(r.noteRkey, "");
+        const burst = q(
+          `SELECT subject FROM notifications WHERE recipient = ? AND kind = 'reply' AND actor = ?
+             AND substr(subject, 1, length(?)) = ? AND retracted_ms IS NULL AND created_ms > ?
+           ORDER BY created_ms DESC LIMIT 1`,
+        ).get(r.recipient, r.actor, prefix, prefix, r.now - REPLY_LIMITS.burstMs) as { subject: string } | undefined;
+        if (burst) {
+          q("UPDATE notifications SET created_ms = ? WHERE recipient = ? AND kind = 'reply' AND actor = ? AND subject = ?").run(
+            r.now,
+            r.recipient,
+            r.actor,
+            burst.subject,
+          );
+          return "collapsed";
         }
-        const recent = n(
-          q("SELECT COUNT(*) AS n FROM notifications WHERE actor = ? AND created_ms > ?").get(r.actor, r.now - 60 * 60_000),
-        );
-        if (recent >= NOTIFY_LIMITS.perActorPerHour) return "rateLimited";
-        q(
-          "INSERT INTO notifications (recipient, kind, actor, subject, created_ms, retracted_ms) VALUES (?, ?, ?, ?, ?, NULL)",
-        ).run(r.recipient, r.kind, r.actor, r.subject, r.now);
-        q(
-          `DELETE FROM notifications WHERE recipient = ?1 AND (kind, actor, subject) IN (
-             SELECT kind, actor, subject FROM notifications WHERE recipient = ?1
-             ORDER BY created_ms DESC, kind, actor, subject LIMIT -1 OFFSET ?2)`,
-        ).run(r.recipient, NOTIFY_LIMITS.perRecipient);
-        return "added";
+        return add({ recipient: r.recipient, kind: "reply", actor: r.actor, subject: replySubject(r.noteRkey, r.replyRkey), now: r.now });
       });
+    },
+
+    /** Every reply notification by `actor` on the recipient's note: retracted (their replies there are gone). */
+    notifyRetractReplies(r: { recipient: string; actor: string; noteRkey: string; now: number }): number {
+      const prefix = replySubject(r.noteRkey, "");
+      return Number(
+        q(
+          `UPDATE notifications SET retracted_ms = ? WHERE recipient = ? AND kind = 'reply' AND actor = ?
+             AND substr(subject, 1, length(?)) = ? AND retracted_ms IS NULL`,
+        ).run(r.now, r.recipient, r.actor, prefix, prefix).changes,
+      );
     },
 
     /** The action was undone (unfollow, unlike): its notification is hidden. */

@@ -369,7 +369,9 @@ console.log("legacy season/episode favorites: the one-time move");
 
 console.log("sessions without the season/episode grant");
 {
-  const { PREVIOUS_OAUTH_SCOPE } = await import("../src/lib/atproto/scopes.ts");
+  // A token from before the season/episode split (the six-collection scope).
+  const PREVIOUS_OAUTH_SCOPE =
+    "atproto repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:at.stim.tv.list repo:at.stim.tv.listItem repo:at.stim.tv.follow";
   const { NextRequest } = await import("next/server");
   const { PUT } = await import("../src/app/api/favorite/route.ts");
   (fakeAgent as Record<string, unknown>).sessionManager = { getTokenInfo: async () => ({ scope: PREVIOUS_OAUTH_SCOPE }) };

@@ -25,6 +25,9 @@ import { asWatchRecord, isFilterableWatch } from "@/lib/historySearch";
 import { historyEntries } from "@/lib/history";
 import { episodeHref } from "@/lib/routes";
 import { getStore } from "@/lib/appview/service";
+import { deriveWatch } from "@/lib/appview/derive";
+import { getRecord } from "@/lib/atproto/write";
+import { LOG_COLLECTION } from "@/lib/likes";
 import type { EpisodeWatch } from "@/lib/watchIndex";
 import type { WatchPrecision } from "@/lib/watchDate";
 import {
@@ -41,6 +44,8 @@ import {
 type Caller = Agent & { did: string };
 
 export interface OwnNoteEntry {
+  // The owner (the note's page: /note/<author>/<rkey>).
+  author: string;
   rkey: string;
   title: string;
   // "S2E9 · Episode title"
@@ -75,7 +80,10 @@ async function candidates(agent: Caller, routing: RecordRouting): Promise<NoteCa
       ? ownFriendsNoteKeys(agent, did)
       : Promise.resolve(new Set<string>()),
   ]);
-  return noteCandidates(watches.filter(isFilterableWatch), { privateNotes, friends });
+  const cands = noteCandidates(watches.filter(isFilterableWatch), { privateNotes, friends });
+  // A diary kept in a space has no public log: its notes are as private as
+  // the diary (the note page labels them so too, src/lib/notePage.ts).
+  return repo ? cands : cands.map((c) => ({ ...c, home: "private" as const }));
 }
 
 // Notes this sign-in can't read but a new sign-in would (by the indexes,
@@ -108,6 +116,7 @@ async function entriesFor(agent: Caller, items: NoteCandidate<EpisodeWatch>[]): 
     const row = byUri.get(asWatchRecord(did, w).uri);
     const note = c.home === "friends" ? (friendsTexts.get(w.rkey) ?? null) : (c.text ?? null);
     return {
+      author: did,
       rkey: w.rkey,
       title: row?.title ?? "",
       episodeLine: episodeLine(w.season, w.episode, row?.episodeName),
@@ -144,4 +153,71 @@ export async function ownNotesPage(
  */
 export async function ownNotesCount(agent: Caller, routing: RecordRouting): Promise<number> {
   return (await candidates(agent, routing)).length;
+}
+
+/** One of the owner's own notes as the note page needs it (any log: episode, season or show level). */
+export interface OwnNote {
+  home: NoteHome;
+  text: string;
+  tmdbId: string;
+  season: number | null;
+  episode: number | null;
+  watchedAt: string;
+  watchedAtPrecision?: WatchPrecision;
+  tags?: string[];
+}
+
+/**
+ * One of the owner's own notes by its log's rkey, in whichever home it is
+ * kept (the note page, src/lib/notePage.ts). Episode logs come from the same
+ * list as /profile/notes; any other log (a note on a season or the whole
+ * show, which that list leaves out) is looked up on its own: the index's
+ * copy of the record, else one read from the diary's home. Null when the
+ * log has no note this sign-in can read. A diary kept in a space has no
+ * public log: its notes count as private (as candidates() does).
+ */
+export async function ownNote(agent: Caller, routing: RecordRouting, rkey: string): Promise<OwnNote | null> {
+  const c = (await candidates(agent, routing)).find((x) => x.watch.rkey === rkey);
+  if (c) {
+    const text =
+      c.home === "friends" ? ((await ownFriendsNoteTexts(agent, agent.did, [rkey])).get(rkey) ?? null) : (c.text ?? null);
+    if (!text?.trim()) return null;
+    const w = c.watch;
+    return { home: c.home, text: text.trim(), tmdbId: w.tmdbId, season: w.season, episode: w.episode, watchedAt: w.watchedAt, ...(w.watchedAtPrecision ? { watchedAtPrecision: w.watchedAtPrecision } : {}), ...(w.tags ? { tags: w.tags } : {}) };
+  }
+  return ownLogNote(agent, routing, rkey);
+}
+
+/** A log the episode list leaves out (season or show level): its note, by home, read directly. */
+async function ownLogNote(agent: Caller, routing: RecordRouting, rkey: string): Promise<OwnNote | null> {
+  const did = agent.did;
+  let st: ReturnType<typeof getStore> | null = null;
+  try {
+    st = getStore();
+  } catch {
+    st = null;
+  }
+  const value =
+    st?.recordValue(did, LOG_COLLECTION, rkey)?.value ??
+    (await getRecord(agent, routing.diary, { repo: did, collection: LOG_COLLECTION, rkey }).catch(() => null))?.value ??
+    null;
+  const w = value ? deriveWatch(rkey, value) : null;
+  if (!w || w.mediaType !== "tv" || !w.tmdbId) return null;
+  const base = {
+    tmdbId: w.tmdbId,
+    season: w.season,
+    episode: w.episode,
+    watchedAt: w.watchedAt,
+    ...(w.watchedAtPrecision ? { watchedAtPrecision: w.watchedAtPrecision } : {}),
+    ...(w.tags.filter((t) => t !== "").length > 0 ? { tags: w.tags.filter((t) => t !== "") } : {}),
+  };
+  if (routing.diary.kind !== "publicRepo") return w.note?.trim() ? { ...base, home: "private", text: w.note.trim() } : null;
+  const space = routing.notes.spaceUri;
+  const priv = space ? (await privateNotesFor(agent, did, space)).get(rkey) : undefined;
+  if (priv?.trim()) return { ...base, home: "private", text: priv.trim() };
+  if (routing.notes.friends?.access === "ok" && st?.hasFriendsNote(did, rkey)) {
+    const fr = (await ownFriendsNoteTexts(agent, did, [rkey])).get(rkey);
+    if (fr?.trim()) return { ...base, home: "friends", text: fr.trim() };
+  }
+  return w.note?.trim() ? { ...base, home: "public", text: w.note.trim() } : null;
 }

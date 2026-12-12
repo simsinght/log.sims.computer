@@ -16,11 +16,13 @@ import {
 import { PencilIcon } from "@/components/ui/icons/PencilIcon";
 import { sectionHeading } from "@/components/ui/headings";
 import { apiFetch, readJson } from "@/lib/client/apiFetch";
-import NoteLike, { type NoteLikeProps } from "@/components/NoteLike";
+import { noteHref } from "@/lib/routes";
+import { tagLine } from "@/lib/tags";
+import NoteText from "@/components/NoteText";
+import { MAX_NOTE_GRAPHEMES } from "@/lib/watchEdit";
 
-// The lexicon's limit on at.stim.tv.log#note (also enforced by
-// PUT /api/log/note).
-const MAX_NOTE = 300;
+// The app's note limit, shared with the log sheet and the write routes.
+const MAX_NOTE = MAX_NOTE_GRAPHEMES;
 
 
 export interface NoteWatch {
@@ -33,16 +35,14 @@ export interface NoteWatch {
   notePrivate?: boolean;
   // The note is kept in the account's friends space (friends-only).
   noteFriends?: boolean;
-  // Its heart (likes on notes): on your own note, the count of likes and
-  // who; absent for a private note or without the index.
-  like?: NoteLikeProps;
+  // The log's tags (the viewer's own logs only; shown as one quiet line).
+  tags?: string[];
 }
 
 export interface NoteListItem extends NoteWatch {
   note: string;
   // "S2 · E4 — Title"
   label: string;
-  href: string;
 }
 
 function graphemes(s: string): number {
@@ -55,26 +55,30 @@ function graphemes(s: string): number {
   }
 }
 
-function formatDate(iso: string, precision?: WatchPrecision, timeZone?: string): string {
+function formatDate(iso: string, precision?: WatchPrecision, timeZone?: string, short = false): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
+  // `short`: no year for a date in the current one ("Dec 11"; "Dec 11, 2025").
+  const yearOf = (x: Date) => (timeZone ? Number(x.toLocaleDateString("en-US", { year: "numeric", timeZone })) : x.getFullYear());
+  const withYear = (x: Date) => !short || yearOf(x) !== yearOf(new Date());
   if (timeZone) {
     // The server's first render: no local zone to place a coarse date in.
     if (precision === "year" || precision === "month") return "";
-    return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone });
+    return d.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(withYear(d) ? { year: "numeric" } : {}), timeZone });
   }
   return formatWatchWhen({ watchedAt: iso, watchedAtPrecision: precision }, (x) =>
-    x.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }),
-  );
+    x.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(withYear(x) ? { year: "numeric" } : {}) }),
+  (x) => x.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(withYear(x) ? { year: "numeric" } : {}) }));
 }
 
 // The watch date, in the viewer's timezone once mounted. The server can't know
 // it, so the first (hydrated) render is UTC and swaps after mount; the two only
 // differ for a watch logged late in the evening. A coarse date ("Mar 2019",
-// "2019") shows only what is known.
-export function WatchDate({ iso, precision }: { iso: string; precision?: WatchPrecision }) {
-  const [text, setText] = useState(() => formatDate(iso, precision, "UTC"));
-  useEffect(() => setText(formatDate(iso, precision)), [iso, precision]);
+// "2019") shows only what is known. `short` drops the current year (list rows
+// where space is tight).
+export function WatchDate({ iso, precision, short = false }: { iso: string; precision?: WatchPrecision; short?: boolean }) {
+  const [text, setText] = useState(() => formatDate(iso, precision, "UTC", short));
+  useEffect(() => setText(formatDate(iso, precision, undefined, short)), [iso, precision, short]);
   if (!text) return null;
   return <time dateTime={iso}>{text}</time>;
 }
@@ -126,6 +130,7 @@ export function NoteEditor({
   ariaLabel,
   onDone,
   onCancel,
+  refresh = true,
 }: {
   rkey: string;
   initial: string;
@@ -135,6 +140,9 @@ export function NoteEditor({
   ariaLabel: string;
   onDone: (saved: SavedNote) => void;
   onCancel: () => void;
+  // Refresh the router after a save (drops cached copies of the pages the
+  // note shows on). Off when the caller refreshes, or goes back, itself.
+  refresh?: boolean;
 }) {
   const router = useRouter();
   const [value, setValue] = useState(initial);
@@ -164,7 +172,7 @@ export function NoteEditor({
       // The note shows on the episode, season and show pages: drop cached
       // copies of them (the watch index is write-through, so this re-render
       // already carries the new text).
-      router.refresh();
+      if (refresh) router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't save the note.");
       setSaving(null);
@@ -246,95 +254,36 @@ export function NoteEditor({
 
 /**
  * One note as a flat list row: a muted meta line, then the text with its
- * line breaks. When `editable` (the viewer's own note — the only kind shown
- * today), the text is a button that turns into the editor in place; anything
- * interactive in `meta` (the episode link) stays a sibling, never nested.
+ * line breaks (and, on your own notes, the log's tags as one quiet line),
+ * the whole row one link to the note's page
+ * (/note/<author>/<rkey>), where its likes, replies and (for your own)
+ * editing live. Nothing else on the row is interactive.
  */
-function NoteRow({
-  rkey,
-  note,
-  notePrivate,
-  noteFriends,
-  meta,
-  editLabel,
-  editable,
-  onChange,
-  aside,
-}: {
-  rkey: string;
-  note: string;
-  notePrivate?: boolean;
-  noteFriends?: boolean;
-  meta: React.ReactNode;
-  // Right of the meta line (the note's heart); a sibling, never inside a link.
-  aside?: React.ReactNode;
-  editLabel: string;
-  editable: boolean;
-  onChange: (saved: SavedNote) => void;
-}) {
-  const [editing, setEditing] = useState(false);
-  const textId = useId();
-  const text = (
-    <span
-      id={textId}
-      className="block whitespace-pre-wrap break-words text-sm leading-relaxed text-gray-300"
-    >
-      {note}
-    </span>
-  );
+function NoteRow({ href, note, meta, tags }: { href: string; note: string; meta: React.ReactNode; tags?: string[] }) {
+  const tagText = tagLine(tags);
   return (
-    <li className="pb-3">
-      {aside ? (
-        <div className="flex items-start gap-2">
-          <div className="min-w-0 flex-1">{meta}</div>
-          <div className="flex pt-2.5">{aside}</div>
-        </div>
-      ) : (
-        meta
-      )}
-      {editing ? (
-        <NoteEditor
-          rkey={rkey}
-          initial={note}
-          initialPrivate={notePrivate}
-          initialFriends={noteFriends}
-          ariaLabel={editLabel}
-          onCancel={() => setEditing(false)}
-          onDone={(next) => {
-            setEditing(false);
-            onChange(next);
-          }}
-        />
-      ) : editable ? (
-        <button
-          type="button"
-          onClick={() => setEditing(true)}
-          aria-label={editLabel}
-          aria-describedby={textId}
-          className="block w-full rounded-sm text-left transition-opacity active:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
-        >
-          {text}
-        </button>
-      ) : (
-        text
-      )}
+    <li>
+      <Link
+        href={href}
+        prefetch={false}
+        className="-mx-2 block rounded-md px-2 pb-3 transition-opacity active:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+        data-note-row
+      >
+        {meta}
+        {/* Six lines at most, like every list of notes (NoteText); the note's page has it all. */}
+        <NoteText text={note} />
+        {tagText && (
+          <span className="mt-1 block truncate text-xs text-gray-500" data-note-tags>
+            {tagText}
+          </span>
+        )}
+      </Link>
     </li>
   );
 }
 
 const metaLine = "block pb-1 pt-3 text-xs text-gray-500";
-
-// A small grey word after the date for a note kept in the private space
-// ("Private") or the friends space ("Friends").
-function PrivateMark({ show, friends, lead = true }: { show?: boolean; friends?: boolean; lead?: boolean }) {
-  if (!show && !friends) return null;
-  return (
-    <>
-      {lead && <span className="text-gray-600"> · </span>}
-      <span className="text-gray-600">{show ? "Private" : "Friends"}</span>
-    </>
-  );
-}
+const metaRow = `${metaLine} flex gap-1.5`;
 
 /** The "Notes" heading and the hairline-divided rows under it. */
 function NotesList({
@@ -361,9 +310,12 @@ function NotesList({
  * note yet, an "Add a note" button writes one onto the most recent watch.
  */
 export function EpisodeNotes({
+  author,
   label,
   watches: initial,
 }: {
+  // The signed-in viewer (the notes' author, for their pages' links).
+  author: string;
   // "S2E4", for accessible names.
   label: string;
   watches: NoteWatch[];
@@ -420,24 +372,14 @@ export function EpisodeNotes({
       {withNotes.map((w) => (
         <NoteRow
           key={w.rkey}
-          rkey={w.rkey}
+          href={noteHref(author, w.rkey)}
           note={w.note as string}
-          notePrivate={w.notePrivate}
-          noteFriends={w.noteFriends}
-          editable
-          editLabel={`Edit note for ${label}`}
-          aside={w.like && !w.notePrivate ? <NoteLike {...w.like} /> : null}
+          tags={w.tags}
           meta={
-            <div className={metaLine}>
-              {w.watchedAt ? (
-                <WatchDate iso={w.watchedAt} precision={w.watchedAtPrecision} />
-              ) : w.notePrivate || w.noteFriends ? null : (
-                "\u00a0"
-              )}
-              <PrivateMark show={w.notePrivate} friends={w.noteFriends} lead={!!w.watchedAt} />
-            </div>
+            <span className={metaLine}>
+              {w.watchedAt ? <WatchDate iso={w.watchedAt} precision={w.watchedAtPrecision} /> : "\u00a0"}
+            </span>
           }
-          onChange={(note) => update(w.rkey, note)}
         />
       ))}
     </NotesList>
@@ -447,34 +389,21 @@ export function EpisodeNotes({
 /**
  * The "Notes" section at the bottom of the show and season pages: every note
  * the user wrote on the show's (or season's) episodes, in episode order, each
- * headed by a link to its episode and editable in place. Renders nothing when
- * there are none (or the last one is deleted).
+ * headed by its episode and date, each opening the note's page. Renders
+ * nothing when there are none.
  */
-export function NotesSection({ items: initial }: { items: NoteListItem[] }) {
-  const [items, setItems] = useState(initial);
-  // Asked now so the editor opens with its Public / Private line in place.
-  useNoteChoice();
+export function NotesSection({ author, items }: { author: string; items: NoteListItem[] }) {
   if (items.length === 0) return null;
-
   return (
     <NotesList className="mt-8">
       {items.map((item) => (
         <NoteRow
           key={item.rkey}
-          rkey={item.rkey}
+          href={noteHref(author, item.rkey)}
           note={item.note}
-          notePrivate={item.notePrivate}
-          noteFriends={item.noteFriends}
-          editable
-          editLabel={`Edit note for ${item.label}`}
-          aside={item.like && !item.notePrivate ? <NoteLike {...item.like} /> : null}
+          tags={item.tags}
           meta={
-            // Label and date together are the link.
-            <Link
-              href={item.href}
-              prefetch={false}
-              className={`${metaLine} flex gap-1.5 transition-colors hover:text-gray-300`}
-            >
+            <span className={metaRow}>
               <span className="min-w-0 truncate">{item.label}</span>
               {item.watchedAt && (
                 <>
@@ -484,22 +413,7 @@ export function NotesSection({ items: initial }: { items: NoteListItem[] }) {
                   </span>
                 </>
               )}
-              {(item.notePrivate || item.noteFriends) && (
-                <>
-                  <span className="text-gray-600">·</span>
-                  <span className="shrink-0 text-gray-600">{item.notePrivate ? "Private" : "Friends"}</span>
-                </>
-              )}
-            </Link>
-          }
-          onChange={({ note, notePrivate, noteFriends }) =>
-            setItems((list) =>
-              note
-                ? list.map((i) =>
-                    i.rkey === item.rkey ? { ...i, note, notePrivate, noteFriends } : i,
-                  )
-                : list.filter((i) => i.rkey !== item.rkey),
-            )
+            </span>
           }
         />
       ))}
@@ -511,16 +425,14 @@ export function NotesSection({ items: initial }: { items: NoteListItem[] }) {
 export interface FriendNoteEntry {
   key: string;
   name: string;
-  profileHref: string;
   avatar: string | null;
   text: string;
   // When it was last written (ISO), for the date.
   at: string;
-  // On show and season pages: "S2 · E4 — Title" and its link.
+  // On show and season pages: "S2 · E4 — Title".
   label?: string;
-  href?: string;
-  // The heart: like it (and, on a friends-only note, only your own state).
-  like?: NoteLikeProps;
+  // The note's page (/note/<author>/<rkey>).
+  noteHref: string;
 }
 
 function Avatar({ url, name }: { url: string | null; name: string }) {
@@ -537,9 +449,9 @@ function Avatar({ url, name }: { url: string | null; name: string }) {
 
 /**
  * Friends' notes (friends-only notes of the viewer's tvlog mutuals), in the
- * notes area under the viewer's own: the same flat rows, not editable, each
- * headed by the author (avatar and name, linking to their profile), then
- * the episode on show and season pages, then the date. Newest first; a
+ * notes area under the viewer's own: the same flat rows, each headed by the
+ * author (avatar and name), then the episode on show and season pages, then
+ * the date, each opening the note's page. Newest first; a
  * quiet line when more were left out.
  */
 export function FriendNotesSection({ items, more }: { items: FriendNoteEntry[]; more: boolean }) {
@@ -554,39 +466,25 @@ export function FriendNotesSection({ items, more }: { items: FriendNoteEntry[]; 
         {items.map((it) => (
           <NoteRow
             key={it.key}
-            rkey={it.key}
+            href={it.noteHref}
             note={it.text}
-            editable={false}
-            editLabel=""
-            onChange={() => {}}
-            aside={it.like ? <NoteLike {...it.like} /> : null}
             meta={
-              <div className={`${metaLine} flex items-center gap-1.5`}>
-                <Link
-                  href={it.profileHref}
-                  prefetch={false}
-                  className="flex min-w-0 shrink items-center gap-1 text-gray-400 transition-colors hover:text-gray-200"
-                >
+              <span className={`${metaLine} flex items-center gap-1.5`}>
+                <span className="flex min-w-0 shrink items-center gap-1 text-gray-400">
                   <Avatar url={it.avatar} name={it.name} />
                   <span className="min-w-0 truncate">{it.name}</span>
-                </Link>
-                {it.label && it.href && (
+                </span>
+                {it.label && (
                   <>
                     <span className="text-gray-600">·</span>
-                    <Link
-                      href={it.href}
-                      prefetch={false}
-                      className="shrink-0 transition-colors hover:text-gray-300"
-                    >
-                      {it.label}
-                    </Link>
+                    <span className="shrink-0">{it.label}</span>
                   </>
                 )}
                 <span className="text-gray-600">·</span>
                 <span className="shrink-0">
                   <WatchDate iso={it.at} />
                 </span>
-              </div>
+              </span>
             }
           />
         ))}

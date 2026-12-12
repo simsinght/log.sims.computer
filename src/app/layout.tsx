@@ -4,6 +4,7 @@ import "./globals.css";
 import AppChrome from "@/components/AppChrome";
 import { getSession } from "@/lib/session";
 import ServiceWorkerRegister from "@/components/ServiceWorkerRegister";
+import RouterSettle from "@/components/RouterSettle";
 import RememberAccount from "@/components/RememberAccount";
 import ReauthPrompt from "@/components/ReauthPrompt";
 import Toaster from "@/components/Toaster";
@@ -92,6 +93,7 @@ export default async function RootLayout({
         </Suspense>
         {children}
         <ServiceWorkerRegister accountKey={offlineKey} />
+        <RouterSettle />
         {session.did && session.handle && session.method && (
           <RememberAccount
             did={session.did}
