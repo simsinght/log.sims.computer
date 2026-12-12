@@ -148,9 +148,24 @@ for (const p of ["/show/95396", "/show/95396/season/2", "/show/95396/season/2/ep
   const rsc = await mw("/show/95396", { rsc: true });
   check("signed out RSC payload request → sign-in redirect as before", rsc.status === 307 && rsc.rewrite === null, rsc);
   const list = await mw("/profile/alice.example.com/lists/3l2abc");
-  check("a list → sign-in redirect (no preview)", list.status === 307 && (list.location ?? "").includes("/login?next="), list);
+  check("a list → sign-in redirect (no preview)", list.status === 307 && /\/\?next=%2Fprofile/.test(list.location ?? ""), list);
   const hist = await mw("/history");
-  check("any other page → sign-in redirect as before", hist.status === 307 && (hist.location ?? "").includes("/login"), hist);
+  check("any other page → sign-in redirect as before", hist.status === 307 && /\/\?next=%2Fhistory$/.test(hist.location ?? ""), hist);
+  // The sign-in screen is "/" signed out; /login is an alias.
+  const root = await mw("/");
+  check("signed out / → the sign-in screen (passes, no redirect)", root.next === "1" && root.location === null, root);
+  const rootNext = await mw("/?next=%2Fhistory", { cookie });
+  check("signed in /?next=/history → /history", rootNext.status === 307 && new URL(rootNext.location ?? "", "http://x").pathname === "/history", rootNext);
+  const rootIn = await mw("/", { cookie });
+  check("signed in / → home (passes)", rootIn.next === "1" && rootIn.location === null, rootIn);
+  const alias = await mw("/login?next=%2Fhistory&error=oauth&password=k");
+  check("signed out /login?… → /?… with the same query", alias.status === 307 && /\/\?next=%2Fhistory&error=oauth&password=k$/.test(alias.location ?? ""), alias);
+  const aliasBare = await mw("/login");
+  check("signed out /login → /", aliasBare.status === 307 && new URL(aliasBare.location ?? "", "http://x").pathname === "/" && new URL(aliasBare.location ?? "", "http://x").search === "", aliasBare);
+  const aliasIn = await mw("/login?next=%2Fhistory", { cookie });
+  check("signed in /login?next=/history → /history", aliasIn.status === 307 && new URL(aliasIn.location ?? "", "http://x").pathname === "/history", aliasIn);
+  const aliasEvil = await mw("/login?next=%2F%2Fevil.example", { cookie });
+  check("signed in /login with an unsafe next → /", aliasEvil.status === 307 && new URL(aliasEvil.location ?? "").host === "localhost:3000" && new URL(aliasEvil.location ?? "").pathname === "/", aliasEvil);
   const direct = await mw("/preview/show/95396");
   check("/preview/… directly → 404 (signed out)", direct.status === 404, direct);
   const directIn = await mw("/preview/show/95396", { cookie });

@@ -8,6 +8,7 @@ import {
   UPGRADE_PURPOSE_COOKIE,
   parseUpgradePurpose,
   safeNextPath,
+  loginPath,
 } from "@/lib/authGate";
 import { errFields } from "@/lib/errors";
 import { isProduction } from "@/lib/config";
@@ -52,7 +53,7 @@ export async function POST(request: Request) {
   // it stores is then recorded as issued by (this host, spaces).
   const origin = await requestOrigin();
   if (!session.did) {
-    return NextResponse.redirect(new URL("/login", origin), { status: 303 });
+    return NextResponse.redirect(new URL(loginPath(null), origin), { status: 303 });
   }
   if (session.method !== "oauth") return toSettings("app-password", origin);
   try {

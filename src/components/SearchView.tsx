@@ -71,7 +71,7 @@ function SignInPrompt() {
       <h1 className="text-2xl font-semibold tracking-tight">Sign in to search</h1>
       <p className="mt-2 text-gray-400">Search is available once you sign in.</p>
       <Link
-        href="/login"
+        href="/"
         className="mt-8 rounded-full bg-white px-8 py-3 text-base font-semibold text-black transition-colors hover:bg-gray-200"
       >
         Sign in

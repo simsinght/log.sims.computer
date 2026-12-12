@@ -40,7 +40,7 @@ check("password-login: off answers 404 Not found", /return notFound\(\)/.test(ro
 check("password-login: GET answers the same 404 (not 405)", /export function GET\(\) \{\s*return notFound\(\);/.test(route));
 const testLogin = read("src/app/api/auth/test-login/route.ts");
 check("test-login: still behind the debug gate + credentials", /const creds = testLoginCredentials\(\);\s*if \(!creds\)/.test(testLogin));
-const page = read("src/app/login/page.tsx");
+const page = read("src/app/login/SignInScreen.tsx");
 check("/login: the password form only with ?password and the gate", /passwordSignInAllowed\(key\)/.test(page) && /sp\.password/.test(page));
 const form = read("src/app/login/LoginForm.tsx");
 const firstPasswordInput = form.indexOf('type="password"');

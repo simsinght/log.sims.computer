@@ -15,6 +15,7 @@ import {
   UPGRADE_PURPOSE_COOKIE,
   parseUpgradePurpose,
   safeNextPath,
+  loginErrorPath,
 } from "@/lib/authGate";
 import { scopeCanKeepListsIn, scopeHasFriendsGrant } from "@/lib/atproto/scopes";
 import { forgetFriendsProbe } from "@/lib/friendsNotes/access";
@@ -80,7 +81,7 @@ export async function GET(request: NextRequest) {
     if (t.admitSignIn(did, handle) === "refused") {
       console.info("[callback] new guest refused: guest ceiling reached");
       await oauthSession.signOut().catch(() => {});
-      return NextResponse.redirect(new URL("/login?error=closed", origin), {
+      return NextResponse.redirect(new URL(loginErrorPath("closed"), origin), {
         status: 302,
       });
     }
@@ -194,7 +195,7 @@ export async function GET(request: NextRequest) {
           : `/settings?notes=${declined ? (purpose === "friends" ? "friends-declined" : "declined") : "error"}`;
       return clearFlowCookies(NextResponse.redirect(new URL(back, origin), { status: 302 }));
     }
-    return NextResponse.redirect(new URL("/login?error=oauth", origin), {
+    return NextResponse.redirect(new URL(loginErrorPath("oauth"), origin), {
       status: 302,
     });
   }

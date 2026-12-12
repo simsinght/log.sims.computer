@@ -101,8 +101,19 @@ export function safeNextPath(raw: string | null | undefined): string | null {
   return `${path}${url.search}${url.hash}`;
 }
 
-/** `/login`, carrying a validated return path when there is one worth keeping. */
+/**
+ * The sign-in screen ("/" when signed out; /login is only an alias),
+ * carrying a validated return path when there is one worth keeping.
+ */
 export function loginPath(next: string | null | undefined): string {
   const safe = safeNextPath(next);
-  return safe && safe !== "/" ? `/login?next=${encodeURIComponent(safe)}` : "/login";
+  return safe && safe !== "/" ? `/?next=${encodeURIComponent(safe)}` : "/";
+}
+
+/** The sign-in screen with an error or notice code (and `next` when given). */
+export function loginErrorPath(code: string, next?: string | null): string {
+  const q = new URLSearchParams({ error: code });
+  const safe = safeNextPath(next);
+  if (safe && safe !== "/") q.set("next", safe);
+  return `/?${q}`;
 }

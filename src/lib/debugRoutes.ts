@@ -34,7 +34,7 @@ function sameString(a: string, b: string): boolean {
  * this is for testing. On wherever the debug routes are (next dev, an Aviator
  * preview). In production only with TVLOG_PASSWORD_SIGNIN_KEY set (32+
  * characters, a secret kept in the server's env) and the same value
- * presented by the request (`/login?password=<key>`, which the form sends on
+ * presented by the request (`/?password=<key>`, or the /login alias, which the form sends on
  * as `key`, or an `X-Tvlog-Password-Key` header). Off otherwise: the route
  * answers 404 and the form isn't rendered.
  */
