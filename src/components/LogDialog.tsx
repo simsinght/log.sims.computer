@@ -25,6 +25,12 @@ import { tagEditBetween } from "@/lib/tagEdit";
 import { tagSuggestions } from "@/lib/tags";
 import { useRowLimit } from "@/lib/client/useRowLimit";
 import { dateRowLabel, type DateRowValue } from "@/lib/dateRowLabel";
+import {
+  backspacePressed,
+  backspaceReleased,
+  draftChanged,
+  initialBackspaceState,
+} from "@/lib/tagBackspace";
 
 export interface LogTarget {
   tmdbId: number;
@@ -445,6 +451,29 @@ export default function LogDialog({
     setChips((prev) => prev.filter((t) => t !== tag));
   }
 
+  // Backspace in an empty tag field removes the last chip: one per press,
+  // and only for a press that began with the field already empty, so
+  // holding Backspace to erase a draft never runs on into the chips
+  // (src/lib/tagBackspace.ts). Both the keydown and the input event a
+  // press may arrive as are fed through the same rule.
+  const backspace = useRef(initialBackspaceState());
+  useEffect(() => {
+    backspace.current = draftChanged(backspace.current, draft, performance.now());
+  }, [draft]);
+
+  // Whether this delete (keydown Backspace or beforeinput
+  // deleteContentBackward) takes the last chip; if so it is removed.
+  function deletePressed(repeat: boolean | undefined, fieldEmpty: boolean): boolean {
+    const r = backspacePressed(backspace.current, {
+      now: performance.now(),
+      repeat,
+      draftEmpty: fieldEmpty,
+    });
+    backspace.current = r.state;
+    if (r.removeChip) setChips((prev) => prev.slice(0, -1));
+    return r.removeChip;
+  }
+
   function onDraftChange(value: string) {
     // A comma is a delimiter: commit whole parts and keep the tail as the draft.
     if (value.includes(",")) {
@@ -459,6 +488,10 @@ export default function LogDialog({
   }
 
   function onTagKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.key === "Backspace") {
+      if (deletePressed(e.repeat, e.currentTarget.value === "")) e.preventDefault();
+      return;
+    }
     if (e.key === "Enter") {
       e.preventDefault();
       e.stopPropagation();
@@ -595,6 +628,30 @@ export default function LogDialog({
   const drag = useRef<SheetDrag | null>(null);
   const noteRef = useRef<HTMLTextAreaElement>(null);
   const tagInputRef = useRef<HTMLInputElement>(null);
+  // The iOS software keyboard may send a delete as `beforeinput`
+  // (deleteContentBackward) rather than a usable keydown, and may send no
+  // keyup; a keyup, when it comes, ends the press.
+  const deletePressedRef = useRef(deletePressed);
+  useEffect(() => {
+    deletePressedRef.current = deletePressed;
+  });
+  useEffect(() => {
+    const el = tagInputRef.current;
+    if (!el) return;
+    function onBeforeInput(ev: InputEvent) {
+      if (ev.inputType !== "deleteContentBackward" || !el) return;
+      if (deletePressedRef.current(undefined, el.value === "")) ev.preventDefault();
+    }
+    function onKeyUp(ev: KeyboardEvent) {
+      if (ev.key === "Backspace") backspace.current = backspaceReleased(backspace.current);
+    }
+    el.addEventListener("beforeinput", onBeforeInput);
+    el.addEventListener("keyup", onKeyUp);
+    return () => {
+      el.removeEventListener("beforeinput", onBeforeInput);
+      el.removeEventListener("keyup", onKeyUp);
+    };
+  }, [view.kind]);
   const chipsRef = useRef<HTMLDivElement>(null);
   // A chip added (or the field focused) in a scrolled tag row: bring the
   // end of the row, where the new chip and the field are, into view.
