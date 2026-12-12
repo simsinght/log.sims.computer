@@ -4,16 +4,16 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { BellIcon } from "@/components/ui/icons/BellIcon";
-import { BELL_MIN_GAP_MS, BELL_POLL_MS, publishNotifyState } from "@/lib/client/notifyStamp";
+import { BELL_MIN_GAP_MS, publishNotifyState } from "@/lib/client/notifyStamp";
 
 /**
  * The bell at the right end of the header (src/lib/notifications): opens
  * /notifications; a small rose dot on it while anything is unread (no
- * number). Asked (one local query) on every route change, when the app
- * comes back to the foreground (visibilitychange / pageshow / focus; at
- * most every BELL_MIN_GAP_MS), and every BELL_POLL_MS while the page is
- * visible, so the dot goes once /notifications marked everything seen and
- * comes without a navigation. Each answer is published
+ * number). Asked (one local query) on every route change, and when the
+ * app comes back to the foreground (visibilitychange / pageshow / focus; at
+ * most every BELL_MIN_GAP_MS): a resumed PWA has no route change, so that
+ * is how it learns of anything new. The dot goes once /notifications
+ * marked everything seen. Each answer is published
  * (lib/client/notifyStamp), so the home can refresh what it shows when
  * the viewer's notifications moved since it rendered.
  */
@@ -32,23 +32,21 @@ export default function NotificationsBell({ className = "" }: { className?: stri
       askedAt.current = t;
       fetch("/api/notifications/unread", { cache: "no-store" })
         .then((r) => (r.ok ? r.json() : null))
-        .then((b: { unread?: boolean; stamp?: string } | null) => {
+        .then((b: { unread?: boolean; stamp?: string; at?: number } | null) => {
           if (!live || !b) return;
           // On /notifications the page marks everything seen: no dot there.
           setUnread(!onNotifications && !!b.unread);
-          publishNotifyState({ unread: !!b.unread, stamp: typeof b.stamp === "string" ? b.stamp : "" });
+          publishNotifyState({ unread: !!b.unread, stamp: typeof b.stamp === "string" ? b.stamp : "", at: typeof b.at === "number" ? b.at : 0 });
         })
         .catch(() => {});
     };
     if (!onNotifications) ask(true);
     const onShow = () => ask(false);
-    const poll = setInterval(() => ask(true), BELL_POLL_MS);
     document.addEventListener("visibilitychange", onShow);
     window.addEventListener("pageshow", onShow);
     window.addEventListener("focus", onShow);
     return () => {
       live = false;
-      clearInterval(poll);
       document.removeEventListener("visibilitychange", onShow);
       window.removeEventListener("pageshow", onShow);
       window.removeEventListener("focus", onShow);

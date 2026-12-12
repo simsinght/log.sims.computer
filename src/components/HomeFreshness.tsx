@@ -2,116 +2,80 @@
 
 import { useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
-import {
-  HOME_HIDDEN_REFRESH_MS,
-  NOTIFY_EVENT,
-  lastNotifyState,
-  refreshWouldDisturb,
-  type NotifyState,
-} from "@/lib/client/notifyStamp";
+import { NOTIFY_EVENT, lastNotifyState, refreshWouldDisturb, type NotifyState } from "@/lib/client/notifyStamp";
 
-/** While a refresh waits for a sheet to close or typing to stop, look again this often. */
-const RETRY_MS = 3_000;
-/**
- * A refresh asked for right as a navigation commits (a cached home shown
- * again by Back) can be dropped by the router: if the page still shows
- * the same stamp this long after, it is asked once more.
- */
-const CONFIRM_MS = 4_000;
-/** The mount-time check waits this long, past the navigation that showed the page. */
+/** The mount-time look at the bell's last answer waits this long (once), past the navigation that showed the page. */
 const MOUNT_CHECK_MS = 300;
 
 /**
- * Keeps the home's server-rendered rows (Activity, its "Follows you" tiles,
- * Discover, Next up) in step with what the bell knows, without a reload.
- * The home is served from the client router cache (staleTimes 300 s, and
- * always on back/forward) and a resumed PWA reloads nothing, so it could
- * show a follow the bell already announces as missing. Renders nothing.
- *
- *  - `stamp` is the viewer's notifications stamp the page was rendered
- *    with (read before its rows). When the bell (NotificationsBell, via
- *    lib/client/notifyStamp) sees a different one, the page's server data is
- *    refreshed (router.refresh: same page, scroll and client state kept).
- *  - Back in the foreground after HOME_HIDDEN_REFRESH_MS or more hidden,
- *    it is refreshed too.
- *
- * Never while a modal sheet or dialog is open or the viewer is typing
- * (refreshWouldDisturb): it waits, looking again every RETRY_MS.
+ * Keeps the home's server-rendered rows (Activity and its "Follows you"
+ * tiles in particular) in step with what the bell knows, at the cost of at
+ * most one page-data request per change in the viewer's notifications.
+ * `stamp` is the notifications stamp the page was rendered with and
+ * `renderedAt` the server time it was read (before the rows). When the bell
+ * (NotificationsBell, via lib/client/notifyStamp) reports an answer read
+ * AFTER the page and carrying a different stamp, something changed since
+ * the page was rendered: its server data is refreshed once (router.refresh:
+ * same page, scroll and client state kept). That includes a home shown
+ * again from the client router cache. An answer older than the page never
+ * triggers anything. Otherwise the home may be up to staleTimes (300 s)
+ * old, by choice. No timers or polling: never while a modal sheet or dialog
+ * is open or the viewer is typing (refreshWouldDisturb); then it looks again
+ * on the viewer's next pointerup, keyup or focusout. Renders nothing.
  */
-export default function HomeFreshness({ stamp }: { stamp: string }) {
+export default function HomeFreshness({ stamp, renderedAt }: { stamp: string; renderedAt: number }) {
   const router = useRouter();
-  const rendered = useRef(stamp);
-  const asked = useRef(stamp);
-  const pending = useRef(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  rendered.current = stamp;
+  const page = useRef({ stamp, renderedAt });
+  page.current = { stamp, renderedAt };
+  // The stamp a refresh was asked for, and the render it was asked from: a
+  // refresh the router dropped (asked right as Back restores a cached
+  // home) leaves the render unchanged, so the next answer may ask again.
+  const asked = useRef<{ stamp: string; from: number; at: number } | null>(null);
 
   useEffect(() => {
-    let confirm: ReturnType<typeof setTimeout> | null = null;
-    let retried = false;
-    const run = () => {
-      timer.current = null;
-      if (!pending.current || document.visibilityState === "hidden") return;
+    let blocked = false;
+    const disarm = () => {
+      blocked = false;
+      document.removeEventListener("pointerup", retry, true);
+      document.removeEventListener("keyup", retry, true);
+      document.removeEventListener("focusout", retry, true);
+    };
+    function retry() {
+      // After the event has done its work (a sheet closing, focus moving).
+      queueMicrotask(() => onState(lastNotifyState()));
+    }
+    const onState = (s: NotifyState | null) => {
+      const p = page.current;
+      if (!s || !s.stamp || !p.stamp || s.stamp === p.stamp || s.at <= p.renderedAt) return;
+      // Already asked for this stamp from an earlier render: that refresh
+      // landed (this render is newer than the answer, or the check above
+      // stopped it). Asked from THIS render and still here: the router
+      // dropped it, and a LATER bell answer asks again (a dropped refresh
+      // sent nothing).
+      const a = asked.current;
+      if (a && a.stamp === s.stamp && (a.from !== p.renderedAt || s.at <= a.at)) return;
       if (refreshWouldDisturb(document)) {
-        timer.current = setTimeout(run, RETRY_MS);
+        if (!blocked) {
+          blocked = true;
+          document.addEventListener("pointerup", retry, true);
+          document.addEventListener("keyup", retry, true);
+          document.addEventListener("focusout", retry, true);
+        }
         return;
       }
-      pending.current = false;
-      const before = rendered.current;
+      disarm();
+      asked.current = { stamp: s.stamp, from: p.renderedAt, at: s.at };
       router.refresh();
-      if (confirm) clearTimeout(confirm);
-      confirm = setTimeout(() => {
-        confirm = null;
-        if (rendered.current !== before || retried) return;
-        retried = true;
-        asked.current = before;
-        onState(lastNotifyState());
-      }, CONFIRM_MS);
-    };
-    const want = () => {
-      pending.current = true;
-      if (!timer.current) timer.current = setTimeout(run, 0);
-    };
-    const onState = (s: NotifyState | null) => {
-      if (!s) return;
-      // Not what the page shows, and not already asked for (an unknown
-      // stamp, "", never triggers).
-      if (s.stamp && rendered.current && s.stamp !== rendered.current && s.stamp !== asked.current) {
-        asked.current = s.stamp;
-        want();
-      }
     };
     const onEvent = (e: Event) => onState((e as CustomEvent<NotifyState>).detail);
-    let hiddenAt: number | null = document.visibilityState === "hidden" ? Date.now() : null;
-    const onVisibility = () => {
-      if (document.visibilityState === "hidden") {
-        hiddenAt = Date.now();
-        return;
-      }
-      if (hiddenAt !== null && Date.now() - hiddenAt >= HOME_HIDDEN_REFRESH_MS) {
-        want();
-      }
-      hiddenAt = null;
-      if (pending.current && !timer.current) timer.current = setTimeout(run, 0);
-    };
-    // A bfcache restore (pageshow persisted) is a return too.
-    const onPageShow = (e: PageTransitionEvent) => {
-      if (e.persisted) want();
-    };
     // The bell may have answered before this mounted (a cached home shown
-    // again by Back or a link): checked once the navigation has settled.
+    // again by Back or a link): one look once the navigation has settled.
     const mountCheck = setTimeout(() => onState(lastNotifyState()), MOUNT_CHECK_MS);
     window.addEventListener(NOTIFY_EVENT, onEvent);
-    document.addEventListener("visibilitychange", onVisibility);
-    window.addEventListener("pageshow", onPageShow);
     return () => {
       window.removeEventListener(NOTIFY_EVENT, onEvent);
-      document.removeEventListener("visibilitychange", onVisibility);
-      window.removeEventListener("pageshow", onPageShow);
-      if (timer.current) clearTimeout(timer.current);
-      timer.current = null;
       clearTimeout(mountCheck);
-      if (confirm) clearTimeout(confirm);
+      disarm();
     };
   }, [router]);
 

@@ -12,17 +12,18 @@
 
 export const NOTIFY_EVENT = "tvlog:notifications";
 
-/** The bell asks at most this often when the app returns to the foreground. */
-export const BELL_MIN_GAP_MS = 15_000;
-/** …and every this often while the page stays visible. */
-export const BELL_POLL_MS = 60_000;
-/** The home refreshes on return if it was hidden at least this long. */
-export const HOME_HIDDEN_REFRESH_MS = 60_000;
+/**
+ * The bell asks at most this often when the app returns to the foreground
+ * (a resumed PWA has no route change, so without it nothing would ask).
+ */
+export const BELL_MIN_GAP_MS = 60_000;
 
 export interface NotifyState {
   unread: boolean;
   // Opaque: compared for equality only (src/lib/appview/socialStore.ts notificationsStamp).
   stamp: string;
+  // The server's clock when it read them (ms): an answer read before the page was rendered says nothing new.
+  at: number;
 }
 
 let last: NotifyState | null = null;

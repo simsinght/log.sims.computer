@@ -14,7 +14,7 @@ import { notifyFollow, notifyLike, retractFollow, retractLike } from "../src/lib
 import { createFriends } from "../src/lib/friends/core.ts";
 import { buildFollowRecord, followRkey } from "../src/lib/follows.ts";
 import type { JetEvent } from "../src/lib/appview/jetstream.ts";
-import { BELL_MIN_GAP_MS, BELL_POLL_MS, HOME_HIDDEN_REFRESH_MS, refreshWouldDisturb } from "../src/lib/client/notifyStamp.ts";
+import { BELL_MIN_GAP_MS, refreshWouldDisturb } from "../src/lib/client/notifyStamp.ts";
 
 let failures = 0;
 function check(name: string, cond: boolean, detail?: unknown): void {
@@ -245,14 +245,28 @@ console.log("the home follows the bell: stamp, refresh rules");
   check("refresh may run: nothing open, nothing focused", !refreshWouldDisturb(doc(false, null)) && !refreshWouldDisturb(doc(false, { tagName: "A" })));
   check("…not while a sheet or dialog is open", refreshWouldDisturb(doc(true, null)));
   check("…not while typing", ["INPUT", "TEXTAREA", "SELECT"].every((t) => refreshWouldDisturb(doc(false, { tagName: t }))) && refreshWouldDisturb(doc(false, { tagName: "DIV", isContentEditable: true })));
-  check("timings: bell polls every 60 s, at most every 15 s on return; home refreshes after 60 s hidden", BELL_POLL_MS === 60_000 && BELL_MIN_GAP_MS === 15_000 && HOME_HIDDEN_REFRESH_MS === 60_000);
+  check("timing: the bell asks at most every 60 s on return to the foreground", BELL_MIN_GAP_MS === 60_000);
 
   const bell = src("src/components/NotificationsBell.tsx");
-  check("the bell asks on return to the foreground and on an interval, and publishes", /visibilitychange/.test(bell) && /pageshow/.test(bell) && /setInterval\(/.test(bell) && /publishNotifyState\(/.test(bell));
+  check("the bell asks on route change and on return to the foreground (no polling), and publishes", /\[onNotifications, pathname\]/.test(bell) && /visibilitychange/.test(bell) && /pageshow/.test(bell) && !/setInterval\(/.test(bell) && /publishNotifyState\(/.test(bell));
   const page = src("src/app/page.tsx");
-  check("the home reads the stamp before its rows and renders HomeFreshness with it", page.indexOf("notificationsStamp(session.did)") > 0 && page.indexOf("notificationsStamp(session.did)") < page.indexOf("friendsRowFor(session.did)") && /<HomeFreshness stamp=\{notifyStamp\} \/>/.test(page));
+  check("the home reads the stamp before its rows and renders HomeFreshness with it", page.indexOf("notificationsStamp(session.did)") > 0 && page.indexOf("notificationsStamp(session.did)") < page.indexOf("friendsRowFor(session.did)") && /<HomeFreshness stamp=\{notifyStamp\} renderedAt=\{renderedAt\} \/>/.test(page));
   const hf = src("src/components/HomeFreshness.tsx");
-  check("HomeFreshness: router.refresh, guarded, on a newer stamp or a long absence", /router\.refresh\(\)/.test(hf) && /refreshWouldDisturb\(document\)/.test(hf) && /s\.stamp !== rendered\.current/.test(hf) && /HOME_HIDDEN_REFRESH_MS/.test(hf) && /lastNotifyState\(\)/.test(hf));
+  check("HomeFreshness: router.refresh, guarded, only on a different stamp (also for a cached home shown again)", /router\.refresh\(\)/.test(hf) && /refreshWouldDisturb\(document\)/.test(hf) && /s\.stamp === p\.stamp/.test(hf) && /lastNotifyState\(\)/.test(hf));
+  check("…and nothing independent of the bell: no visibility, pageshow, interval or retry timer", !/visibilitychange|pageshow|setInterval/.test(hf) && (hf.match(/setTimeout\(/g) ?? []).length === 1);
+  check("…only for a bell answer read after the page was rendered", /s\.at <= p\.renderedAt/.test(hf));
+  const ps = openStore(":memory:");
+  const plan = ps.explain(
+    `SELECT COALESCE(MAX(created_ms), 0) AS c, COALESCE(MAX(retracted_ms), 0) AS r,
+           SUM(retracted_ms IS NULL) AS live FROM notifications WHERE recipient = ?`,
+    A,
+  ).join(" | ");
+  check("the home's stamp read is one indexed range read (the recipient's rows only)", /SEARCH notifications USING/.test(plan) && !/SCAN notifications/.test(plan), plan);
+  check("…and notificationsStamp runs exactly that statement", src("src/lib/appview/socialStore.ts").includes("SUM(retracted_ms IS NULL) AS live FROM notifications WHERE recipient = ?"));
+  ps.close();
+  const unreadRoute = src("src/app/api/notifications/unread/route.ts");
+  check("the stamp rides on the existing unread call (one request, no new route)", /stamp: notificationsStamp\(agent\.did\)/.test(unreadRoute) && /unread: hasUnreadNotifications/.test(unreadRoute));
+  check("no polling anywhere in the bell", !/setInterval|setTimeout/.test(bell));
 }
 
 console.log(failures === 0 ? "\nall notifications checks passed" : `\n${failures} check(s) FAILED`);

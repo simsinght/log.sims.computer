@@ -51,6 +51,7 @@ export default async function Home({
   // the bell sees later is surely missing from them (HomeFreshness then
   // refreshes the page; at worst once for nothing).
   const notifyStamp = notificationsStamp(session.did);
+  const renderedAt = Date.now();
   const friends = friendsRowFor(session.did);
   const people = suggestionsFor(session.did);
 
@@ -89,7 +90,7 @@ export default async function Home({
 
   return (
     <>
-      <HomeFreshness stamp={notifyStamp} />
+      <HomeFreshness stamp={notifyStamp} renderedAt={renderedAt} />
       <HomeView watching={watching} discover={discover} friends={activity} people={await people} />
     </>
   );
