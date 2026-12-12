@@ -17,19 +17,19 @@ const OPTIONS: { v: SafariSteps; label: string; icon: ReactNode; note: string }[
   {
     v: "27",
     label: "Menu",
-    icon: <PageMenuIcon className="h-5 w-5" />,
+    icon: <PageMenuIcon className="h-6 w-6" />,
     note: "iOS 27",
   },
   {
     v: "26",
     label: "More",
-    icon: <MoreIcon className="h-5 w-5" />,
+    icon: <MoreIcon className="h-6 w-6" />,
     note: "iOS 26",
   },
   {
     v: "18",
     label: "Share",
-    icon: <IosShareIcon className="h-5 w-5" />,
+    icon: <IosShareIcon className="h-6 w-6" />,
     note: "iOS 18 and earlier, iPad, or Safari’s Bottom or Top layout",
   },
 ];
@@ -91,6 +91,8 @@ export default function InstallGuide({
   ) : null;
 
   const androidFirst = platform.kind === "android" && !installed;
+  // Preselected from this browser (an iOS guess) and not yet changed.
+  const picked = !touched && "steps" in platform;
   const note = OPTIONS.find((o) => o.v === steps)!.note;
 
   return (
@@ -99,16 +101,16 @@ export default function InstallGuide({
       {lead && <p className="mt-4 text-sm text-gray-300">{lead}</p>}
 
       <section aria-labelledby="iphone-steps" className="mt-6">
-        <h2 id="iphone-steps" className="sr-only">
-          In Safari on iPhone or iPad: which button do you see?
-        </h2>
+        <p id="iphone-steps" className="text-center text-base text-gray-400">
+          Which button is in your Safari bar?
+        </p>
         {/* The date sheet's Time · Day · Month · Year row (WheelDatePicker),
             at the page's scale: three equal columns across the width, the
             chosen one bright with an underline, the others muted. */}
         <div
           role="radiogroup"
-          aria-label="Which button Safari shows"
-          className="-mx-2 grid grid-cols-3"
+          aria-labelledby="iphone-steps"
+          className="-mx-2 mt-1 grid grid-cols-3"
         >
           {OPTIONS.map(({ v, label, icon }) => {
             const on = steps === v;
@@ -134,7 +136,10 @@ export default function InstallGuide({
             );
           })}
         </div>
-        <p className="mt-1 text-center text-sm text-gray-500">{note}</p>
+        <p className="mt-1 text-center text-sm text-gray-500">
+          {note}
+          {picked && " · picked for you"}
+        </p>
 
         {OPTIONS.map(({ v }) => (
           <div key={v} hidden={steps !== v}>
