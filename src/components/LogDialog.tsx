@@ -28,6 +28,7 @@ import { MAX_NOTE_GRAPHEMES, checkNote, graphemeCount } from "@/lib/watchEdit";
 import { tagSuggestions } from "@/lib/tags";
 import { useRowLimit } from "@/lib/client/useRowLimit";
 import { draftAccount, draftStore } from "@/lib/client/draftAccount";
+import { isProduction } from "@/lib/config";
 import {
   clearDraft,
   draftKey,
@@ -112,7 +113,10 @@ const DETENT_SHARE = 0.3;
 const DETENT_FLICK_PX_PER_MS = 0.5;
 // After focus leaves the fields, the longest the sheet waits for the
 // keyboard to report itself gone before settling anyway.
-const KEYBOARD_SETTLE_MS = 600;
+const KEYBOARD_SETTLE_MS = 400;
+// After focus leaves the fields the sheet rides down with the keyboard
+// (and the footer fades in) over this long, iOS's sheet curve.
+const KEYBOARD_LEAVE_MS = 250;
 // The note's count shows from here on (near the limit).
 const NOTE_COUNT_FROM = MAX_NOTE_GRAPHEMES - 100;
 
@@ -721,7 +725,14 @@ export default function LogDialog({
   // the layout viewport (padding); `resized` is how much the layout viewport
   // shrank since a text field took focus (measured against its height with
   // nothing being typed into). Either way, more than 120pt is a keyboard.
-  const [keyboard, setKeyboard] = useState<{ inset: number; visible: number; resized: number } | null>(null);
+  const [keyboard, setKeyboard] = useState<{
+    inset: number;
+    visible: number;
+    resized: number;
+    // Focus has left the fields: the keyboard is going (or gone, not yet
+    // reported). The sheet is already laid out for no keyboard then.
+    leaving: boolean;
+  } | null>(null);
   useEffect(() => {
     const vv = window.visualViewport;
     if (!vv) return;
@@ -741,6 +752,15 @@ export default function LogDialog({
     // (late, often several during the slide); hence the frame-by-frame
     // watch after blur and the timeout if they never come.
     const session = { on: false, zeroFrames: 0, leftAt: 0 };
+    // Development only, `?kbdebug` in the URL: a live readout of the raw
+    // numbers, to see on a phone which signal lags after the keyboard goes.
+    const debug =
+      !isProduction() && new URLSearchParams(window.location.search).has("kbdebug")
+        ? Object.assign(document.body.appendChild(document.createElement("pre")), {
+            style:
+              "position:fixed;top:env(safe-area-inset-top);left:4px;z-index:200;margin:0;padding:4px;font:10px/1.3 monospace;color:#9f9;background:rgba(0,0,0,.75);pointer-events:none",
+          })
+        : null;
     const measure = () => {
       frame = 0;
       // Pinch-zoomed: leave it where it is rather than chase the zoom.
@@ -758,6 +778,9 @@ export default function LogDialog({
       const inset = Math.max(0, Math.round(window.innerHeight - (vv.height + vv.offsetTop)));
       const resized = Math.max(0, Math.round(fullHeight - window.innerHeight));
       const visible = Math.round(vv.height);
+      if (debug) {
+        debug.textContent = `innerH ${window.innerHeight} full ${fullHeight}\nvv.h ${vv.height.toFixed(1)} vv.top ${vv.offsetTop.toFixed(1)}\ninset ${inset} resized ${resized} typing ${t}\nsession ${session.on} since blur ${session.leftAt ? Math.round(performance.now() - session.leftAt) : "-"}ms`;
+      }
       if (!session.on) {
         if (!(t && inset + resized > 120)) {
           setKeyboard(null);
@@ -780,10 +803,11 @@ export default function LogDialog({
         setKeyboard(null);
         return;
       }
+      const leaving = !t;
       setKeyboard((prev) =>
-        prev && prev.inset === inset && prev.visible === visible && prev.resized === resized
+        prev && prev.inset === inset && prev.visible === visible && prev.resized === resized && prev.leaving === leaving
           ? prev
-          : { inset, visible, resized },
+          : { inset, visible, resized, leaving },
       );
       // Focus has left the fields: watch every frame until it settles.
       if (!t) schedule();
@@ -791,9 +815,21 @@ export default function LogDialog({
     function schedule() {
       if (!frame) frame = requestAnimationFrame(measure);
     }
+    // The layout viewport growing back after the keyboard: re-pin the sheet
+    // to the screen's bottom right away, in this frame (the measure above
+    // runs a frame later, which showed as the sheet dipping below the edge
+    // for a frame or two).
+    function onWindowResize() {
+      const panel = panelRef.current;
+      if (panel && session.on && !typing()) {
+        const resized = Math.max(0, Math.round(fullHeight - window.innerHeight));
+        panel.style.marginBottom = resized ? `-${resized}px` : "";
+      }
+      schedule();
+    }
     vv.addEventListener("resize", schedule);
     vv.addEventListener("scroll", schedule);
-    window.addEventListener("resize", schedule);
+    window.addEventListener("resize", onWindowResize);
     window.addEventListener("focusin", schedule);
     window.addEventListener("focusout", schedule);
     schedule();
@@ -801,9 +837,10 @@ export default function LogDialog({
       if (frame) cancelAnimationFrame(frame);
       vv.removeEventListener("resize", schedule);
       vv.removeEventListener("scroll", schedule);
-      window.removeEventListener("resize", schedule);
+      window.removeEventListener("resize", onWindowResize);
       window.removeEventListener("focusin", schedule);
       window.removeEventListener("focusout", schedule);
+      debug?.remove();
     };
   }, []);
 
@@ -812,7 +849,17 @@ export default function LogDialog({
   // (so the page never shows through them), while its content sits above
   // them: bottom padding of the keyboard's height, and a cap that keeps the
   // content inside the visible area with a small gap at the top.
-  const keyboardUp = keyboard !== null;
+  //
+  // Once focus leaves the fields (blur comes first on iOS; the viewport
+  // reports the keyboard going only later, in steps, or not at all) the
+  // sheet takes its final layout at once: no keyboard padding, and if the
+  // layout viewport is still shrunk, pinned to the screen's real bottom by
+  // a negative margin that follows it growing back. Its footer is then
+  // already in its resting place, so nothing waits for the viewport and
+  // nothing is drawn mid-screen; the sheet just rides down from where it
+  // was over KEYBOARD_LEAVE_MS, with the keyboard.
+  const keyboardUp = keyboard !== null && !keyboard.leaving;
+  const wasLeaving = useRef(false);
   useLayoutEffect(() => {
     const panel = panelRef.current;
     if (!panel) return;
@@ -820,8 +867,28 @@ export default function LogDialog({
       panel.style.paddingBottom = "";
       panel.style.maxHeight = "";
       panel.style.boxShadow = "";
+      panel.style.marginBottom = "";
+      wasLeaving.current = false;
       return;
     }
+    if (keyboard.leaving) {
+      // How far above its final place the content sat.
+      const lift = keyboard.inset + keyboard.resized;
+      panel.style.paddingBottom = "";
+      panel.style.maxHeight = "";
+      panel.style.boxShadow = "";
+      panel.style.marginBottom = keyboard.resized ? `-${keyboard.resized}px` : "";
+      if (!wasLeaving.current && lift > 0 && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        panel.animate([{ transform: `translateY(-${lift}px)` }, { transform: "translateY(0)" }], {
+          duration: KEYBOARD_LEAVE_MS,
+          easing: "cubic-bezier(.32,.72,0,1)",
+        });
+      }
+      wasLeaving.current = true;
+      return;
+    }
+    wasLeaving.current = false;
+    panel.style.marginBottom = "";
     panel.style.paddingBottom = `${keyboard.inset}px`;
     panel.style.maxHeight = `${keyboard.visible + keyboard.inset - 8}px`;
     // A layout viewport that shrank leaves the sheet's bottom above the
@@ -832,12 +899,12 @@ export default function LogDialog({
       : "";
   }, [keyboard]);
   // Writing the note with the on-screen keyboard: the visibility line and
-  // Log watch / Save step aside for the note. They come back only in their
+  // Log watch / Save step aside for the note. They come back in their
   // resting place: when focus moves to the tag field (the keyboard stays,
-  // so above it), or once the keyboard has gone and the sheet has settled
-  // (the session above ends: same render as the keyboard padding going), never
-  // while the keyboard is still sliding away. `writingOnKeyboard` keeps its
-  // name for "the footer is stepped aside".
+  // so above it), or as soon as focus leaves the fields (the sheet is laid
+  // out for no keyboard from then on, see above), fading in as it rides
+  // down. `writingOnKeyboard` keeps its name for "the footer is stepped
+  // aside".
   const [noteFocused, setNoteFocused] = useState(false);
   const writingOnKeyboard = keyboardUp && (noteFocused || !tagFocused);
   // A short fade as they come back (none with reduced motion: globals.css).
@@ -2063,8 +2130,12 @@ export default function LogDialog({
   // keeps it mounted until the click lands even if something blurs the note
   // anyway.
   const ctaWatch = view.kind === "edit" ? view.watch : null;
+  // The X and this button share one fixed slot and crossfade (the outgoing
+  // one eases out as the incoming one eases in, both at once), in step with
+  // the footer: both follow `writingOnKeyboard`.
+  const ctaShown = (writingOnKeyboard || ctaHeld) && (view.kind === "log" || ctaWatch !== null);
   const headerCta =
-    (writingOnKeyboard || ctaHeld) && (view.kind === "log" || ctaWatch) ? (
+    view.kind === "log" || ctaWatch ? (
       <button
         type="button"
         data-sheet-cta
@@ -2095,6 +2166,8 @@ export default function LogDialog({
         </span>
       </button>
     ) : null;
+  const swapClass =
+    "absolute right-0 top-0 transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none";
 
   return (
     <Sheet
@@ -2138,8 +2211,21 @@ export default function LogDialog({
           {/* A fixed slot, so the title never reflows when the X and the
               header's Log / Save swap (they swap with the footer: only once
               the keyboard has settled). */}
-          <div className="flex w-16 shrink-0 justify-end">
-            {headerCta ?? <SheetClose onClick={onClose} />}
+          <div className="relative h-9 w-16 shrink-0">
+            <div
+              inert={ctaShown}
+              className={`${swapClass} ${ctaShown ? "pointer-events-none scale-90 opacity-0" : "scale-100 opacity-100"}`}
+            >
+              <SheetClose onClick={onClose} />
+            </div>
+            {headerCta && (
+              <div
+                inert={!ctaShown}
+                className={`${swapClass} ${ctaShown ? "scale-100 opacity-100" : "pointer-events-none scale-90 opacity-0"}`}
+              >
+                {headerCta}
+              </div>
+            )}
           </div>
         </div>
       </div>
