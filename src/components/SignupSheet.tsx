@@ -17,6 +17,19 @@ const DRAG_START_PX = 8;
 
 // The provider's mark, one size and corner for all rows. Decorative: the
 // name is beside it.
+// The row's radio mark: a filled white circle with a dark check when
+// chosen, an empty grey ring otherwise (the filter sheet's small tick was
+// too hard to see here).
+function RadioMark({ on }: { on: boolean }) {
+  return on ? (
+    <span aria-hidden="true" className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white text-black">
+      <SmallCheckIcon strokeWidth={2.4} className="h-4 w-4" />
+    </span>
+  ) : (
+    <span aria-hidden="true" className="h-6 w-6 shrink-0 rounded-full border-[1.5px] border-gray-600" />
+  );
+}
+
 function ProviderIcon({ icon }: { icon: SignupProviderIcon }) {
   const box = "flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-[10px] ring-1 ring-inset ring-white/10";
   return (
@@ -140,9 +153,7 @@ export function SignupSheet({
                       {p.blurb}
                     </span>
                   </span>
-                  <span className="w-[18px] shrink-0">
-                    {on && <SmallCheckIcon className="h-[18px] w-[18px] text-foreground" />}
-                  </span>
+                  <RadioMark on={on} />
                 </button>
               </li>
             );

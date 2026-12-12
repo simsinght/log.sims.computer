@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { IosShareIcon } from "@/components/ui/icons/IosShareIcon";
@@ -112,7 +112,32 @@ export default function InstallPrompt({
     };
   }, []);
 
-  if (mode === "none" || pathname === "/install") return null;
+  const visible = mode !== "none" && pathname !== "/install";
+
+  // While shown, the room it takes at the bottom of the screen, as
+  // --install-banner-space on <html>, so a page whose own controls sit at
+  // the bottom (/login's "Create an account") can keep them clear of it.
+  const bannerRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = bannerRef.current;
+    const root = document.documentElement;
+    if (!visible || !el) return;
+    const update = () => {
+      const rect = el.getBoundingClientRect();
+      root.style.setProperty("--install-banner-space", `${Math.ceil(window.innerHeight - rect.top + 8)}px`);
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    window.addEventListener("resize", update);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", update);
+      root.style.removeProperty("--install-banner-space");
+    };
+  }, [visible]);
+
+  if (!visible) return null;
 
   async function onInstall() {
     if (!deferred) return;
@@ -135,6 +160,7 @@ export default function InstallPrompt({
 
   return (
     <div
+      ref={bannerRef}
       role="region"
       aria-label="Install tvlog"
       className="fixed left-4 right-4 z-[90] rounded-xl border border-gray-800 bg-surface p-3 shadow-xl"

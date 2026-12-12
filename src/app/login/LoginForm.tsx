@@ -286,7 +286,12 @@ export default function LoginForm({ passwordKey }: { passwordKey: string | null 
       className="flex min-h-[100dvh] flex-1 flex-col bg-background text-foreground"
       style={visibleHeight ? { minHeight: visibleHeight } : undefined}
     >
-      <main className="mx-auto flex w-full max-w-sm flex-1 flex-col px-6 pb-[max(env(safe-area-inset-bottom),1.25rem)] pt-[max(env(safe-area-inset-top),1.25rem)]">
+      <main
+        className="mx-auto flex w-full max-w-sm flex-1 flex-col px-6 pt-[max(env(safe-area-inset-top),1.25rem)]"
+        // Clear of the install banner while it shows (InstallPrompt sets the
+        // variable to the room it takes, safe area included).
+        style={{ paddingBottom: "max(env(safe-area-inset-bottom), 1.25rem, var(--install-banner-space, 0px))" }}
+      >
         {!compact && (
           <>
             <div className="min-h-8 flex-[5]" />
