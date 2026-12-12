@@ -358,14 +358,13 @@ function finishSteps(origin: string, webAppSwitch: boolean): InstallStep[] {
     {
       title: "Tap Add",
       caption: webAppSwitch
-        ? "It's at the top right of the sheet. Leave “Open as Web App” on."
-        : "It's at the top right of the sheet.",
+        ? "Top right. Leave “Open as Web App” on."
+        : "Top right.",
       illustration: <ConfirmStep origin={origin} webAppSwitch={webAppSwitch} />,
     },
     {
       title: "Open it from your home screen and sign in",
-      caption:
-        "The installed app keeps its own session, separate from Safari, so sign in there once and it stays signed in.",
+      caption: "Sign in once there; it stays signed in.",
       illustration: <HomeScreenStep />,
     },
   ];
@@ -395,7 +394,7 @@ export const installStepSets = (
             address bar
           </>
         ),
-        caption: `It's at the left end of the address bar, before ${host}. (The button on the far right shows your tabs.) If the bar has shrunk, tap it first to bring the buttons back.`,
+        caption: "At the left end of the address bar.",
         illustration: <CompactBar27 host={host} />,
       },
       {
@@ -404,7 +403,7 @@ export const installStepSets = (
             Tap <IosShareIcon className={inline} /> Share
           </>
         ),
-        caption: "It's near the top of the menu.",
+        caption: "Near the top of the menu.",
         illustration: <PageMenu27 />,
       },
       {
@@ -413,11 +412,10 @@ export const installStepSets = (
             Tap <ChevronDownIcon className={inline} /> View More
           </>
         ),
-        caption:
-          "The round button with a down arrow, at the end of the row of buttons under the apps.",
+        caption: "At the end of the row of round buttons.",
         illustration: <ShareRow27 host={host} />,
       },
-      addToHome("It's in the list that opens, below Find on Page."),
+      addToHome("In the list that opens."),
       ...finishSteps(origin, true),
     ],
     "26": [
@@ -427,7 +425,7 @@ export const installStepSets = (
             Tap <MoreIcon className={inline} /> at the right of the bottom bar
           </>
         ),
-        caption: `It's the round button next to the address bar showing ${host}.`,
+        caption: "Next to the address bar.",
         illustration: (
           <Shot
             src="/install/step-1-safari-menu.png"
@@ -443,7 +441,7 @@ export const installStepSets = (
             Tap <IosShareIcon className={inline} /> Share
           </>
         ),
-        caption: "It's the top row of the ··· menu.",
+        caption: "The top row of the menu.",
         illustration: (
           <Shot
             src="/install/step-2-share.png"
@@ -453,9 +451,7 @@ export const installStepSets = (
           />
         ),
       },
-      addToHome(
-        "It's in the list of actions below the row of apps. If you don't see it, tap “View More” (the round button with a down arrow) or scroll down.",
-      ),
+      addToHome("Below the apps; tap View More if it’s hidden."),
       ...finishSteps(origin, true),
     ],
     "18": [
@@ -465,13 +461,10 @@ export const installStepSets = (
             Tap the Share button <IosShareIcon className={inline} />
           </>
         ),
-        caption:
-          "In Safari's toolbar: the middle of the bottom bar on iPhone, beside the address bar on iPad.",
+        caption: "In Safari’s toolbar.",
         illustration: <Toolbar18 host={host} />,
       },
-      addToHome(
-        "Scroll down the list of actions below the row of apps. On newer iOS, tap “View More” (the round button with a down arrow) first.",
-      ),
+      addToHome("Scroll down the list, or tap View More."),
       ...finishSteps(origin, false),
     ],
   };

@@ -50,10 +50,6 @@ export default async function InstallPage() {
     <Page>
       <main className="mx-auto w-full max-w-md px-4 pb-24 pt-6 lg:max-w-lg">
         <PageTitle>Install tvlog</PageTitle>
-        <p className="mt-2 text-gray-400">
-          Add it to your home screen: full-screen, one tap from your phone, and
-          it stays signed in.
-        </p>
 
         <InstallGuide
           host={new URL(origin).host}

@@ -18,19 +18,19 @@ const OPTIONS: { v: SafariSteps; label: string; icon: ReactNode; note: string }[
     v: "27",
     label: "Menu",
     icon: <PageMenuIcon className="h-5 w-5" />,
-    note: "A menu button at the left of the address bar: iOS 27.",
+    note: "iOS 27",
   },
   {
     v: "26",
     label: "More",
     icon: <MoreIcon className="h-5 w-5" />,
-    note: "A ··· button at the right of the bottom bar: iOS 26.",
+    note: "iOS 26",
   },
   {
     v: "18",
     label: "Share",
     icon: <IosShareIcon className="h-5 w-5" />,
-    note: "A Share button in the toolbar: iOS 18 or earlier, iPad, or Safari set to the Bottom or Top tab layout.",
+    note: "iOS 18 and earlier, iPad, or Safari’s Bottom or Top layout",
   },
 ];
 
@@ -74,22 +74,20 @@ export default function InstallGuide({
   }, []);
 
   const lead = installed ? (
-    "You're in the installed app already. These steps are for adding it on another phone."
+    "You're in the installed app already."
   ) : platform.kind === "ios-in-app" ? (
     <>
-      You&apos;re in {platform.app ? `${platform.app}'s` : "an app's"} built-in
-      browser, which can&apos;t add to the home screen. Open this page in Safari
-      first (look for “Open in Safari” or “Open in browser” in its menu).
+      This is {platform.app ? `${platform.app}'s` : "an app's"} browser, which
+      can&apos;t install apps. Open this page in Safari first.
     </>
   ) : platform.kind === "ios-browser" ? (
     <>
-      In {platform.browser}: tap its Share button{" "}
-      <IosShareIcon className="inline-block h-[1.05em] w-[1.05em] align-[-0.15em]" />
-      , then Add to Home Screen. Or open this page in Safari and follow the
-      steps below.
+      In {platform.browser}: tap Share{" "}
+      <IosShareIcon className="inline-block h-[1.05em] w-[1.05em] align-[-0.15em]" />,
+      then Add to Home Screen.
     </>
   ) : platform.kind === "desktop" ? (
-    `Open ${host} on your phone, then follow these steps.`
+    `Open ${host} on your phone.`
   ) : null;
 
   const androidFirst = platform.kind === "android" && !installed;
@@ -98,11 +96,11 @@ export default function InstallGuide({
   return (
     <>
       {androidFirst && <div className="mt-8">{android}</div>}
-      {lead && <p className="mt-6 text-sm text-gray-300">{lead}</p>}
+      {lead && <p className="mt-4 text-sm text-gray-300">{lead}</p>}
 
-      <section aria-labelledby="iphone-steps" className="mt-8">
-        <h2 id="iphone-steps" className="text-base text-gray-300">
-          On iPhone or iPad, in Safari. Which button do you see?
+      <section aria-labelledby="iphone-steps" className="mt-6">
+        <h2 id="iphone-steps" className="sr-only">
+          In Safari on iPhone or iPad: which button do you see?
         </h2>
         {/* The date sheet's Time · Day · Month · Year row (WheelDatePicker),
             at the page's scale: three equal columns across the width, the
@@ -110,7 +108,7 @@ export default function InstallGuide({
         <div
           role="radiogroup"
           aria-label="Which button Safari shows"
-          className="mt-2 grid grid-cols-3"
+          className="-mx-2 grid grid-cols-3"
         >
           {OPTIONS.map(({ v, label, icon }) => {
             const on = steps === v;
@@ -136,17 +134,18 @@ export default function InstallGuide({
             );
           })}
         </div>
-        <p className="mt-1 text-sm text-gray-500">{note}</p>
-        <p className="mt-1 text-xs text-gray-500">
-          Opened from another app, like Bluesky? If Share has no Add to Home
-          Screen, open the page in Safari first.
-        </p>
+        <p className="mt-1 text-center text-sm text-gray-500">{note}</p>
 
         {OPTIONS.map(({ v }) => (
           <div key={v} hidden={steps !== v}>
             {sets[v]}
           </div>
         ))}
+
+        <p className="mt-10 text-sm text-gray-500">
+          Not seeing Add to Home Screen? Open this page in Safari itself, not
+          inside another app (like Bluesky).
+        </p>
       </section>
 
       {!androidFirst && <div className="mt-12">{android}</div>}
