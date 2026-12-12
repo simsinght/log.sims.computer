@@ -22,6 +22,7 @@ import { SmallCheckIcon } from "@/components/ui/icons/SmallCheckIcon";
 import { SmallSearchIcon } from "@/components/ui/icons/SmallSearchIcon";
 import { smallSectionHeading } from "@/components/ui/headings";
 import { useKeyboardLift } from "@/lib/client/useKeyboardLift";
+import { useHistoryBarMounted } from "@/lib/client/historyBar";
 
 // Typing settles this long before the views ask the server.
 const DEBOUNCE_MS = 300;
@@ -89,6 +90,8 @@ export function HistoryControlsPlaceholder() {
  * carries it (HistoryView).
  */
 export default function HistoryControls() {
+  // The bar takes the floating corner's bottom row (AppChrome: no Home over it).
+  useHistoryBarMounted();
   const { filter, setFilter, noteAuthor } = useHistoryView();
   const searchLabel = noteAuthor ? "Search this history" : "Search your history";
   const [text, setText] = useState(filter.q);

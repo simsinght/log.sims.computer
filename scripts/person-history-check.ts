@@ -206,5 +206,15 @@ console.log("note page tags");
   check("personTagHistoryHref", personTagHistoryHref("mk.bsky.social", "Comfy") === "/profile/mk.bsky.social/history?tag=comfy", personTagHistoryHref("mk.bsky.social", "Comfy"));
 }
 
+console.log("floating corner");
+{
+  const chrome = code("src/components/AppChrome.tsx");
+  check("AppChrome: a page with the History bar gets /history's corner (no Home over the bar)", /pathname === "\/history" \|\| historyBar\) return "history"/.test(chrome) && /floatingNavPage\(pathname, historyBar\)/.test(chrome) && /useHistoryBarShown\(\)/.test(chrome));
+  check("the bar itself says it is up (HistoryControls), so any page that has it is covered", /useHistoryBarMounted\(\);/.test(code("src/components/HistoryControls.tsx")));
+  const plain = code("src/components/PersonHistoryList.tsx");
+  check("their plain list has no bar, so it keeps the floating Home button", !/HistoryControls|useHistoryBarMounted/.test(plain) && !/HistoryControls/.test(code("src/app/profile/[actor]/history/loading.tsx")));
+  check("the full person-history page renders the bar", /<HistoryControls \/>/.test(code("src/app/profile/[actor]/history/page.tsx")));
+}
+
 console.log(failures === 0 ? "\nall person-history checks passed" : `\n${failures} person-history check(s) FAILED`);
 process.exit(failures === 0 ? 0 : 1);
