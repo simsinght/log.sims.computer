@@ -155,11 +155,24 @@ function RememberedAccountTile({
 
 // The visible height: shrinks when the on-screen keyboard opens (iOS keeps the
 // layout viewport, and so 100dvh, at full height). Null before mount.
+//
+// Never more than the layout viewport: an installed iPhone app whose status
+// bar is not translucent can report a visual viewport (and 100dvh) as tall
+// as the whole screen while the page itself starts below the status bar, so
+// a page that tall overflows by the status bar's height and its bottom line
+// ("Create an account") ends up under the home indicator.
 function useVisibleHeight(): number | null {
   const [height, setHeight] = useState<number | null>(null);
   useEffect(() => {
     const vv = window.visualViewport;
-    const update = () => setHeight(vv ? vv.height : window.innerHeight);
+    const update = () =>
+      setHeight(
+        Math.min(
+          vv ? vv.height : Infinity,
+          window.innerHeight,
+          document.documentElement.clientHeight || Infinity,
+        ),
+      );
     update();
     (vv ?? window).addEventListener("resize", update);
     return () => (vv ?? window).removeEventListener("resize", update);
