@@ -1,6 +1,6 @@
 "use client";
 
-import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { showToast } from "@/components/Toaster";
@@ -51,13 +51,6 @@ export interface NoteThreadProps {
   initial: ReplyItem[];
   /** Some friends' replies weren't read in time: ask again shortly. */
   partial: boolean;
-  /** The saved replies shown (the note's reply count on the page). */
-  onCount?: (n: number) => void;
-}
-
-export interface NoteThreadHandle {
-  /** Focuses the composer (the note's reply control on the page). */
-  focus(): void;
 }
 
 /**
@@ -66,13 +59,8 @@ export interface NoteThreadHandle {
  * keyboard. The note at the top says "Friends" once for a friends-only note;
  * the thread doesn't repeat it.
  */
-export const NoteThread = forwardRef<NoteThreadHandle, NoteThreadProps>(function NoteThread(
-  { author, rkey, audience, viewer, label, initial, partial, onCount },
-  ref,
-) {
+export function NoteThread({ author, rkey, audience, viewer, label, initial, partial }: NoteThreadProps) {
   const [replies, setReplies] = useState<ThreadItem[]>(initial);
-  const composer = useRef<HTMLTextAreaElement>(null);
-  useImperativeHandle(ref, () => ({ focus: () => composer.current?.focus() }), []);
 
   const load = useCallback(async () => {
     try {
@@ -93,9 +81,6 @@ export const NoteThread = forwardRef<NoteThreadHandle, NoteThreadProps>(function
     const t = setTimeout(() => void load(), 2_000);
     return () => clearTimeout(t);
   }, [partial, load]);
-
-  const saved = replies.filter((r) => !r.pending).length;
-  useEffect(() => onCount?.(saved), [onCount, saved]);
 
   async function remove(item: ThreadItem) {
     setReplies((list) => list.filter((r) => r.rkey !== item.rkey));
@@ -119,7 +104,6 @@ export const NoteThread = forwardRef<NoteThreadHandle, NoteThreadProps>(function
         </ul>
       )}
       <Composer
-        ref={composer}
         author={author}
         rkey={rkey}
         audience={audience}
@@ -135,7 +119,7 @@ export const NoteThread = forwardRef<NoteThreadHandle, NoteThreadProps>(function
       />
     </>
   );
-});
+}
 
 function ReplyRow({ item, onDelete }: { item: ThreadItem; onDelete: () => void }) {
   const [now, setNow] = useState<number | null>(null);
@@ -246,14 +230,20 @@ function ReplyMenu({ onDelete }: { onDelete: () => void }) {
  * again if the save fails (the text comes back). A spacer in the flow keeps
  * the last reply clear of it.
  */
-const Composer = forwardRef<
-  HTMLTextAreaElement,
-  Omit<NoteThreadProps, "initial" | "partial" | "onCount"> & {
-    onPending: (item: ThreadItem) => void;
-    onSaved: (tempKey: string, item: ThreadItem) => void;
-    onFailed: (tempKey: string) => void;
-  }
->(function Composer({ author, rkey, audience, viewer, label, onPending, onSaved, onFailed }, ref) {
+function Composer({
+  author,
+  rkey,
+  audience,
+  viewer,
+  label,
+  onPending,
+  onSaved,
+  onFailed,
+}: Omit<NoteThreadProps, "initial" | "partial"> & {
+  onPending: (item: ThreadItem) => void;
+  onSaved: (tempKey: string, item: ThreadItem) => void;
+  onFailed: (tempKey: string) => void;
+}) {
   const [value, setValue] = useState("");
   const [sending, setSending] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -261,7 +251,6 @@ const Composer = forwardRef<
   const [height, setHeight] = useState(48);
   const ta = useRef<HTMLTextAreaElement>(null);
   const bar = useRef<HTMLDivElement>(null);
-  useImperativeHandle(ref, () => ta.current as HTMLTextAreaElement, []);
   useKeyboardLift(bar, focused);
   const id = useId();
   const n = graphemes(value.trim());
@@ -393,4 +382,4 @@ const Composer = forwardRef<
       <div aria-hidden className="note-composer-fade" />
     </>
   );
-});
+}

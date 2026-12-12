@@ -453,7 +453,7 @@ console.log("the note page: who reads which note");
   check("the author's own note comes from ownNote (their own session, every home)", /own: async \(\) => \{\s*const o = await ownNote\(/.test(wire));
   check("a private note gets no likes or replies (none read, none shown)", /const social = audience !== "private"/.test(wire) && /like: social \?/.test(wire));
   const view = src("src/components/NotePage.tsx");
-  check("the page: likes, replies and the composer only on a public or friends note", /const social = note\.audience !== "private"/.test(view) && /\{social && \(\s*<div className=\{`\$\{noteControlsEnd\}/.test(view) && /\{social && \(\s*<div className=\{`mt-3 border-t/.test(view));
+  check("the page: likes, replies and the composer only on a public or friends note", /const social = note\.audience !== "private"/.test(view) && /\{social && note\.like && \([^\n]*\) && \(\s*<div className=\{`\$\{noteControlsEnd\}/.test(view) && /\{social && \(\s*<div className=\{`mt-3 border-t/.test(view));
   check("the page: editing only on your own note, with the rows' old editor (NoteEditor)", /\{note\.own && \(/.test(view) && /<NoteEditor/.test(view));
 }
 
@@ -486,7 +486,8 @@ console.log("wiring (source)");
     const at = (needle: string) => v.indexOf(needle);
     check("note page order: still, author, what it is on, watched, note text, tags, actions (tags never above the author)", at("data-note-art") < at("profileHref(note.author") && at("profileHref(note.author") < at("data-note-episode") && at("data-note-episode") < at("data-note-watched") && at("data-note-watched") < at("data-note-text") && at("data-note-text") < at("<NoteTags") && at("<NoteTags") < at("data-note-edit\n"));
     check("note page header: the still in a fixed 16:9 box (no shift), the poster beside the block, a precision-aware watched line", /data-note-art/.test(v) && /aspect-video/.test(v) && /data-note-poster/.test(v) && /aspect-\[2\/3\]/.test(v) && /\{rewatch \? "Rewatched" : "Watched"\}/.test(v) && /precision === "month"/.test(v) && /stillUrl: tmdbImageUrl\(ep\?\.stillPath/.test(src("src/lib/notePage.ts")));
-    check("note page: the episode is the title (S2E4 its quiet prefix), the show a link above it", /data-note-episode/.test(v) && /note\.episodeTitle/.test(v) && /episodeTitle: ep\?\.name/.test(src("src/lib/notePage.ts")));
+    check("note page: the episode's name is the title (text-xl); \"S2E4\" (or \"Season 2\") is small grey meta with the show above it", /data-note-episode-code/.test(v) && /\{note\.episodeTitle \?\? `Episode \$\{note\.episode\}`\}/.test(v) && /text-xl font-bold leading-snug/.test(v) && !/text-2xl/.test(v) && /episodeTitle: ep\?\.name/.test(src("src/lib/notePage.ts")));
+    check("note page poster: the season's for an episode or season note (when TMDB has one), else the show's", /resolved\.season !== null\s*\?\s*\(show\?\.seasons\.find/.test(src("src/lib/notePage.ts")) && /tmdbImageUrl\(seasonPoster \?\? show\?\.posterPath/.test(src("src/lib/notePage.ts")));
     check("note page tags are tag-shaped labels (.note-tag), not links yet", /className="note-tag"/.test(v) && /\.note-tag \{[\s\S]*clip-path: polygon/.test(src("src/app/globals.css")) && /\.note-tag::before/.test(src("src/app/globals.css")));
   }
   {
@@ -494,6 +495,7 @@ console.log("wiring (source)");
     check("a reply you may delete shows three dots (a labelled menu button), Delete only inside its menu", /\{item\.own && !item\.pending && <ReplyMenu onDelete=\{onDelete\} \/>\}/.test(ui) && /aria-haspopup="menu"[\s\S]{0,80}aria-expanded=\{open\}[\s\S]{0,120}aria-label="Reply options"/.test(ui) && /role="menuitem"/.test(ui) && (ui.match(/>\s*Delete\s*</g) ?? []).length === 1);
   }
   check("every list of notes clamps with NoteText (six lines, no \"more\"); the note page shows it all", ["src/components/ActivityFeed.tsx", "src/components/DiaryNotes.tsx", "src/components/OwnNotesList.tsx"].every((f) => /<NoteText /.test(src(f)) && !/line-clamp-4|ClampedText/.test(src(f))) && !/NoteText|note-clamp|line-clamp/.test(src("src/components/NotePage.tsx")));
+  check("note page: no reply icon or count in the action row (the pinned composer is the way to reply)", !/ReplyIcon|data-note-replies|thread\.current\?\.focus|NoteThreadHandle/.test(src("src/components/NotePage.tsx") + src("src/components/NoteReplies.tsx")) && !fs.existsSync(path.join(root, "src/components/ui/icons/ReplyIcon.tsx")));
   check("the note page says where its note is kept, once", /const home = note\.audience === "friends" \? "Friends" : note\.audience === "private" \? "Private" : null/.test(src("src/components/NotePage.tsx")));
   check("note rows link to the note's page (show/season/episode notes, friends' notes, your notes, Activity)", /href=\{noteHref\(author, w\.rkey\)\}/.test(src("src/components/DiaryNotes.tsx")) && /href=\{noteHref\(author, item\.rkey\)\}/.test(src("src/components/DiaryNotes.tsx")) && /noteHref: noteHref\(it\.did, it\.rkey\)/.test(src("src/components/ShowNotes.tsx")) && /href=\{noteHref\(entry\.author, entry\.rkey\)\}/.test(src("src/components/OwnNotesList.tsx")) && /href=\{noteHref\(author, note\.rkey\)\}/.test(src("src/components/ActivityFeed.tsx")));
   const feed = src("src/components/ActivityFeed.tsx");

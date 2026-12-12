@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -8,9 +8,8 @@ import { refreshOnReturn } from "@/components/RouterSettle";
 import NoteLike from "@/components/NoteLike";
 import { NoteEditor } from "@/components/DiaryNotes";
 import { useNoteChoice } from "@/components/NoteVisibility";
-import { NoteThread, type NoteThreadHandle } from "@/components/NoteReplies";
-import { ReplyIcon } from "@/components/ui/icons/ReplyIcon";
-import { NOTE_GLYPH, noteControl, noteControlsEnd } from "@/components/ui/noteControls";
+import { NoteThread } from "@/components/NoteReplies";
+import { noteControlsEnd } from "@/components/ui/noteControls";
 import { initials } from "@/lib/format";
 import { episodeHref, profileHref, seasonHref, showHref } from "@/lib/routes";
 import type { NotePageData } from "@/lib/notePage";
@@ -21,7 +20,8 @@ import { isOwnTag } from "@/lib/tags";
  * review: the episode's still full bleed at the top, then who wrote it,
  * what it is on (the show small, the episode large; each a link) and when
  * it was watched ("Friends" or "Private" once), with the show's poster at
- * the right; then the text in reading type, then its heart and reply count, the replies
+ * the right; then the text in reading type, then Edit (your own) and the
+ * heart, the replies
  * and the composer (NoteThread) on a public or friends-only note. On your
  * own note, "Edit" opens the same editor the note rows used to (text,
  * Public / Friends / Private, "Delete note", and the same sign-in-again
@@ -31,10 +31,8 @@ import { isOwnTag } from "@/lib/tags";
 export default function NoteView({ note, viewer }: { note: NotePageData; viewer: string }) {
   const router = useRouter();
   const [editing, setEditing] = useState(false);
-  const [count, setCount] = useState(note.replies.length);
   // Asked now so the editor opens with its visibility line in place.
   useNoteChoice();
-  const thread = useRef<NoteThreadHandle>(null);
   const social = note.audience !== "private";
   const ep = note.season !== null && note.episode !== null ? `S${note.season}E${note.episode}` : null;
   const label = ep ?? note.title ?? "this show";
@@ -86,39 +84,39 @@ export default function NoteView({ note, viewer }: { note: NotePageData; viewer:
             <span className="min-w-0 truncate font-medium">{note.author.name}</span>
           </Link>
 
-          {/* What it is on, as the episode page heads itself: the show (a
-              link) small, the episode large with "S2E4" its quiet prefix. A
-              note on a season or the whole show: the show is the title. */}
-          {ep ? (
-            <>
-              <p className="mt-3 text-sm text-gray-400">
-                <Link href={showHref(note.tmdbId)} prefetch={false} className="transition-colors hover:text-gray-200">
-                  {note.title ?? "Show"}
+          {/* What it is on: a small grey line above the title says where
+              ("The Hunting Wives · S2E2", "The Hunting Wives · Season 2",
+              each part a link), and the title is the episode's own name
+              (a season or show note: the show). One notch above the note's
+              17px reading type, so a long name sits easily beside the poster. */}
+          {(ep || note.season !== null) && (
+            <p className="mt-3 text-sm text-gray-400">
+              <Link href={showHref(note.tmdbId)} prefetch={false} className="transition-colors hover:text-gray-200">
+                {note.title ?? "Show"}
+              </Link>
+              <span className="text-gray-600"> · </span>
+              {ep ? (
+                <Link href={epHref} prefetch={false} className="tabular-nums transition-colors hover:text-gray-200" data-note-episode-code>
+                  {ep}
                 </Link>
-              </p>
-              <h1 className="mt-0.5 break-words text-2xl font-bold leading-tight tracking-tight">
-                <Link href={epHref} prefetch={false} className="transition-colors hover:text-gray-300" data-note-episode>
-                  <span className="font-semibold text-gray-500">{ep}</span>
-                  {note.episodeTitle && <span> · {note.episodeTitle}</span>}
+              ) : (
+                <Link href={seasonHref(note.tmdbId, note.season as number)} prefetch={false} className="transition-colors hover:text-gray-200">
+                  Season {note.season}
                 </Link>
-              </h1>
-            </>
-          ) : (
-            <>
-              <h1 className="mt-3 break-words text-2xl font-bold leading-tight tracking-tight">
-                <Link href={showHref(note.tmdbId)} prefetch={false} className="transition-colors hover:text-gray-300">
-                  {note.title ?? "Show"}
-                </Link>
-              </h1>
-              {note.season !== null && (
-                <p className="mt-0.5 text-sm">
-                  <Link href={seasonHref(note.tmdbId, note.season)} prefetch={false} className="text-gray-400 transition-colors hover:text-gray-200">
-                    Season {note.season}
-                  </Link>
-                </p>
               )}
-            </>
+            </p>
           )}
+          <h1 className={`${ep || note.season !== null ? "mt-0.5" : "mt-3"} break-words text-xl font-bold leading-snug tracking-tight`}>
+            {ep ? (
+              <Link href={epHref} prefetch={false} className="transition-colors hover:text-gray-300" data-note-episode>
+                {note.episodeTitle ?? `Episode ${note.episode}`}
+              </Link>
+            ) : (
+              <Link href={showHref(note.tmdbId)} prefetch={false} className="transition-colors hover:text-gray-300">
+                {note.title ?? "Show"}
+              </Link>
+            )}
+          </h1>
 
           <p className="mt-2 text-sm text-gray-500" data-note-watched>
             <WatchedLine iso={note.watchedAt} precision={note.precision} rewatch={note.rewatch} />
@@ -178,26 +176,19 @@ export default function NoteView({ note, viewer }: { note: NotePageData; viewer:
                 type="button"
                 onClick={() => setEditing(true)}
                 aria-label={`Edit note for ${label}`}
-                // As tall as the heart and reply controls beside it (44px to tap,
-                // no taller in the row), so the replies start as close below.
+                // As tall as the heart beside it (44px to tap, no taller in the
+                // row), so the replies start as close below.
                 className="-my-3 -ml-2 min-h-11 px-2 text-sm font-medium text-gray-400 transition-colors hover:text-white"
                 data-note-edit
               >
                 Edit
               </button>
             )}
-            {social && (
+            {/* The heart, at the right: a reader can always tap it; on your
+                own note it shows only once someone has liked it (with who).
+                Nothing else here: the pinned "Reply…" box is how to reply. */}
+            {social && note.like && (note.like.canLike || (note.like.canList && (note.like.count ?? 0) > 0)) && (
               <div className={`${noteControlsEnd} ml-auto`}>
-                <button
-                  type="button"
-                  onClick={() => thread.current?.focus()}
-                  aria-label={`${count ? `${count} ${count === 1 ? "reply" : "replies"}. ` : ""}Reply to the note on ${label}`}
-                  className={`${noteControl} text-gray-600 hover:text-gray-400`}
-                  data-note-replies={count}
-                >
-                  <ReplyIcon size={NOTE_GLYPH} className="block" />
-                  {count ? <span className="text-gray-500">{count}</span> : null}
-                </button>
                 {note.like && (
                   <NoteLike
                     author={note.author.did}
@@ -216,7 +207,6 @@ export default function NoteView({ note, viewer }: { note: NotePageData; viewer:
       {social && (
         <div className={`mt-3 border-t border-gray-800/70 ${editing ? "hidden" : ""}`}>
           <NoteThread
-            ref={thread}
             author={note.author.did}
             rkey={note.rkey}
             audience={note.audience === "friends" ? "friends" : "public"}
@@ -224,7 +214,6 @@ export default function NoteView({ note, viewer }: { note: NotePageData; viewer:
             label={label}
             initial={note.replies}
             partial={note.partial}
-            onCount={setCount}
           />
         </div>
       )}

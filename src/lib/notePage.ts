@@ -138,8 +138,10 @@ export async function notePageFor(agent: Agent, viewer: string, author: string, 
   const indexed = st.getAccount(author)?.handle;
   const handle = p?.handle ?? (indexed && indexed !== author ? indexed : null);
   const ep = episodes.find((e) => e.episodeNumber === resolved.episode) ?? null;
+  // The poster: the season's when the note is on an episode or a season and
+  // TMDB has one (it is the art for that run of episodes), else the show's.
   const seasonPoster =
-    resolved.season !== null && resolved.episode === null
+    resolved.season !== null
       ? (show?.seasons.find((s) => s.seasonNumber === resolved.season)?.posterPath ?? null)
       : null;
   const rewatch =

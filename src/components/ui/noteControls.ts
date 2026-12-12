@@ -4,7 +4,7 @@
 // as tall as the glyph; a group of them at a row's right edge sits in
 // `noteControlsEnd`, which pulls the last glyph's padding back to the edge.
 
-/** The glyph's size (HeartIcon / ReplyIcon `size`). */
+/** The glyph's size (HeartIcon `size`). */
 export const NOTE_GLYPH = 20;
 
 /** One control (a button or link): 44px tall and at least 44px wide, the count beside the glyph. */
