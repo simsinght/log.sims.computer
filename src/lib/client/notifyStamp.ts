@@ -11,6 +11,8 @@
  */
 
 export const NOTIFY_EVENT = "tvlog:notifications";
+/** Asks the bell to check now (the home's pull to refresh). */
+export const BELL_ASK_EVENT = "tvlog:bell-ask";
 
 /**
  * The bell asks at most this often when the app returns to the foreground

@@ -9,6 +9,7 @@ import Watching from "@/components/Watching";
 import DiscoverRow from "@/components/DiscoverRow";
 import FriendsRow from "@/components/FriendsRow";
 import HomeFreshness from "@/components/HomeFreshness";
+import PullToRefresh from "@/components/PullToRefresh";
 import { notificationsStamp } from "@/lib/notifications/server";
 import {
   friendsRowFor,
@@ -91,7 +92,9 @@ export default async function Home({
   return (
     <>
       <HomeFreshness stamp={notifyStamp} renderedAt={renderedAt} />
-      <HomeView watching={watching} discover={discover} friends={activity} people={await people} />
+      <PullToRefresh>
+        <HomeView watching={watching} discover={discover} friends={activity} people={await people} />
+      </PullToRefresh>
     </>
   );
 }

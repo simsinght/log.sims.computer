@@ -14,6 +14,7 @@ import { notifyFollow, notifyLike, retractFollow, retractLike } from "../src/lib
 import { createFriends } from "../src/lib/friends/core.ts";
 import { buildFollowRecord, followRkey } from "../src/lib/follows.ts";
 import type { JetEvent } from "../src/lib/appview/jetstream.ts";
+import { PTR_MIN_SPIN_MS, PTR_THRESHOLD_PX, pullDistance, pullIntent } from "../src/lib/client/pullToRefresh.ts";
 import { BELL_MIN_GAP_MS, refreshWouldDisturb } from "../src/lib/client/notifyStamp.ts";
 
 let failures = 0;
@@ -267,6 +268,29 @@ console.log("the home follows the bell: stamp, refresh rules");
   const unreadRoute = src("src/app/api/notifications/unread/route.ts");
   check("the stamp rides on the existing unread call (one request, no new route)", /stamp: notificationsStamp\(agent\.did\)/.test(unreadRoute) && /unread: hasUnreadNotifications/.test(unreadRoute));
   check("no polling anywhere in the bell", !/setInterval|setTimeout/.test(bell));
+}
+
+console.log("the home's pull to refresh");
+{
+  check("small moves don't decide", pullIntent(3, 4, 0) === "wait");
+  check("a downward drag at the very top is a pull", pullIntent(2, 20, 0) === "pull");
+  check("a sideways swipe (a row scrolling) is not", pullIntent(30, 10, 0) === "none" && pullIntent(-30, 12, 0) === "none");
+  check("a diagonal that isn't mostly downward is not", pullIntent(15, 18, 0) === "none");
+  check("upward is not", pullIntent(0, -20, 0) === "none");
+  check("scrolled down at all: not", pullIntent(0, 40, 1) === "none");
+  check("resistance: the content moves less than the finger, and never past 140", pullDistance(100) < 100 && pullDistance(5000) <= 140 && pullDistance(-10) === 0);
+  const travel = (() => { let d = 0; while (pullDistance(d) < PTR_THRESHOLD_PX) d++; return d; })();
+  check(`threshold ${PTR_THRESHOLD_PX}pt of stretch is about 120pt of finger travel (${travel})`, travel > 100 && travel < 140, travel);
+  check("minimum spin 400 ms", PTR_MIN_SPIN_MS === 400);
+  const ptr = src("src/components/PullToRefresh.tsx");
+  check("touchstart/touchend passive; only touchmove is not", /"touchstart", onStart, \{ passive: true \}/.test(ptr) && /"touchend", onEnd, \{ passive: true \}/.test(ptr) && /"touchmove", onMove, \{ passive: false \}/.test(ptr));
+  check("preventDefault only once the gesture is a pull", /if \(mode === "none" \|\| !start\) return;[\s\S]*mode = intent;\s*if \(mode === "none"\) return;\s*\}\s*if \(e\.cancelable\) e\.preventDefault\(\);/.test(ptr));
+  check("not with a sheet open or while typing, not while one is in flight", /refreshWouldDisturb\(document\)/.test(ptr) && /busy\.current \|\|/.test(ptr));
+  check("one user-initiated router.refresh plus one bell check; no timer-driven refresh", /startTransition\(\(\) => router\.refresh\(\)\)/.test(ptr) && /BELL_ASK_EVENT/.test(ptr) && !/setInterval/.test(ptr));
+  check("the browser's own pull-to-refresh is contained on the home", /overscrollBehaviorY = "contain"/.test(ptr));
+  check("no transform at rest (fixed sheets keep their anchor)", /dist > 0 \? `translate3d/.test(ptr));
+  check("reduced motion: no stretch", /prefers-reduced-motion: reduce/.test(ptr));
+  check("the home is wrapped in it", /<PullToRefresh>/.test(src("src/app/page.tsx")));
 }
 
 console.log(failures === 0 ? "\nall notifications checks passed" : `\n${failures} check(s) FAILED`);

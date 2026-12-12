@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { BellIcon } from "@/components/ui/icons/BellIcon";
-import { BELL_MIN_GAP_MS, publishNotifyState } from "@/lib/client/notifyStamp";
+import { BELL_ASK_EVENT, BELL_MIN_GAP_MS, publishNotifyState } from "@/lib/client/notifyStamp";
 
 /**
  * The bell at the right end of the header (src/lib/notifications): opens
@@ -42,11 +42,15 @@ export default function NotificationsBell({ className = "" }: { className?: stri
     };
     if (!onNotifications) ask(true);
     const onShow = () => ask(false);
+    // The home's pull to refresh: the viewer asked, so now.
+    const onAsk = () => ask(true);
+    window.addEventListener(BELL_ASK_EVENT, onAsk);
     document.addEventListener("visibilitychange", onShow);
     window.addEventListener("pageshow", onShow);
     window.addEventListener("focus", onShow);
     return () => {
       live = false;
+      window.removeEventListener(BELL_ASK_EVENT, onAsk);
       document.removeEventListener("visibilitychange", onShow);
       window.removeEventListener("pageshow", onShow);
       window.removeEventListener("focus", onShow);
