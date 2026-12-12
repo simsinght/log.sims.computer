@@ -31,7 +31,12 @@ import { friendName, isPlausibleDid, isPlausibleRkey } from "@/lib/friends/feed"
 import { LOG_COLLECTION, type LikeView } from "@/lib/likes";
 import { likeViewsFor } from "@/lib/likesServer";
 import { ReplyError, threadFor, type ReplyItem } from "@/lib/repliesServer";
-import { getSeasonEpisodesShared, getShowDetailShared } from "@/lib/tmdb";
+import { getSeasonEpisodesShared, getShowDetailShared, tmdbImageUrl } from "@/lib/tmdb";
+
+// The header still as wide as the episode page's; the poster at the size a
+// quarter-width column needs on a phone (3x).
+const HEADER_IMAGE_SIZE = "w1280";
+const POSTER_SIZE = "w342";
 import { count } from "@/lib/metrics/counters";
 
 export interface NotePageData {
@@ -51,8 +56,13 @@ export interface NotePageData {
   episodeTitle: string | null;
   season: number | null;
   episode: number | null;
-  /** The note's date (the log's creation; for your own, when you watched). */
-  createdMs: number | null;
+  /** When the log says it was watched (ISO), and how much of it is known; null undated. */
+  watchedAt: string | null;
+  precision: "day" | "month" | "year" | null;
+  rewatch: boolean;
+  /** The header art (TMDB): the episode still, else the show's backdrop; the show's (or season's) poster. */
+  stillUrl: string | null;
+  posterUrl: string | null;
   like: LikeView | null;
   replies: ReplyItem[];
   /** Some friends' replies weren't read in time (the page asks again). */
@@ -94,6 +104,7 @@ export async function notePageFor(agent: Agent, viewer: string, author: string, 
         season: o.season,
         episode: o.episode,
         at: o.watchedAt || null,
+        ...(o.watchedAtPrecision ? { precision: o.watchedAtPrecision } : {}),
         ...(o.tags && o.tags.length > 0 ? { tags: o.tags } : {}),
       };
     },
@@ -126,7 +137,13 @@ export async function notePageFor(agent: Agent, viewer: string, author: string, 
   const p = profiles.get(author) ?? null;
   const indexed = st.getAccount(author)?.handle;
   const handle = p?.handle ?? (indexed && indexed !== author ? indexed : null);
-  const created = resolved.at ? Date.parse(resolved.at) : NaN;
+  const ep = episodes.find((e) => e.episodeNumber === resolved.episode) ?? null;
+  const seasonPoster =
+    resolved.season !== null && resolved.episode === null
+      ? (show?.seasons.find((s) => s.seasonNumber === resolved.season)?.posterPath ?? null)
+      : null;
+  const rewatch =
+    resolved.rewatch ?? (st.recordValue(author, LOG_COLLECTION, rkey)?.value as { rewatch?: unknown } | undefined)?.rewatch === true;
   return {
     author: { did: author, name: friendName(p) ?? handle ?? "Someone", handle, avatar: p?.avatar ?? null },
     rkey,
@@ -136,10 +153,14 @@ export async function notePageFor(agent: Agent, viewer: string, author: string, 
     ...(own && resolved.tags ? { tags: resolved.tags } : {}),
     tmdbId,
     title: show?.title ?? null,
-    episodeTitle: episodes.find((e) => e.episodeNumber === resolved.episode)?.name?.trim() || null,
+    episodeTitle: ep?.name?.trim() || null,
     season: resolved.season,
     episode: resolved.episode,
-    createdMs: Number.isFinite(created) ? created : null,
+    watchedAt: resolved.at,
+    precision: resolved.precision ?? null,
+    rewatch,
+    stillUrl: tmdbImageUrl(ep?.stillPath ?? null, HEADER_IMAGE_SIZE) ?? tmdbImageUrl(show?.backdropPath ?? null, HEADER_IMAGE_SIZE),
+    posterUrl: tmdbImageUrl(seasonPoster ?? show?.posterPath ?? null, POSTER_SIZE),
     like: social ? (likeViewsFor(viewer, [social]).get(`${author}/${rkey}`) ?? null) : null,
     replies: thread.replies,
     partial: thread.partial,

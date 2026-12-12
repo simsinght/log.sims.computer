@@ -163,6 +163,7 @@ export interface OwnNote {
   season: number | null;
   episode: number | null;
   watchedAt: string;
+  watchedAtPrecision?: WatchPrecision;
   tags?: string[];
 }
 
@@ -182,7 +183,7 @@ export async function ownNote(agent: Caller, routing: RecordRouting, rkey: strin
       c.home === "friends" ? ((await ownFriendsNoteTexts(agent, agent.did, [rkey])).get(rkey) ?? null) : (c.text ?? null);
     if (!text?.trim()) return null;
     const w = c.watch;
-    return { home: c.home, text: text.trim(), tmdbId: w.tmdbId, season: w.season, episode: w.episode, watchedAt: w.watchedAt, ...(w.tags ? { tags: w.tags } : {}) };
+    return { home: c.home, text: text.trim(), tmdbId: w.tmdbId, season: w.season, episode: w.episode, watchedAt: w.watchedAt, ...(w.watchedAtPrecision ? { watchedAtPrecision: w.watchedAtPrecision } : {}), ...(w.tags ? { tags: w.tags } : {}) };
   }
   return ownLogNote(agent, routing, rkey);
 }
@@ -207,6 +208,7 @@ async function ownLogNote(agent: Caller, routing: RecordRouting, rkey: string): 
     season: w.season,
     episode: w.episode,
     watchedAt: w.watchedAt,
+    ...(w.watchedAtPrecision ? { watchedAtPrecision: w.watchedAtPrecision } : {}),
     ...(w.tags.filter((t) => t !== "").length > 0 ? { tags: w.tags.filter((t) => t !== "") } : {}),
   };
   if (routing.diary.kind !== "publicRepo") return w.note?.trim() ? { ...base, home: "private", text: w.note.trim() } : null;

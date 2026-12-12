@@ -484,8 +484,9 @@ console.log("wiring (source)");
   {
     const v = src("src/components/NotePage.tsx");
     const at = (needle: string) => v.indexOf(needle);
-    check("note page order: header, author, note text, tags, actions (tags never above the author)", at("data-note-episode") < at("profileHref(note.author") && at("profileHref(note.author") < at("data-note-text") && at("data-note-text") < at("<NoteTags") && at("<NoteTags") < at("data-note-edit\n"));
-    check("note page: the episode is the title (S2E4 its quiet prefix), the show a link above it", /data-note-episode/.test(v) && /note\.episodeTitle/.test(v) && /episodeTitle: episodes\.find/.test(src("src/lib/notePage.ts")));
+    check("note page order: still, author, what it is on, watched, note text, tags, actions (tags never above the author)", at("data-note-art") < at("profileHref(note.author") && at("profileHref(note.author") < at("data-note-episode") && at("data-note-episode") < at("data-note-watched") && at("data-note-watched") < at("data-note-text") && at("data-note-text") < at("<NoteTags") && at("<NoteTags") < at("data-note-edit\n"));
+    check("note page header: the still in a fixed 16:9 box (no shift), the poster beside the block, a precision-aware watched line", /data-note-art/.test(v) && /aspect-video/.test(v) && /data-note-poster/.test(v) && /aspect-\[2\/3\]/.test(v) && /\{rewatch \? "Rewatched" : "Watched"\}/.test(v) && /precision === "month"/.test(v) && /stillUrl: tmdbImageUrl\(ep\?\.stillPath/.test(src("src/lib/notePage.ts")));
+    check("note page: the episode is the title (S2E4 its quiet prefix), the show a link above it", /data-note-episode/.test(v) && /note\.episodeTitle/.test(v) && /episodeTitle: ep\?\.name/.test(src("src/lib/notePage.ts")));
     check("note page tags are tag-shaped labels (.note-tag), not links yet", /className="note-tag"/.test(v) && /\.note-tag \{[\s\S]*clip-path: polygon/.test(src("src/app/globals.css")) && /\.note-tag::before/.test(src("src/app/globals.css")));
   }
   {

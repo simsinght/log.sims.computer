@@ -28,7 +28,7 @@ export default async function NotePage({ params }: { params: Promise<{ author: s
   if (!note) notFound();
   return (
     <Page>
-      <div className="container mx-auto max-w-2xl px-4 pt-6 sm:pt-8">
+      <div className="container mx-auto max-w-2xl px-4 sm:pt-6">
         <NoteView key={`${note.author.did}/${note.rkey}`} note={note} viewer={agent.did} />
       </div>
     </Page>

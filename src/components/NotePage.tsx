@@ -11,15 +11,17 @@ import { useNoteChoice } from "@/components/NoteVisibility";
 import { NoteThread, type NoteThreadHandle } from "@/components/NoteReplies";
 import { ReplyIcon } from "@/components/ui/icons/ReplyIcon";
 import { NOTE_GLYPH, noteControl, noteControlsEnd } from "@/components/ui/noteControls";
-import { initials, shortAgo } from "@/lib/format";
+import { initials } from "@/lib/format";
 import { episodeHref, profileHref, seasonHref, showHref } from "@/lib/routes";
 import type { NotePageData } from "@/lib/notePage";
 import { isOwnTag } from "@/lib/tags";
 
 /**
- * /note/<author>/<rkey>, the one place a note is acted on: what it is on
- * (the show, the episode, each a link; "Friends" or "Private" once), who
- * wrote it and when, the text, then its heart and reply count, the replies
+ * /note/<author>/<rkey>, the one place a note is acted on, headed like a
+ * review: the episode's still full bleed at the top, then who wrote it,
+ * what it is on (the show small, the episode large; each a link) and when
+ * it was watched ("Friends" or "Private" once), with the show's poster at
+ * the right; then the text in reading type, then its heart and reply count, the replies
  * and the composer (NoteThread) on a public or friends-only note. On your
  * own note, "Edit" opens the same editor the note rows used to (text,
  * Public / Friends / Private, "Delete note", and the same sign-in-again
@@ -28,8 +30,6 @@ import { isOwnTag } from "@/lib/tags";
  */
 export default function NoteView({ note, viewer }: { note: NotePageData; viewer: string }) {
   const router = useRouter();
-  const [now, setNow] = useState<number | null>(null);
-  useEffect(() => setNow(Date.now()), []);
   const [editing, setEditing] = useState(false);
   const [count, setCount] = useState(note.replies.length);
   // Asked now so the editor opens with its visibility line in place.
@@ -55,66 +55,88 @@ export default function NoteView({ note, viewer }: { note: NotePageData; viewer:
 
   return (
     <article data-note-page={note.audience}>
-      {/* What it is on, as the episode page heads itself: the show (a link)
-          small above, the episode large with "S2E4" as its quiet prefix. A
-          note on a season or the whole show: the show is the title. */}
-      {ep ? (
-        <>
-          <p className="text-sm text-gray-400">
-            <Link href={showHref(note.tmdbId)} prefetch={false} className="transition-colors hover:text-gray-200">
-              {note.title ?? "Show"}
-            </Link>
-            {home && <span className="text-gray-600"> · </span>}
-            {home && <span className="text-gray-500" data-note-home>{home}</span>}
-          </p>
-          <h1 className="mt-0.5 text-xl font-bold leading-snug tracking-tight">
-            <Link href={epHref} prefetch={false} className="transition-colors hover:text-gray-300" data-note-episode>
-              <span className="font-semibold text-gray-500">{ep}</span>
-              {note.episodeTitle && <span> · {note.episodeTitle}</span>}
-            </Link>
-          </h1>
-        </>
-      ) : (
-        <>
-          <h1 className="text-xl font-bold leading-snug tracking-tight">
-            <Link href={showHref(note.tmdbId)} prefetch={false} className="transition-colors hover:text-gray-300">
-              {note.title ?? "Show"}
-            </Link>
-          </h1>
-          {(note.season !== null || home) && (
-            <p className="mt-0.5 text-sm text-gray-500">
-              {note.season !== null && (
-                <Link href={seasonHref(note.tmdbId, note.season)} prefetch={false} className="text-gray-400 transition-colors hover:text-gray-200">
-                  Season {note.season}
-                </Link>
-              )}
-              {note.season !== null && home && <span className="text-gray-600"> · </span>}
-              {home && <span data-note-home>{home}</span>}
-            </p>
-          )}
-        </>
+      {/* The episode's still (else the show's backdrop), full bleed at the
+          top and under the header on a phone, as the episode page does;
+          its box is fixed (16:9), so nothing moves when it loads. Fades into
+          the page at its bottom edge. No image: none, and the block below
+          simply starts at the top. */}
+      {note.stillUrl && (
+        <div className="hero-under-header relative -mx-4 aspect-video overflow-hidden sm:mx-0 sm:rounded-lg" data-note-art>
+          <Image src={note.stillUrl} alt="" fill priority sizes="(min-width: 672px) 672px, 100vw" className="object-cover" />
+          <div aria-hidden className="absolute inset-x-0 bottom-0 h-2/3 bg-gradient-to-t from-background via-background/60 to-transparent" />
+        </div>
       )}
 
-      <div className="mt-5 flex items-center gap-2 text-sm">
-        <Link
-          href={profileHref(note.author.handle ?? note.author.did)}
-          prefetch={false}
-          className="flex min-w-0 items-center gap-2 text-gray-200 transition-colors hover:text-white"
-        >
-          <span className="relative inline-flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#2a2a2a] text-xs font-semibold text-gray-300">
-            {note.author.avatar ? (
-              <Image src={note.author.avatar} alt="" fill sizes="28px" className="object-cover" />
-            ) : (
-              <span aria-hidden>{initials(note.author.name).slice(0, 1)}</span>
-            )}
-          </span>
-          <span className="min-w-0 truncate font-medium">{note.author.name}</span>
-        </Link>
-        {now !== null && note.createdMs !== null && (
-          <>
-            <span className="text-gray-600">·</span>
-            <span className="shrink-0 text-xs tabular-nums text-gray-500">{shortAgo(note.createdMs, now)}</span>
-          </>
+      {/* Who, what and when on the left; the show's (or season's) poster on
+          the right, top-aligned with the author. */}
+      <div className={`flex items-start gap-4 ${note.stillUrl ? "-mt-10 relative" : "pt-6 sm:pt-8"}`}>
+        <div className="min-w-0 flex-1">
+          <Link
+            href={profileHref(note.author.handle ?? note.author.did)}
+            prefetch={false}
+            className="inline-flex max-w-full items-center gap-2 text-sm text-gray-200 transition-colors hover:text-white"
+          >
+            <span className="relative inline-flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#2a2a2a] text-[11px] font-semibold text-gray-300">
+              {note.author.avatar ? (
+                <Image src={note.author.avatar} alt="" fill sizes="24px" className="object-cover" />
+              ) : (
+                <span aria-hidden>{initials(note.author.name).slice(0, 1)}</span>
+              )}
+            </span>
+            <span className="min-w-0 truncate font-medium">{note.author.name}</span>
+          </Link>
+
+          {/* What it is on, as the episode page heads itself: the show (a
+              link) small, the episode large with "S2E4" its quiet prefix. A
+              note on a season or the whole show: the show is the title. */}
+          {ep ? (
+            <>
+              <p className="mt-3 text-sm text-gray-400">
+                <Link href={showHref(note.tmdbId)} prefetch={false} className="transition-colors hover:text-gray-200">
+                  {note.title ?? "Show"}
+                </Link>
+              </p>
+              <h1 className="mt-0.5 break-words text-2xl font-bold leading-tight tracking-tight">
+                <Link href={epHref} prefetch={false} className="transition-colors hover:text-gray-300" data-note-episode>
+                  <span className="font-semibold text-gray-500">{ep}</span>
+                  {note.episodeTitle && <span> · {note.episodeTitle}</span>}
+                </Link>
+              </h1>
+            </>
+          ) : (
+            <>
+              <h1 className="mt-3 break-words text-2xl font-bold leading-tight tracking-tight">
+                <Link href={showHref(note.tmdbId)} prefetch={false} className="transition-colors hover:text-gray-300">
+                  {note.title ?? "Show"}
+                </Link>
+              </h1>
+              {note.season !== null && (
+                <p className="mt-0.5 text-sm">
+                  <Link href={seasonHref(note.tmdbId, note.season)} prefetch={false} className="text-gray-400 transition-colors hover:text-gray-200">
+                    Season {note.season}
+                  </Link>
+                </p>
+              )}
+            </>
+          )}
+
+          <p className="mt-2 text-sm text-gray-500" data-note-watched>
+            <WatchedLine iso={note.watchedAt} precision={note.precision} rewatch={note.rewatch} />
+            {home && <span className="text-gray-600"> · </span>}
+            {home && <span data-note-home>{home}</span>}
+          </p>
+        </div>
+
+        {note.posterUrl && (
+          <Link
+            href={showHref(note.tmdbId)}
+            prefetch={false}
+            aria-label={note.title ?? "Show"}
+            className="relative mt-1 aspect-[2/3] w-[26%] max-w-[120px] shrink-0 overflow-hidden rounded-md bg-raised ring-1 ring-white/10"
+            data-note-poster
+          >
+            <Image src={note.posterUrl} alt="" fill sizes="120px" className="object-cover" />
+          </Link>
         )}
       </div>
 
@@ -140,9 +162,14 @@ export default function NoteView({ note, viewer }: { note: NotePageData; viewer:
         </div>
       ) : (
         <>
-          <p className="mt-3 whitespace-pre-wrap break-words text-base leading-relaxed text-gray-100" data-note-text>
-            {note.text}
-          </p>
+          {/* The note itself, in reading type, its paragraphs kept. */}
+          <div className="mt-5 space-y-4 break-words text-[17px] leading-relaxed text-gray-100" data-note-text>
+            {note.text.split(/\n\s*\n/).map((para, i) => (
+              <p key={i} className="whitespace-pre-wrap">
+                {para}
+              </p>
+            ))}
+          </div>
           {/* Your own log's tags, with the note (never on someone else's). */}
           {note.own && <NoteTags tags={note.tags} />}
           <div className="mt-3 flex items-center">
@@ -222,5 +249,32 @@ function NoteTags({ tags }: { tags?: string[] }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+/**
+ * "Watched Dec 11, 2026" / "Rewatched …", as much as the log knows: a
+ * month ("Watched December 2026"), a year ("Watched 2026"), or nothing
+ * ("Watched"). The day is placed in the viewer's timezone once mounted (the
+ * server renders UTC first, as WatchDate does).
+ */
+function WatchedLine({ iso, precision, rewatch }: { iso: string | null; precision: "day" | "month" | "year" | null; rewatch: boolean }) {
+  const format = (timeZone?: string) => {
+    const d = iso ? new Date(iso) : null;
+    if (!d || Number.isNaN(d.getTime())) return "";
+    // A coarse date is stored as its period's local start (src/lib/watchDate.ts),
+    // so it is read in the viewer's zone, as everywhere else.
+    if (precision === "year") return String(timeZone ? Number(d.toLocaleDateString("en-US", { year: "numeric", timeZone })) : d.getFullYear());
+    if (precision === "month") return d.toLocaleDateString("en-US", { month: "long", year: "numeric", ...(timeZone ? { timeZone } : {}) });
+    return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", ...(timeZone ? { timeZone } : {}) });
+  };
+  const [when, setWhen] = useState(() => format("UTC"));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => setWhen(format()), [iso, precision]);
+  return (
+    <span>
+      {rewatch ? "Rewatched" : "Watched"}
+      {when && ` ${when}`}
+    </span>
   );
 }

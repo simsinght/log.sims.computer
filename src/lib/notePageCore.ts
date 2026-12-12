@@ -31,6 +31,8 @@ export interface OwnNoteSource {
   episode: number | null;
   /** When it was watched (ISO), the date the page shows. */
   at: string | null;
+  /** How much of `at` is known ("day", "month", "year"; absent = exact). */
+  precision?: "day" | "month" | "year";
   /** The log's tags (the author's own view only). */
   tags?: string[];
 }
@@ -53,6 +55,9 @@ export interface ResolvedNote {
   season: number | null;
   episode: number | null;
   at: string | null;
+  precision?: "day" | "month" | "year";
+  /** The log is a rewatch (when the log said so). */
+  rewatch?: boolean;
   /** The viewer wrote it (the page offers editing). */
   own: boolean;
   /** The log's tags: only on the viewer's own note (never someone else's). */
@@ -83,5 +88,15 @@ export async function resolveNote(viewer: string, author: string, rkey: string, 
   }
   const tmdbId = Number(watch.tmdbId);
   if (!audience || !text || !Number.isInteger(tmdbId) || tmdbId <= 0) return null;
-  return { audience, text, tmdbId, season: watch.season, episode: watch.episode, at: watch.createdAt, own: false };
+  return {
+    audience,
+    text,
+    tmdbId,
+    season: watch.season,
+    episode: watch.episode,
+    at: watch.watchedAt || null,
+    ...(watch.watchedAtPrecision ? { precision: watch.watchedAtPrecision } : {}),
+    rewatch: watch.rewatch,
+    own: false,
+  };
 }
