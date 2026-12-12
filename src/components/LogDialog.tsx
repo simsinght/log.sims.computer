@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { showToast } from "@/components/Toaster";
 import WheelDatePicker, { type PickPrecision } from "@/components/WheelDatePicker";
@@ -24,6 +24,13 @@ import { apiFetch, apiJson } from "@/lib/client/apiFetch";
 import { tagEditBetween } from "@/lib/tagEdit";
 import { tagSuggestions } from "@/lib/tags";
 import { useRowLimit } from "@/lib/client/useRowLimit";
+import { dateRowLabel, type DateRowValue } from "@/lib/dateRowLabel";
+import {
+  backspacePressed,
+  backspaceReleased,
+  draftChanged,
+  initialBackspaceState,
+} from "@/lib/tagBackspace";
 
 export interface LogTarget {
   tmdbId: number;
@@ -104,11 +111,6 @@ function parseTags(raw: string): string[] {
   }
   return out;
 }
-
-// "other" ("Earlier") takes a date at any precision, or none: the picker's
-// Year wheel ends with "Unknown" (watched, date unknown — the log is written
-// without watchedAt).
-type When = "now" | "other";
 
 // The log sheet's precision row: Time (exact, with the picker's hour
 // wheel) · Day · Month · Year.
@@ -202,22 +204,24 @@ function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
+// The small text after "Catch up" on its one line, so it reads on from it
+// (lower case, short enough for a phone's row).
 function catchUpHelperText(
   plan: CatchUpPlan | null,
   targetLabel: string,
 ): string {
-  if (!plan) return "Also log every earlier episode you haven't watched";
-  if (plan.state === "counting") return "Counting…";
-  if (plan.state === "error") return "Couldn't count earlier episodes";
-  if (plan.count === 0) return `You're already caught up before ${targetLabel}`;
+  if (!plan) return "also log previous unwatched episodes";
+  if (plan.state === "counting") return "counting…";
+  if (plan.state === "error") return "couldn't count earlier episodes";
+  if (plan.count === 0) return `already caught up before ${targetLabel}`;
   const range =
     plan.first && plan.last
       ? plan.first.season === plan.last.season &&
         plan.first.episode === plan.last.episode
         ? ` (${positionLabel(plan.first)})`
-        : ` (${positionLabel(plan.first)} – ${positionLabel(plan.last)})`
+        : ` (${positionLabel(plan.first)}–${positionLabel(plan.last)})`
       : "";
-  return `Also logs ${plural(plan.count, "earlier episode")}${range}`;
+  return `also logs ${plural(plan.count, "earlier episode")}${range}`;
 }
 
 export default function LogDialog({
@@ -244,14 +248,44 @@ export default function LogDialog({
   const [editUndated, setEditUndated] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const watchesSeq = useRef(0);
-  const [when, setWhen] = useState<When>("now");
+  // The Date row: a new log is "Now" until a wheel, precision or shortcut in
+  // the picker is used (`pickedSet`); then the picked date is written. The
+  // picker starts on Day: a Day log is written as its local day's start with
+  // watchedAtPrecision "day"; at Time it is "exact" (the chosen local hour,
+  // no precision, like a "Now" log); the Year wheel's "Unknown" writes no
+  // watchedAt at all.
+  const [pickedSet, setPickedSet] = useState(false);
+  // A new log's Date row spells out the moment the sheet opened; saving
+  // still writes the time of the save (currentWhen).
+  const [openedAt] = useState(() => new Date());
   const [pickedDate, setPickedDate] = useState<Date>(() => todayNoon());
-  // The log sheet's Earlier picker starts on Day: an Earlier log is written
-  // as its local day's start with watchedAtPrecision "day". At Time it is
-  // "exact": the chosen local hour, no precision, like a "Now" log.
   const [pickedPrecision, setPickedPrecision] = useState<PickPrecision>("day");
   const [pickedUndated, setPickedUndated] = useState(false);
-  const [detailsOpen, setDetailsOpen] = useState(false);
+  // Bumped to remount the picker when "Now" puts it back to its defaults.
+  const [pickerKey, setPickerKey] = useState(0);
+  // The Date row's picker is open (it starts closed, in both sheets).
+  const [dateOpen, setDateOpen] = useState(false);
+  const dateId = useId();
+  const pickDate = useCallback((d: Date) => {
+    setPickedDate(d);
+    setPickedSet(true);
+  }, []);
+  const pickPrecision = useCallback((p: PickPrecision) => {
+    setPickedPrecision(p);
+    setPickedSet(true);
+  }, []);
+  const pickUndated = useCallback((u: boolean) => {
+    setPickedUndated(u);
+    setPickedSet(true);
+  }, []);
+  function backToNow() {
+    setPickedSet(false);
+    setPickedDate(todayNoon());
+    setPickedPrecision("day");
+    setPickedUndated(false);
+    setPickerKey((k) => k + 1);
+    setDateOpen(false);
+  }
   const [chips, setChips] = useState<string[]>([]);
   const [draft, setDraft] = useState("");
   const [tagFocused, setTagFocused] = useState(false);
@@ -270,6 +304,7 @@ export default function LogDialog({
   const [catchUp, setCatchUp] = useState(false);
   const [catchUpPlan, setCatchUpPlan] = useState<CatchUpPlan | null>(null);
   const dryRunSeq = useRef(0);
+  const catchUpId = useId();
 
   // "Catch up" is offered only when ticking it would backfill at least one
   // episode. The opener's watch progress usually answers that outright; when
@@ -323,7 +358,7 @@ export default function LogDialog({
   // The request's date fields; none for "Unknown" (the request leaves
   // watchedAt out: watched, date unknown).
   function currentWhen(): { watchedAt?: string; watchedAtPrecision?: WatchPrecision } {
-    if (when === "now") return { watchedAt: new Date().toISOString() };
+    if (!pickedSet) return { watchedAt: new Date().toISOString() };
     return pickedWhen(pickedDate, pickedPrecision, pickedUndated);
   }
 
@@ -416,6 +451,29 @@ export default function LogDialog({
     setChips((prev) => prev.filter((t) => t !== tag));
   }
 
+  // Backspace in an empty tag field removes the last chip: one per press,
+  // and only for a press that began with the field already empty, so
+  // holding Backspace to erase a draft never runs on into the chips
+  // (src/lib/tagBackspace.ts). Both the keydown and the input event a
+  // press may arrive as are fed through the same rule.
+  const backspace = useRef(initialBackspaceState());
+  useEffect(() => {
+    backspace.current = draftChanged(backspace.current, draft, performance.now());
+  }, [draft]);
+
+  // Whether this delete (keydown Backspace or beforeinput
+  // deleteContentBackward) takes the last chip; if so it is removed.
+  function deletePressed(repeat: boolean | undefined, fieldEmpty: boolean): boolean {
+    const r = backspacePressed(backspace.current, {
+      now: performance.now(),
+      repeat,
+      draftEmpty: fieldEmpty,
+    });
+    backspace.current = r.state;
+    if (r.removeChip) setChips((prev) => prev.slice(0, -1));
+    return r.removeChip;
+  }
+
   function onDraftChange(value: string) {
     // A comma is a delimiter: commit whole parts and keep the tail as the draft.
     if (value.includes(",")) {
@@ -430,6 +488,10 @@ export default function LogDialog({
   }
 
   function onTagKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.key === "Backspace") {
+      if (deletePressed(e.repeat, e.currentTarget.value === "")) e.preventDefault();
+      return;
+    }
     if (e.key === "Enter") {
       e.preventDefault();
       e.stopPropagation();
@@ -531,8 +593,8 @@ export default function LogDialog({
     finishTagBlur();
   }
 
+  // The tag vocabulary for suggestions (the tag row is always shown).
   useEffect(() => {
-    if (!detailsOpen) return;
     let cancelled = false;
     fetch("/api/tags")
       .then((r) => (r.ok ? r.json() : { tags: [] }))
@@ -544,7 +606,7 @@ export default function LogDialog({
     return () => {
       cancelled = true;
     };
-  }, [detailsOpen]);
+  }, []);
 
   const airDate = useMemo(() => airDateNoon(target.airDate), [target.airDate]);
   const airDateLabel = useMemo(
@@ -564,13 +626,93 @@ export default function LogDialog({
   const headerRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const drag = useRef<SheetDrag | null>(null);
+  const noteRef = useRef<HTMLTextAreaElement>(null);
+  const tagInputRef = useRef<HTMLInputElement>(null);
+  // The iOS software keyboard may send a delete as `beforeinput`
+  // (deleteContentBackward) rather than a usable keydown, and may send no
+  // keyup; a keyup, when it comes, ends the press.
+  const deletePressedRef = useRef(deletePressed);
+  useEffect(() => {
+    deletePressedRef.current = deletePressed;
+  });
+  useEffect(() => {
+    const el = tagInputRef.current;
+    if (!el) return;
+    function onBeforeInput(ev: InputEvent) {
+      if (ev.inputType !== "deleteContentBackward" || !el) return;
+      if (deletePressedRef.current(undefined, el.value === "")) ev.preventDefault();
+    }
+    function onKeyUp(ev: KeyboardEvent) {
+      if (ev.key === "Backspace") backspace.current = backspaceReleased(backspace.current);
+    }
+    el.addEventListener("beforeinput", onBeforeInput);
+    el.addEventListener("keyup", onKeyUp);
+    return () => {
+      el.removeEventListener("beforeinput", onBeforeInput);
+      el.removeEventListener("keyup", onKeyUp);
+    };
+  }, [view.kind]);
+  const chipsRef = useRef<HTMLDivElement>(null);
+  // A chip added (or the field focused) in a scrolled tag row: bring the
+  // end of the row, where the new chip and the field are, into view.
+  const chipCount = chips.length;
+  useEffect(() => {
+    const el = chipsRef.current;
+    if (el && tagFocused) el.scrollTop = el.scrollHeight;
+  }, [chipCount, tagFocused]);
+
+  // With the iOS keyboard up, the panel rides above it and fits the visible
+  // area, so Log watch / Save stay reachable while a field has focus (the
+  // fields scroll inside). The keyboard's height is how much of the layout
+  // viewport the visual viewport no longer covers (as HistoryControls).
+  useEffect(() => {
+    const panel = panelRef.current;
+    const vv = window.visualViewport;
+    if (!panel || !vv) return;
+    let frame = 0;
+    const measure = () => {
+      frame = 0;
+      // Pinch-zoomed: leave it where it is rather than chase the zoom.
+      if (vv.scale > 1.01) return;
+      const kb = Math.max(0, Math.round(window.innerHeight - (vv.height + vv.offsetTop)));
+      if (kb > 120) {
+        panel.style.marginBottom = `${kb}px`;
+        panel.style.maxHeight = `${Math.round(vv.height) - 8}px`;
+      } else {
+        panel.style.marginBottom = "";
+        panel.style.maxHeight = "";
+      }
+    };
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(measure);
+    };
+    vv.addEventListener("resize", schedule);
+    vv.addEventListener("scroll", schedule);
+    window.addEventListener("resize", schedule);
+    schedule();
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      vv.removeEventListener("resize", schedule);
+      vv.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", schedule);
+    };
+  }, []);
+
+  // The note field is one line at rest and grows with its text (to a cap;
+  // past that it scrolls).
+  useLayoutEffect(() => {
+    const el = noteRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  }, [note, view.kind]);
 
   function onPointerDown(e: React.PointerEvent<HTMLDivElement>) {
     if (!window.matchMedia("(max-width: 639px)").matches) return;
     const from = e.target as HTMLElement;
     // The wheel columns scroll themselves and the fields need their own
     // pointer handling, so gestures starting there are never sheet drags.
-    if (from.closest(".wheel-col, input, textarea")) return;
+    if (from.closest(".wheel-col, .tag-chips, input, textarea")) return;
     const fromHeader = headerRef.current?.contains(from) ?? false;
     const atTop = (scrollRef.current?.scrollTop ?? 0) <= 0;
     if (!fromHeader && !atTop) return;
@@ -655,14 +797,14 @@ export default function LogDialog({
     setEditUndated(Number.isNaN(t));
     setEditPrecision(Number.isNaN(t) ? "year" : (watch.watchedAtPrecision ?? "exact"));
     resetFields(watch);
-    setDetailsOpen(true);
+    setDateOpen(false);
     setView({ kind: "edit", watch, siblings });
   }
 
   function backToLog() {
     ++watchesSeq.current;
     resetFields();
-    setDetailsOpen(false);
+    setDateOpen(false);
     setView({ kind: "log" });
   }
 
@@ -946,12 +1088,22 @@ export default function LogDialog({
     ? Object.keys(editChanges(editing.watch)).length > 0
     : false;
 
-  // Tags and note: the same fields when logging and when editing a log.
+  // Tags and note: the same rows when logging and when editing a log, always
+  // shown (no disclosure), each a plain row between hairlines.
+  const noteText = note.trim();
   const tagsAndNote = (
-    <div className="space-y-3 pb-1 pt-1">
-      <div className="block">
-        <span className="mb-1.5 block text-sm text-gray-400">Tags</span>
-        <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-white/[0.06] px-2 py-1.5">
+    <>
+      <div>
+        {/* The whole row (44pt at rest) takes the tap and focuses the field.
+            At most two rows of chips show; past that the row scrolls inside
+            itself (the newest chip and the field kept in view). */}
+        <div
+          ref={chipsRef}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) tagInputRef.current?.focus();
+          }}
+          className="tag-chips flex max-h-[104px] min-h-[44px] flex-wrap items-center gap-1.5 overflow-y-auto overscroll-contain py-1.5"
+        >
           {chips.map((tag) => (
             <span
               key={tag}
@@ -974,15 +1126,14 @@ export default function LogDialog({
             </span>
           ))}
           <input
+            ref={tagInputRef}
             type="text"
             value={draft}
             onChange={(e) => onDraftChange(e.target.value)}
             onKeyDown={onTagKeyDown}
             onFocus={onTagFocus}
             onBlur={onTagBlur}
-            placeholder={
-              chips.length === 0 ? "with-alex at-home rewatch…" : "Add another…"
-            }
+            placeholder={chips.length === 0 ? "Add tags…" : "Add another…"}
             aria-label="Add a tag"
             role="combobox"
             aria-expanded={showSuggestions}
@@ -992,7 +1143,7 @@ export default function LogDialog({
             autoCapitalize="none"
             autoCorrect="off"
             spellCheck={false}
-            className="min-w-[8ch] flex-1 bg-transparent px-1 py-1 text-sm placeholder-gray-600 outline-none"
+            className="h-8 min-w-[8ch] flex-1 bg-transparent text-sm placeholder-gray-500 outline-none"
           />
         </div>
         {showSuggestions && (
@@ -1001,7 +1152,7 @@ export default function LogDialog({
             id="tag-suggestion-list"
             role="listbox"
             aria-label="Tag suggestions"
-            className="mt-2 flex flex-wrap gap-1.5"
+            className="flex flex-wrap gap-1.5 pb-3"
           >
             {suggestions.map((s, i) => (
               <button
@@ -1029,33 +1180,35 @@ export default function LogDialog({
       </div>
 
       <div>
-        {/* The Public / Private choice sits on the label's own line, its
-            44px targets' slack taken back (-my-3), so the sheet is no
-            taller with it. */}
-        <div className="mb-1.5 flex items-center justify-between gap-3">
-          <label htmlFor={noteId} className="text-sm text-gray-400">
-            Note
-          </label>
-          {shownVisibility && (
+        <label htmlFor={noteId} className="sr-only">
+          Note
+        </label>
+        <textarea
+          ref={noteRef}
+          id={noteId}
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          rows={1}
+          placeholder="Add note…"
+          className="block min-h-[44px] w-full resize-none bg-transparent py-3 text-sm leading-5 placeholder-gray-500 outline-none"
+        />
+        {/* Who can read the note: only once there is one to read, labelled so
+            the choice reads as the note's. Its 44px targets' slack is taken
+            back (-mt-2) so it sits close under the text. */}
+        {noteText && shownVisibility && (
+          <div className="-mt-2 flex items-center justify-between gap-3">
+            <span className="text-sm text-gray-500">Note visibility</span>
             <NoteVisibilityPicker
               value={shownVisibility}
               onChange={setNoteVisPicked}
               disabled={submitting}
-              className="-my-3 -mr-2"
+              className="-mr-2"
             />
-          )}
-        </div>
-        <textarea
-          id={noteId}
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
-          rows={2}
-          placeholder="Optional"
-          className="block w-full resize-none rounded-xl bg-white/[0.06] px-3 py-2 text-sm placeholder-gray-600 outline-none"
-        />
-        <NoteGrantLine visibility={shownVisibility} />
+          </div>
+        )}
+        <NoteGrantLine visibility={noteText ? shownVisibility : null} />
       </div>
-    </div>
+    </>
   );
 
   const errorLine = error && (
@@ -1065,101 +1218,132 @@ export default function LogDialog({
   );
 
   const primaryClass =
-    "w-full rounded-xl bg-white px-4 py-3.5 text-[15px] font-semibold text-black transition-colors active:bg-gray-200 hover:bg-gray-200 disabled:opacity-50";
+    "w-full rounded-xl bg-white px-4 py-3 text-[15px] font-semibold text-black transition-colors active:bg-gray-200 hover:bg-gray-200 disabled:opacity-50";
   // Plain text buttons under the primary: no pill, at least 44px to tap.
   const textButtonClass =
     "flex min-h-[44px] items-center justify-center px-3 text-sm text-gray-400 transition-colors hover:text-gray-200 active:text-gray-200 disabled:opacity-50";
+
+  // The Date row: the value that will be written, in grey; a tap opens the
+  // picker under it (precisions, wheels, the "Unknown" year row, and the
+  // Now / air-date shortcuts) and another tap folds it away again.
+  function dateSection(opts: {
+    value: DateRowValue;
+    picker: React.ReactNode;
+    onNow?: () => void;
+    onAirDate?: () => void;
+  }) {
+    return (
+      <div>
+        <button
+          type="button"
+          onClick={() => setDateOpen((v) => !v)}
+          aria-expanded={dateOpen}
+          aria-controls={dateId}
+          className="flex min-h-[44px] w-full items-center justify-between gap-3 text-left text-sm"
+        >
+          <span className="text-gray-200">Date</span>
+          <span className="flex min-w-0 items-center gap-1.5 text-gray-400">
+            {/* Spelled out on one line; a narrow phone drops the weekday
+                before the year. */}
+            <span className="truncate tabular-nums max-[359px]:hidden">
+              {dateRowLabel(opts.value)}
+            </span>
+            <span className="truncate tabular-nums min-[360px]:hidden">
+              {dateRowLabel(opts.value, { weekday: false })}
+            </span>
+            <ChevronDownIcon
+              className={`h-4 w-4 shrink-0 transition-transform ${dateOpen ? "rotate-180" : ""}`}
+            />
+          </span>
+        </button>
+        {dateOpen && (
+          <div id={dateId} className="pb-1 pt-1">
+            {opts.picker}
+            {(opts.onNow || opts.onAirDate) && (
+              <div className={`-mb-1 flex ${opts.onNow && opts.onAirDate ? "justify-between" : "justify-center"}`}>
+                {opts.onNow && (
+                  <button
+                    type="button"
+                    onClick={opts.onNow}
+                    aria-label="Use now"
+                    className={`${textButtonClass} ${opts.onAirDate ? "-ml-3" : ""}`}
+                  >
+                    Now
+                  </button>
+                )}
+                {opts.onAirDate && (
+                  <button
+                    type="button"
+                    onClick={opts.onAirDate}
+                    aria-label="Use air date"
+                    className={`${textButtonClass} ${opts.onNow ? "-mr-3" : ""}`}
+                  >
+                    Aired {airDateLabel} · use this date
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
 
   let body: React.ReactNode;
   let footer: React.ReactNode;
 
   if (view.kind === "log") {
     body = (
-      <>
-        <div
-          role="radiogroup"
-          aria-label="When did you watch this?"
-          className="grid grid-cols-2 gap-1 rounded-xl bg-white/[0.06] p-1"
-        >
-          {(["now", "other"] as const).map((option) => (
-            <button
-              key={option}
-              type="button"
-              role="radio"
-              aria-checked={when === option}
-              onClick={() => setWhen(option)}
-              className={`rounded-[9px] px-3 py-2 text-sm font-medium transition-colors ${
-                when === option
-                  ? "bg-white text-black"
-                  : "text-gray-400 hover:text-gray-200"
-              }`}
-            >
-              {option === "now" ? "Now" : "Earlier"}
-            </button>
-          ))}
-        </div>
-
-        {when === "other" && (
-          <div>
+      <div className="divide-y divide-white/[0.07]">
+        {dateSection({
+          value: pickedSet
+            ? { date: pickedDate, precision: pickedPrecision, undated: pickedUndated }
+            : { date: openedAt, precision: "exact" },
+          picker: (
             <WheelDatePicker
+              key={pickerKey}
               value={pickedDate}
-              onChange={setPickedDate}
+              onChange={pickDate}
               precision={pickedPrecision}
-              onPrecisionChange={setPickedPrecision}
+              onPrecisionChange={pickPrecision}
               undated={pickedUndated}
-              onUndatedChange={setPickedUndated}
+              onUndatedChange={pickUndated}
               precisions={LOG_SHEET_PRECISIONS}
+              showReadout={false}
             />
-            {airDate && (pickedPrecision === "day" || pickedPrecision === "exact") && (
-              <button
-                type="button"
-                onClick={() => setPickedDate(onDayAt(airDate, pickedDate))}
-                aria-label="Use air date"
-                className={`${textButtonClass} mx-auto -mb-2`}
-              >
-                Aired {airDateLabel} · use this date
-              </button>
-            )}
-          </div>
-        )}
+          ),
+          onNow: pickedSet ? backToNow : undefined,
+          onAirDate:
+            airDate && (pickedPrecision === "day" || pickedPrecision === "exact")
+              ? () => pickDate(onDayAt(airDate, pickedDate))
+              : undefined,
+        })}
 
         {catchUpEligible && (
-          <label className="flex cursor-pointer items-start gap-3 py-1">
+          // One line, like the other rows: "Catch up", then what it does (or,
+          // once ticked, what it will log) in the small grey text.
+          <label className="flex min-h-[44px] cursor-pointer items-center gap-3">
             <input
               type="checkbox"
               checked={catchUp}
               onChange={(e) => onToggleCatchUp(e.target.checked)}
               aria-label="Catch up"
-              className="mt-0.5 h-4 w-4 shrink-0 rounded accent-white"
+              aria-describedby={catchUpId}
+              className="h-4 w-4 shrink-0 rounded accent-white"
             />
-            <span className="min-w-0">
-              <span className="block text-sm text-gray-200">Catch up</span>
-              <span className="mt-0.5 block text-xs text-gray-500">
+            <span className="flex min-w-0 items-baseline gap-2 whitespace-nowrap">
+              <span className="shrink-0 text-sm text-gray-200">Catch up</span>
+              <span id={catchUpId} className="truncate text-xs text-gray-500">
                 {catchUpHelperText(catchUpPlan, episodeLabel)}
               </span>
             </span>
           </label>
         )}
 
-        <div className="border-t border-white/[0.07]">
-          <button
-            type="button"
-            onClick={() => setDetailsOpen((v) => !v)}
-            aria-expanded={detailsOpen}
-            className="flex min-h-[44px] w-full items-center justify-between gap-2 text-sm text-gray-400 transition-colors hover:text-gray-200"
-          >
-            <span>Add tags or a note</span>
-            <ChevronDownIcon
-              className={`h-4 w-4 shrink-0 transition-transform ${
-                detailsOpen ? "rotate-180" : ""
-              }`}
-            />
-          </button>
-          {detailsOpen && tagsAndNote}
-        </div>
+        {tagsAndNote}
 
-        {errorLine}
-      </>
+        {errorLine && <div className="py-2">{errorLine}</div>}
+      </div>
     );
     footer = (
       <>
@@ -1277,30 +1461,28 @@ export default function LogDialog({
   } else {
     const { watch, siblings } = view;
     body = (
-      <>
-        <div>
-          <WheelDatePicker
-            value={editDate}
-            onChange={setEditDate}
-            precision={editPrecision}
-            onPrecisionChange={setEditPrecision}
-            undated={editUndated}
-            onUndatedChange={setEditUndated}
-          />
-          {airDate && (editPrecision === "exact" || editPrecision === "day") && (
-            <button
-              type="button"
-              onClick={() => setEditDate(onDayAt(airDate, editDate))}
-              aria-label="Use air date"
-              className={`${textButtonClass} mx-auto -mb-2`}
-            >
-              Aired {airDateLabel} · use this date
-            </button>
-          )}
-        </div>
-        <div className="border-t border-white/[0.07] pt-2">{tagsAndNote}</div>
-        {errorLine}
-      </>
+      <div className="divide-y divide-white/[0.07]">
+        {dateSection({
+          value: { date: editDate, precision: editPrecision, undated: editUndated },
+          picker: (
+            <WheelDatePicker
+              value={editDate}
+              onChange={setEditDate}
+              precision={editPrecision}
+              onPrecisionChange={setEditPrecision}
+              undated={editUndated}
+              onUndatedChange={setEditUndated}
+              showReadout={false}
+            />
+          ),
+          onAirDate:
+            airDate && (editPrecision === "exact" || editPrecision === "day")
+              ? () => setEditDate(onDayAt(airDate, editDate))
+              : undefined,
+        })}
+        {tagsAndNote}
+        {errorLine && <div className="py-2">{errorLine}</div>}
+      </div>
     );
     footer = (
       <>
@@ -1351,17 +1533,12 @@ export default function LogDialog({
       <div ref={headerRef} className="shrink-0 touch-none">
         <SheetHandle />
 
-        <div className="flex items-start justify-between gap-3 px-5 pb-4 pt-4 sm:pt-6">
+        <div className="flex items-start justify-between gap-3 px-5 pt-3 sm:pt-6">
           <div id={headingId} className="min-w-0">
             <h2 className="text-lg font-semibold leading-tight">
               {target.title}
-              {target.year && (
-                <span className="ml-2 text-sm font-normal text-gray-500">
-                  {target.year}
-                </span>
-              )}
             </h2>
-            <p className="mt-1 text-sm text-gray-400">
+            <p className="mt-0.5 text-sm text-gray-400">
               {episodeLabel}
               {target.episodeName ? ` · ${target.episodeName}` : ""}
             </p>
@@ -1378,7 +1555,7 @@ export default function LogDialog({
           {body}
         </div>
 
-        <div className="sheet-pad-bottom px-5 pt-4">{footer}</div>
+        <div className="sheet-pad-bottom px-5 pt-2">{footer}</div>
       </div>
     </Sheet>
   );

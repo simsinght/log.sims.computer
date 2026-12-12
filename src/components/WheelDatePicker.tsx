@@ -350,6 +350,7 @@ export default function WheelDatePicker({
   undated = false,
   onUndatedChange,
   precisions,
+  showReadout = true,
 }: {
   value: Date;
   onChange: (next: Date) => void;
@@ -362,6 +363,10 @@ export default function WheelDatePicker({
   // The choices offered in the precision row (in PRECISIONS order); absent:
   // all four.
   precisions?: readonly PickPrecision[];
+  // The spelled-out date line above the wheels. Off when the caller shows
+  // the value itself (the log sheet's Date row); it is still read out to
+  // screen readers as the wheels move.
+  showReadout?: boolean;
 }) {
   const mode: PickPrecision = precision ?? "exact";
   const timed = mode === "exact";
@@ -546,9 +551,11 @@ export default function WheelDatePicker({
         </div>
       )}
       <p
-        className={`mb-2 text-center text-sm font-medium ${
-          isUndated ? "text-gray-500" : "text-gray-200"
-        }`}
+        className={
+          showReadout
+            ? `mb-2 text-center text-sm font-medium ${isUndated ? "text-gray-500" : "text-gray-200"}`
+            : "sr-only"
+        }
         aria-live="polite"
       >
         {readout}

@@ -155,6 +155,14 @@ console.log("log sheet -> route: the request a save sends");
   const removed = tagEditBetween(loaded, ["b"]);
   check("tapping a's x -> { removeTags: [a] }", same([removed], [{ removeTags: ["a"] }]), removed);
   check("no change -> null (Save stays off)", tagEditBetween(loaded, ["b", "a"]) === null);
+
+  // Backspace in the empty field drops the last chip (src/lib/tagBackspace.ts);
+  // it goes as an explicit removal like a tapped x, and the rest stay.
+  const backspaced = tagEditBetween(["a", "b", "c"], ["a", "b"]);
+  check("Backspace on [a, b, c] -> { removeTags: [c] }", same([backspaced], [{ removeTags: ["c"] }]), backspaced);
+  reset(["a", "b", "c"]);
+  await put({ ...backspaced });
+  check("...and the record is [a, b]", same(tagsNow(), ["a", "b"]), tagsNow());
 }
 
 if (failures) {
