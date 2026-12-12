@@ -136,7 +136,7 @@ npm run lint
 npm test           # typecheck + every scripts/*-check.* (offline, no secrets)
 ```
 
-Locally, sign in with a password at `/login?password` (password sign-in is for testing only:
+Locally, sign in with a password at `/?password` (password sign-in is for testing only:
 `next dev` and previews; production needs `TVLOG_PASSWORD_SIGNIN_KEY`, see docs/config.md); OAuth
 needs the app on a public https URL. The feature
 checks are plain scripts (`node scripts/<name>-check.ts`, or `npm test -- <name>`); CI

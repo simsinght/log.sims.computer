@@ -58,21 +58,31 @@ export async function middleware(request: NextRequest) {
     // the PWA's start URL: stamp it when signed in so it can be saved.
     if (pathname === "/") {
       const did = await sessionDid(request);
-      if (did) return stampOffline(NextResponse.next(), did);
+      if (did) {
+        // Signed in with a return path (a sign-in screen link, or an icon
+        // saved from one): go there.
+        const next = safeNextPath(request.nextUrl.searchParams.get("next"));
+        if (next && next !== "/") {
+          return NextResponse.redirect(new URL(next, originForHeaders(request.headers)), { status: 307 });
+        }
+        return stampOffline(NextResponse.next(), did);
+      }
     }
-    // /login when already signed in: on to `next` (or home). An installed
-    // app whose icon was added while on /login launches here every time and
-    // used to show the sign-in screen to someone signed in. Nothing in the
-    // app sends a signed-in person here on purpose (switching accounts goes
-    // through Sign out); ?switch=1 shows the screen anyway. A cookie whose
-    // session is gone doesn't loop: the page it lands on sends it to
-    // /api/auth/expired, which clears it and comes back here signed out.
-    if (pathname === "/login" && request.nextUrl.searchParams.get("switch") !== "1") {
+    // /login is an alias of the sign-in screen at "/" (old links, icons
+    // saved from it, bookmarks). Signed out: "/" with the same query (next,
+    // error, the operator's password key...). Signed in: on to `next`, or
+    // home; an installed app whose icon was added on /login used to show the
+    // sign-in screen to someone signed in. A cookie whose session is gone
+    // doesn't loop: "/" sends it to /api/auth/expired, which clears it and
+    // comes back to the sign-in screen signed out.
+    if (pathname === "/login") {
+      const origin = originForHeaders(request.headers);
       const did = await sessionDid(request);
       if (did) {
         const next = safeNextPath(request.nextUrl.searchParams.get("next")) ?? "/";
-        return NextResponse.redirect(new URL(next, originForHeaders(request.headers)), { status: 307 });
+        return NextResponse.redirect(new URL(next, origin), { status: 307 });
       }
+      return NextResponse.redirect(new URL(`/${search}`, origin), { status: 307 });
     }
     return NextResponse.next();
   }

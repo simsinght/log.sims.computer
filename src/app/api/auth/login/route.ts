@@ -11,7 +11,7 @@ import {
   readSettingsRecord,
 } from "@/lib/atproto/diaryMode";
 import { requestOrigin } from "@/lib/requestOrigin";
-import { NEXT_COOKIE, UPGRADE_COOKIE, safeNextPath } from "@/lib/authGate";
+import { NEXT_COOKIE, UPGRADE_COOKIE, loginErrorPath, safeNextPath } from "@/lib/authGate";
 import { tiers } from "@/lib/tiers/server";
 import { isProduction } from "@/lib/config";
 
@@ -117,8 +117,9 @@ async function refusedAsNewGuest(
   }
 }
 
-function loginError(code: string, origin: string): NextResponse {
-  return NextResponse.redirect(new URL(`/login?error=${code}`, origin), {
+// Back to the sign-in screen ("/") with the error, keeping the return path.
+function loginError(code: string, origin: string, next?: string | null): NextResponse {
+  return NextResponse.redirect(new URL(loginErrorPath(code, next), origin), {
     status: 302,
   });
 }
@@ -145,7 +146,7 @@ async function startLogin(identifier: string | null, next: string | null) {
   // redirect URI on this origin), so the callback lands back here.
   const origin = await requestOrigin();
   if (!identifier || !identifier.trim()) {
-    return loginError("missing", origin);
+    return loginError("missing", origin, next);
   }
 
   const value = identifier.trim();
@@ -163,7 +164,7 @@ async function startLogin(identifier: string | null, next: string | null) {
     ]);
     if (refused) {
       console.info("[login] new guest refused: guest ceiling reached");
-      return loginError("closed", origin);
+      return loginError("closed", origin, next);
     }
     // No wire-state tagging: the SDK sends its own nonce as `state`, so the
     // client (origin + tag) is recorded by this client's wrapped state store
@@ -196,7 +197,7 @@ async function startLogin(identifier: string | null, next: string | null) {
       error: e?.error,
       message: e?.message,
     });
-    return loginError("resolve", origin);
+    return loginError("resolve", origin, next);
   }
 }
 

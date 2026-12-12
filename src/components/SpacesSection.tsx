@@ -286,7 +286,7 @@ export default function SpacesSection() {
 
   async function onReauth() {
     await fetch("/api/auth/logout", { method: "POST" });
-    window.location.href = "/login";
+    window.location.href = "/";
   }
 
   async function onCreateWatchlist() {
