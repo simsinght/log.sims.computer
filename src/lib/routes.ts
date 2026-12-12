@@ -81,3 +81,8 @@ export function personFollowingHref(actor: string): string {
 export function noteHref(author: string, rkey: string): string {
   return `/note/${/^[A-Za-z0-9._:-]+$/.test(author) ? author : encodeURIComponent(author)}/${encodeURIComponent(rkey)}`;
 }
+
+/** History filtered to one of your own tags (src/lib/historyFilter.ts reads `?tag=`). */
+export function tagHistoryHref(tag: string): string {
+  return `/history?${new URLSearchParams({ tag: tag.toLowerCase() })}`;
+}

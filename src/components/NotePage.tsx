@@ -12,7 +12,7 @@ import { useNoteChoice } from "@/components/NoteVisibility";
 import { NoteThread } from "@/components/NoteReplies";
 import { noteControlsEnd } from "@/components/ui/noteControls";
 import { initials } from "@/lib/format";
-import { episodeHref, profileHref, seasonHref, showHref } from "@/lib/routes";
+import { episodeHref, profileHref, seasonHref, showHref, tagHistoryHref } from "@/lib/routes";
 import type { NotePageData } from "@/lib/notePage";
 import { isOwnTag } from "@/lib/tags";
 
@@ -261,7 +261,13 @@ function NoteTags({ tags }: { tags?: string[] }) {
     <ul className="mt-3 flex flex-wrap gap-1.5" aria-label="Tags" data-note-tags>
       {own.map((t) => (
         <li key={t} className="min-w-0 max-w-full">
-          <span className="note-tag">{t}</span>
+          {/* Your logs with this tag: History, filtered by it (one list,
+              its active-filter line says so and clears it). The link's
+              padding, taken back by the margin, makes a ~40px tap target
+              without changing the tag's look. */}
+          <Link href={tagHistoryHref(t)} className="note-tag-link -my-2 block max-w-full py-2" data-note-tag-link>
+            <span className="note-tag">{t}</span>
+          </Link>
         </li>
       ))}
     </ul>
