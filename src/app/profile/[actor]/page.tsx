@@ -23,6 +23,7 @@ import {
 import ProfileHeader, { profilePageClass } from "@/components/ProfileHeader";
 import { Page } from "@/components/ui/Page";
 import { sectionHeading } from "@/components/ui/headings";
+import { handleAsName } from "@/lib/displayName";
 
 export const dynamic = "force-dynamic";
 
@@ -208,7 +209,7 @@ export default async function PersonPage({ params }: { params: Promise<{ actor: 
   if (decoded !== canonical) redirect(profileHref(canonical));
   // Their tvlog display name (the directory), else Bluesky's, else the handle.
   const tvName = memberDisplayName(actor.did);
-  const name = tvName ?? actor.displayName ?? actor.handle ?? "this account";
+  const name = tvName ?? actor.displayName ?? handleAsName(actor.handle) ?? "this account";
 
   return (
     <Shell>

@@ -41,6 +41,7 @@ import { SETTINGS_COLLECTION, SETTINGS_RKEY } from "@/lib/atproto/diaryMode";
 import { inRoot } from "@/lib/rootContext";
 import { singleton } from "@/lib/singleton";
 import { friendsEnabled, jetstreamHosts, relayUrl } from "@/lib/config";
+import { handleAsName } from "@/lib/displayName";
 
 const FETCH_TIMEOUT_MS = 8_000;
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -322,7 +323,7 @@ export async function friendsRowFor(viewer: string, waitMs: number = FRIENDS_WAI
     for (const e of favs) {
       const prof = favProfiles.get(e.did);
       const handle = prof?.handle ?? store.getAccount(e.did)?.handle ?? null;
-      const name = friendName(prof) || handle;
+      const name = friendName(prof) || handleAsName(handle);
       if (!name) continue;
       const subjects = await subjectsArt(e.subjects.slice(0, 1), deadline);
       if (subjects.length === 0) continue;
@@ -489,7 +490,7 @@ export async function activityFor(
     const who = (did: string) => {
       const p = profiles.get(did);
       const handle = p?.handle ?? store.getAccount(did)?.handle ?? null;
-      const name = friendName(p) || handle;
+      const name = friendName(p) || handleAsName(handle);
       return name ? { name, handle, avatar: p?.avatar ?? null } : null;
     };
     const named: RowItem[] = [];

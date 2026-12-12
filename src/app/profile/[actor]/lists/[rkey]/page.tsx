@@ -13,6 +13,7 @@ import { friendsListFor } from "@/lib/friendsLists";
 import { ListView } from "@/components/ListViews";
 import type { CustomListDetail } from "@/lib/lists";
 import { Page } from "@/components/ui/Page";
+import { handleAsName } from "@/lib/displayName";
 
 export const dynamic = "force-dynamic";
 
@@ -54,7 +55,7 @@ export default async function PersonListPage({ params }: { params: Promise<{ act
     );
   }
   if (!list) notFound();
-  const name = memberDisplayName(actor.did) ?? actor.displayName ?? actor.handle ?? actor.did;
+  const name = memberDisplayName(actor.did) ?? actor.displayName ?? handleAsName(actor.handle) ?? actor.did;
 
   return (
     <Page>

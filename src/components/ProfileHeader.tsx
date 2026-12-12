@@ -3,6 +3,7 @@ import Image from "next/image";
 import Link from "next/link";
 import ShareButton from "@/components/ShareButton";
 import { SettingsIcon } from "@/components/ui/icons/SettingsIcon";
+import { handleAsName } from "@/lib/displayName";
 
 function initial(name: string): string {
   return (name.replace(/^@/, "").trim()[0] ?? "?").toUpperCase();
@@ -48,7 +49,11 @@ export default function ProfileHeader({
   // Someone else's profile: the small Follow control, beside Share.
   action?: ReactNode;
 }) {
-  const name = displayName?.trim() || handle;
+  // No display name: the handle as a name (handleAsName: "mksprout" for
+  // mksprout.bsky.social, a custom domain whole), with the full @handle under
+  // it as always. A DID-only account: the DID, no handle line.
+  const isDid = handle.startsWith("did:");
+  const name = displayName?.trim() || handleAsName(handle);
   return (
     <div className={profileHeaderClass}>
       <div className={profileAvatarClass}>
@@ -90,7 +95,7 @@ export default function ProfileHeader({
       >
         {name}
       </h1>
-      {name !== handle && <p className="max-w-full truncate text-sm text-gray-400">@{handle}</p>}
+      {!isDid && <p className="max-w-full truncate text-sm text-gray-400">@{handle}</p>}
       {/* Level with the Follow chip: 16px more room each side, so very large
           counts wrap (centred) before they could reach it. */}
       {counts && action ? <div className="self-stretch px-4 sm:px-0">{counts}</div> : counts}

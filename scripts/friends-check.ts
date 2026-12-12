@@ -306,7 +306,7 @@ console.log("profile fields");
   const q = deriveProfile({ did: did(1), handle: "handle.invalid", displayName: "x".repeat(500), avatar: "https://evil.example/a.png" });
   check("profile: invalid handle dropped, name capped, foreign avatar dropped", q?.handle === null && q?.displayName?.length === 64 && q?.avatar === null, q);
   check("profile: bad DID -> null", deriveProfile({ did: "not-a-did" }) === null);
-  check("name: display name, else handle, else none", friendName(p) === "Alice" && friendName({ did: did(1), handle: "h.bsky.social", displayName: null, avatar: null }) === "h.bsky.social" && friendName({ did: did(1), handle: null, displayName: null, avatar: null }) === null);
+  check("name: display name, else the handle as a name (handleAsName), else none", friendName(p) === "Alice" && friendName({ did: did(1), handle: "h.bsky.social", displayName: null, avatar: null }) === "h" && friendName({ did: did(1), handle: "sims.computer", displayName: null, avatar: null }) === "sims.computer" && friendName({ did: did(1), handle: null, displayName: null, avatar: null }) === null);
 }
 
 // --- 3. the index: create / update / delete ----------------------------------------------------

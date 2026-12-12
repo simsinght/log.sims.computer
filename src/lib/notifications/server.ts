@@ -14,6 +14,7 @@ import { episodeHref, noteHref, seasonHref, showHref } from "@/lib/routes";
 import { count } from "@/lib/metrics/counters";
 import { singleton } from "@/lib/singleton";
 import { NOTIFY_LIMITS, decodeCursor, encodeCursor, isUnread, parseReplyNotificationSubject, type NotificationKind } from "./core";
+import { handleAsName } from "@/lib/displayName";
 
 export interface NotificationActor {
   did: string;
@@ -127,7 +128,7 @@ export async function notificationsFor(
   for (const r of rows) {
     const p = profiles.get(r.actor) ?? null;
     const handle = p?.handle ?? st.getAccount(r.actor)?.handle ?? null;
-    const name = friendName(p) ?? handle;
+    const name = friendName(p) ?? handleAsName(handle);
     if (!name) continue;
     const actor = { did: r.actor, name, handle, avatar: p?.avatar ?? null };
     const base = { key: encodeCursor(r), createdMs: r.createdMs, unread: isUnread(r.createdMs, seenMs), actor };

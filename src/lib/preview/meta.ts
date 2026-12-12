@@ -1,11 +1,12 @@
 /**
- * The words in a link preview (pure; no imports): the shell's <title> /
+ * The words in a link preview (pure; its one import is pure too): the shell's <title> /
  * og:title, its description, and the two lines drawn on the card.
  *
  * Spoilers: an episode's or a season's preview describes the SHOW (its
  * overview), never that episode's synopsis or the season's summary. A
  * profile says who it is and nothing about what they watch.
  */
+import { handleAsName } from "../displayName.ts";
 
 export const DESCRIPTION_MAX = 150;
 
@@ -108,11 +109,12 @@ export function personText(person: { name: string; shows: { title: string }[] })
 
 /**
  * A profile: "<name> on tvlog", described by "@handle". The name is their
- * tvlog display name, else their Bluesky display name, else the handle. The
+ * tvlog display name, else their Bluesky display name, else the handle as a
+ * name (handleAsName). The
  * same wording for any account that resolves, member or not.
  */
 export function profileText(p: { name: string | null; handle: string | null }): PreviewText | null {
-  const name = p.name?.trim() || p.handle;
+  const name = p.name?.trim() || handleAsName(p.handle);
   if (!name) return null;
   return {
     title: `${name} on tvlog`,
