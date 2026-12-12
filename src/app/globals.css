@@ -546,3 +546,48 @@ body:has(.hero-under-header) .top-edge-strip {
   border-radius: 9999px;
   background: #0a0a0a; /* the page (tailwind `background`) */
 }
+
+/* --- Press feedback (src/components/PressFeedback.tsx turns :active on for
+   iOS). From touch-down to release (or to the moment the touch turns into a
+   scroll), and while a tapped link's page is on its way (data-pending):
+   - an image inside a link dims (posters, stills, avatars: every row and
+     tile with a picture), in fast and out a little slower;
+   - a card (.press-card) dims its picture when any of its links is pressed,
+     never when its own button is (the button answers for itself);
+   - a text row (.press-row) lifts its background a little;
+   - a card's round quick button (.press-grow) grows slightly instead of
+     shrinking (a transform: no reflow). Reduced motion: no scale, a dim.
+   No colour changes. The tap's grey highlight is replaced by these. */
+html {
+  -webkit-tap-highlight-color: transparent;
+}
+a img {
+  transition: filter 0.22s ease-out;
+}
+a:active img,
+a[data-pending] img,
+.press-card:has(a:active, a[data-pending]) img {
+  filter: brightness(0.75);
+  transition-duration: 0.05s;
+}
+.press-row {
+  transition: background-color 0.22s ease-out;
+}
+.press-row:active,
+.press-row[data-pending] {
+  background-color: rgb(255 255 255 / 0.06);
+  transition-duration: 0.05s;
+}
+.press-grow {
+  transition: transform 0.18s ease-out;
+}
+.press-grow:active {
+  transform: scale(1.06);
+  transition-duration: 0.06s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .press-grow:active {
+    transform: none;
+    filter: brightness(0.8);
+  }
+}
