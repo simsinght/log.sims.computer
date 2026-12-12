@@ -26,7 +26,7 @@ function check(name: string, cond: boolean, detail?: unknown): void {
 }
 const src = (p: string) => fs.readFileSync(p, "utf8");
 
-const { notedKeys, flagNotes, rkeyOfUri } = await import("../src/lib/historyNotesCore.ts");
+const { notedKeys, flagNotes, rkeyOfUri, notedGroups, flagGroups } = await import("../src/lib/historyNotesCore.ts");
 const { openStore } = await import("../src/lib/appview/store.ts");
 
 const ME = "did:plc:me";
@@ -48,13 +48,36 @@ check("flagNotes: public kept, private + friends added, a log without a note sta
 check("rkeyOfUri takes the last segment (at:// and space URIs)", rkeyOfUri("at://did:plc:x/at.stim.tv.log/3abc") === "3abc" && rkeyOfUri("ats://did:plc:x/space/y/at.stim.tv.log/3def") === "3def");
 check("flags only: no note text on a flagged entry", flagged.every((e) => Object.keys(e).every((k) => k === "uri" || k === "hasNote")));
 
+// Shows / Seasons: a group is flagged when any episode log in it has a note,
+// whichever home, wherever it is in the history.
+const facts = [
+  { rkey: "a1", tmdbId: "100", season: 1, note: "Public." },
+  { rkey: "a2", tmdbId: "100", season: 2 },
+  { rkey: "b1", tmdbId: "200", season: 1 },
+  { rkey: "priv1", tmdbId: "300", season: 3 },
+  { rkey: "fr1", tmdbId: "400", season: 0 },
+  { rkey: "c1", tmdbId: "500", season: 1, note: "   " },
+];
+const groups = notedGroups(facts, keys);
+check("groups: a public note flags its show and its season only", groups.has("100") && groups.has("100:1") && !groups.has("100:2"), [...groups]);
+check("groups: a show with no notes, or only a blank one, is not flagged", !groups.has("200") && !groups.has("200:1") && !groups.has("500"));
+check("groups: private (index) and friends-only (keys) notes flag their show and season, specials included", groups.has("300") && groups.has("300:3") && groups.has("400") && groups.has("400:0"));
+type G = { tmdbId: number; season?: number; hasNote?: boolean };
+const shows = flagGroups<G>([{ tmdbId: 100 }, { tmdbId: 200 }], groups);
+const seasons = flagGroups<G>([{ tmdbId: 100, season: 1 }, { tmdbId: 100, season: 2 }, { tmdbId: 400, season: 0 }], groups);
+check("flagGroups: Shows rows by show, Seasons rows by show + season", shows.map((r) => !!r.hasNote).join() === "true,false" && seasons.map((r) => !!r.hasNote).join() === "true,false,true", [shows, seasons]);
+check("groups follow the show/season pages' Notes rule: episode logs with a note (ShowNotes filters w.note, after the friends/private overlay)", /\(w\) => w\.note && \(season === undefined \|\| w\.season === season\)/.test(src("src/components/ShowNotes.tsx")) && /typeof v\.season !== "number" \|\| typeof v\.episode !== "number"\) return null/.test(src("src/lib/watchIndex.ts")));
+const hnSrc = src("src/lib/historyNotes.ts");
+check("groups read the whole history once per page (episodeWatchFacts + the two indexes), wired into the Shows and Seasons routes", /Promise\.all\(\[episodeWatchFacts\(agent, routing\), otherHomes\(agent, routing\)\]\)/.test(hnSrc) && /withShowNoteFlags\(agent, routing, await historyShowsPage\(/.test(src("src/app/api/history/shows/route.ts")) && /withSeasonNoteFlags\(agent, routing, await historySeasonsPage\(/.test(src("src/app/api/history/seasons/route.ts")));
+check("Shows/Seasons rows: the same glyph after the count line, beside (not replacing) the binge line", /\{row\.hasNote && <HistoryNoteGlyph \/>\}/.test(src("src/components/HistoryShows.tsx")) && /<BingeBadge level=\{level\} \/>/.test(src("src/components/HistoryShows.tsx")) && /\.\.\.\(x\.hasNote \? \{ hasNote: true \} : \{\}\)/.test(src("src/components/HistoryShows.tsx")));
+
 const hist = src("src/lib/history.ts");
 check("public notes flagged from the page's own records (a boolean, no text)", /const noted = new Set\(watches\.filter\(\(w\) => w\.note\?\.trim\(\)\)\.map\(\(w\) => w\.uri\)\)/.test(hist) && /hasNote: true/.test(hist) && /hasNote\?: boolean/.test(hist));
 const hn = src("src/lib/historyNotes.ts");
-check("one read of each index per page: privateNotesFor + ownFriendsNoteKeys, once each, no logging", (hn.match(/privateNotesFor\(/g) ?? []).length === 1 && (hn.match(/ownFriendsNoteKeys\(/g) ?? []).length === 1 && !/console\.|logError|metric/i.test(hn.replace(/\/\*[\s\S]*?\*\//g, "")));
+check("one read of each index per request: privateNotesFor + ownFriendsNoteKeys, once each, no logging", (hn.match(/privateNotesFor\(/g) ?? []).length === 1 && (hn.match(/ownFriendsNoteKeys\(/g) ?? []).length === 1 && !/console\.|logError|metric/i.test(hn.replace(/\/\*[\s\S]*?\*\//g, "")));
 check("both the first page and GET /api/history add the flags", /withNoteFlags\(\s*agent,\s*routing,\s*await historyPage\(/.test(src("src/app/history/page.tsx")) && /withNoteFlags\(agent, routing, await historyPage\(/.test(src("src/app/api/history/route.ts")));
 const list = src("src/components/HistoryList.tsx");
-check("row: the Activity note glyph (12px, grey), labelled, not a link", /entry\.hasNote && \(\s*<span role="img" aria-label="Has a note" className="shrink-0 text-gray-500" data-history-note>\s*<NoteIcon className="h-3 w-3" \/>/.test(list) && /<NoteIcon className="h-3 w-3" \/>/.test(src("src/components/ActivityGlyphs.tsx")) && !/<Link[^>]*data-history-note/.test(list));
+check("row: the Activity note glyph (12px, grey), labelled, not a link", /entry\.hasNote && <HistoryNoteGlyph \/>/.test(list) && /<span role="img" aria-label="Has a note" className="shrink-0 text-gray-500" data-history-note>\s*<NoteIcon className="h-3 w-3" \/>/.test(src("src/components/HistoryNoteGlyph.tsx")) && /<NoteIcon className="h-3 w-3" \/>/.test(src("src/components/ActivityGlyphs.tsx")) && !/<Link[^>]*data-history-note/.test(list));
 
 console.log(failures === 0 ? "\nall history-notes checks passed" : `\n${failures} history-notes check(s) FAILED`);
 process.exit(failures === 0 ? 0 : 1);

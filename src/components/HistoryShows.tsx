@@ -6,6 +6,7 @@ import type { HistoryShowsPage } from "@/lib/historyShows";
 import type { HistorySeasonsPage } from "@/lib/historySeasons";
 import { bingeStage, countLabel, paceLabel, type ShowStats } from "@/lib/showStats";
 import BingeBadge, { AsAiredBadge, drawsOutside } from "@/components/BingeBadge";
+import HistoryNoteGlyph from "@/components/HistoryNoteGlyph";
 import { seasonHref, showHref } from "@/lib/routes";
 import { UNDATED_LABEL, groupByTimeBucket } from "@/lib/timeBuckets";
 import { watchRangeLines } from "@/lib/watchRange";
@@ -37,6 +38,8 @@ interface RollupRow {
   lastWatchedAt: string;
   lastWatchedPrecision?: WatchPrecision;
   stats: ShowStats;
+  // One of your logs in it has a note (what its page's Notes section lists).
+  hasNote?: boolean;
 }
 
 function RollupItem({
@@ -68,9 +71,14 @@ function RollupItem({
           </p>
           {/* The binge drawing on the line below may rise into this one: the
               count stays on top of it. */}
-          <p className={`truncate text-xs text-gray-400 ${fire ? "relative z-10" : ""}`}>
-            {row.season && <span className="text-gray-300">{row.season} · </span>}
-            {countLabel(s)}
+          <p className={`flex min-w-0 items-center gap-1.5 text-xs text-gray-400 ${fire ? "relative z-10" : ""}`}>
+            <span className="truncate">
+              {row.season && <span className="text-gray-300">{row.season} · </span>}
+              {countLabel(s)}
+            </span>
+            {/* A note of yours in here (the Episodes rows' glyph, after the
+                same second line); the page the row opens lists it. */}
+            {row.hasNote && <HistoryNoteGlyph />}
           </p>
           {s.paceMs !== null && (
             // The binge drawing leaves its line, so that line can't clip; it is
@@ -134,6 +142,7 @@ const KINDS = {
           lastWatchedAt: x.lastWatchedAt,
           lastWatchedPrecision: x.lastWatchedPrecision,
           stats: x.stats,
+          ...(x.hasNote ? { hasNote: true } : {}),
         })),
         cursor: p.cursor,
       };
@@ -155,6 +164,7 @@ const KINDS = {
           lastWatchedAt: x.lastWatchedAt,
           lastWatchedPrecision: x.lastWatchedPrecision,
           stats: x.stats,
+          ...(x.hasNote ? { hasNote: true } : {}),
         })),
         cursor: p.cursor,
       };

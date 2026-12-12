@@ -23,6 +23,8 @@ export interface HistorySeason {
   // That season alone: its count of its aired episodes, pace, binge level,
   // "as it aired", date range.
   stats: ShowStats;
+  // One of your episode logs in it has a note (src/lib/historyNotes.ts).
+  hasNote?: boolean;
 }
 
 export interface HistorySeasonsPage {

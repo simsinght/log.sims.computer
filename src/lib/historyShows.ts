@@ -27,6 +27,8 @@ export interface HistoryShow {
   // Its precision when that watch is coarse (src/lib/watchDate.ts).
   lastWatchedPrecision?: WatchPrecision;
   stats: ShowStats;
+  // One of your episode logs of it has a note (src/lib/historyNotes.ts).
+  hasNote?: boolean;
 }
 
 export interface HistoryShowsPage {

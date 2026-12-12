@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import EpisodeArt from "@/components/EpisodeArt";
-import { NoteIcon } from "@/components/ui/icons/NoteIcon";
+import HistoryNoteGlyph from "@/components/HistoryNoteGlyph";
 import type { HistoryEntry, HistoryPage } from "@/lib/history";
 import { episodeHref } from "@/lib/routes";
 import { UNDATED_LABEL, groupByTimeBucket } from "@/lib/timeBuckets";
@@ -51,11 +51,7 @@ function RowBody({ entry, time }: { entry: HistoryEntry; time: string }) {
           <span className="truncate" title={subtitle}>
             {subtitle}
           </span>
-          {entry.hasNote && (
-            <span role="img" aria-label="Has a note" className="shrink-0 text-gray-500" data-history-note>
-              <NoteIcon className="h-3 w-3" />
-            </span>
-          )}
+          {entry.hasNote && <HistoryNoteGlyph />}
         </p>
       </div>
       <span className="shrink-0 self-start pt-0.5 text-xs tabular-nums text-gray-500">
