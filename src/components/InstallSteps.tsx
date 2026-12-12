@@ -55,21 +55,27 @@ function Shot({
   );
 }
 
-function ConfirmStep({ origin }: { origin: string }) {
+// The Add sheet as iOS 26/27 draw it: close X, title, Add at the top right
+// (ringed), the icon with its name and address, then "Open as Web App",
+// on. iOS 18 has no such switch (it came with iOS 26), so its flow leaves
+// the row out.
+function ConfirmStep({ origin, webAppSwitch }: { origin: string; webAppSwitch: boolean }) {
   return (
     <div
       role="img"
-      aria-label="The Add to Home Screen confirmation with the tvlog icon and an Add button"
+      aria-label={`The Add to Home Screen sheet with the tvlog icon${webAppSwitch ? ", Open as Web App switched on," : ""} and the Add button at the top right highlighted`}
       className={`${FRAME} overflow-hidden rounded-2xl border border-gray-800 bg-surface pb-4`}
     >
-      <div className="flex items-center justify-between px-5 pt-4 text-sm">
-        <span className="text-gray-400">Cancel</span>
-        <span className="font-semibold text-foreground">Add to Home Screen</span>
-        <span className="rounded-full border-2 border-lime-400 px-2 py-0.5 font-semibold text-lime-400">
+      <div className="flex items-center justify-between gap-2 px-4 pt-4 text-sm">
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#262626] text-base leading-none text-gray-300">
+          &times;
+        </span>
+        <span className="truncate font-semibold text-foreground">Add to Home Screen</span>
+        <span className={`shrink-0 rounded-full bg-white px-3 py-1 font-semibold text-black ${RING}`}>
           Add
         </span>
       </div>
-      <div className="mx-5 mt-5 flex items-center gap-4 rounded-xl bg-[#1a1a1a] p-3">
+      <div className="mx-4 mt-5 flex items-center gap-4 rounded-xl bg-[#1a1a1a] p-3">
         <Image
           src="/icons/icon-192.png"
           alt=""
@@ -85,7 +91,15 @@ function ConfirmStep({ origin }: { origin: string }) {
           </p>
         </div>
       </div>
-      <p className="mx-5 mt-4 text-[11px] leading-snug text-gray-500">
+      {webAppSwitch && (
+        <div className="mx-4 mt-3 flex items-center justify-between rounded-xl bg-[#1a1a1a] px-3 py-2.5 text-sm text-foreground">
+          Open as Web App
+          <span className="flex h-6 w-10 items-center justify-end rounded-full bg-green-500 p-0.5">
+            <span className="h-5 w-5 rounded-full bg-white" />
+          </span>
+        </div>
+      )}
+      <p className="mx-4 mt-4 text-[11px] leading-snug text-gray-500">
         An icon will be added to your Home Screen so you can quickly access
         this website.
       </p>
@@ -339,13 +353,14 @@ const ADD_TO_HOME_LIST = (
   />
 );
 
-function finishSteps(origin: string): InstallStep[] {
+function finishSteps(origin: string, webAppSwitch: boolean): InstallStep[] {
   return [
     {
       title: "Tap Add",
-      caption:
-        "A sheet shows the tvlog icon and name; tap Add in the top-right. If there's an “Open as Web App” switch, leave it on.",
-      illustration: <ConfirmStep origin={origin} />,
+      caption: webAppSwitch
+        ? "It's at the top right of the sheet. Leave “Open as Web App” on."
+        : "It's at the top right of the sheet.",
+      illustration: <ConfirmStep origin={origin} webAppSwitch={webAppSwitch} />,
     },
     {
       title: "Open it from your home screen and sign in",
@@ -403,7 +418,7 @@ export const installStepSets = (
         illustration: <ShareRow27 host={host} />,
       },
       addToHome("It's in the list that opens, below Find on Page."),
-      ...finishSteps(origin),
+      ...finishSteps(origin, true),
     ],
     "26": [
       {
@@ -441,7 +456,7 @@ export const installStepSets = (
       addToHome(
         "It's in the list of actions below the row of apps. If you don't see it, tap “View More” (the round button with a down arrow) or scroll down.",
       ),
-      ...finishSteps(origin),
+      ...finishSteps(origin, true),
     ],
     "18": [
       {
@@ -457,7 +472,7 @@ export const installStepSets = (
       addToHome(
         "Scroll down the list of actions below the row of apps. On newer iOS, tap “View More” (the round button with a down arrow) first.",
       ),
-      ...finishSteps(origin),
+      ...finishSteps(origin, false),
     ],
   };
 };
