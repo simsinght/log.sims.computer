@@ -453,7 +453,7 @@ console.log("the note page: who reads which note");
   check("the author's own note comes from ownNote (their own session, every home)", /own: async \(\) => \{\s*const o = await ownNote\(/.test(wire));
   check("a private note gets no likes or replies (none read, none shown)", /const social = audience !== "private"/.test(wire) && /like: social \?/.test(wire));
   const view = src("src/components/NotePage.tsx");
-  check("the page: likes, replies and the composer only on a public or friends note", /const social = note\.audience !== "private"/.test(view) && /\{social && note\.like && \([^\n]*\) && \(\s*<div className=\{`\$\{noteControlsEnd\}/.test(view) && /\{social && \(\s*<div className=\{`mt-3 border-t/.test(view));
+  check("the page: likes, replies and the composer only on a public or friends note", /const social = note\.audience !== "private"/.test(view) && /\{social && note\.like && \([^\n]*\) && \(\s*<div className=\{noteControlsEnd\}/.test(view) && /\{social && \(\s*<div className=\{`mt-3 border-t/.test(view));
   check("the page: editing only on your own note, with the rows' old editor (NoteEditor)", /\{note\.own && \(/.test(view) && /<NoteEditor/.test(view));
 }
 
@@ -499,7 +499,11 @@ console.log("wiring (source)");
   {
     const v = src("src/components/NotePage.tsx");
     const sheet = src("src/components/LogDialog.tsx");
-    check("note page: your own episode note is edited in the log sheet opened on its log (no refresh race: the page refreshes or leaves itself)", /onClick=\{\(\) => \(ep \? setSheet\(true\) : setEditing\(true\)\)\}/.test(v) && /<LogDialog[\s\S]{0,400}editRkey=\{note\.rkey\}[\s\S]{0,40}refreshAfter=\{false\}/.test(v) && /if \(deleted \|\| noteRemoved\) leave\(\);\s*else router\.refresh\(\);/.test(v));
+    {
+    const v = src("src/components/NotePage.tsx");
+    check("note page: a Share button (the shared control) for public and friends-only notes, never a private one; link + short title, no note text", /const shareable = note\.audience !== "private";/.test(v) && /\{shareable && \(\s*<ShareButton\s+title=\{shareTitle\}\s+path=\{noteHref\(note\.author\.did, note\.rkey\)\}/.test(v) && /const shareTitle = `\$\{note\.author\.name\} on \$\{note\.title \?\? "tvlog"\}\$\{ep \? ` \$\{ep\}` : ""\}`;/.test(v) && !/text=\{note\.text/.test(v));
+  }
+  check("note page: your own episode note is edited in the log sheet opened on its log (no refresh race: the page refreshes or leaves itself)", /onClick=\{\(\) => \(ep \? setSheet\(true\) : setEditing\(true\)\)\}/.test(v) && /<LogDialog[\s\S]{0,400}editRkey=\{note\.rkey\}[\s\S]{0,40}refreshAfter=\{false\}/.test(v) && /if \(deleted \|\| noteRemoved\) leave\(\);\s*else router\.refresh\(\);/.test(v));
     check("log sheet opened on one log: loads it, Back closes, a save sends only what changed, an emptied note says it will be removed", /const one = watches\.find\(\(w\) => w\.rkey === editRkey\)/.test(sheet) && /if \(editRkey\) \{\s*onClose\(\);/.test(sheet) && /function editChanges\(watch: ExistingWatch\)/.test(sheet) && /tagEditBetween\(watch\.tags, tags\)/.test(sheet) && /Saving removes the note\. The log stays\./.test(sheet) && /noteRemoved: changes\.note === ""/.test(sheet));
   }
   check("the note page says where its note is kept, once", /const home = note\.audience === "friends" \? "Friends" : note\.audience === "private" \? "Private" : null/.test(src("src/components/NotePage.tsx")));

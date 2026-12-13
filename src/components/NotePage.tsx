@@ -6,13 +6,14 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { refreshOnReturn } from "@/components/RouterSettle";
 import NoteLike from "@/components/NoteLike";
+import ShareButton from "@/components/ShareButton";
 import { NoteEditor } from "@/components/DiaryNotes";
 import LogDialog from "@/components/LogDialog";
 import { useNoteChoice } from "@/components/NoteVisibility";
 import { NoteThread } from "@/components/NoteReplies";
 import { noteControlsEnd } from "@/components/ui/noteControls";
 import { initials } from "@/lib/format";
-import { episodeHref, personTagHistoryHref, profileHref, seasonHref, showHref, tagHistoryHref } from "@/lib/routes";
+import { episodeHref, noteHref, personTagHistoryHref, profileHref, seasonHref, showHref, tagHistoryHref } from "@/lib/routes";
 import type { NotePageData } from "@/lib/notePage";
 import { isOwnTag } from "@/lib/tags";
 
@@ -44,6 +45,12 @@ export default function NoteView({ note, viewer }: { note: NotePageData; viewer:
   const epHref =
     note.season !== null && note.episode !== null ? episodeHref(note.tmdbId, note.season, note.episode) : showHref(note.tmdbId);
   const home = note.audience === "friends" ? "Friends" : note.audience === "private" ? "Private" : null;
+  // Share: a public or friends-only note (anyone who can read it here; the
+  // link opens for whoever may read it, and is the ordinary 404 for anyone
+  // else). Never a private note. The payload is the link and a short title,
+  // no note text.
+  const shareable = note.audience !== "private";
+  const shareTitle = `${note.author.name} on ${note.title ?? "tvlog"}${ep ? ` ${ep}` : ""}`;
 
   // The note is gone: back where you came from (or its episode on a direct
   // load). That page comes back from the router's cache at once, scroll and
@@ -204,8 +211,9 @@ export default function NoteView({ note, viewer }: { note: NotePageData; viewer:
             {/* The heart, at the right: a reader can always tap it; on your
                 own note it shows only once someone has liked it (with who).
                 Nothing else here: the pinned "Reply…" box is how to reply. */}
+            <div className="ml-auto flex items-center">
             {social && note.like && (note.like.canLike || (note.like.canList && (note.like.count ?? 0) > 0)) && (
-              <div className={`${noteControlsEnd} ml-auto`}>
+              <div className={noteControlsEnd}>
                 {note.like && (
                   <NoteLike
                     author={note.author.did}
@@ -218,6 +226,17 @@ export default function NoteView({ note, viewer }: { note: NotePageData; viewer:
                 )}
               </div>
             )}
+            {/* Share the note's link (the share sheet, else "Link copied"):
+                the profile header's control, 44px to tap. */}
+            {shareable && (
+              <ShareButton
+                title={shareTitle}
+                path={noteHref(note.author.did, note.rkey)}
+                label="Share note"
+                className="-my-3 -mr-[11px] ml-2 p-[11px]"
+              />
+            )}
+            </div>
           </div>
         </>
       )}
