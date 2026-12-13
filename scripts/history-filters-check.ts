@@ -113,28 +113,41 @@ console.log("URL form");
   const f = F.parseHistoryFilter(params("q=%20%20the%20%20office%20&tag=At-Home&tag=at-home&tag=%20&tag=with-alex&binge=kindling"));
   check("q trimmed and collapsed", f.q === "the office", f.q);
   check("tags lowercased, de-duplicated, blanks dropped", eq(f.tags, ["at-home", "with-alex"]), f.tags);
-  check("binge stage kept", f.binge === "kindling");
+  check("an old stage name is its level", eq(f.binge, [3]), f.binge);
   check("active", F.isFilterActive(f));
-  check("canonical query string", F.filterQuery(f) === "q=the+office&tag=at-home&tag=with-alex&binge=kindling", F.filterQuery(f));
+  check("canonical query string (levels)", F.filterQuery(f) === "q=the+office&tag=at-home&tag=with-alex&binge=3", F.filterQuery(f));
   check("round trip", eq(F.parseHistoryFilter(params(F.filterQuery(f))), f));
   check("unknown binge dropped", F.parseHistoryFilter(params("binge=inferno")).binge === null);
-  for (const b of ["any", "smoldering", "flickering", "kindling", "fire"]) {
-    check(`binge=${b} accepted`, F.parseHistoryFilter(params(`binge=${b}`)).binge === b);
+  const old: [string, number[]][] = [["any", [1, 2, 3, 4]], ["smoldering", [1]], ["flickering", [2]], ["kindling", [3]], ["fire", [4]]];
+  for (const [b, want] of old) {
+    check(`old binge=${b} still works`, eq(F.parseHistoryFilter(params(`binge=${b}`)).binge, want));
   }
+  const set = (qs: string) => F.parseHistoryFilter(params(qs)).binge;
+  check("a set: binge=2,3", eq(set("binge=2,3"), [2, 3]));
+  check("a set, URL-encoded comma, any order, repeats dropped", eq(set("binge=3%2C1%2C3"), [1, 3]));
+  check("a set across repeated params, names and numbers mixed", eq(set("binge=4&binge=smoldering"), [1, 4]));
+  check("junk parts dropped, the rest kept", eq(set("binge=0,2,5,x,,kindling"), [2, 3]));
+  check("nothing valid: no binge filter", set("binge=0,5,x") === null && set("binge=") === null);
+  check("all four reads back as any", F.filterQuery({ q: "", tags: [], binge: [1, 2, 3, 4] }) === "binge=any" && eq(set("binge=1,2,3,4"), [1, 2, 3, 4]));
+  check("canonical set query", F.filterQuery({ q: "", tags: [], binge: [2, 3] }) === "binge=2%2C3", F.filterQuery({ q: "", tags: [], binge: [2, 3] }));
+  check("set round trip", eq(set(F.filterQuery({ q: "", tags: [], binge: [1, 4] })), [1, 4]));
+  check("toggle on, off, to nothing", eq(F.toggleBingeLevel(null, 3), [3]) && eq(F.toggleBingeLevel([3], 1), [1, 3]) && eq(F.toggleBingeLevel([1, 3], 3), [1]) && F.toggleBingeLevel([1], 1) === null);
+  check("labels", F.bingeFilterLabel([1, 2, 3, 4]) === "Binged" && F.bingeFilterLabel([2, 3]) === "Flickering, Kindling" && F.bingeFilterLabel([4]) === "Fire");
   check("q cut at Q_MAX", F.parseHistoryFilter(params(`q=${"a".repeat(500)}`)).q.length === F.Q_MAX);
   const many = Array.from({ length: 50 }, (_, i) => `tag=t${i}`).join("&");
   check("tags cut at TAGS_MAX", F.parseHistoryFilter(params(many)).tags.length === F.TAGS_MAX);
   check("an over-long tag dropped", F.parseHistoryFilter(params(`tag=${"x".repeat(700)}`)).tags.length === 0);
   const rec = F.parseHistoryFilter(F.paramsFromRecord({ q: "x", tag: ["a", "b"], binge: "fire" }));
-  check("page searchParams object", eq(rec, { q: "x", tags: ["a", "b"], binge: "fire" }), rec);
+  check("page searchParams object", eq(rec, { q: "x", tags: ["a", "b"], binge: [4] }), rec);
   check("normalize: case and accents", F.normalizeText("  Pokémon  ÉCOLE ") === "pokemon ecole");
   check("tokens: distinct words", eq(F.queryTokens("The  the office"), ["the", "office"]));
-  check("bingeMatches: any", F.bingeMatches(1, "any") && F.bingeMatches(4, "any") && !F.bingeMatches(0, "any"));
-  check("bingeMatches: exact stage", F.bingeMatches(3, "kindling") && !F.bingeMatches(4, "kindling") && !F.bingeMatches(2, "kindling"));
-  check("bingeMatches: flickering is level 2", F.bingeMatches(2, "flickering") && !F.bingeMatches(1, "flickering") && !F.bingeMatches(3, "flickering"));
+  const any = [1, 2, 3, 4] as const;
+  check("bingeMatches: all four (any)", F.bingeMatches(1, [...any]) && F.bingeMatches(4, [...any]) && !F.bingeMatches(0, [...any]));
+  check("bingeMatches: one level", F.bingeMatches(3, [3]) && !F.bingeMatches(4, [3]) && !F.bingeMatches(2, [3]));
+  check("bingeMatches: a combination", F.bingeMatches(2, [2, 4]) && F.bingeMatches(4, [2, 4]) && !F.bingeMatches(3, [2, 4]) && !F.bingeMatches(0, [2, 4]));
   // Links from before the fourth level keep their picture: ?binge=kindling
-  // is still the lopsided small fire, ?binge=fire the big one.
-  check("old links keep their picture", F.bingeMatches(3, "kindling") && F.bingeMatches(4, "fire") && !F.bingeMatches(3, "fire"));
+  // is still the lopsided small fire (3), ?binge=fire the big one (4).
+  check("old links keep their picture", eq(set("binge=kindling"), [3]) && eq(set("binge=fire"), [4]));
   check("bingeMatches: none set passes all", F.bingeMatches(0, null));
 }
 
@@ -227,8 +240,8 @@ const levels = await S.computeBingeLevels(history);
   // Pooled: 19 episodes over 33 days of season spans, under one a day.
   check("The Office pooled: S2's kindling drowned by slow S1", levels.shows.get("1") === 0, levels.shows.get("1"));
 
-  const pick = (binge: "any" | "smoldering" | "flickering" | "kindling" | "fire", view: "episodes" | "seasons" | "shows") =>
-    [...new Set(S.matchWatches(history, { q: "", tags: [], binge }, { binge: levels }, view).map((w) => (view === "shows" ? w.tmdbId : `${w.tmdbId}:${w.season}`)))].sort();
+  const pick = (b: string, view: "episodes" | "seasons" | "shows") =>
+    [...new Set(S.matchWatches(history, { q: "", tags: [], binge: F.parseBinge([b]) }, { binge: levels }, view).map((w) => (view === "shows" ? w.tmdbId : `${w.tmdbId}:${w.season}`)))].sort();
   check("Shows, any", eq(pick("any", "shows"), ["2", "3", "7"]), pick("any", "shows"));
   check("Shows, smoldering", eq(pick("smoldering", "shows"), ["7"]), pick("smoldering", "shows"));
   check("Shows, flickering", eq(pick("flickering", "shows"), ["3"]), pick("flickering", "shows"));
@@ -237,8 +250,11 @@ const levels = await S.computeBingeLevels(history);
   check("Seasons, kindling", eq(pick("kindling", "seasons"), ["1:2"]));
   check("Seasons, flickering", eq(pick("flickering", "seasons"), ["3:1"]));
   check("Seasons, any", eq(pick("any", "seasons"), ["1:2", "2:1", "3:1", "7:1"]));
-  check("Episodes use the season's level", S.matchWatches(history, { q: "", tags: [], binge: "kindling" }, { binge: levels }, "episodes").length === 9);
-  check("binge + text", eq([...new Set(S.matchWatches(history, { q: "office", tags: [], binge: "any" }, { titles, binge: levels }, "seasons").map((w) => w.season))], [2]));
+  check("one whole-history computation serves every combination (levels keyed by account + generation, never by the filter)", /filter\.binge \? bingeLevelsFor\(did, key, watches\) : undefined/.test(fs.readFileSync("src/lib/appview/readers.ts", "utf8")));
+  check("Seasons, a combination (flickering + kindling) is the union", eq(pick("2,3", "seasons"), ["1:2", "3:1"]), pick("2,3", "seasons"));
+  check("Shows, a combination (smoldering + fire)", eq(pick("1,4", "shows"), ["2", "7"]), pick("1,4", "shows"));
+  check("Episodes use the season's level", S.matchWatches(history, { q: "", tags: [], binge: [3] }, { binge: levels }, "episodes").length === 9);
+  check("binge + text", eq([...new Set(S.matchWatches(history, { q: "office", tags: [], binge: [1, 2, 3, 4] }, { titles, binge: levels }, "seasons").map((w) => w.season))], [2]));
 }
 
 console.log("Episodes walk");
@@ -410,7 +426,7 @@ console.log("measure: 5,000 logs over 154 shows");
   check(`154 shows, ${seasonsWatched} seasons levelled`, lv.shows.size === 154 && lv.seasons.size === seasonsWatched, [lv.shows.size, lv.seasons.size]);
   const ti = await time("loadTitles, warm", () => S.loadTitles(ws));
   await time("matchWatches, search 'show 1010'", () => S.matchWatches(ws, { q: "show 1010", tags: [], binge: null }, { titles: ti }, "episodes"));
-  await time("matchWatches, binge=any on Shows", () => S.matchWatches(ws, { q: "", tags: [], binge: "any" }, { binge: lv }, "shows"));
+  await time("matchWatches, binge=any on Shows", () => S.matchWatches(ws, { q: "", tags: [], binge: [1, 2, 3, 4] }, { binge: lv }, "shows"));
   await time("tagCounts", () => S.tagCounts(ws));
   const counts = [0, 1, 2, 3].map((l) => [...lv.seasons.values()].filter((x) => x === l).length);
   console.log(`  ..   season levels 0/1/2/3: ${counts.join("/")}`);
