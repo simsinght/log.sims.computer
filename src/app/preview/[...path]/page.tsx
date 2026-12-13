@@ -61,7 +61,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     title,
     description: description || undefined,
     openGraph: {
-      type: data.image.kind === "profile" ? "profile" : "website",
+      type: data.image.kind === "profile" ? "profile" : data.image.kind === "note" ? "article" : "website",
       siteName: "tvlog",
       title,
       description: description || undefined,
@@ -80,11 +80,12 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function PreviewShell({ params }: Props) {
   const pathname = await pagePath(params);
   const data = await preview(pathname);
-  const heading = data?.text.heading ?? "tvlog";
+  // A note: "<Name> on <Show> · S2E2", the clamped text under it (never the whole note).
+  const heading = data ? (data.image.kind === "note" ? data.text.title : data.text.heading) : "tvlog";
   // One line under the title: a show's or person's description, a season's
   // or episode's "Season 2" / "S2E9 · Title", a profile's @handle.
   const line = data
-    ? data.image.kind === "show"
+    ? data.image.kind === "show" || data.image.kind === "note"
       ? data.text.description
       : (data.text.subheading ?? data.text.description)
     : null;

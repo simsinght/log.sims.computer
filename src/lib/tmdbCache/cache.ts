@@ -189,6 +189,21 @@ export interface MemoOptions {
    * allowance, and a crawler storm is capped on its own.
    */
   admit?: () => Promise<void> | void;
+  /**
+   * Only what the cache already holds (memory, else disk, up to the hard max
+   * age, stale or not): never a TMDB request, not even a background refresh.
+   * A miss throws TmdbNotCached. For signed-out renders (link previews of
+   * notes), which must not reach TMDB.
+   */
+  cacheOnly?: boolean;
+}
+
+/** A cacheOnly read the cache can't answer. */
+export class TmdbNotCached extends Error {
+  constructor() {
+    super("not cached");
+    this.name = "TmdbNotCached";
+  }
 }
 
 function errCode(err: unknown): string {
@@ -408,6 +423,20 @@ export function createTmdbCache(opts: TmdbCacheOptions) {
     const key = cacheKey(path);
     const hot = map.get(k);
     const t = now();
+    if (memoOpts.cacheOnly) {
+      if (hot && t - hot.fetchedAt < HARD_MAX_AGE_MS) {
+        stats.memHits++;
+        return hot.value;
+      }
+      const row = enabled ? diskGet(key) : null;
+      if (row && t - row.fetchedAt < HARD_MAX_AGE_MS) {
+        stats.diskHits++;
+        const value = derive(row.raw);
+        if (!hot) map.set(k, hotEntry(value, key, row.fetchedAt));
+        return value;
+      }
+      throw new TmdbNotCached();
+    }
     if (hot) {
       if (t < hot.freshUntil) {
         stats.memHits++;

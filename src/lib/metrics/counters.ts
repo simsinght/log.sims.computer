@@ -182,6 +182,8 @@ export const COUNTERS = [
   "preview.renderMs",
   "preview.cardFallbacks", // the static default card instead (rate, queue, no data, render failure)
   "preview.lookupsRefused", // a preview's TMDB / profile lookup refused by its budget
+  "preview.noteLookups", // a public note's preview read (index + caches only)
+  "preview.noteTmdbMisses", // ... drawn without its show: not in the TMDB cache
   // PDS record traffic (src/lib/atproto/write.ts, writeBudget.ts)
   "pds.read.bsky",
   "pds.read.other",

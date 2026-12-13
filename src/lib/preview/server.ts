@@ -32,10 +32,18 @@ const PROFILE_CARD_AGE_MS = DAY_S * 1000;
 
 const LONG_TMDB = `public, max-age=${DAY_S}, s-maxage=${7 * DAY_S}, stale-while-revalidate=${7 * DAY_S}`;
 const LONG_PROFILE = `public, max-age=${DAY_S}, s-maxage=${DAY_S}, stale-while-revalidate=${DAY_S}`;
+// A note's card: its URL names the note's version (an edit is a new URL),
+// but the note can stop being public, so caches keep it an hour at most and
+// never serve it stale; the app checks it is still public on every request.
+const NOTE_CARD = "public, max-age=3600, s-maxage=3600";
+const NOTE_CARD_AGE_MS = 7 * DAY_S * 1000;
 // Refused (rate, queue) or failed: try again soon.
 const SHORT = "public, max-age=300, s-maxage=300";
 // Nothing to preview (no such show / account): the generic card for an hour.
 const MISSING = "public, max-age=3600, s-maxage=3600";
+// A note with no card (not public, missing, an older version): short, so a
+// note made public shows its card soon.
+const MISSING_NOTE = "public, max-age=300, s-maxage=300";
 
 function imageCache(): ImageCache {
   return singleton("__tvlogPreviewCards", () => {
@@ -68,7 +76,7 @@ function card(bytes: Uint8Array, t: ImageTarget, state: "hit" | "drawn"): Respon
   return new Response(bytes as BodyInit, {
     headers: {
       "Content-Type": "image/jpeg",
-      "Cache-Control": t.kind === "profile" ? LONG_PROFILE : LONG_TMDB,
+      "Cache-Control": t.kind === "note" ? NOTE_CARD : t.kind === "profile" ? LONG_PROFILE : LONG_TMDB,
       "X-Tvlog-Card": state,
     },
   });
@@ -90,7 +98,11 @@ export async function cardResponse(pathname: string, headers: Headers): Promise<
 
   const cache = imageCache();
   const key = imageCacheKey(target);
-  const maxAge = target.kind === "profile" ? PROFILE_CARD_AGE_MS : TMDB_CARD_AGE_MS;
+  const maxAge = target.kind === "note" ? NOTE_CARD_AGE_MS : target.kind === "profile" ? PROFILE_CARD_AGE_MS : TMDB_CARD_AGE_MS;
+  // A note: still public, and still this version, before anything is served
+  // (index and caches only); otherwise the generic card, as for a missing one.
+  const noteData = target.kind === "note" ? await loadPreview(target) : null;
+  if (target.kind === "note" && !noteData) return fallback(MISSING_NOTE);
   const hit = cache.get(key, maxAge);
   if (hit) {
     count("preview.cardHits");
@@ -104,12 +116,16 @@ export async function cardResponse(pathname: string, headers: Headers): Promise<
     // Drawn by a request that held the slot while this one waited?
     const again = cache.get(key, maxAge);
     if (again) return card(again, target, "hit");
-    const data = await loadPreview(target);
-    if (!data) return fallback(MISSING);
+    const data = noteData ?? (await loadPreview(target));
+    if (!data) return fallback(target.kind === "note" ? MISSING_NOTE : MISSING);
     const started = performance.now();
     try {
-      const [photo, poster] = await Promise.all([fetchCardImage(data.photo), fetchCardImage(data.poster)]);
-      const bytes = await renderCard({ layout: data.layout, text: data.text, photo, poster });
+      const [photo, poster, avatar] = await Promise.all([
+        fetchCardImage(data.photo),
+        fetchCardImage(data.poster),
+        fetchCardImage(data.note?.avatar ?? null),
+      ]);
+      const bytes = await renderCard({ layout: data.layout, text: data.text, photo, poster, note: data.note, avatar });
       cache.put(key, bytes);
       count("preview.cardRenders");
       return card(bytes, target, "drawn");

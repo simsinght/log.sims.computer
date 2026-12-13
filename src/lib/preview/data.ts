@@ -25,9 +25,13 @@ import { singleton } from "@/lib/singleton";
 import { ttlCache } from "@/lib/ttlCache";
 import { createPreviewBudget, type PreviewBudget } from "./budget";
 import { episodeText, personText, profileText, seasonText, showText, type PreviewText } from "./meta";
+import { getStore } from "@/lib/appview/service";
+import { getSeasonEpisodesCachedOnly, getShowDetailCachedOnly } from "@/lib/tmdb";
+import { buildNotePreview } from "./note";
 import type { ImageTarget, PreviewTarget } from "./targets";
 
-export type CardLayout = "backdrop" | "portrait" | "avatar";
+export type CardLayout = "backdrop" | "portrait" | "avatar" | "note";
+export { noteCardVersion } from "./note";
 
 export interface PreviewData {
   text: PreviewText;
@@ -38,6 +42,8 @@ export interface PreviewData {
   photo: string | null;
   /** A poster beside the title (a season's own poster). */
   poster: string | null;
+  /** The "note" layout: the note text (the card clamps it), and who wrote it. */
+  note?: { text: string; authorName: string; avatar: string | null; line: string; episodeTitle: string | null };
 }
 
 const MISS_TTL_MS = 60 * 60_000;
@@ -153,6 +159,19 @@ async function profilePreview(input: string): Promise<PreviewData | null> {
   };
 }
 
+async function notePreview(author: string, rkey: string, wantV?: string): Promise<PreviewData | null> {
+  const st = getStore();
+  if (!st) return null;
+  return buildNotePreview(author, rkey, wantV, {
+    store: st,
+    showDetail: (id) => getShowDetailCachedOnly(id),
+    seasonEpisodes: (id, season) => getSeasonEpisodesCachedOnly(id, season),
+    indexedName: indexedDisplayName,
+    imageUrl: tmdbImageUrl,
+    count: (name) => count(name),
+  });
+}
+
 function keyOf(t: PreviewTarget | ImageTarget): string {
   switch (t.kind) {
     case "show":
@@ -165,11 +184,17 @@ function keyOf(t: PreviewTarget | ImageTarget): string {
       return `person:${t.personId}`;
     case "profile":
       return `profile:${"did" in t ? t.did : t.actor}`;
+    case "note":
+      return `note:${t.author}:${t.rkey}`;
   }
 }
 
 /** The preview for a page or a card image, or null for the generic card. Never throws. */
 export function loadPreview(t: PreviewTarget | ImageTarget): Promise<PreviewData | null> {
+  // Notes: read fresh every time (index and caches only, so it's cheap),
+  // never remembered as missing: a note made public, edited or made
+  // non-public shows (or stops showing) at once.
+  if (t.kind === "note") return notePreview(t.author, t.rkey, "v" in t ? t.v : undefined).catch(() => null);
   return remembered(keyOf(t), () => {
     switch (t.kind) {
       case "show":

@@ -442,7 +442,9 @@ console.log("the note page: who reads which note");
   const { isPublicPath } = await import("../src/lib/authGate.ts");
   const { previewTargetForPath } = await import("../src/lib/preview/targets.ts");
   const notePath = `/note/${A}/${LOG}`;
-  check("the page is not public: the sign-in gate, and no link preview", !isPublicPath(notePath) && previewTargetForPath(notePath) === null);
+  // Signed out, a note link gets the link-preview shell (a public note's text
+  // clamped; anything else the generic card); the page itself stays signed-in only.
+  check("the page is not public: the sign-in gate, and a link preview target (public notes only)", !isPublicPath(notePath) && previewTargetForPath(notePath)?.kind === "note");
   const wire = src("src/lib/notePage.ts");
   check("the page's friends source is friendNoteText (mutual + index + the viewer's credential)", /friendsText: \(\) => friendNoteText\(agent, viewer, author, rkey\)/.test(wire) && /!st\.tvMutual\(viewer, author\) \|\| !st\.hasFriendsNote\(author, rkey\)\) return null/.test(src("src/lib/friendsNotes/server.ts")));
   check("the page's thread is threadFor (the same per-reply rule; a 404 there is the page's not-found)", /threadFor\(agent, viewer, social\)/.test(wire) && /if \(!thread\) return null/.test(wire));

@@ -125,3 +125,39 @@ export function profileText(p: { name: string | null; handle: string | null }): 
     alt: name,
   };
 }
+
+/** How long a note's description may be (og:description); the card clamps on its own. */
+export const NOTE_DESCRIPTION_MAX = 200;
+
+/**
+ * A public note: "<Name> on <Show> · S2E2" (the episode code when the log
+ * names one; "Season 2" for a season), described by the note text clamped
+ * at a word boundary, never the whole note. The card's heading is the show,
+ * its subheading the code with the episode's title when TMDB has one.
+ */
+export function noteText(n: {
+  name: string;
+  show: string | null;
+  season: number | null;
+  episode: number | null;
+  episodeTitle: string | null;
+  text: string;
+}): PreviewText {
+  const show = n.show?.trim() || "a show";
+  const code =
+    n.season !== null && n.episode !== null
+      ? episodeCode(n.season, n.episode)
+      : n.season !== null
+        ? seasonLabel(n.season)
+        : null;
+  const epTitle =
+    n.episodeTitle?.trim() && n.episode !== null && n.episodeTitle.trim() !== `Episode ${n.episode}` ? n.episodeTitle.trim() : null;
+  const on = code ? `${show} · ${code}` : show;
+  return {
+    title: `${n.name} on ${on}`,
+    description: clampText(n.text, NOTE_DESCRIPTION_MAX),
+    heading: show,
+    subheading: code ? (epTitle ? `${code} · ${epTitle}` : code) : null,
+    alt: `${n.name}'s note on ${on}`,
+  };
+}
