@@ -95,6 +95,12 @@ export const GET = withAuth(async (agent) => {
           listsCreated: job.result.listsCreated,
           listShowsWritten: job.result.listShowsWritten,
           failures: job.result.failures,
+          // Not written, as counts: refused by the server (permanent), still
+          // failing after the retries (transient), and plays left out
+          // because their show's item couldn't be written.
+          failedPermanent: job.result.failedPermanent,
+          failedTransient: job.result.failedTransient,
+          missingSubject: job.result.missingSubject,
         }
       : null,
     error: job.error,

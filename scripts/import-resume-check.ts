@@ -14,6 +14,10 @@
  *    nobody resumes is dropped after the retention period;
  *  - no sign-in: a job whose account has no stored session waits (state
  *    "signin", the status says so) and resumes at the account's next visit;
+ *  - retry passes: a pass that ends with transient write failures (lost,
+ *    or landed with no answer) waits, plans again against the account and
+ *    writes only what is missing, never twice; a refused write (permanent)
+ *    is not retried and is reported as a count; retries are bounded;
  *  - a failed resume backs off and keeps the job; SIGTERM stops a running
  *    import between writes and keeps it for the next process.
  *
@@ -135,6 +139,8 @@ class Pds {
   failReads = false;
   // Called after each diary batch lands, before the importer hears back.
   afterBatch: ((n: number) => void) | null = null;
+  // A fault for the nth diary batch: lost, landed but unanswered, refused.
+  fault: ((n: number, values: Record<string, unknown>[]) => "fail" | "land-then-fail" | "refuse" | null) | null = null;
   coll(c: string) {
     let m = this.data.get(c);
     if (!m) this.data.set(c, (m = new Map()));
@@ -170,6 +176,14 @@ class Pds {
               return { data: { uri: self.uri(p.collection, p.rkey), cid: `c${++self.seq}` }, headers };
             },
             applyWrites: async (p: { writes: { collection: string; rkey?: string; value?: Record<string, unknown> }[] }) => {
+              const diary = p.writes.some((w) => w.collection === WATCH_COLLECTION);
+              const fault = diary ? self.fault?.(self.batches + 1, p.writes.map((w) => w.value ?? {})) ?? null : null;
+              if (fault === "fail" || fault === "refuse") {
+                if (diary) self.batches++;
+                throw fault === "refuse"
+                  ? Object.assign(new Error("Invalid record"), { status: 400, error: "InvalidRecord" })
+                  : Object.assign(new Error("fetch failed"), { name: "TypeError" });
+              }
               const results = p.writes.map((w) => {
                 const rkey = w.rkey ?? `3w${String(++self.seq).padStart(6, "0")}`;
                 self.coll(w.collection).set(rkey, w.value ?? {});
@@ -180,6 +194,8 @@ class Pds {
                 self.batches++;
                 self.afterBatch?.(self.batches);
               }
+              // The batch landed, but the answer never arrived (a timeout).
+              if (fault === "land-then-fail") throw Object.assign(new Error("Upstream timed out"), { status: 504 });
               return { data: { results }, headers };
             },
           },
@@ -312,6 +328,46 @@ console.log("retention: a job nobody resumes is dropped");
   store().setState("did:plc:zzold", "signin", Date.now() - durable.RETENTION_MS - 1000);
   await resume.scan();
   check("pruned", store().head("did:plc:zzold") === null);
+}
+
+console.log("retry passes: transient failures are written on a later pass, never twice");
+{
+  job.RETRY_PASS_DELAYS_MS.splice(0, job.RETRY_PASS_DELAYS_MS.length, 20, 20, 20);
+  const retries = () => counters.counterTotals()["import.retryPasses"] ?? 0;
+  const runWith = async (did: string, fault: (n: number, values: Record<string, unknown>[]) => "fail" | "land-then-fail" | "refuse" | null) => {
+    const pds = new Pds(did);
+    resetBudgets();
+    const plan = await computePlan(pds.agent, did, parsed);
+    pds.fault = fault;
+    const before = retries();
+    job.runJobInBackground(job.beginJob(did), pds.agent, did, plan, "friend", "all");
+    await until(() => job.getJob(did)?.phase === "done" || job.getJob(did)?.phase === "error");
+    return { pds, j: job.getJob(did)!, passes: retries() - before };
+  };
+  {
+    // Batch 1 lands but its answer is lost; batch 2 is lost outright.
+    const { pds, j, passes } = await runWith("did:plc:zzimporttest6", (n) => (n === 1 ? "land-then-fail" : n === 2 ? "fail" : null));
+    check("one retry pass", passes === 1, passes);
+    check("every play written exactly once", logs(pds).length === PLAYS && distinctKeys(pds) === PLAYS, { logs: logs(pds).length, distinct: distinctKeys(pds) });
+    check("done, nothing reported missing", j.phase === "done" && j.result?.failures === 0 && j.result.watchesWritten === PLAYS, j.result);
+    check("cleaned up", store().head("did:plc:zzimporttest6") === null);
+  }
+  {
+    // Batch 1 refused (an invalid record): not retried, reported.
+    const { pds, j, passes } = await runWith("did:plc:zzimporttest7", (n) => (n === 1 ? "refuse" : null));
+    check("a refused batch is not retried", passes === 0, passes);
+    check("reported as permanent failures", j.result?.failedPermanent === 200 && j.result.failedTransient === 0 && j.result.failures === 200, j.result);
+    check("the rest written once", logs(pds).length === PLAYS - 200 && distinctKeys(pds) === PLAYS - 200, logs(pds).length);
+  }
+  {
+    // Any batch holding one particular play is always lost: three retry
+    // passes, then done with what is missing.
+    const poison = parsed.events[parsed.events.length - 1].watchedAt;
+    const { pds, j, passes } = await runWith("did:plc:zzimporttest8", (_n, values) => (values.some((v) => v.watchedAt === poison) ? "fail" : null));
+    check("retries are bounded (three passes)", passes === 3, passes);
+    check("ends reporting the transient failures", j.phase === "done" && (j.result?.failedTransient ?? 0) > 0, j.result);
+    check("nothing written twice", logs(pds).length === distinctKeys(pds) && logs(pds).length + (j.result?.failedTransient ?? 0) === PLAYS, { logs: logs(pds).length, failed: j.result?.failedTransient });
+  }
 }
 
 console.log("SIGTERM stops a running import between writes and keeps it");

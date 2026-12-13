@@ -33,8 +33,9 @@
  */
 import type { Agent } from "@atproto/api";
 import type { ImportCounts, ImportPlan, ImportProgress, ImportResult, ImportScope } from "./importer.ts";
-import { ImportStoppedError, executeImport, planPoints, type ImportPace } from "./importer.ts";
+import { ImportStoppedError, executeImport, planPoints, writeFailureKind, type ImportPace } from "./importer.ts";
 import { toStoredExport } from "./storedExport.ts";
+import { planImport } from "./planServer.ts";
 import { CHECKPOINT_MS, LEASE_MS, leaseOwner, withStore } from "./durable.ts";
 import { ReauthRequiredError } from "@/lib/atproto/scopes";
 import { agentHost } from "@/lib/atproto/write";
@@ -388,7 +389,32 @@ export function estimateFor(agent: Agent, did: string, plan: ImportPlan, scope: 
   return importEstimateMessage(planPoints(plan, scope), limited);
 }
 
-function runJob(
+/**
+ * Waits before each retry pass of an import that ended with transient
+ * failures (writeFailureKind): after each, the job plans again against the
+ * account (so whatever did land is skipped, never written twice) and runs
+ * what is left. Three retries, then the job ends reporting what is still
+ * missing. Mutable for the checks.
+ */
+export const RETRY_PASS_DELAYS_MS = [30_000, 2 * 60_000, 10 * 60_000];
+
+/** Sleeps `ms`; throws ImportStoppedError at once if `signal` aborts. */
+function stoppableSleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(new ImportStoppedError());
+    const t = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(t);
+      reject(new ImportStoppedError());
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+async function runJob(
   job: ImportJobState,
   agent: Agent,
   did: string,
@@ -397,39 +423,37 @@ function runJob(
   scope: ImportScope,
   resume: ResumeInfo | undefined,
 ): Promise<void> {
-  if (isShuttingDown()) return Promise.resolve();
+  if (isShuttingDown()) return;
   const listsOnly = scope === "lists";
-  // A resumed job's plan holds only what is left: what the first plan had on
-  // top of it is done, and the totals stay the first plan's.
+  // Totals stay the first plan's. A later plan (a resumed job, a retry pass)
+  // holds only what is left: what the first plan had on top of it is done.
   const first = resume?.original ?? plan.counts;
-  const done = {
-    watches: Math.max(0, first.watchesToWrite - plan.counts.watchesToWrite),
-    watchlist: Math.max(0, first.watchlistToCreate - plan.counts.watchlistToCreate),
-    lists: Math.max(0, first.lists.showsToAdd - plan.counts.lists.showsToAdd),
-  };
-  const shown = (p: ImportProgress): ImportProgress =>
-    resume
-      ? {
-          ...p,
-          watchesWritten: done.watches + p.watchesWritten,
-          watchesTotal: listsOnly ? 0 : first.watchesToWrite,
-          watchlistWritten: done.watchlist + p.watchlistWritten,
-          watchlistTotal: listsOnly ? 0 : first.watchlistToCreate,
-          listsWritten: done.lists + p.listsWritten,
-          listsTotal: first.lists.showsToAdd,
-        }
-      : p;
+  const doneBefore = (c: ImportCounts) => ({
+    watches: Math.max(0, first.watchesToWrite - c.watchesToWrite),
+    watchlist: Math.max(0, first.watchlistToCreate - c.watchlistToCreate),
+    lists: Math.max(0, first.lists.showsToAdd - c.lists.showsToAdd),
+  });
+  let done = doneBefore(plan.counts);
+  const shown = (p: ImportProgress): ImportProgress => ({
+    ...p,
+    watchesWritten: done.watches + p.watchesWritten,
+    watchesTotal: listsOnly ? 0 : first.watchesToWrite,
+    watchlistWritten: done.watchlist + p.watchlistWritten,
+    watchlistTotal: listsOnly ? 0 : first.watchlistToCreate,
+    listsWritten: done.lists + p.listsWritten,
+    listsTotal: first.lists.showsToAdd,
+  });
   job.phase = "importing";
   job.progress = shown({
     phase: listsOnly ? "lists" : "listItems",
     listItemsDone: 0,
     listItemsTotal: listsOnly ? 0 : plan.parsed.works.length,
     watchesWritten: 0,
-    watchesTotal: listsOnly ? 0 : plan.counts.watchesToWrite,
+    watchesTotal: 0,
     watchlistWritten: 0,
-    watchlistTotal: listsOnly ? 0 : plan.counts.watchlistToCreate,
+    watchlistTotal: 0,
     listsWritten: 0,
-    listsTotal: plan.counts.lists.showsToAdd,
+    listsTotal: 0,
     rateLimitedUntil: null,
     pausedReason: null,
   });
@@ -448,70 +472,103 @@ function runJob(
   count(resume ? "import.resumed" : "import.started");
 
   let stopped = false;
-  return executeImport(agent, did, plan, {
-    scope,
-    pace,
-    signal: controller.signal,
-    onProgress: (p: ImportProgress) => {
-      const pausing = p.rateLimitedUntil !== null && job.progress?.rateLimitedUntil === null;
-      job.progress = shown(p);
-      checkpoint(pausing);
-    },
-  })
-    .then((result: ImportResult) => {
+  let current = plan;
+  // Across passes: lists created, and records written (for the metrics).
+  let listsCreated = 0;
+  let records = 0;
+  try {
+    for (let pass = 0; ; pass++) {
+      const result = await executeImport(agent, did, current, {
+        scope,
+        pace,
+        signal: controller.signal,
+        onProgress: (p: ImportProgress) => {
+          const pausing = p.rateLimitedUntil !== null && job.progress?.rateLimitedUntil === null;
+          job.progress = shown(p);
+          checkpoint(pausing);
+        },
+      });
+      listsCreated += result.listsCreated;
+      records += result.watchesWritten + result.watchlistWritten + result.listItemsProcessed + result.listsCreated + result.listShowsWritten;
       // Shows added to a Friends / Private list went to its space: the
       // owner's in-memory copy of those homes is read again.
-      if (plan.listPlans.some((p) => p.dest && p.toAdd.length > 0)) forgetOwnLists(did);
-      // What this run wrote, plus what earlier runs of the same import did.
+      if (current.listPlans.some((p) => p.dest && p.toAdd.length > 0)) forgetOwnLists(did);
+      const delay = RETRY_PASS_DELAYS_MS[pass];
+      if (result.failedTransient > 0 && delay !== undefined) {
+        // Some writes failed for a reason that may pass: wait, plan again
+        // against the account and run what is still missing.
+        if (job.progress) job.progress = { ...job.progress, rateLimitedUntil: Date.now() + delay, pausedReason: "server" };
+        checkpoint(true);
+        count("import.retryPasses");
+        await stoppableSleep(delay, controller.signal);
+        // The writes this pass made sit behind the caches' backs.
+        invalidateWatchIndex(did);
+        invalidateListItems(did);
+        // A plan that can't be made now (the PDS unreachable) waits for the
+        // next pass; past the last one the job fails as before.
+        for (;;) {
+          try {
+            current = await planImport(agent, did, current.parsed, current.diary);
+            break;
+          } catch (err) {
+            if (err instanceof ReauthRequiredError || writeFailureKind(err) === "permanent") throw err;
+            const next = RETRY_PASS_DELAYS_MS[++pass];
+            if (next === undefined) throw err;
+            count("import.retryPasses");
+            await stoppableSleep(next, controller.signal);
+          }
+        }
+        done = doneBefore(current.counts);
+        continue;
+      }
+      // What this pass wrote, plus what earlier passes and runs did; what
+      // is still missing is reported as counts.
       job.result = {
         ...result,
         watchesWritten: done.watches + result.watchesWritten,
         watchlistWritten: done.watchlist + result.watchlistWritten,
         listShowsWritten: done.lists + result.listShowsWritten,
-        watchesSkipped: resume ? first.watchesSkipped : result.watchesSkipped,
+        listsCreated,
+        watchesSkipped: first.watchesSkipped,
       };
       job.phase = "done";
       job.finishedAt = Date.now();
       withStore((s) => s.remove(did), undefined);
       count("import.finished");
-      count(
-        "import.recordsWritten",
-        result.watchesWritten + result.watchlistWritten + result.listItemsProcessed + result.listsCreated + result.listShowsWritten,
-      );
-    })
-    .catch((err: unknown) => {
-      if (err instanceof ImportStoppedError) {
-        // SIGTERM: the stored job stays for the next process.
-        stopped = true;
-        count("import.stopped");
-        return;
-      }
-      if (err instanceof ReauthRequiredError) {
-        // The sign-in can't write lists any more: kept until the account
-        // signs in again (./resume.ts resumeOnVisit).
-        stopped = true;
-        withStore((s) => {
-          s.setState(did, "signin", Date.now());
-          s.release(did, leaseOwner());
-        }, undefined);
-        jobs.delete(did);
-        return;
-      }
-      count("import.failed");
-      const p = job.progress;
-      if (p) count("import.recordsWritten", p.watchesWritten + p.watchlistWritten + p.listItemsDone + p.listsWritten);
-      withStore((s) => s.remove(did), undefined);
-      failJob(job, err instanceof Error ? err.message : "Import failed");
-    })
+      count("import.recordsWritten", records);
+      return;
+    }
+  } catch (err) {
+    if (err instanceof ImportStoppedError) {
+      // SIGTERM: the stored job stays for the next process.
+      stopped = true;
+      count("import.stopped");
+      return;
+    }
+    if (err instanceof ReauthRequiredError) {
+      // The sign-in can't write lists any more: kept until the account
+      // signs in again (./resume.ts resumeOnVisit).
+      stopped = true;
+      withStore((s) => {
+        s.setState(did, "signin", Date.now());
+        s.release(did, leaseOwner());
+      }, undefined);
+      jobs.delete(did);
+      return;
+    }
+    count("import.failed");
+    count("import.recordsWritten", records);
+    withStore((s) => s.remove(did), undefined);
+    failJob(job, err instanceof Error ? err.message : "Import failed");
+  } finally {
     // The import wrote diary records and listItems behind the Notes index's
     // and the listItem cache's backs (even a failed run may have written
     // some); drop both so the next read rebuilds.
-    .finally(() => {
-      controllers.delete(did);
-      if (!stopped) dropMarker(did);
-      invalidateWatchIndex(did);
-      invalidateListItems(did);
-    });
+    controllers.delete(did);
+    if (!stopped) dropMarker(did);
+    invalidateWatchIndex(did);
+    invalidateListItems(did);
+  }
 }
 
 export type { ImportCounts };

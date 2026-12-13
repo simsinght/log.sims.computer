@@ -245,7 +245,7 @@ export interface Digest {
     bulkPausedMin: number;
   };
   http: Record<string, { requests: number; errors: number; avgMs: number | null }>;
-  imports: { started: number; finished: number; failed: number; recordsWritten: number; resumed: number; stopped: number };
+  imports: { started: number; finished: number; failed: number; recordsWritten: number; resumed: number; stopped: number; retryPasses: number };
   db: {
     mb: number | null;
     walMb: number | null;
@@ -385,6 +385,7 @@ export function summarize(samples: Sample[]): Digest {
       recordsWritten: get("import.recordsWritten"),
       resumed: get("import.resumed"),
       stopped: get("import.stopped"),
+      retryPasses: get("import.retryPasses"),
     },
     db: {
       mb: typeof lastG.dbMb === "number" ? lastG.dbMb : null,

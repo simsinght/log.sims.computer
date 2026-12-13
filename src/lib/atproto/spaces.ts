@@ -21,7 +21,7 @@ import { resolveIdentity } from "@/lib/atproto/identity";
 import type { AppSession } from "@/lib/session";
 import { spacesExpectedFor } from "@/lib/atproto/spaces-hosts";
 import { singleton } from "@/lib/singleton";
-import { errFields } from "@/lib/errors";
+import { errName } from "@/lib/errors";
 
 // The unauthenticated "does this PDS support spaces" check (Settings).
 export { spacesSupportFor } from "@/lib/atproto/spaces-support";
@@ -551,13 +551,9 @@ export async function initSpacesForSession(
       session.spacesUnauthorized = unauthorized ?? false;
       console.info(
         `[spaces] capability: ${capable}${unauthorized ? " (unauthorized)" : ""} (definitive)`,
-        { did },
       );
     } else {
-      console.error("[spaces] capability probe failed", {
-        did,
-        ...errFields(error),
-      });
+      console.error("[spaces] capability probe failed", { error: errName(error) });
     }
     // Only ensure the diary space when the token can actually reach spaces. An
     // unauthorized (scope-missing) token would just 403 here.
@@ -567,17 +563,11 @@ export async function initSpacesForSession(
       } catch (err) {
         // Diary is re-ensured lazily on first /api/spaces load; a transient
         // failure here shouldn't block sign-in.
-        console.error("[spaces] ensureDiarySpace failed", {
-          did,
-          ...errFields(err),
-        });
+        console.error("[spaces] ensureDiarySpace failed", { error: errName(err) });
       }
     }
   } catch (err) {
     // never break sign-in
-    console.error("[spaces] initSpacesForSession failed", {
-      did,
-      ...errFields(err),
-    });
+    console.error("[spaces] initSpacesForSession failed", { error: errName(err) });
   }
 }

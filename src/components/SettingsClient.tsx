@@ -67,6 +67,7 @@ interface Result {
   listsCreated?: number;
   listShowsWritten?: number;
   failures: number;
+  missingSubject?: number;
 }
 
 interface Status {
@@ -213,14 +214,17 @@ function doneLine(r: Result): string {
   const listShows = r.listShowsWritten ?? 0;
   const listsMade = r.listsCreated ?? 0;
   if (r.watchesWritten === 0 && r.watchlistWritten === 0 && listShows === 0 && listsMade === 0)
-    return "Nothing new to import.";
+    return r.failures + (r.missingSubject ?? 0) > 0
+      ? `Nothing imported. ${fmt(r.failures + (r.missingSubject ?? 0))} couldn't be written.`
+      : "Nothing new to import.";
   const parts = [];
   if (r.watchesWritten > 0) parts.push(count(r.watchesWritten, "play"));
   if (r.watchlistWritten > 0)
     parts.push(count(r.watchlistWritten, "watchlist item"));
   if (listsMade > 0 || listShows > 0)
     parts.push(listsMade > 0 ? `${count(listsMade, "list")} (${count(listShows, "show")})` : `${count(listShows, "show")} on lists`);
-  return `Imported ${parts.join(", ")}.`;
+  const missed = r.failures + (r.missingSubject ?? 0);
+  return `Imported ${parts.join(", ")}.${missed > 0 ? ` ${fmt(missed)} couldn't be written.` : ""}`;
 }
 
 export interface NotesSetting {

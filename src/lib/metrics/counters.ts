@@ -200,6 +200,8 @@ export const COUNTERS = [
   // restart, and stopped by a SIGTERM for the next process to continue.
   "import.resumed",
   "import.stopped",
+  // Retry passes of imports that ended a pass with transient write failures.
+  "import.retryPasses",
   // HTTP (./server.ts, node:diagnostics_channel)
   ...HTTP_GROUPS.map((g) => `http.${g}.requests` as const),
   ...HTTP_GROUPS.map((g) => `http.${g}.errors` as const),
