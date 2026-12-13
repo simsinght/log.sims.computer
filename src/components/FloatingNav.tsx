@@ -18,7 +18,8 @@ import { SettingsIcon } from "@/components/ui/icons/SettingsIcon";
  *   same corner spot is "profile" on home and "settings" on the profile;
  * - every other signed-in page (but /search, which has its own Close button
  *   in that spot): Home alone;
- * - /history: no button; the page's own bottom bar (search field +
+ * - /history (and any page with its bottom bar: someone else's full history,
+ *   src/lib/client/historyBar.ts): no button; the page's own bottom bar (search field +
  *   Filters, HistoryControls) has the bottom row, and the header wordmark
  *   goes home. Only the marker stays, for the body padding.
  * - /note/…: the same, for the reply composer fixed at the bottom

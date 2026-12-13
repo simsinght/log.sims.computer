@@ -8,6 +8,7 @@ import { personFollowingHref } from "@/lib/routes";
 import PeopleList from "@/components/PeopleList";
 import { Page, PageTitle } from "@/components/ui/Page";
 import { sectionHeading } from "@/components/ui/headings";
+import { handleAsName } from "@/lib/displayName";
 
 export const dynamic = "force-dynamic";
 
@@ -53,7 +54,7 @@ export default async function PersonFollowingPage({ params }: { params: Promise<
     // parseActor accepted it
   }
   if (decoded !== canonical) redirect(personFollowingHref(canonical));
-  const name = memberDisplayName(actor.did) ?? actor.displayName ?? actor.handle ?? "This account";
+  const name = memberDisplayName(actor.did) ?? actor.displayName ?? handleAsName(actor.handle) ?? "This account";
 
   const [theirs, mine] = await Promise.all([theirFollowing(actor.did), ownFollowing(agent)]);
   const followers = followersOf(actor.did);

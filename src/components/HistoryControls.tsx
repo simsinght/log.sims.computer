@@ -22,6 +22,7 @@ import { SmallCheckIcon } from "@/components/ui/icons/SmallCheckIcon";
 import { SmallSearchIcon } from "@/components/ui/icons/SmallSearchIcon";
 import { smallSectionHeading } from "@/components/ui/headings";
 import { useKeyboardLift } from "@/lib/client/useKeyboardLift";
+import { useHistoryBarMounted } from "@/lib/client/historyBar";
 
 // Typing settles this long before the views ask the server.
 const DEBOUNCE_MS = 300;
@@ -89,7 +90,10 @@ export function HistoryControlsPlaceholder() {
  * carries it (HistoryView).
  */
 export default function HistoryControls() {
-  const { filter, setFilter } = useHistoryView();
+  // The bar takes the floating corner's bottom row (AppChrome: no Home over it).
+  useHistoryBarMounted();
+  const { filter, setFilter, noteAuthor } = useHistoryView();
+  const searchLabel = noteAuthor ? "Search this history" : "Search your history";
   const [text, setText] = useState(filter.q);
   const [open, setOpen] = useState(filter.q !== "");
   const [sheet, setSheet] = useState(false);
@@ -147,7 +151,7 @@ export default function HistoryControls() {
                 if (!text.trim()) setOpen(false);
               }}
               placeholder="Shows, episodes, notes, tags"
-              aria-label="Search your history"
+              aria-label={searchLabel}
               autoComplete="off"
               autoCorrect="off"
               autoCapitalize="none"
@@ -171,7 +175,7 @@ export default function HistoryControls() {
           <button
             type="button"
             onClick={openSearch}
-            aria-label="Search your history"
+            aria-label={searchLabel}
             className={`${quietButton} -ml-[13px] w-11 justify-center text-gray-400 hover:text-gray-200`}
           >
             <SearchIcon />
@@ -269,6 +273,8 @@ function HistoryBar({
   const barRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [focused, setFocused] = useState(false);
+  const { noteAuthor } = useHistoryView();
+  const searchLabel = noteAuthor ? "Search this history" : "Search your history";
   useKeyboardLift(barRef, focused);
 
   useEffect(() => {
@@ -302,7 +308,7 @@ function HistoryBar({
               if (e.key === "Enter") e.currentTarget.blur();
             }}
             placeholder="Search"
-            aria-label="Search your history"
+            aria-label={searchLabel}
             autoComplete="off"
             autoCorrect="off"
             autoCapitalize="none"
@@ -385,12 +391,13 @@ const STAGE_RULES: { level: BingeLevel; text: string }[] = BINGE_LEVEL_MIN.map(
 const STAGE_UNIT = `An episode counts as ${BINGE_STANDARD_EPISODE_MINUTES} minutes.`;
 
 type Tags = { tag: string; count: number }[];
-// The account's tags, kept for the page's life (the sheet opens often).
-let tagsMemo: Tags | null = null;
+// Each history's tags (by API base: yours, or someone else's public ones),
+// kept for the page's life (the sheet opens often).
+const tagsMemo = new Map<string, Tags>();
 
 function FilterSheet({ onClose }: { onClose: () => void }) {
-  const { filter, setFilter } = useHistoryView();
-  const [tags, setTags] = useState<Tags | null>(tagsMemo);
+  const { filter, setFilter, api } = useHistoryView();
+  const [tags, setTags] = useState<Tags | null>(tagsMemo.get(api) ?? null);
   const [failed, setFailed] = useState(false);
   const [info, setInfo] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -398,21 +405,21 @@ function FilterSheet({ onClose }: { onClose: () => void }) {
 
   useEffect(() => {
     let live = true;
-    fetch("/api/history/tags")
+    fetch(`${api}/tags`)
       .then((r) =>
         r.ok ? r.json() : Promise.reject(new Error(String(r.status)))
       )
       .then((d: { tags: Tags }) => {
-        tagsMemo = d.tags;
+        tagsMemo.set(api, d.tags);
         if (live) setTags(d.tags);
       })
       .catch(() => {
-        if (live && !tagsMemo) setFailed(true);
+        if (live && !tagsMemo.has(api)) setFailed(true);
       });
     return () => {
       live = false;
     };
-  }, []);
+  }, [api]);
 
   function toggleTag(t: string) {
     const tags = filter.tags.includes(t)

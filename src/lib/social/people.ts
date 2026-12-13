@@ -10,6 +10,7 @@
 import { getStore } from "@/lib/appview/service";
 import { profilesFor } from "@/lib/friends/server";
 import { friendName } from "@/lib/friends/feed";
+import { handleAsName } from "@/lib/displayName";
 
 export interface Person {
   did: string;
@@ -42,7 +43,7 @@ export async function peopleFor(
     return {
       did,
       handle,
-      name: friendName(p) || handle || did,
+      name: friendName(p) || handleAsName(handle) || did,
       avatar: p?.avatar ?? null,
       iFollow: rel.following.has(did),
       followsYou: rel.followers.has(did),

@@ -7,6 +7,7 @@ import { peopleFor } from "@/lib/social/people";
 import PeopleList from "@/components/PeopleList";
 import { Page, PageTitle } from "@/components/ui/Page";
 import { sectionHeading } from "@/components/ui/headings";
+import { handleAsName } from "@/lib/displayName";
 
 export const dynamic = "force-dynamic";
 
@@ -26,7 +27,7 @@ export default async function FollowingPage() {
     peopleFor(mine, rel, MAX_PEOPLE),
     peopleFor(followers, rel, MAX_PEOPLE),
   ]);
-  const name = tvName ?? session.displayName?.trim() ?? session.handle ?? "You";
+  const name = tvName ?? session.displayName?.trim() ?? handleAsName(session.handle) ?? "You";
 
   return (
     <Page>

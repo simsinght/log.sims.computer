@@ -9,15 +9,19 @@ import FloatingNav, {
   stackClearance,
   type FloatingNavPage,
 } from "@/components/FloatingNav";
+import { useHistoryBarShown } from "@/lib/client/historyBar";
 
 // Pages with no floating corner: /search has its own Close button in that
 // spot, and sign-in and install are reached signed out.
 const NO_FLOATING_NAV = new Set(["/search", "/login", "/install"]);
 
-function floatingNavPage(pathname: string): FloatingNavPage | null {
+// `historyBar`: a History bottom bar is on screen (src/lib/client/historyBar.ts):
+// /history, or someone else's full history (/profile/<actor>/history when the
+// index holds them); their plain list has none and keeps Home.
+export function floatingNavPage(pathname: string, historyBar = false): FloatingNavPage | null {
   if (pathname === "/") return "home";
   if (pathname === "/profile") return "profile";
-  if (pathname === "/history") return "history";
+  if (pathname === "/history" || historyBar) return "history";
   if (pathname.startsWith("/note/")) return "note";
   if (NO_FLOATING_NAV.has(pathname)) return null;
   return "other";
@@ -25,6 +29,7 @@ function floatingNavPage(pathname: string): FloatingNavPage | null {
 
 export default function AppChrome({ signedIn }: { signedIn: boolean }) {
   const pathname = usePathname();
+  const historyBar = useHistoryBarShown();
   const [isPhone, setIsPhone] = useState(false);
 
   useEffect(() => {
@@ -37,7 +42,7 @@ export default function AppChrome({ signedIn }: { signedIn: boolean }) {
 
   // Phones only: at desktop widths the header carries the wordmark (home),
   // the search field and the profile icon instead.
-  const navPage = signedIn && isPhone ? floatingNavPage(pathname) : null;
+  const navPage = signedIn && isPhone ? floatingNavPage(pathname, historyBar) : null;
 
   return (
     <>

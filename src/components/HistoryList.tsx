@@ -5,7 +5,8 @@ import Link from "next/link";
 import EpisodeArt from "@/components/EpisodeArt";
 import HistoryNoteGlyph from "@/components/HistoryNoteGlyph";
 import type { HistoryEntry, HistoryPage } from "@/lib/history";
-import { episodeHref } from "@/lib/routes";
+import { episodeHref, noteHref } from "@/lib/routes";
+import { rkeyOfUri } from "@/lib/historyNotesCore";
 import { UNDATED_LABEL, groupByTimeBucket } from "@/lib/timeBuckets";
 import { useHistoryView } from "@/components/HistoryView";
 import { smallSectionHeading } from "@/components/ui/headings";
@@ -27,7 +28,7 @@ function merge(have: HistoryEntry[], page: HistoryPage): HistoryEntry[] {
   return page.ordered ? all : all.sort(byWatchedAtDesc);
 }
 
-function RowBody({ entry, time }: { entry: HistoryEntry; time: string }) {
+export function RowBody({ entry, time }: { entry: HistoryEntry; time: string }) {
   const subtitle = `S${entry.season}E${entry.episode}${entry.episodeName ? ` · ${entry.episodeName}` : ""}`;
   return (
     <>
@@ -44,9 +45,9 @@ function RowBody({ entry, time }: { entry: HistoryEntry; time: string }) {
         <p className="truncate text-sm font-medium" title={entry.title}>
           {entry.title}
         </p>
-        {/* A note of yours on this log: the Activity rows' quiet note glyph
-            (12px, grey) after the episode line. The row opens the episode,
-            where the note is. */}
+        {/* A note on this log: the Activity rows' quiet note glyph (12px,
+            grey) after the episode line. The row opens the episode, where
+            the note is (on someone else's history: their note's page). */}
         <p className="flex min-w-0 items-center gap-1.5 text-xs text-gray-400">
           <span className="truncate" title={subtitle}>
             {subtitle}
@@ -61,7 +62,7 @@ function RowBody({ entry, time }: { entry: HistoryEntry; time: string }) {
   );
 }
 
-const rowClass = "flex min-h-14 items-center gap-3 py-2";
+export const rowClass = "flex min-h-14 items-center gap-3 py-2";
 
 export function HistorySkeleton({ rows = 8 }: { rows?: number }) {
   return (
@@ -100,7 +101,7 @@ export default function HistoryList({
   initial: HistoryPage;
   initialQuery?: string;
 }) {
-  const { query, view } = useHistoryView();
+  const { query, view, api, noteAuthor } = useHistoryView();
   // Back on /history: the rows (and pages) as they were left.
   const restored = useRestoredList<HistoryEntry>("episodes");
   const [entries, setEntries] = useState(restored?.rows ?? initial.entries);
@@ -114,11 +115,11 @@ export default function HistoryList({
     setShownQuery(q);
     setCursor(page.cursor);
   }, []);
-  const { load, loading, failed, started } = usePagedLoad("/api/history", land);
+  const { load, loading, failed, started } = usePagedLoad(api, land);
   let ordered = false;
   useKeptPages<HistoryEntry>({
     view: "episodes",
-    endpoint: "/api/history",
+    endpoint: api,
     active: view === "episodes",
     restored,
     part: { rows: entries, cursor, shownQuery },
@@ -184,7 +185,12 @@ export default function HistoryList({
             {rows.map(({ item: entry, stamp: time }) => (
               <li key={entry.uri}>
                 <Link
-                  href={episodeHref(entry.tmdbId, entry.season, entry.episode)}
+                  href={
+                    // Someone else's log with their public note: the note's page.
+                    noteAuthor && entry.hasNote
+                      ? noteHref(noteAuthor, rkeyOfUri(entry.uri))
+                      : episodeHref(entry.tmdbId, entry.season, entry.episode)
+                  }
                   prefetch={false}
                   className={rowClass}
                 >

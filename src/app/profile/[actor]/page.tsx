@@ -6,7 +6,7 @@ import { personView } from "@/lib/social/person";
 import { followersOf, followState, theirFollowing } from "@/lib/social/follow";
 import FollowCounts from "@/components/FollowCounts";
 import FollowButton from "@/components/FollowButton";
-import { personFollowingHref, personListHref, profileHref } from "@/lib/routes";
+import { personFollowingHref, personHistoryHref, personListHref, profileHref } from "@/lib/routes";
 import { getSession } from "@/lib/session";
 import { friendsRouteFor } from "@/lib/friendsNotes/access";
 import { friendsListsFor } from "@/lib/friendsLists";
@@ -19,10 +19,12 @@ import {
   FavoritesSection,
   RecentRow,
   RowSkeleton,
+  SeeAll,
 } from "@/components/ProfileRows";
 import ProfileHeader, { profilePageClass } from "@/components/ProfileHeader";
 import { Page } from "@/components/ui/Page";
 import { sectionHeading } from "@/components/ui/headings";
+import { handleAsName } from "@/lib/displayName";
 
 export const dynamic = "force-dynamic";
 
@@ -150,9 +152,13 @@ async function Sections({ viewer, actor, canonical }: { viewer: Viewer; actor: A
     <>
       {recent.length > 0 && (
         <section aria-labelledby="recent-heading" className="mt-6 sm:mt-8">
-          <h2 id="recent-heading" className={`mb-3 ${sectionHeading}`}>
-            Recently watched
-          </h2>
+          <div className="mb-3 flex items-center justify-between">
+            <h2 id="recent-heading" className={sectionHeading}>
+              Recently watched
+            </h2>
+            {/* Their whole public history, newest first. */}
+            <SeeAll href={personHistoryHref(canonical)} />
+          </div>
           <RecentRow seasons={recent} />
         </section>
       )}
@@ -208,7 +214,7 @@ export default async function PersonPage({ params }: { params: Promise<{ actor: 
   if (decoded !== canonical) redirect(profileHref(canonical));
   // Their tvlog display name (the directory), else Bluesky's, else the handle.
   const tvName = memberDisplayName(actor.did);
-  const name = tvName ?? actor.displayName ?? actor.handle ?? "this account";
+  const name = tvName ?? actor.displayName ?? handleAsName(actor.handle) ?? "this account";
 
   return (
     <Shell>

@@ -6,13 +6,14 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { refreshOnReturn } from "@/components/RouterSettle";
 import NoteLike from "@/components/NoteLike";
+import ShareButton from "@/components/ShareButton";
 import { NoteEditor } from "@/components/DiaryNotes";
 import LogDialog from "@/components/LogDialog";
 import { useNoteChoice } from "@/components/NoteVisibility";
 import { NoteThread } from "@/components/NoteReplies";
 import { noteControlsEnd } from "@/components/ui/noteControls";
 import { initials } from "@/lib/format";
-import { episodeHref, profileHref, seasonHref, showHref, tagHistoryHref } from "@/lib/routes";
+import { episodeHref, noteHref, personTagHistoryHref, profileHref, seasonHref, showHref, tagHistoryHref } from "@/lib/routes";
 import type { NotePageData } from "@/lib/notePage";
 import { isOwnTag } from "@/lib/tags";
 
@@ -44,6 +45,12 @@ export default function NoteView({ note, viewer }: { note: NotePageData; viewer:
   const epHref =
     note.season !== null && note.episode !== null ? episodeHref(note.tmdbId, note.season, note.episode) : showHref(note.tmdbId);
   const home = note.audience === "friends" ? "Friends" : note.audience === "private" ? "Private" : null;
+  // Share: a public or friends-only note (anyone who can read it here; the
+  // link opens for whoever may read it, and is the ordinary 404 for anyone
+  // else). Never a private note. The payload is the link and a short title,
+  // no note text.
+  const shareable = note.audience !== "private";
+  const shareTitle = `${note.author.name} on ${note.title ?? "tvlog"}${ep ? ` ${ep}` : ""}`;
 
   // The note is gone: back where you came from (or its episode on a direct
   // load). That page comes back from the router's cache at once, scroll and
@@ -173,8 +180,20 @@ export default function NoteView({ note, viewer }: { note: NotePageData; viewer:
               </p>
             ))}
           </div>
-          {/* Your own log's tags, with the note (never on someone else's). */}
-          {note.own && <NoteTags tags={note.tags} />}
+          {/* The log's tags, with the note: yours link to your History by
+              tag; someone else's (from their public log) to their history
+              by tag when it has filters (by DID: an unverified handle may
+              not resolve), else they are plain labels. */}
+          <NoteTags
+            tags={note.tags}
+            hrefFor={
+              note.tagLinks === "own"
+                ? tagHistoryHref
+                : note.tagLinks === "person"
+                  ? (t) => personTagHistoryHref(note.author.did, t)
+                  : null
+            }
+          />
           <div className="mt-3 flex items-center">
             {note.own && (
               <button
@@ -192,8 +211,9 @@ export default function NoteView({ note, viewer }: { note: NotePageData; viewer:
             {/* The heart, at the right: a reader can always tap it; on your
                 own note it shows only once someone has liked it (with who).
                 Nothing else here: the pinned "Reply…" box is how to reply. */}
+            <div className="ml-auto flex items-center">
             {social && note.like && (note.like.canLike || (note.like.canList && (note.like.count ?? 0) > 0)) && (
-              <div className={`${noteControlsEnd} ml-auto`}>
+              <div className={noteControlsEnd}>
                 {note.like && (
                   <NoteLike
                     author={note.author.did}
@@ -206,6 +226,17 @@ export default function NoteView({ note, viewer }: { note: NotePageData; viewer:
                 )}
               </div>
             )}
+            {/* Share the note's link (the share sheet, else "Link copied"):
+                the profile header's control, 44px to tap. */}
+            {shareable && (
+              <ShareButton
+                title={shareTitle}
+                path={noteHref(note.author.did, note.rkey)}
+                label="Share note"
+                className="-my-3 -mr-[11px] ml-2 p-[11px]"
+              />
+            )}
+            </div>
           </div>
         </>
       )}
@@ -251,23 +282,27 @@ export default function NoteView({ note, viewer }: { note: NotePageData; viewer:
 /**
  * The log's tags as luggage tags: each a small label with a pointed, punched
  * left end (.note-tag in globals.css), wrapping to more lines when there are
- * many. Not links yet: each <li> holds one tag, so wrapping its label in a
- * link to that tag's watches later is a one-line change.
+ * many. Each links to that tag's watches (`hrefFor`: your History, or the
+ * author's history, filtered by it); with no `hrefFor`, plain labels.
  */
-function NoteTags({ tags }: { tags?: string[] }) {
+function NoteTags({ tags, hrefFor }: { tags?: string[]; hrefFor: ((tag: string) => string) | null }) {
   const own = (tags ?? []).filter(isOwnTag);
   if (own.length === 0) return null;
   return (
     <ul className="mt-3 flex flex-wrap gap-1.5" aria-label="Tags" data-note-tags>
       {own.map((t) => (
         <li key={t} className="min-w-0 max-w-full">
-          {/* Your logs with this tag: History, filtered by it (one list,
-              its active-filter line says so and clears it). The link's
-              padding, taken back by the margin, makes a ~40px tap target
-              without changing the tag's look. */}
-          <Link href={tagHistoryHref(t)} className="note-tag-link -my-2 block max-w-full py-2" data-note-tag-link>
-            <span className="note-tag">{t}</span>
-          </Link>
+          {/* The link's padding, taken back by the margin, makes a ~40px tap
+              target without changing the tag's look. */}
+          {hrefFor ? (
+            <Link href={hrefFor(t)} className="note-tag-link -my-2 block max-w-full py-2" data-note-tag-link>
+              <span className="note-tag">{t}</span>
+            </Link>
+          ) : (
+            <span className="block max-w-full py-0">
+              <span className="note-tag">{t}</span>
+            </span>
+          )}
         </li>
       ))}
     </ul>

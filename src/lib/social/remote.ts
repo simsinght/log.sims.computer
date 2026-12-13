@@ -78,17 +78,19 @@ export interface RemoteRecord {
 
 /**
  * Up to `maxPages` pages (≤ 100 each) of one collection of `did`'s public
- * repo, newest key first. `complete` is false when there were more.
+ * repo, newest key first, from `opts.cursor` (the start when absent).
+ * `complete` is false when there were more; `cursor` is then where the next
+ * read starts.
  */
 export async function listPublicRecords(
   did: string,
   collection: string,
-  opts: { limit: number; maxPages: number; deadlineMs?: number },
-): Promise<{ records: RemoteRecord[]; complete: boolean }> {
+  opts: { limit: number; maxPages: number; deadlineMs?: number; cursor?: string },
+): Promise<{ records: RemoteRecord[]; complete: boolean; cursor?: string }> {
   const { pds } = await didDocInfo(did);
   const limit = Math.max(1, Math.min(100, opts.limit));
   const records: RemoteRecord[] = [];
-  let cursor: string | undefined;
+  let cursor: string | undefined = opts.cursor;
   for (let page = 0; page < opts.maxPages; page++) {
     // Time-boxed walks (a long collection) stop with what they have.
     if (page > 0 && opts.deadlineMs !== undefined && Date.now() > opts.deadlineMs) break;
@@ -111,7 +113,7 @@ export async function listPublicRecords(
     cursor = typeof body?.cursor === "string" && body.cursor.length < 512 ? body.cursor : undefined;
     if (!cursor || list.length < limit) return { records, complete: true };
   }
-  return { records, complete: false };
+  return { records, complete: false, cursor };
 }
 
 /** One record of `did`'s public repo, or null when there is none (a 400: RecordNotFound). */

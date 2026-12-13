@@ -5,12 +5,15 @@ import HistoryShows, { HistorySeasons } from "@/components/HistoryShows";
 import { NO_FILTER, filterQuery, parseHistoryFilter, type HistoryFilter } from "@/lib/historyFilter";
 import {
   RestoreContext,
+  SnapshotStoreContext,
+  historySnapshotsFor,
   useKeepPage,
   useKeepScroll,
   useRestoreDecision,
 } from "@/lib/useHistorySnapshot";
 
 export type HistoryViewName = "episodes" | "seasons" | "shows";
+const OWN_API = "/api/history";
 const VIEW_KEY = "tvlog.historyView";
 
 interface Ctx {
@@ -23,6 +26,11 @@ interface Ctx {
   filter: HistoryFilter;
   query: string;
   setFilter: (f: HistoryFilter) => void;
+  // Whose history: its API base ("/api/history", yours; someone else's is
+  // "/api/profile/<did>/history", read-only and public only) and, for
+  // someone else's, their DID (a row with their public note opens the note).
+  api: string;
+  noteAuthor: string | null;
 }
 
 const HistoryViewContext = createContext<Ctx>({
@@ -31,6 +39,8 @@ const HistoryViewContext = createContext<Ctx>({
   filter: NO_FILTER,
   query: "",
   setFilter: () => {},
+  api: OWN_API,
+  noteAuthor: null,
 });
 
 export function useHistoryView(): Ctx {
@@ -48,22 +58,32 @@ export function useHistoryView(): Ctx {
  * Going back to /history restores it as it was left (src/lib/historySnapshot.ts):
  * `account` is the signed-in DID (the page passes it; the loading fallback,
  * which only ever restores, doesn't).
+ *
+ * Someone else's history (/profile/<actor>/history) is the same page with
+ * `api` set to theirs and `noteAuthor` to their DID; it has no write
+ * affordances to remove (History never had any).
  */
 export function HistoryViewProvider({
   children,
   initialFilter = NO_FILTER,
   account,
+  api = OWN_API,
+  noteAuthor = null,
 }: {
   children: React.ReactNode;
   initialFilter?: HistoryFilter;
   account?: string | null;
+  api?: string;
+  noteAuthor?: string | null;
 }) {
-  const restore = useRestoreDecision(account);
+  // Where this history keeps its place: yours, or theirs (by API base).
+  const [store] = useState(() => historySnapshotsFor(api === OWN_API ? null : api));
+  const restore = useRestoreDecision(account, store);
   const [view, setViewState] = useState<HistoryViewName | null>(restore?.view ?? null);
   const [filter, setFilterState] = useState<HistoryFilter>(restore?.filter ?? initialFilter);
   const query = filterQuery(filter);
-  useKeepPage({ view, filter }, [view, filter]);
-  useKeepScroll(restore);
+  useKeepPage({ view, filter }, [view, filter], store);
+  useKeepScroll(restore, store);
 
   const setFilter = useCallback((f: HistoryFilter) => {
     setFilterState(f);
@@ -99,11 +119,13 @@ export function HistoryViewProvider({
   }
 
   return (
+    <SnapshotStoreContext.Provider value={store}>
     <RestoreContext.Provider value={restore}>
-      <HistoryViewContext.Provider value={{ view, setView, filter, query, setFilter }}>
+      <HistoryViewContext.Provider value={{ view, setView, filter, query, setFilter, api, noteAuthor }}>
         {children}
       </HistoryViewContext.Provider>
     </RestoreContext.Provider>
+    </SnapshotStoreContext.Provider>
   );
 }
 
