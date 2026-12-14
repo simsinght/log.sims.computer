@@ -157,7 +157,7 @@ console.log("wiring");
   check("personHistoryPage: filters only from the index; a space diary is never read", /publicHistoryPage\(store, did, cursor, filtered \? filter : undefined\)/.test(person) && /if \(!publicDiary\) return \{ ok: true, page: \{ entries: \[\] \} \}/.test(person));
   const page = code("src/app/profile/[actor]/history/page.tsx");
   check("page: full History (switch, search, filters) only when the index answers; else the plain list", /if \(!personHistoryIndexed\(actor\.did\)\)/.test(page) && /<HistoryControls \/>/.test(page) && /noteAuthor=\{actor\.did\}/.test(page));
-  check("History components take whose history from the provider", /usePagedLoad\(api, land\)/.test(code("src/components/HistoryList.tsx")) && /`\$\{api\}\$\{conf\.path\}`/.test(code("src/components/HistoryShows.tsx")) && /fetch\(`\$\{api\}\/tags`\)/.test(code("src/components/HistoryControls.tsx")));
+  check("History components take whose history from the provider", /usePagedLoad\(api, land\)/.test(code("src/components/HistoryList.tsx")) && /`\$\{api\}\$\{conf\.path\}`/.test(code("src/components/HistoryShows.tsx")) && /fetch\(`\$\{api\}\/\$\{what\}`\)/.test(code("src/components/HistoryControls.tsx")) && /useFilterList<Tags>\(api, "tags"/.test(code("src/components/HistoryControls.tsx")));
   check("each history's tags kept apart (memo by API base)", /const tagsMemo = new Map<string, Tags>\(\)/.test(code("src/components/HistoryControls.tsx")));
   check("their public-note rows open the note's page", /noteAuthor && entry\.hasNote\s*\?\s*noteHref\(noteAuthor/.test(code("src/components/HistoryList.tsx")));
   const writes = /method:\s*"(POST|PUT|DELETE|PATCH)"|LogDialog|DeleteButton/;

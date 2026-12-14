@@ -54,6 +54,7 @@ import { recordsStore } from "./recordsStore.ts";
 import { suggestionsStore } from "./suggestionsStore.ts";
 import { watchesStore } from "./watchesStore.ts";
 import { REPLIES_MIGRATION, repliesStore } from "./repliesStore.ts";
+import { SHOW_META_MIGRATION, showMetaStore } from "./showMetaStore.ts";
 import { SOCIAL_MIGRATION, socialStore } from "./socialStore.ts";
 
 export type { AccountRow, BackfillState, RoutingKind } from "./accountsStore.ts";
@@ -536,6 +537,10 @@ const MIGRATIONS: string[] = [
   // 15: replies on notes (./repliesStore.ts): note_replies (DIDs, keys,
   // times; text only for a public reply, which is a public record).
   REPLIES_MIGRATION,
+  // 16: show metadata for History's genre filter (./showMetaStore.ts):
+  // show_meta, show_genres (genre key -> show), genre_names. Shared across
+  // accounts; filled from TMDB show details as they are read.
+  SHOW_META_MIGRATION,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
@@ -649,6 +654,8 @@ function makeStore(db: DatabaseSync, file: string) {
     ...socialStore(q, tx),
     // Replies on notes (schema v15).
     ...repliesStore(q, tx),
+    // Show genres for History's genre filter (schema v16).
+    ...showMetaStore(q, tx),
 
     ...accountsStore(q),
     ...membersStore(q, tx),

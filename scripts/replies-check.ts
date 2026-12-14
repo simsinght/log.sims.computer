@@ -192,7 +192,7 @@ console.log("who reads which reply");
 
 console.log("the index: no friends reply text in SQLite, caps, cascade");
 {
-  check("schema v15", SCHEMA_VERSION === 15);
+  check("schema v15 is replies (now v16)", SCHEMA_VERSION === 16);
   const s = openStore(":memory:");
   check(
     "replyUpsert drops a friends reply's text whatever the caller passed",

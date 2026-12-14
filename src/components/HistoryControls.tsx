@@ -19,8 +19,9 @@ import {
   type BingeLevel,
 } from "@/lib/showStats";
 import { FilterIcon } from "@/components/ui/icons/FilterIcon";
+import FilterPills from "@/components/FilterPills";
+import { genreName } from "@/lib/showGenres";
 import { InfoIcon } from "@/components/ui/icons/InfoIcon";
-import { SmallCheckIcon } from "@/components/ui/icons/SmallCheckIcon";
 import { SmallSearchIcon } from "@/components/ui/icons/SmallSearchIcon";
 import { smallSectionHeading } from "@/components/ui/headings";
 import { useKeyboardLift } from "@/lib/client/useKeyboardLift";
@@ -41,11 +42,16 @@ function SearchIcon({ className = "" }: { className?: string }) {
   return <SmallSearchIcon className={`h-[18px] w-[18px] ${className}`} />;
 }
 
-/** The active-filter line as text (its title, and for screen readers): the tags, then the binge stage. */
+/** The active-filter line as text (its title, and for screen readers): the genres, the tags, then the binge stage. */
 function activeLabel(f: HistoryFilter): string {
-  return [...f.tags, ...(f.binge ? [bingeFilterLabel(f.binge)] : [])].join(
+  return [...f.genres.map((g) => genreName(g)), ...f.tags, ...(f.binge ? [bingeFilterLabel(f.binge)] : [])].join(
     " · "
   );
+}
+
+/** The sheet's filters (everything but the search) are on. */
+function sheetFiltersOn(f: HistoryFilter): boolean {
+  return f.tags.length > 0 || f.binge !== null || f.genres.length > 0;
 }
 
 
@@ -121,7 +127,7 @@ export default function HistoryControls() {
     inputRef.current?.focus();
   }
 
-  const sheetActive = filter.tags.length > 0 || filter.binge !== null;
+  const sheetActive = sheetFiltersOn(filter);
 
   return (
     <>
@@ -200,7 +206,7 @@ export default function HistoryControls() {
         // Phones: under the title row, clear of the view switch hanging at
         // the right edge (112px wide).
         <div className="mb-2 mt-3 flex items-baseline gap-4 pr-[104px] sm:justify-between text-[13px] sm:-mt-1 sm:mb-0 sm:pr-0">
-          {/* Tags as text; the chosen binge levels as their own artwork
+          {/* Genres and tags as text; the chosen binge levels as their own artwork
               ("Binged" for all four), which draws above the line into the
               row's air. */}
           <p
@@ -208,12 +214,12 @@ export default function HistoryControls() {
             title={activeLabel(filter)}
             aria-label={activeLabel(filter)}
           >
-            {filter.tags.length > 0 && (
+            {(filter.genres.length > 0 || filter.tags.length > 0) && (
               <span className="min-w-0 truncate">
-                {filter.tags.join(" · ")}
+                {[...filter.genres.map((g) => genreName(g)), ...filter.tags].join(" · ")}
               </span>
             )}
-            {filter.binge && filter.tags.length > 0 && (
+            {filter.binge && (filter.tags.length > 0 || filter.genres.length > 0) && (
               <span aria-hidden>·</span>
             )}
             {isAllBinge(filter.binge) && <span>Binged</span>}
@@ -227,7 +233,7 @@ export default function HistoryControls() {
           </p>
           <button
             type="button"
-            onClick={() => setFilter({ ...filter, tags: [], binge: null })}
+            onClick={() => setFilter({ ...filter, tags: [], binge: null, genres: [] })}
             className="-mr-2 -my-3 flex min-h-11 shrink-0 items-center px-2 text-gray-500 hover:text-gray-300"
           >
             Clear
@@ -385,35 +391,50 @@ const STAGE_RULES: { level: BingeLevel; text: string }[] = BINGE_LEVEL_MIN.map(
 const STAGE_UNIT = `An episode counts as ${BINGE_STANDARD_EPISODE_MINUTES} minutes.`;
 
 type Tags = { tag: string; count: number }[];
-// Each history's tags (by API base: yours, or someone else's public ones),
-// kept for the page's life (the sheet opens often).
+type Genres = { genre: string; name: string; shows: number }[];
+// Each history's tags and genres (by API base: yours, or someone else's
+// public ones), kept for the page's life (the sheet opens often).
 const tagsMemo = new Map<string, Tags>();
+const genresMemo = new Map<string, Genres>();
 
-function FilterSheet({ onClose }: { onClose: () => void }) {
-  const { filter, setFilter, api } = useHistoryView();
-  const [tags, setTags] = useState<Tags | null>(tagsMemo.get(api) ?? null);
+/** One list for the sheet (`${api}/<what>`), memoised per history; null while loading. */
+function useFilterList<T>(api: string, what: string, memo: Map<string, T>, pick: (body: unknown) => T): { list: T | null; failed: boolean } {
+  const [list, setList] = useState<T | null>(memo.get(api) ?? null);
   const [failed, setFailed] = useState(false);
-  const [info, setInfo] = useState(false);
-  const panelRef = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ id: number; y: number; dy: number } | null>(null);
-
   useEffect(() => {
     let live = true;
-    fetch(`${api}/tags`)
-      .then((r) =>
-        r.ok ? r.json() : Promise.reject(new Error(String(r.status)))
-      )
-      .then((d: { tags: Tags }) => {
-        tagsMemo.set(api, d.tags);
-        if (live) setTags(d.tags);
+    fetch(`${api}/${what}`)
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+      .then((d: unknown) => {
+        const v = pick(d);
+        memo.set(api, v);
+        if (live) setList(v);
       })
       .catch(() => {
-        if (live && !tagsMemo.has(api)) setFailed(true);
+        if (live && !memo.has(api)) setFailed(true);
       });
     return () => {
       live = false;
     };
-  }, [api]);
+    // `pick` and `memo` are module-level per caller.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api, what]);
+  return { list, failed };
+}
+
+function FilterSheet({ onClose }: { onClose: () => void }) {
+  const { filter, setFilter, api, noteAuthor } = useHistoryView();
+  const { list: tags, failed } = useFilterList<Tags>(api, "tags", tagsMemo, (d) => (d as { tags: Tags }).tags);
+  const { list: genres, failed: genresFailed } = useFilterList<Genres>(api, "genres", genresMemo, (d) => (d as { genres: Genres }).genres);
+  const [info, setInfo] = useState(false);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ id: number; y: number; dy: number } | null>(null);
+
+
+  function toggleGenre(g: string) {
+    const genres = filter.genres.includes(g) ? filter.genres.filter((x) => x !== g) : [...filter.genres, g];
+    setFilter({ ...filter, genres });
+  }
 
   function toggleTag(t: string) {
     const tags = filter.tags.includes(t)
@@ -447,7 +468,6 @@ function FilterSheet({ onClose }: { onClose: () => void }) {
   }
 
   const heading = smallSectionHeading;
-  const row = "flex min-h-12 w-full items-center gap-3 text-left text-[15px]";
 
   return createPortal(
     <Sheet onClose={onClose} panelRef={panelRef} maxHeight="max-h-[85dvh]" label="Filter history">
@@ -462,11 +482,11 @@ function FilterSheet({ onClose }: { onClose: () => void }) {
         <div className="flex items-center justify-between px-5 pb-1 pt-3 sm:pt-5">
           <h2 className="text-lg font-semibold">Filter</h2>
           <div className="-mr-3 flex items-center">
-            {(filter.tags.length > 0 || filter.binge !== null) && (
+            {sheetFiltersOn(filter) && (
               <button
                 type="button"
                 onClick={() =>
-                  setFilter({ ...filter, tags: [], binge: null })
+                  setFilter({ ...filter, tags: [], binge: null, genres: [] })
                 }
                 className={`${quietButton} px-3 text-gray-500 hover:text-gray-300`}
               >
@@ -567,64 +587,28 @@ function FilterSheet({ onClose }: { onClose: () => void }) {
           })()}
         </div>
 
+        {/* Genres (every chosen one narrows: anime AND sci-fi) and tags
+            (any chosen one), each a search field, a handful of pills and
+            "Show all" (FilterPills). */}
+        <h3 className={`${heading} mt-5`}>Genres</h3>
+        <FilterPills
+          name="Genres"
+          items={genres ? genres.map((g) => ({ key: g.genre, label: genreName(g.genre, new Map([[g.genre, g.name]])), count: g.shows })) : genresFailed ? [] : null}
+          selected={filter.genres}
+          onToggle={toggleGenre}
+          loadingText="Loading…"
+          emptyText={genresFailed ? "Couldn’t load genres." : "No genres yet."}
+        />
+
         <h3 className={`${heading} mt-5`}>Tags</h3>
-        {tags === null ? (
-          <p className="mt-3 pb-4 text-sm text-gray-600">
-            {failed ? "Couldn’t load your tags." : "Loading…"}
-          </p>
-        ) : tags.length === 0 ? (
-          <p className="mt-3 pb-4 text-sm text-gray-600">
-            No tags on your logs yet.
-          </p>
-        ) : (
-          <ul className="mt-1 divide-y divide-white/[0.06]">
-            {/* No tag filter, the default: drawn chosen, as "Any" above. */}
-            <li>
-              <button
-                type="button"
-                role="checkbox"
-                aria-checked={filter.tags.length === 0}
-                onClick={() => setFilter({ ...filter, tags: [] })}
-                className={row}
-              >
-                <span
-                  className={`min-w-0 flex-1 truncate ${filter.tags.length === 0 ? "text-foreground" : "text-gray-300"}`}
-                >
-                  All
-                </span>
-                <span className="w-[18px] shrink-0">
-                  {filter.tags.length === 0 && <SmallCheckIcon className="h-[18px] w-[18px] text-foreground" />}
-                </span>
-              </button>
-            </li>
-            {tags.map(({ tag, count }) => {
-              const on = filter.tags.includes(tag);
-              return (
-                <li key={tag}>
-                  <button
-                    type="button"
-                    role="checkbox"
-                    aria-checked={on}
-                    onClick={() => toggleTag(tag)}
-                    className={row}
-                  >
-                    <span
-                      className={`min-w-0 flex-1 truncate ${on ? "text-foreground" : "text-gray-300"}`}
-                    >
-                      {tag}
-                    </span>
-                    <span className="shrink-0 text-xs tabular-nums text-gray-600">
-                      {count.toLocaleString()}
-                    </span>
-                    <span className="w-[18px] shrink-0">
-                      {on && <SmallCheckIcon className="h-[18px] w-[18px] text-foreground" />}
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        )}
+        <FilterPills
+          name="Tags"
+          items={tags ? tags.map((t) => ({ key: t.tag, label: t.tag, count: t.count })) : failed ? [] : null}
+          selected={filter.tags}
+          onToggle={toggleTag}
+          loadingText="Loading…"
+          emptyText={failed ? (noteAuthor ? "Couldn’t load tags." : "Couldn’t load your tags.") : noteAuthor ? "No tags on these logs." : "No tags on your logs yet."}
+        />
       </div>
 
       <div className="sheet-spacer shrink-0" />

@@ -159,6 +159,8 @@ export const COUNTERS = [
   "discover.ms",
   // Appview store (src/lib/appview/store.ts, service.ts)
   "appview.writeTx",
+  "showMeta.fillRuns",
+  "showMeta.filled",
   "appview.writeTxMs",
   "appview.writeTxFailed",
   "appview.writeThrough",

@@ -256,6 +256,9 @@ export async function loadTitles(
 export interface MatchContext {
   titles?: Titles;
   binge?: BingeLevels;
+  // The account's shows carrying every chosen genre (the appview's
+  // show_genres; src/lib/showGenres.ts). Needed for a genre filter.
+  genreShows?: ReadonlySet<string>;
 }
 
 /**
@@ -286,6 +289,7 @@ export function matchWatches(
       !(w.tags ?? []).some((t) => tags.has(t.trim().toLowerCase()))
     )
       return false;
+    if (filter.genres.length > 0 && !ctx.genreShows?.has(w.tmdbId)) return false;
     if (filter.binge !== null) {
       const level =
         view === "shows"

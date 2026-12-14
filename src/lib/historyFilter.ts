@@ -11,6 +11,7 @@
  * under Node's native TS strip-types.
  */
 import { BINGE_STAGES, type BingeLevel } from "./showStats.ts";
+import { parseGenres } from "./showGenres.ts";
 
 /**
  * The binge levels a log's season (or show) must be at: distinct, ascending,
@@ -26,9 +27,12 @@ export interface HistoryFilter {
   // Lowercase, distinct, in the order given; [] = no tag filter.
   tags: string[];
   binge: BingeFilter | null;
+  // Genre keys (./showGenres.ts: TMDB ids, "anime"), each one narrowing
+  // (AND); [] = no genre filter. `?genre=16,anime`.
+  genres: string[];
 }
 
-export const NO_FILTER: HistoryFilter = { q: "", tags: [], binge: null };
+export const NO_FILTER: HistoryFilter = { q: "", tags: [], binge: null, genres: [] };
 
 // Bounds on what a URL may ask for (anything longer is cut, not refused).
 export const Q_MAX = 100;
@@ -92,7 +96,8 @@ export function parseHistoryFilter(params: ParamsLike): HistoryFilter {
     if (tags.length >= TAGS_MAX) break;
   }
   const binge = parseBinge(params.getAll("binge"));
-  return { q, tags, binge };
+  const genres = parseGenres(params.getAll("genre"));
+  return { q, tags, binge, genres };
 }
 
 /** Next's page `searchParams` object as a ParamsLike. */
@@ -112,11 +117,12 @@ export function filterQuery(f: HistoryFilter): string {
   if (f.q) p.set("q", f.q);
   for (const t of f.tags) p.append("tag", t);
   if (f.binge) p.set("binge", bingeParam(f.binge));
+  if (f.genres.length > 0) p.set("genre", f.genres.join(","));
   return p.toString();
 }
 
 export function isFilterActive(f: HistoryFilter): boolean {
-  return f.q !== "" || f.tags.length > 0 || f.binge !== null;
+  return f.q !== "" || f.tags.length > 0 || f.binge !== null || f.genres.length > 0;
 }
 
 /** For matching: lowercase, accents dropped, whitespace collapsed. */
