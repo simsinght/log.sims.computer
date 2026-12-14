@@ -1604,3 +1604,26 @@ export function getPersonDetailForPreview(id: number, opts: PreviewAdmit): Promi
     { shared: true, admit: opts.admit },
   );
 }
+
+/**
+ * Signed-out renders (a note's link preview): only what the TMDB cache
+ * already holds, memory or disk, stale or not. Never a TMDB request, not even
+ * a background refresh; a miss throws (tmdbCache TmdbNotCached) and the
+ * caller draws without it.
+ */
+export function getShowDetailCachedOnly(id: number): Promise<ShowDetail> {
+  return tmdbCache().memo(showDetailCache, id, `/tv/${id}`, (r) => deriveShowDetail(r as TmdbShowRaw), {
+    shared: true,
+    cacheOnly: true,
+  });
+}
+
+export function getSeasonEpisodesCachedOnly(showId: number, seasonNumber: number): Promise<TmdbEpisode[]> {
+  return tmdbCache().memo(
+    seasonEpisodesCache,
+    `${showId}:${seasonNumber}`,
+    `/tv/${showId}/season/${seasonNumber}`,
+    (r) => deriveSeasonEpisodes(showId, seasonNumber, r as { episodes?: TmdbEpisodeRaw[] }),
+    { shared: true, cacheOnly: true },
+  );
+}

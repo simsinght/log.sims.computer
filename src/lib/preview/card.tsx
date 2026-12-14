@@ -127,6 +127,10 @@ function Lines({ text, layout, maxWidth }: { text: PreviewText; layout: CardLayo
 export interface CardInput {
   layout: CardLayout;
   text: PreviewText;
+  /** The "note" layout's own parts (./data.ts PreviewData.note). */
+  note?: { text: string; authorName: string; line: string; episodeTitle: string | null };
+  /** The author's avatar (data: URI) for the "note" layout, or null. */
+  avatar?: string | null;
   /** data: URIs (./remoteImage.ts), or null. */
   photo: string | null;
   poster: string | null;
@@ -250,11 +254,98 @@ function Portrait({ input, mark }: { input: CardInput; mark: string }) {
   );
 }
 
+
+/** How much of a note the card draws: about four lines, word boundary, "…". */
+export const NOTE_CARD_CHARS = 270;
+
+function NoteCard({ input, mark }: { input: CardInput; mark: string }) {
+  const { photo, avatar } = input;
+  const n = input.note!;
+  const line = drawable(n.line, 70);
+  const title = n.episodeTitle ? drawable(n.episodeTitle, 60) : "";
+  const text = drawable(n.text, NOTE_CARD_CHARS);
+  const author = drawable(n.authorName, 40);
+  const initial = [...author][0]?.toUpperCase() ?? "";
+  return (
+    <div style={{ width: CARD_WIDTH, height: CARD_HEIGHT, display: "flex", position: "relative", background: BG }}>
+      {photo ? (
+        // eslint-disable-next-line @next/next/no-img-element, jsx-a11y/alt-text
+        <img src={photo} width={CARD_WIDTH} height={675} style={{ position: "absolute", top: -22, left: 0, objectFit: "cover" }} />
+      ) : (
+        <div
+          style={{
+            position: "absolute",
+            top: 0,
+            left: 0,
+            width: CARD_WIDTH,
+            height: CARD_HEIGHT,
+            backgroundImage: "linear-gradient(135deg, #1c1c1c 0%, #0a0a0a 70%)",
+          }}
+        />
+      )}
+      {photo ? (
+        // The note page's header: the art fading into the page's dark
+        // background, here deeper so four lines of text stay readable.
+        <div
+          style={{
+            position: "absolute",
+            top: 0,
+            left: 0,
+            width: CARD_WIDTH,
+            height: CARD_HEIGHT,
+            backgroundImage:
+              "linear-gradient(to top, rgba(10,10,10,0.97) 0%, rgba(10,10,10,0.9) 45%, rgba(10,10,10,0.55) 72%, rgba(10,10,10,0.35) 100%)",
+          }}
+        />
+      ) : null}
+      <Mark src={mark} onPhoto={Boolean(photo)} />
+      <div style={{ position: "absolute", left: 56, right: 56, bottom: 46, display: "flex", flexDirection: "column" }}>
+        {line ? <div style={{ fontSize: 28, color: "#a3a3a3", display: "block", lineClamp: 1 }}>{line}</div> : null}
+        {title ? (
+          <div style={{ fontSize: 44, color: "#ffffff", marginTop: 8, lineHeight: 1.1, letterSpacing: -0.5, display: "block", lineClamp: 1 }}>
+            {title}
+          </div>
+        ) : null}
+        <div style={{ fontSize: 34, color: FG, marginTop: 22, lineHeight: 1.32, display: "block", lineClamp: 4 }}>{text}</div>
+        <div style={{ display: "flex", alignItems: "center", marginTop: 26 }}>
+          {avatar ? (
+            // eslint-disable-next-line @next/next/no-img-element, jsx-a11y/alt-text
+            <img src={avatar} width={48} height={48} style={{ borderRadius: 24, objectFit: "cover" }} />
+          ) : (
+            <div
+              style={{
+                width: 48,
+                height: 48,
+                borderRadius: 24,
+                background: "#262626",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                fontSize: 24,
+                color: "#a3a3a3",
+              }}
+            >
+              {initial}
+            </div>
+          )}
+          <div style={{ marginLeft: 14, fontSize: 28, color: MUTED }}>{author}</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** The card as JPEG bytes. Throws on a render failure. */
 export async function renderCard(input: CardInput): Promise<Uint8Array> {
   const { font, mark } = loadAssets();
   const element =
-    input.layout === "backdrop" ? <Backdrop input={input} mark={mark} /> : <Portrait input={input} mark={mark} />;
+    input.layout === "backdrop" ? (
+      <Backdrop input={input} mark={mark} />
+    ) : input.layout === "note" && input.note ? (
+      <NoteCard input={input} mark={mark} />
+    ) : (
+      <Portrait input={input} mark={mark} />
+    );
   const res = new ImageResponse(
     <div style={{ display: "flex", fontFamily: "Arimo", width: CARD_WIDTH, height: CARD_HEIGHT }}>{element}</div>,
     {
