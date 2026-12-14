@@ -20,7 +20,8 @@ import EpisodeTitleRow, {
 import { favoriteRkey } from "@/lib/favorites";
 import PeopleRow from "@/components/PeopleRow";
 import ClampedText from "@/components/ClampedText";
-import { EpisodeNote, FriendNotes } from "@/components/ShowNotes";
+import { EpisodeNote, NotesHere, WatchedBy } from "@/components/ShowNotes";
+import { WATCHED_BY_ENABLED } from "@/lib/notesHere";
 import { getShowWatchState } from "@/lib/showState";
 import { adjacentEpisodes } from "@/lib/episodeNav";
 import {
@@ -290,7 +291,25 @@ export default async function EpisodePage({
                 </span>
               </span>
             </h1>
-            {meta && <p className="mt-1 text-sm text-gray-500">{meta}</p>}
+            {/* The air date and runtime, and on the same line who you follow
+                on tvlog watched it (the avatar stack; its 44px tap area hangs
+                over the line without growing it). */}
+            {(meta || (state.signedIn && WATCHED_BY_ENABLED)) && (
+              <div className="mt-1 flex min-h-5 items-center gap-3">
+                {meta && <p className="text-sm text-gray-500">{meta}</p>}
+                {state.signedIn && WATCHED_BY_ENABLED && (
+                  <Suspense fallback={null}>
+                    <WatchedBy
+                      tmdbId={show.tmdbId}
+                      season={seasonNumber}
+                      episode={episodeNumber}
+                      what={`${show.title} · S${seasonNumber}E${episodeNumber}`}
+                      className="-my-3"
+                    />
+                  </Suspense>
+                )}
+              </div>
+            )}
           </EpisodeTitleRow>
 
           {/* Straight under the title/Log control: below the people lists it
@@ -303,7 +322,7 @@ export default async function EpisodePage({
             <PeopleRow
               idPrefix="episode-people"
               groups={[
-                { id: "guests", label: "Guest stars", people: detail.guestStars },
+                { id: "guests", label: "Guests", people: detail.guestStars },
                 { id: "cast", label: "Cast", people: detail.cast },
                 { id: "crew", label: "Crew", people: detail.crew },
               ]}
@@ -324,10 +343,10 @@ export default async function EpisodePage({
               />
             </Suspense>
           )}
-          {/* Friends' notes on this episode: their own boundary, a hard time budget, nothing on failure. */}
+          {/* Notes on this episode: Friends | You (friends' notes have a hard time budget). */}
           {state.signedIn && (
             <Suspense fallback={null}>
-              <FriendNotes tmdbId={show.tmdbId} season={seasonNumber} episode={episodeNumber} />
+              <NotesHere tmdbId={show.tmdbId} season={seasonNumber} episode={episodeNumber} />
             </Suspense>
           )}
 

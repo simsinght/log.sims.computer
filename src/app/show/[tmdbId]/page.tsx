@@ -28,7 +28,8 @@ import PeopleRow from "@/components/PeopleRow";
 import PersonEpisodes, {
   personEpisodeGroups,
 } from "@/components/PersonEpisodes";
-import { FriendNotes, ShowNotes } from "@/components/ShowNotes";
+import { NotesHere, WatchedBy } from "@/components/ShowNotes";
+import { WATCHED_BY_ENABLED } from "@/lib/notesHere";
 import { getShowWatchState } from "@/lib/showState";
 import { getShowDiaryWatches } from "@/lib/showNotes";
 import { firstWatchedAt } from "@/lib/watchIndex";
@@ -205,12 +206,24 @@ export default async function ShowPage({
             {show.posterUrl && (
               <PosterLightbox url={show.posterUrl} largeUrl={tmdbImageUrl(show.posterPath, "w780")} alt={show.title} />
             )}
-            <div className="min-w-0">
+            {/* The title column takes the width up to Share, so the Watched by
+                stack sits at its right edge whatever the title's length. */}
+            <div className="min-w-0 flex-1">
               <h1 className="text-2xl font-bold leading-tight tracking-tight sm:text-3xl">
                 {show.title}
               </h1>
-              {show.year && (
-                <p className="mt-1 text-gray-400">{show.year}</p>
+              {/* The year, and on the same line, right-aligned, who you
+                  follow on tvlog watched it (the avatar stack; its 44px tap
+                  area hangs over the line without growing it). */}
+              {(show.year || (state.signedIn && WATCHED_BY_ENABLED)) && (
+                <div className="mt-1 flex min-h-6 items-center justify-between gap-3">
+                  {show.year ? <p className="text-gray-400">{show.year}</p> : <span />}
+                  {state.signedIn && WATCHED_BY_ENABLED && (
+                    <Suspense fallback={null}>
+                      <WatchedBy tmdbId={show.tmdbId} what={show.title} className="-my-2.5" />
+                    </Suspense>
+                  )}
+                </div>
               )}
               {/* Beside the poster, under the year: the watchlist control
                   and the heart on one line. */}
@@ -228,6 +241,7 @@ export default async function ShowPage({
                   )}
                 </div>
               )}
+
             </div>
             {/* Level with the title's first line, at the column's right
                 edge; the 44px tap target is pulled back in. */}
@@ -306,13 +320,10 @@ export default async function ShowPage({
 
         {!unfurled && people}
 
-        {/* Streams in after the page: the first read builds the diary index. */}
+        {/* Notes: Friends | You. Streams in after the page (the first read
+            builds the diary index; friends' notes have a hard time budget). */}
         <Suspense fallback={null}>
-          <ShowNotes tmdbId={show.tmdbId} diary={diary} />
-        </Suspense>
-        {/* Friends' notes: their own boundary, a hard time budget, nothing on failure. */}
-        <Suspense fallback={null}>
-          <FriendNotes tmdbId={show.tmdbId} />
+          <NotesHere tmdbId={show.tmdbId} diary={diary} />
         </Suspense>
       </div>
     </Page>

@@ -570,14 +570,14 @@ console.log("store: schema ladder (v3 watched_precision, v4 private_notes, v5 ne
       follows: names.includes("tv_follows") && accountCols.includes("follows_indexed_at"),
     };
   };
-  check("ladder ends at v16", SCHEMA_VERSION === 16, SCHEMA_VERSION);
+  check("ladder ends at v17", SCHEMA_VERSION === 17, SCHEMA_VERSION);
 
   // A fresh database runs every step.
   {
     const fdir = fs.mkdtempSync(path.join(os.tmpdir(), "appview-fresh-"));
     const ffile = path.join(fdir, "appview.sqlite");
     const fresh = openStore(ffile);
-    check("fresh database ends at v16", fresh.schemaVersion() === 16, fresh.schemaVersion());
+    check("fresh database ends at v17", fresh.schemaVersion() === 17, fresh.schemaVersion());
     fresh.close();
     const t = tables(ffile);
     check("fresh: watched_precision + private_notes + network + favorites + follows tables", t.precision && t.privateNotes && t.network && t.favorites && t.follows, t);
@@ -614,7 +614,7 @@ console.log("store: schema ladder (v3 watched_precision, v4 private_notes, v5 ne
     const { mdir, mfile, M } = older(from);
     const mig = openStore(mfile);
     const got = mig.watchesPage(M, { limit: 10 }).watches.map((x) => `${x.rkey}:${x.watchedAtPrecision ?? "-"}`).sort();
-    check(`v${from} migrates to v16`, mig.schemaVersion() === 16, mig.schemaVersion());
+    check(`v${from} migrates to v17`, mig.schemaVersion() === 17, mig.schemaVersion());
     check(`v${from}: watched_precision filled (unknown value / no watchedAt -> NULL)`, got.join() === "3m1:-,3m2:year,3m3:-,3m4:-", got);
     mig.setPrivateNote(M, "3m1", "p", 1);
     check(`v${from}: private_notes usable, apart from watches.note`, mig.privateNotes(M).get("3m1") === "p" && mig.derivedCounts(M).notes === 0);
@@ -622,7 +622,7 @@ console.log("store: schema ladder (v3 watched_precision, v4 private_notes, v5 ne
     const t = tables(mfile);
     check(`v${from}: every step applied`, t.precision && t.privateNotes && t.network && t.favorites && t.follows, t);
     const again = openStore(mfile);
-    check(`v${from}: reopen at v16 keeps the private note`, again.schemaVersion() === 16 && again.privateNotes(M).get("3m1") === "p");
+    check(`v${from}: reopen at v17 keeps the private note`, again.schemaVersion() === 17 && again.privateNotes(M).get("3m1") === "p");
     again.close();
     fs.rmSync(mdir, { recursive: true, force: true });
   }
@@ -653,7 +653,7 @@ console.log("store: v6 -> v7 drops the Popfeed list rows, keeps the rest");
   raw.exec("DROP INDEX list_items_by_position; ALTER TABLE list_items DROP COLUMN position; DROP TABLE favorites; CREATE TABLE favorites (did TEXT NOT NULL, rkey TEXT NOT NULL, tmdb_id INTEGER NOT NULL, season INTEGER, episode INTEGER, title TEXT, poster_url TEXT, created_at TEXT NOT NULL, created_ms INTEGER NOT NULL, PRIMARY KEY (did, rkey)) WITHOUT ROWID; CREATE INDEX favorites_by_time ON favorites (did, created_ms DESC); PRAGMA user_version = 6;");
   raw.close();
   const mig = openStore(mfile);
-  check("v6 -> v7 (-> v16)", mig.schemaVersion() === 16, mig.schemaVersion());
+  check("v6 -> v7 (-> v17)", mig.schemaVersion() === 17, mig.schemaVersion());
   check("v7: Popfeed list items gone", mig.listItemRecords(M, {}).length === 0 && mig.listItemsByType(M, "watched_tv_shows").length === 0);
   check("v7: Popfeed lists gone; no own lists yet", mig.listRecordsRaw(M).length === 0 && mig.lists(M).length === 0 && !mig.hasOwnLists(M));
   check("v7: diary and shared watchlist kept", mig.derivedCounts(M).watches === 1 && mig.listItemsByType(M, "shared_watchlist").length === 1);

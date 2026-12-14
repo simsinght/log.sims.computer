@@ -1,5 +1,5 @@
 /**
- * Show metadata for History's genre filter (schema v16): per TMDB show, its
+ * Show metadata for History's genre filter (schema v17): per TMDB show, its
  * genre keys (../showGenres.ts: TMDB genre ids, plus the derived "anime"),
  * original language and origin countries, from show details tvlog already
  * fetches (src/lib/tmdb.ts onShowDetail: every derived detail, network or

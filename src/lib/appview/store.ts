@@ -12,6 +12,7 @@
  *   ./favoritesStore.ts      favorite reads
  *   ./privateNotesStore.ts   private notes (owner-only)
  *   ./friendNotesStore.ts    friends-note metadata, friend_spaces
+ *   ./peopleHereStore.ts     mutuals' public notes and who watched, per page
  *   ./followsStore.ts        tvlog follows (tv_follows)
  *   ./suggestionsStore.ts    Bluesky suggestions (suggest_*, bsky_follows, follow_lists)
  *   ./networkStore.ts        the Activity row's network index (network_*, follows)
@@ -45,6 +46,7 @@ import { accountsStore } from "./accountsStore.ts";
 import { favoritesStore } from "./favoritesStore.ts";
 import { followsStore } from "./followsStore.ts";
 import { friendNotesStore } from "./friendNotesStore.ts";
+import { peopleHereStore } from "./peopleHereStore.ts";
 import { listsStore } from "./listsStore.ts";
 import { membersStore } from "./membersStore.ts";
 import { networkStore } from "./networkStore.ts";
@@ -537,7 +539,16 @@ const MIGRATIONS: string[] = [
   // 15: replies on notes (./repliesStore.ts): note_replies (DIDs, keys,
   // times; text only for a public reply, which is a public record).
   REPLIES_MIGRATION,
-  // 16: show metadata for History's genre filter (./showMetaStore.ts):
+  // 16: the Notes section of show / season / episode pages (All | Following
+  // | You, ./peopleHereStore.ts): everyone's public notes on one show, or one
+  // episode, newest first, read along an index in watch order with a LIMIT
+  // (the existing ones all lead with the account).
+  `
+  CREATE INDEX IF NOT EXISTS watches_notes_by_show ON watches (tmdb_id, watched_ms) WHERE has_note = 1;
+  CREATE INDEX IF NOT EXISTS watches_notes_by_episode ON watches (tmdb_id, season, episode, watched_ms) WHERE has_note = 1;
+  CREATE INDEX IF NOT EXISTS network_logs_by_show ON network_logs (tmdb_id, season, episode, watched_ms);
+  `,
+  // 17: show metadata for History's genre filter (./showMetaStore.ts):
   // show_meta, show_genres (genre key -> show), genre_names. Shared across
   // accounts; filled from TMDB show details as they are read.
   SHOW_META_MIGRATION,
@@ -654,7 +665,7 @@ function makeStore(db: DatabaseSync, file: string) {
     ...socialStore(q, tx),
     // Replies on notes (schema v15).
     ...repliesStore(q, tx),
-    // Show genres for History's genre filter (schema v16).
+    // Show genres for History's genre filter (schema v17).
     ...showMetaStore(q, tx),
 
     ...accountsStore(q),
@@ -665,6 +676,7 @@ function makeStore(db: DatabaseSync, file: string) {
     ...privateNotesStore(q, tx),
     ...friendNotesStore(q, tx),
     ...followsStore(q),
+    ...peopleHereStore(q),
     ...suggestionsStore(q, tx),
     ...networkStore(q, tx),
     ...discoverStore(q, tx),
