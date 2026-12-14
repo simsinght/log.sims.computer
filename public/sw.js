@@ -434,9 +434,11 @@ async function handleNavigation(event, url) {
   const req = event.request;
   const saveable = url.pathname !== "/login";
   const sentAt = Date.now();
-  const saved = saveable ? await savedPage(req.url) : undefined;
+  // The request goes out first; the saved copy is looked up meanwhile (a
+  // cache read on a phone can take tens of ms, and every page waited on it).
   // Redirects come back as opaque redirects and pass straight to the browser.
   const network = tryNetwork(req);
+  const saved = saveable ? await savedPage(req.url) : undefined;
 
   const saveFrom = async (res) => {
     if (!saveable || !savable(res)) return;
@@ -486,11 +488,14 @@ async function handleNavigation(event, url) {
 
 async function handlePayload(event) {
   const req = event.request;
+  const sentAt = Date.now();
+  // The request goes out before the saved copy is looked up (see
+  // handleNavigation): a fresh page never waits on the cache.
+  const network = tryNetwork(req);
   const meta = await loadMeta();
   // Key: the full URL. Next's `_rsc` param is a hash of the router headers
   // (state tree, Next-Url, prefetch flags), so a URL match is an exact match.
   const key = req.url;
-  const sentAt = Date.now();
   const saved =
     meta.account && meta.build
       ? await caches.match(key, {
@@ -499,7 +504,6 @@ async function handlePayload(event) {
         })
       : undefined;
 
-  const network = tryNetwork(req);
   // Only while the server is known to be down do we stop waiting early.
   const first =
     saved && serverLooksDown()
