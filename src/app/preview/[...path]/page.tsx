@@ -7,6 +7,9 @@ import { requestOrigin } from "@/lib/requestOrigin";
 import { loadPreview, type PreviewData } from "@/lib/preview/data";
 import { ogImageUrl, previewTargetForPath } from "@/lib/preview/targets";
 import { DEFAULT_CARD, DESCRIPTION } from "@/lib/siteCopy";
+import { publicNote, publicProfile } from "@/lib/signedOut";
+import { PublicNoteView, PublicProfileView } from "@/components/PublicViews";
+import { count } from "@/lib/metrics/counters";
 
 // The preview shell: what a signed-out request for a shareable page gets
 // (the middleware rewrites /show/1 → /preview/show/1; a direct request for
@@ -79,6 +82,32 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function PreviewShell({ params }: Props) {
   const pathname = await pagePath(params);
+  // A public note and a profile tvlog indexes: their full read-only views
+  // (src/lib/signedOut.ts: the index and caches only). Anything else, the
+  // thin shell below, the same for every kind of "nothing to show".
+  const target = previewTargetForPath(pathname);
+  if (target?.kind === "note") {
+    const note = await publicNote(target.author, target.rkey);
+    if (note) {
+      count("signedOut.notes");
+      return (
+        <main className="flex-1 bg-background text-foreground">
+          <PublicNoteView note={note} path={pathname} />
+        </main>
+      );
+    }
+  } else if (target?.kind === "profile") {
+    const profile = await publicProfile(target.actor);
+    if (profile) {
+      count("signedOut.profiles");
+      return (
+        <main className="flex-1 bg-background text-foreground">
+          <PublicProfileView profile={profile} path={pathname} />
+        </main>
+      );
+    }
+  }
+  if (target?.kind === "note" || target?.kind === "profile") count("signedOut.generic");
   const data = await preview(pathname);
   // A note: "<Name> on <Show> · S2E2", the clamped text under it (never the whole note).
   const heading = data ? (data.image.kind === "note" ? data.text.title : data.text.heading) : "tvlog";

@@ -113,6 +113,10 @@ function errName(err: unknown): string {
 // --- the index ----------------------------------------------------------------------
 
 /** The index's answer for `did`, or null when it can't give one (not held, not ready, a space diary). */
+export function personDataFromIndex(did: string): PersonData | null {
+  return fromIndex(did);
+}
+
 function fromIndex(did: string): PersonData | null {
   const store = getStore();
   if (!store) return null;

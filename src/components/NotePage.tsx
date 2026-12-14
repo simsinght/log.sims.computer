@@ -65,90 +65,7 @@ export default function NoteView({ note, viewer }: { note: NotePageData; viewer:
 
   return (
     <article data-note-page={note.audience}>
-      {/* The episode's still (else the show's backdrop), full bleed at the
-          top and under the header on a phone, as the episode page does;
-          its box is fixed (16:9), so nothing moves when it loads. Fades into
-          the page at its bottom edge. No image: none, and the block below
-          simply starts at the top. */}
-      {note.stillUrl && (
-        <div className="hero-under-header relative -mx-4 aspect-video overflow-hidden sm:mx-0 sm:rounded-lg" data-note-art>
-          <Image src={note.stillUrl} alt="" fill priority sizes="(min-width: 672px) 672px, 100vw" className="object-cover" />
-          <div aria-hidden className="absolute inset-x-0 bottom-0 h-2/3 bg-gradient-to-t from-background via-background/60 to-transparent" />
-        </div>
-      )}
-
-      {/* Who, what and when on the left; the show's (or season's) poster on
-          the right, top-aligned with the author. */}
-      <div className={`flex items-start gap-4 ${note.stillUrl ? "-mt-10 relative" : "pt-6 sm:pt-8"}`}>
-        <div className="min-w-0 flex-1">
-          <Link
-            href={profileHref(note.author.handle ?? note.author.did)}
-            prefetch={false}
-            className="inline-flex max-w-full items-center gap-2 text-sm text-gray-200 transition-colors hover:text-white"
-          >
-            <span className="relative inline-flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#2a2a2a] text-[11px] font-semibold text-gray-300">
-              {note.author.avatar ? (
-                <Image src={note.author.avatar} alt="" fill sizes="24px" className="object-cover" />
-              ) : (
-                <span aria-hidden>{initials(note.author.name).slice(0, 1)}</span>
-              )}
-            </span>
-            <span className="min-w-0 truncate font-medium">{note.author.name}</span>
-          </Link>
-
-          {/* What it is on: a small grey line above the title says where
-              ("The Hunting Wives · S2E2", "The Hunting Wives · Season 2",
-              each part a link), and the title is the episode's own name
-              (a season or show note: the show). One notch above the note's
-              17px reading type, so a long name sits easily beside the poster. */}
-          {(ep || note.season !== null) && (
-            <p className="mt-3 text-sm text-gray-400">
-              <Link href={showHref(note.tmdbId)} prefetch={false} className="transition-colors hover:text-gray-200">
-                {note.title ?? "Show"}
-              </Link>
-              <span className="text-gray-600"> · </span>
-              {ep ? (
-                <Link href={epHref} prefetch={false} className="tabular-nums transition-colors hover:text-gray-200" data-note-episode-code>
-                  {ep}
-                </Link>
-              ) : (
-                <Link href={seasonHref(note.tmdbId, note.season as number)} prefetch={false} className="transition-colors hover:text-gray-200">
-                  Season {note.season}
-                </Link>
-              )}
-            </p>
-          )}
-          <h1 className={`${ep || note.season !== null ? "mt-0.5" : "mt-3"} break-words text-xl font-bold leading-snug tracking-tight`}>
-            {ep ? (
-              <Link href={epHref} prefetch={false} className="transition-colors hover:text-gray-300" data-note-episode>
-                {note.episodeTitle ?? `Episode ${note.episode}`}
-              </Link>
-            ) : (
-              <Link href={showHref(note.tmdbId)} prefetch={false} className="transition-colors hover:text-gray-300">
-                {note.title ?? "Show"}
-              </Link>
-            )}
-          </h1>
-
-          <p className="mt-2 text-sm text-gray-500" data-note-watched>
-            <WatchedLine iso={note.watchedAt} precision={note.precision} rewatch={note.rewatch} />
-            {home && <span className="text-gray-600"> · </span>}
-            {home && <span data-note-home>{home}</span>}
-          </p>
-        </div>
-
-        {note.posterUrl && (
-          <Link
-            href={showHref(note.tmdbId)}
-            prefetch={false}
-            aria-label={note.title ?? "Show"}
-            className="relative mt-1 aspect-[2/3] w-[26%] max-w-[120px] shrink-0 overflow-hidden rounded-md bg-raised ring-1 ring-white/10"
-            data-note-poster
-          >
-            <Image src={note.posterUrl} alt="" fill sizes="120px" className="object-cover" />
-          </Link>
-        )}
-      </div>
+      <NoteHead note={note} home={home} />
 
       {editing ? (
         <div className="mt-3" data-note-editor>
@@ -279,13 +196,128 @@ export default function NoteView({ note, viewer }: { note: NotePageData; viewer:
   );
 }
 
+
+export interface NoteHeadData {
+  author: { did: string; name: string; handle: string | null; avatar: string | null };
+  tmdbId: number;
+  title: string | null;
+  episodeTitle: string | null;
+  season: number | null;
+  episode: number | null;
+  watchedAt: string | null;
+  precision: "day" | "month" | "year" | null;
+  rewatch: boolean;
+  stillUrl: string | null;
+  posterUrl: string | null;
+}
+
+/**
+ * The note page's head: the still full bleed, then who wrote it, what it is
+ * on and when it was watched, with the poster at the right. Shared by the
+ * signed-in page and the signed-out read-only one (src/app/preview).
+ */
+export function NoteHead({ note, home }: { note: NoteHeadData; home: string | null }) {
+  const ep = note.season !== null && note.episode !== null ? `S${note.season}E${note.episode}` : null;
+  const epHref =
+    note.season !== null && note.episode !== null ? episodeHref(note.tmdbId, note.season, note.episode) : showHref(note.tmdbId);
+  return (
+    <>
+      {/* The episode's still (else the show's backdrop), full bleed at the
+          top and under the header on a phone, as the episode page does;
+          its box is fixed (16:9), so nothing moves when it loads. Fades into
+          the page at its bottom edge. No image: none, and the block below
+          simply starts at the top. */}
+      {note.stillUrl && (
+        <div className="hero-under-header relative -mx-4 aspect-video overflow-hidden sm:mx-0 sm:rounded-lg" data-note-art>
+          <Image src={note.stillUrl} alt="" fill priority sizes="(min-width: 672px) 672px, 100vw" className="object-cover" />
+          <div aria-hidden className="absolute inset-x-0 bottom-0 h-2/3 bg-gradient-to-t from-background via-background/60 to-transparent" />
+        </div>
+      )}
+
+      {/* Who, what and when on the left; the show's (or season's) poster on
+          the right, top-aligned with the author. */}
+      <div className={`flex items-start gap-4 ${note.stillUrl ? "-mt-10 relative" : "pt-6 sm:pt-8"}`}>
+        <div className="min-w-0 flex-1">
+          <Link
+            href={profileHref(note.author.handle ?? note.author.did)}
+            prefetch={false}
+            className="inline-flex max-w-full items-center gap-2 text-sm text-gray-200 transition-colors hover:text-white"
+          >
+            <span className="relative inline-flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#2a2a2a] text-[11px] font-semibold text-gray-300">
+              {note.author.avatar ? (
+                <Image src={note.author.avatar} alt="" fill sizes="24px" className="object-cover" />
+              ) : (
+                <span aria-hidden>{initials(note.author.name).slice(0, 1)}</span>
+              )}
+            </span>
+            <span className="min-w-0 truncate font-medium">{note.author.name}</span>
+          </Link>
+
+          {/* What it is on: a small grey line above the title says where
+              ("The Hunting Wives · S2E2", "The Hunting Wives · Season 2",
+              each part a link), and the title is the episode's own name
+              (a season or show note: the show). One notch above the note's
+              17px reading type, so a long name sits easily beside the poster. */}
+          {(ep || note.season !== null) && (
+            <p className="mt-3 text-sm text-gray-400">
+              <Link href={showHref(note.tmdbId)} prefetch={false} className="transition-colors hover:text-gray-200">
+                {note.title ?? "Show"}
+              </Link>
+              <span className="text-gray-600"> · </span>
+              {ep ? (
+                <Link href={epHref} prefetch={false} className="tabular-nums transition-colors hover:text-gray-200" data-note-episode-code>
+                  {ep}
+                </Link>
+              ) : (
+                <Link href={seasonHref(note.tmdbId, note.season as number)} prefetch={false} className="transition-colors hover:text-gray-200">
+                  Season {note.season}
+                </Link>
+              )}
+            </p>
+          )}
+          <h1 className={`${ep || note.season !== null ? "mt-0.5" : "mt-3"} break-words text-xl font-bold leading-snug tracking-tight`}>
+            {ep ? (
+              <Link href={epHref} prefetch={false} className="transition-colors hover:text-gray-300" data-note-episode>
+                {note.episodeTitle ?? `Episode ${note.episode}`}
+              </Link>
+            ) : (
+              <Link href={showHref(note.tmdbId)} prefetch={false} className="transition-colors hover:text-gray-300">
+                {note.title ?? "Show"}
+              </Link>
+            )}
+          </h1>
+
+          <p className="mt-2 text-sm text-gray-500" data-note-watched>
+            <WatchedLine iso={note.watchedAt} precision={note.precision} rewatch={note.rewatch} />
+            {home && <span className="text-gray-600"> · </span>}
+            {home && <span data-note-home>{home}</span>}
+          </p>
+        </div>
+
+        {note.posterUrl && (
+          <Link
+            href={showHref(note.tmdbId)}
+            prefetch={false}
+            aria-label={note.title ?? "Show"}
+            className="relative mt-1 aspect-[2/3] w-[26%] max-w-[120px] shrink-0 overflow-hidden rounded-md bg-raised ring-1 ring-white/10"
+            data-note-poster
+          >
+            <Image src={note.posterUrl} alt="" fill sizes="120px" className="object-cover" />
+          </Link>
+        )}
+      </div>
+
+    </>
+  );
+}
+
 /**
  * The log's tags as luggage tags: each a small label with a pointed, punched
  * left end (.note-tag in globals.css), wrapping to more lines when there are
  * many. Each links to that tag's watches (`hrefFor`: your History, or the
  * author's history, filtered by it); with no `hrefFor`, plain labels.
  */
-function NoteTags({ tags, hrefFor }: { tags?: string[]; hrefFor: ((tag: string) => string) | null }) {
+export function NoteTags({ tags, hrefFor }: { tags?: string[]; hrefFor: ((tag: string) => string) | null }) {
   const own = (tags ?? []).filter(isOwnTag);
   if (own.length === 0) return null;
   return (
@@ -315,7 +347,7 @@ function NoteTags({ tags, hrefFor }: { tags?: string[]; hrefFor: ((tag: string) 
  * ("Watched"). The day is placed in the viewer's timezone once mounted (the
  * server renders UTC first, as WatchDate does).
  */
-function WatchedLine({ iso, precision, rewatch }: { iso: string | null; precision: "day" | "month" | "year" | null; rewatch: boolean }) {
+export function WatchedLine({ iso, precision, rewatch }: { iso: string | null; precision: "day" | "month" | "year" | null; rewatch: boolean }) {
   const format = (timeZone?: string) => {
     const d = iso ? new Date(iso) : null;
     if (!d || Number.isNaN(d.getTime())) return "";
