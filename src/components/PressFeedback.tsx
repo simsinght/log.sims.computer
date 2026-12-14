@@ -72,13 +72,27 @@ export default function PressFeedback() {
       }, PREFETCH_HOLD_MS);
     };
     const cancelHold = () => window.clearTimeout(hold);
+    // Two phases. Capture (before Link's own handler, which always cancels
+    // the default) decides whether this is a plain in-app link click; the
+    // window bubble listener then marks it, so a click that something
+    // stopped on the way (the Discover poster menu swallows the click that
+    // ends its hold) is no navigation and leaves nothing pending.
+    let candidate: { e: MouseEvent; a: HTMLAnchorElement; from: string } | null = null;
     const onClick = (e: MouseEvent) => {
+      candidate = null;
       if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
       const a = navLink(e.target);
       if (!a) return;
+      candidate = { e, a, from: location.href };
+    };
+    const onClickArrived = (e: MouseEvent) => {
+      const c = candidate;
+      candidate = null;
+      if (!c || c.e !== e) return;
+      const a = c.a;
       clearPending();
       pending = a;
-      pendingFrom = location.href;
+      pendingFrom = c.from;
       pendingAt = Date.now();
       a.setAttribute("data-pending", "");
       frame = requestAnimationFrame(watch);
@@ -90,6 +104,7 @@ export default function PressFeedback() {
     document.addEventListener("touchcancel", cancelHold, { passive: true });
     // Capture: runs before Link's own handler, whatever it then does.
     document.addEventListener("click", onClick, true);
+    window.addEventListener("click", onClickArrived);
     window.addEventListener("pageshow", clearPending);
     return () => {
       window.clearTimeout(hold);
@@ -99,6 +114,7 @@ export default function PressFeedback() {
       document.removeEventListener("touchend", cancelHold);
       document.removeEventListener("touchcancel", cancelHold);
       document.removeEventListener("click", onClick, true);
+      window.removeEventListener("click", onClickArrived);
       window.removeEventListener("pageshow", clearPending);
     };
   }, [router]);
