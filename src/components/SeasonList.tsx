@@ -34,7 +34,7 @@ export default function SeasonList({
           <Link
             href={seasonHref(tmdbId, season.seasonNumber)}
             prefetch={false}
-            className="group flex items-center gap-3 py-2.5"
+            className="press-row group -mx-2 flex items-center gap-3 rounded-md px-2 py-2.5"
           >
             <Poster url={season.posterUrl} sizes="40px" box={THUMB_POSTER_BOX} fallback={null} />
             <span className="min-w-0 flex-1">

@@ -8,6 +8,9 @@ import { watching as readWatching } from "@/lib/appview/readers";
 import Watching from "@/components/Watching";
 import DiscoverRow from "@/components/DiscoverRow";
 import FriendsRow from "@/components/FriendsRow";
+import HomeFreshness from "@/components/HomeFreshness";
+import PullToRefresh from "@/components/PullToRefresh";
+import { notificationsStamp } from "@/lib/notifications/server";
 import {
   friendsRowFor,
   suggestionsFor,
@@ -45,6 +48,11 @@ export default async function Home({
   // tiles of suggested people): local queries (plus cached show details),
   // bounded the same way; never a per-person network call. Bluesky follows
   // are read only for a viewer who opted in (Settings → Find friends).
+  // The notifications stamp first: read before the rows, so anything newer
+  // the bell sees later is surely missing from them (HomeFreshness then
+  // refreshes the page; at worst once for nothing).
+  const notifyStamp = notificationsStamp(session.did);
+  const renderedAt = Date.now();
   const friends = friendsRowFor(session.did);
   const people = suggestionsFor(session.did);
 
@@ -82,12 +90,12 @@ export default async function Home({
   });
 
   return (
-    <HomeView
-      watching={watching}
-      discover={discover}
-      friends={activity}
-      people={await people}
-    />
+    <>
+      <HomeFreshness stamp={notifyStamp} renderedAt={renderedAt} />
+      <PullToRefresh>
+        <HomeView watching={watching} discover={discover} friends={activity} people={await people} />
+      </PullToRefresh>
+    </>
   );
 }
 

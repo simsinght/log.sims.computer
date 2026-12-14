@@ -6,9 +6,11 @@ import BingeBadge from "@/components/BingeBadge";
 import { useHistoryView } from "@/components/HistoryView";
 import { Sheet, SheetHandle } from "@/components/ui/Sheet";
 import {
+  ALL_BINGE_LEVELS,
   bingeFilterLabel,
+  isAllBinge,
   Q_MAX,
-  type BingeFilter,
+  toggleBingeLevel,
   type HistoryFilter,
 } from "@/lib/historyFilter";
 import {
@@ -46,12 +48,6 @@ function activeLabel(f: HistoryFilter): string {
   );
 }
 
-const STAGE_LEVEL: Record<Exclude<BingeFilter, "any">, BingeLevel> = {
-  smoldering: 1,
-  flickering: 2,
-  kindling: 3,
-  fire: 4,
-};
 
 const fieldClass =
   "glass-float flex h-12 min-w-0 flex-1 items-center rounded-full pl-4";
@@ -204,8 +200,9 @@ export default function HistoryControls() {
         // Phones: under the title row, clear of the view switch hanging at
         // the right edge (112px wide).
         <div className="mb-2 mt-3 flex items-baseline gap-4 pr-[104px] sm:justify-between text-[13px] sm:-mt-1 sm:mb-0 sm:pr-0">
-          {/* Tags as text; a binge stage as its own artwork ("Binged" for
-              any), which draws above the line into the row's air. */}
+          {/* Tags as text; the chosen binge levels as their own artwork
+              ("Binged" for all four), which draws above the line into the
+              row's air. */}
           <p
             className="flex min-w-0 items-baseline gap-1.5 text-gray-400"
             title={activeLabel(filter)}
@@ -219,10 +216,12 @@ export default function HistoryControls() {
             {filter.binge && filter.tags.length > 0 && (
               <span aria-hidden>·</span>
             )}
-            {filter.binge === "any" && <span>Binged</span>}
-            {filter.binge && filter.binge !== "any" && (
-              <span aria-hidden className="shrink-0 whitespace-nowrap text-xs">
-                <BingeBadge level={STAGE_LEVEL[filter.binge]} />
+            {isAllBinge(filter.binge) && <span>Binged</span>}
+            {filter.binge && !isAllBinge(filter.binge) && (
+              <span aria-hidden className="flex shrink-0 items-baseline gap-2 whitespace-nowrap text-xs" data-binge-active>
+                {filter.binge.map((l) => (
+                  <BingeBadge key={l} level={l} />
+                ))}
               </span>
             )}
           </p>
@@ -357,19 +356,14 @@ function HistoryBar({
   );
 }
 
-// "Any" is no binge filter (null): the sheet's default, drawn selected.
-// (`?binge=any`, binged at any stage, still works from a URL; the sheet then
-// selects nothing and the active line reads "Binged".)
-const STAGES: {
-  b: BingeFilter | null;
-  label: string;
-  level: BingeLevel | null;
-}[] = [
-  { b: null, label: "Any", level: null },
-  { b: "smoldering", label: "Smoldering", level: 1 },
-  { b: "flickering", label: "Flickering", level: 2 },
-  { b: "kindling", label: "Kindling", level: 3 },
-  { b: "fire", label: "Fire", level: 4 },
+// The binge toggles: "Any" (every level: binged at all; a shortcut that
+// selects all four, and clears them when they all are), then the four levels
+// as their own artwork, each on or off by itself. None on = no binge filter.
+const LEVELS: { level: BingeLevel; label: string }[] = [
+  { level: 1, label: "Smoldering" },
+  { level: 2, label: "Flickering" },
+  { level: 3, label: "Kindling" },
+  { level: 4, label: "Fire" },
 ];
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -527,40 +521,50 @@ function FilterSheet({ onClose }: { onClose: () => void }) {
             <li className="pt-0.5 text-xs text-gray-500">{STAGE_UNIT}</li>
           </ul>
         )}
-        {/* One segmented control (the episode page's Guest stars / Cast /
-            Crew track): "Any" (no binge filter, selected by default), then
-            the four stages as their own artwork, level 1-2-3-4. Tapping the
-            selected stage goes back to "Any". The selected
-            segment is a lighter fill, not the white one there: the badges
-            are drawn for a dark ground. A compact track: the smoke and flames
-            draw above the word and overflow it. */}
-        <div
-          role="radiogroup"
-          aria-label="Binge"
-          className="mt-2.5 flex gap-0.5 rounded-[10px] bg-white/[0.06] p-0.5"
-        >
-          {STAGES.map(({ b, label, level }) => {
-            const on = filter.binge === b;
+        {/* Toggles, any combination (not a segmented control: more than
+            one can be on): "Any" selects every level (and clears them when
+            all are on), then the four levels as their own artwork. On is a
+            lighter fill (the badges are drawn for a dark ground); each is a
+            44px target; the smoke and flames rise past the top (nothing
+            here clips). */}
+        <div role="group" aria-label="Binge levels" className="mt-2 flex gap-1.5" data-binge-toggles>
+          {(() => {
+            const all = isAllBinge(filter.binge);
+            const toggle = (on: boolean) =>
+              `relative flex h-11 min-w-0 flex-1 basis-0 items-center justify-center rounded-[10px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${
+                on ? "bg-white/[0.16] text-foreground" : "bg-white/[0.04] text-gray-400 hover:bg-white/[0.08] hover:text-gray-200"
+              }`;
             return (
-              <button
-                key={b ?? "none"}
-                type="button"
-                role="radio"
-                aria-checked={on}
-                aria-label={label}
-                title={label}
-                onClick={() => setFilter({ ...filter, binge: on ? null : b })}
-                // 32px segments in a 36px track; the smoke and flame tips
-                // rise out of it (nothing here clips), and the press area
-                // reaches past it to 44px (the ::before).
-                className={`relative flex h-8 min-w-0 flex-1 basis-0 items-center justify-center rounded-lg transition-colors before:absolute before:inset-x-0 before:-inset-y-1.5 before:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${
-                  level === null ? "text-[13px] font-medium" : "text-xs"
-                } ${on ? "bg-white/[0.16] text-foreground" : "text-gray-400 hover:bg-white/[0.05] hover:text-gray-200"}`}
-              >
-                {level === null ? "Any" : <BingeBadge level={level} />}
-              </button>
+              <>
+                <button
+                  type="button"
+                  aria-pressed={all}
+                  aria-label="Any binge level"
+                  title="Any binge level"
+                  onClick={() => setFilter({ ...filter, binge: all ? null : [...ALL_BINGE_LEVELS] })}
+                  className={`${toggle(all)} text-[13px] font-medium`}
+                >
+                  Any
+                </button>
+                {LEVELS.map(({ level, label }) => {
+                  const on = filter.binge?.includes(level) ?? false;
+                  return (
+                    <button
+                      key={level}
+                      type="button"
+                      aria-pressed={on}
+                      aria-label={label}
+                      title={label}
+                      onClick={() => setFilter({ ...filter, binge: toggleBingeLevel(filter.binge, level) })}
+                      className={`${toggle(on)} text-xs`}
+                    >
+                      <BingeBadge level={level} />
+                    </button>
+                  );
+                })}
+              </>
             );
-          })}
+          })()}
         </div>
 
         <h3 className={`${heading} mt-5`}>Tags</h3>

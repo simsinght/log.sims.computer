@@ -342,7 +342,7 @@ function NoteBody({ note, label, author }: { note: ActivityNote; label: string |
     <Link
       href={noteHref(author, note.rkey)}
       prefetch={false}
-      className="-mx-2 mb-1 block min-h-11 rounded-md px-2 py-1.5 transition-opacity active:opacity-60"
+      className="-mx-2 mb-1 block min-h-11 rounded-md px-2 py-1.5 press-row"
       data-note-row
     >
       {/* In a run, the episode heads its note, quietly. */}

@@ -3,6 +3,7 @@ import { getStore } from "@/lib/appview/service";
 import { isFirstSignIn } from "@/lib/welcome";
 import { Agent } from "@atproto/api";
 import { getOAuthClient, resolveCallbackClient } from "@/lib/atproto/oauth";
+import { decodeSignInState, shouldRetryBasic } from "@/lib/atproto/grantFallback";
 import { resolveIdentity } from "@/lib/atproto/identity";
 import { initSpacesForSession } from "@/lib/atproto/spaces";
 import { refreshSessionMode } from "@/lib/atproto/diaryMode";
@@ -57,7 +58,8 @@ export async function GET(request: NextRequest) {
 
   try {
     const client = await getOAuthClient(tag, clientOrigin);
-    const { session: oauthSession } = await client.callback(params);
+    const { session: oauthSession, state: appState } = await client.callback(params);
+    const signIn = decodeSignInState(appState);
     const did = oauthSession.did;
 
     let handle: string | null = null;
@@ -94,6 +96,11 @@ export async function GET(request: NextRequest) {
     session.handle = handle ?? did;
     session.method = "oauth";
     session.oauthClient = tag;
+    // What the account's own setup calls for (./grantFallback SignInState):
+    // every sign-in now uses the spaces client, so the client alone no longer
+    // says whether this account keeps anything in a space. Older flows
+    // (no state) keep the old meaning.
+    session.spacesIntent = signIn ? signIn.intent === "spaces" : tag === "spaces";
     if (pdsUrl) session.pdsUrl = pdsUrl;
     else if (!sameAccount) session.pdsUrl = undefined;
     // Drop any capability cached under a previous identity on this cookie before
@@ -184,6 +191,20 @@ export async function GET(request: NextRequest) {
       error: e?.error,
       message: e?.message,
     });
+    // A full-grant sign-in the account's server turned down after the
+    // redirect: start the same sign-in again with the basic grant (notes then
+    // stay Public until a later "Sign in" for Friends / Private). Not for
+    // "Deny", and not in the middle of an upgrade.
+    const failed = decodeSignInState((err as { state?: unknown })?.state as string | undefined);
+    if (shouldRetryBasic(params.get("error"), failed, !!upgradeDid)) {
+      console.warn("[callback] full grant refused after redirect; retrying with the basic grant", {
+        error: params.get("error"),
+      });
+      const retry = new URLSearchParams({ handle: failed.retry, basic: "1" });
+      const next = safeNextPath(request.cookies.get(NEXT_COOKIE)?.value);
+      if (next) retry.set("next", next);
+      return NextResponse.redirect(new URL(`/api/auth/login?${retry}`, origin), { status: 302 });
+    }
     if (upgradeDid) {
       // Consent declined (or the flow failed) while turning private notes
       // on: the existing session and its token are untouched, notes stay

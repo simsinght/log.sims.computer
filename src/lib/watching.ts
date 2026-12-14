@@ -25,9 +25,12 @@ import {
 } from "@/lib/nextEpisode";
 import {
   lastDatedTvWatches,
+  nextUpCandidates,
   pickWatchingCards,
   recentInProgress,
+  watchlistAddsSinceMs,
 } from "@/lib/watchingRank";
+import type { WatchlistAdd } from "@/lib/atproto/records";
 
 export type { NextEpisode };
 
@@ -94,13 +97,19 @@ export const WATCHING_PDS_PAGES = 2;
 async function computeNext(
   item: CurrentlyWatchingItem,
   today: string,
+  // A show added to the watchlist with nothing watched: from S1E1.
+  fromScratch = false,
 ): Promise<{
   next: NextEpisode;
   seasonEpisodeCounts: Record<number, number>;
   stillUrl: string | null;
   backdropUrl: string | null;
 } | null> {
-  const start = earliestWatched(item.watchedEpisodes);
+  // Never watched (a watchlist add): an imaginary S1E0 as the start, so the
+  // shared walk picks S1E1 (the first aired episode of season 1).
+  const watched =
+    fromScratch && item.watchedEpisodes.length === 0 ? [{ seasonNumber: 1, episodeNumber: 0 }] : item.watchedEpisodes;
+  const start = earliestWatched(watched);
   if (!start) return null;
 
   try {
@@ -117,7 +126,7 @@ async function computeNext(
     for (const summary of seasonsToWalk) {
       if (
         seasonFullyWatched(
-          item.watchedEpisodes,
+          watched,
           summary.seasonNumber,
           summary.episodeCount,
         )
@@ -129,7 +138,7 @@ async function computeNext(
         summary.seasonNumber,
       );
       loaded.push({ seasonNumber: summary.seasonNumber, episodes });
-      const next = pickNextEpisode(item.watchedEpisodes, loaded, today);
+      const next = pickNextEpisode(watched, loaded, today);
       if (next) {
         const stillPath =
           loaded
@@ -155,13 +164,14 @@ export async function getWatching(
   did: string,
   diaryDest: WriteDestination = PUBLIC_REPO,
 ): Promise<WatchingResult> {
-  const [{ items, shelvedIds, hasWatchlist }, values] = await Promise.all([
+  const now = Date.now();
+  const [{ items, recentAdds, shelvedIds, hasWatchlist }, values] = await Promise.all([
     // Currently-watching is the public shelf — unchanged. Only the
     // diary watch records follow the space routing.
-    listCurrentlyWatchingAndShelved(agent, did),
+    listCurrentlyWatchingAndShelved(agent, did, watchlistAddsSinceMs(now)),
     recentDiaryValues(agent, did, diaryDest),
   ]);
-  const result = await watchingFrom(items, lastDatedTvWatches(values));
+  const result = await watchingFrom(items, lastDatedTvWatches(values), now, recentAdds);
   // Logged shows beyond the diary window read here are nearly always on a
   // shelf too (logging files the show on Currently Watching / Watched Shows).
   const logged = loggedTvIds(values);
@@ -218,11 +228,15 @@ export async function watchingFrom(
   items: CurrentlyWatchingItem[],
   lastWatched: Map<number, number>,
   nowMs: number = Date.now(),
+  // Shows recently put on the watchlist (./watchingRank nextUpCandidates):
+  // after the shows logged this week, before the older ones, at most a few.
+  recentAdds: WatchlistAdd[] = [],
 ): Promise<WatchingResult> {
   const recent = recentInProgress(items, lastWatched, nowMs);
   const today = new Date(nowMs).toISOString().slice(0, 10);
-  const shows = await pickWatchingCards(recent, async (item) => {
-    const computed = await computeNext(item, today);
+  const candidates = nextUpCandidates<CurrentlyWatchingItem>(recent, lastWatched, recentAdds, nowMs);
+  const shows = await pickWatchingCards(candidates, async ({ item, fromWatchlist }) => {
+    const computed = await computeNext(item, today, fromWatchlist);
     if (!computed) return null;
     return {
       tmdbId: item.tmdbId,

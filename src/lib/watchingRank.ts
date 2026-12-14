@@ -31,6 +31,13 @@ export const WATCHING_MAX_NEXT_LOOKUPS = 16;
 /** A show whose newest dated watch is older than this has been put down. */
 export const WATCHING_STALE_DAYS = 180;
 
+/** Watchlist adds this recent bubble into Next up (by the listItem's addedAt). */
+export const WATCHLIST_ADD_DAYS = 30;
+/** At most this many of them, so the watchlist is never dumped in. */
+export const WATCHLIST_ADD_MAX = 3;
+/** Shows logged within this many days always come before watchlist adds. */
+export const NEXT_UP_FRESH_DAYS = 7;
+
 const DAY_MS = 86_400_000;
 
 /** The oldest last-watch instant (ms) that still counts as recent at `nowMs`. */
@@ -103,4 +110,45 @@ export async function pickWatchingCards<T, C>(
     cards = cards.concat(rest.filter((c): c is NonNullable<typeof c> => c !== null) as C[]);
   }
   return cards.slice(0, WATCHING_MAX_CARDS);
+}
+
+/** The oldest watchlist addedAt (ms) that still bubbles up at `nowMs`. */
+export function watchlistAddsSinceMs(nowMs: number): number {
+  return nowMs - WATCHLIST_ADD_DAYS * DAY_MS;
+}
+
+/**
+ * Next up's candidates in order, each once:
+ *  1. in-progress shows logged within NEXT_UP_FRESH_DAYS (most recent first);
+ *  2. shows added to the watchlist within WATCHLIST_ADD_DAYS, newest add
+ *     first, at most WATCHLIST_ADD_MAX (whether watched before or not);
+ *  3. the other in-progress shows (logged within WATCHING_STALE_DAYS).
+ * `recent` is recentInProgress's result; `adds` the watchlist adds (any
+ * order). A show both recently logged and recently added is a (1); one in
+ * (2) is not repeated in (3). Once a watchlist show is logged, it is a (1)
+ * by the normal rule.
+ */
+export function nextUpCandidates<T extends { tmdbId: number }>(
+  recent: T[],
+  lastWatched: Map<number, number>,
+  adds: (T & { addedMs: number })[],
+  nowMs: number,
+): { item: T; fromWatchlist: boolean }[] {
+  const freshCut = nowMs - NEXT_UP_FRESH_DAYS * DAY_MS;
+  const fresh = recent.filter((r) => (lastWatched.get(r.tmdbId) ?? 0) >= freshCut);
+  const taken = new Set(fresh.map((r) => r.tmdbId));
+  const since = watchlistAddsSinceMs(nowMs);
+  const picked: T[] = [];
+  for (const a of [...adds].sort((x, y) => y.addedMs - x.addedMs || x.tmdbId - y.tmdbId)) {
+    if (picked.length >= WATCHLIST_ADD_MAX) break;
+    if (a.addedMs < since || a.addedMs > nowMs + DAY_MS || taken.has(a.tmdbId)) continue;
+    taken.add(a.tmdbId);
+    picked.push(a);
+  }
+  const older = recent.filter((r) => !taken.has(r.tmdbId));
+  return [
+    ...fresh.map((item) => ({ item, fromWatchlist: false })),
+    ...picked.map((item) => ({ item, fromWatchlist: true })),
+    ...older.map((item) => ({ item, fromWatchlist: false })),
+  ];
 }

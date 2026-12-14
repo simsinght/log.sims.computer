@@ -265,7 +265,7 @@ console.log("client metadata and authorize");
   check("oauth.ts defines no scope literal of its own", !/"atproto[ "]/.test(oauth));
   const direct = walk("src/app").filter((f) => /\.authorize\(/.test(src(f)));
   check("routes authorize only through authorizeWithFallback", direct.length === 0, direct);
-  check("login route uses authorizeWithFallback", src("src/app/api/auth/login/route.ts").includes("authorizeWithFallback(tag,"));
+  check("login route starts the full-grant sign-in (with its basic fallback)", src("src/app/api/auth/login/route.ts").includes("authorizeSignIn(value, origin, { intent: tag, basicOnly })"));
   check("upgrade route uses authorizeWithFallback", src("src/app/api/auth/upgrade/route.ts").includes('authorizeWithFallback("spaces",'));
   // The fallback must only ever be able to succeed against the old metadata:
   // the previous default scope must not be declared by the new metadata.

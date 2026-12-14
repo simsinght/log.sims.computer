@@ -528,10 +528,17 @@ export async function listCurrentlyWatching(
 export async function listCurrentlyWatchingAndShelved(
   agent: Agent,
   did: string,
-): Promise<{ items: CurrentlyWatchingItem[]; shelvedIds: number[]; hasWatchlist: boolean }> {
+  addsSinceMs: number = 0,
+): Promise<{
+  items: CurrentlyWatchingItem[];
+  recentAdds: WatchlistAdd[];
+  shelvedIds: number[];
+  hasWatchlist: boolean;
+}> {
   const all = await readListItemsCached(agent, did);
   return {
     items: toCurrentlyWatching(all),
+    recentAdds: toRecentWatchlistAdds(all, addsSinceMs),
     shelvedIds: shelvedTvIds(all),
     hasWatchlist: all.some((i) => i.value.listType === "tv_show_watchlist" && isTvShowItem(i.value)),
   };
@@ -570,6 +577,42 @@ function watchedEpisodesOf(value: Record<string, unknown>): WatchedEpisode[] {
   return raw.filter(
     (e) => typeof e?.seasonNumber === "number" && typeof e?.episodeNumber === "number",
   );
+}
+
+/** A TV show put on the watchlist, with when (the listItem's addedAt, ms). */
+export type WatchlistAdd = CurrentlyWatchingItem & { addedMs: number };
+
+/**
+ * The TV shows on the public watchlist added at or after `sinceMs`, by the
+ * listItem's `addedAt`: set when the show goes on the watchlist (a new item,
+ * or an item moved there from Currently Watching: addToWatchlist), and kept
+ * as it was when a log rewrites the item (upsertShowEntry: prev.addedAt).
+ * Watched or not (never-watched shows start at S1E1). Pure.
+ */
+export function toRecentWatchlistAdds(
+  items: { value: Record<string, unknown> }[],
+  sinceMs: number,
+): WatchlistAdd[] {
+  const out: WatchlistAdd[] = [];
+  for (const { value } of items) {
+    if (value.listType !== "tv_show_watchlist" || !isTvShowItem(value)) continue;
+    const addedMs = typeof value.addedAt === "string" ? Date.parse(value.addedAt) : NaN;
+    if (!Number.isFinite(addedMs) || addedMs < sinceMs) continue;
+    const identifiers = value.identifiers as Record<string, unknown> | undefined;
+    const tmdbId = Number(identifiers?.tmdbId ?? identifiers?.tmdbTvSeriesId);
+    if (!Number.isInteger(tmdbId) || tmdbId <= 0) continue;
+    const releaseDate = typeof value.releaseDate === "string" ? value.releaseDate : "";
+    out.push({
+      tmdbId,
+      title: typeof value.title === "string" ? value.title : `TV #${tmdbId}`,
+      posterUrl: typeof value.posterUrl === "string" ? value.posterUrl : null,
+      year: /^\d{4}/.test(releaseDate) ? releaseDate.slice(0, 4) : null,
+      addedAt: value.addedAt as string,
+      addedMs,
+      watchedEpisodes: watchedEpisodesOf(value).map((e) => ({ seasonNumber: e.seasonNumber, episodeNumber: e.episodeNumber })),
+    });
+  }
+  return out;
 }
 
 /** listCurrentlyWatching's result from listItem values in listRecords order (pure). */
