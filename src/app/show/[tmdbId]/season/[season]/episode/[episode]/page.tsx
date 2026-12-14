@@ -21,6 +21,7 @@ import { favoriteRkey } from "@/lib/favorites";
 import PeopleRow from "@/components/PeopleRow";
 import ClampedText from "@/components/ClampedText";
 import { EpisodeNote, NotesHere, WatchedBy } from "@/components/ShowNotes";
+import { WATCHED_BY_ENABLED } from "@/lib/notesHere";
 import { getShowWatchState } from "@/lib/showState";
 import { adjacentEpisodes } from "@/lib/episodeNav";
 import {
@@ -293,10 +294,10 @@ export default async function EpisodePage({
             {/* The air date and runtime, and on the same line who you follow
                 on tvlog watched it (the avatar stack; its 44px tap area hangs
                 over the line without growing it). */}
-            {(meta || state.signedIn) && (
+            {(meta || (state.signedIn && WATCHED_BY_ENABLED)) && (
               <div className="mt-1 flex min-h-5 items-center gap-3">
                 {meta && <p className="text-sm text-gray-500">{meta}</p>}
-                {state.signedIn && (
+                {state.signedIn && WATCHED_BY_ENABLED && (
                   <Suspense fallback={null}>
                     <WatchedBy
                       tmdbId={show.tmdbId}

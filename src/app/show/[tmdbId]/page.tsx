@@ -29,6 +29,7 @@ import PersonEpisodes, {
   personEpisodeGroups,
 } from "@/components/PersonEpisodes";
 import { NotesHere, WatchedBy } from "@/components/ShowNotes";
+import { WATCHED_BY_ENABLED } from "@/lib/notesHere";
 import { getShowWatchState } from "@/lib/showState";
 import { getShowDiaryWatches } from "@/lib/showNotes";
 import { firstWatchedAt } from "@/lib/watchIndex";
@@ -214,10 +215,10 @@ export default async function ShowPage({
               {/* The year, and on the same line, right-aligned, who you
                   follow on tvlog watched it (the avatar stack; its 44px tap
                   area hangs over the line without growing it). */}
-              {(show.year || state.signedIn) && (
+              {(show.year || (state.signedIn && WATCHED_BY_ENABLED)) && (
                 <div className="mt-1 flex min-h-6 items-center justify-between gap-3">
                   {show.year ? <p className="text-gray-400">{show.year}</p> : <span />}
-                  {state.signedIn && (
+                  {state.signedIn && WATCHED_BY_ENABLED && (
                     <Suspense fallback={null}>
                       <WatchedBy tmdbId={show.tmdbId} what={show.title} className="-my-2.5" />
                     </Suspense>

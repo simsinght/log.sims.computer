@@ -217,6 +217,13 @@ export async function ownNotesHere(
     .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
 }
 
+/**
+ * "Watched by" (the avatar stack beside the title on show and episode
+ * pages) is held back for now: off, nothing renders and its query never
+ * runs. One line to bring it back.
+ */
+export const WATCHED_BY_ENABLED = false;
+
 export interface Watcher {
   did: string;
   name: string;

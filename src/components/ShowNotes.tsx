@@ -7,7 +7,7 @@ import type { EpisodeWatch } from "@/lib/watchIndex";
 import { notesHref } from "@/lib/routes";
 import NotesTabs from "@/components/NotesTabs";
 import WatchedByLine from "@/components/WatchedByLine";
-import { friendsOnlyHere, mergeNotes, ownAsAuthor, ownNotesHere, publicNotesHere, watchedByHere } from "@/lib/notesHere";
+import { WATCHED_BY_ENABLED, friendsOnlyHere, mergeNotes, ownAsAuthor, ownNotesHere, publicNotesHere, watchedByHere } from "@/lib/notesHere";
 import { EpisodeNotes } from "@/components/DiaryNotes";
 import { getAuthedAgent } from "@/lib/atproto/agent";
 import { getSession } from "@/lib/session";
@@ -132,6 +132,8 @@ export async function WatchedBy({
   what: string;
   className?: string;
 }) {
+  // Held back (WATCHED_BY_ENABLED): nothing rendered, nothing read.
+  if (!WATCHED_BY_ENABLED) return null;
   try {
     const viewer = (await getSession()).did;
     if (!viewer) return null;
