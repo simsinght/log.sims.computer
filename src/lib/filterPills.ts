@@ -22,3 +22,33 @@ export function visiblePills(items: readonly PillItem[], selected: readonly stri
   const rest = items.filter((i) => !selected.includes(i.key));
   return [...chosen, ...rest].slice(0, Math.max(PILL_COUNT, chosen.length));
 }
+
+export interface Rect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/**
+ * Where the Show-all popover goes: below its anchor when it fits there, else
+ * above, else on whichever side has more room (its height cut to that room);
+ * right-aligned with the anchor, kept `margin` inside the usable viewport
+ * (`view`: the visual viewport less the safe areas).
+ */
+export function popoverPlacement(
+  anchor: Rect,
+  view: Rect,
+  size: { width: number; height: number },
+  gap = 8,
+  margin = 12,
+): { left: number; top: number; maxHeight: number; above: boolean } {
+  const below = view.bottom - margin - (anchor.bottom + gap);
+  const aboveRoom = anchor.top - gap - (view.top + margin);
+  const above = size.height > below && aboveRoom > below;
+  const maxHeight = Math.max(0, Math.min(size.height, above ? aboveRoom : below));
+  const top = above ? anchor.top - gap - maxHeight : anchor.bottom + gap;
+  const width = Math.min(size.width, view.right - view.left - 2 * margin);
+  const left = Math.min(Math.max(anchor.right - width, view.left + margin), view.right - margin - width);
+  return { left, top, maxHeight, above };
+}

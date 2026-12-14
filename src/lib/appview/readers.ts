@@ -465,12 +465,15 @@ async function genreShowsFor(did: string, genres: readonly string[]): Promise<Se
  * their shows: the same index, own history or someone else's (the caller
  * decides whose may be asked). Null without an appview.
  */
-export async function historyGenres(did: string): Promise<{ genre: string; name: string; shows: number }[] | null> {
+export async function historyGenres(
+  did: string,
+): Promise<{ genres: { genre: string; name: string; shows: number }[]; names: Record<string, string> } | null> {
   const store = getStore();
   if (!store) return null;
   try {
     await ensureShowMeta(store, did);
-    return store.genreCounts(did);
+    // `names`: every genre the index can name, for a chosen one (a URL's) with no shows here.
+    return { genres: store.genreCounts(did), names: store.genreNames() };
   } catch (err) {
     noteIndexReadFailure(err);
     return null;

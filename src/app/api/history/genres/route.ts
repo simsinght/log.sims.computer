@@ -13,8 +13,8 @@ export const dynamic = "force-dynamic";
 // bounded, one-time fill of shows it doesn't hold yet (src/lib/showMetaFill.ts).
 export const GET = withAuth(async (agent) => {
   try {
-    const genres = (await historyGenres(agent.did)) ?? [];
-    return NextResponse.json({ genres }, { headers: { "Cache-Control": "private, no-store" } });
+    const r = (await historyGenres(agent.did)) ?? { genres: [], names: {} };
+    return NextResponse.json(r, { headers: { "Cache-Control": "private, no-store" } });
   } catch (err) {
     console.error("[history] genres failed", errFields(err));
     return upstreamError(err);

@@ -391,7 +391,7 @@ const STAGE_RULES: { level: BingeLevel; text: string }[] = BINGE_LEVEL_MIN.map(
 const STAGE_UNIT = `An episode counts as ${BINGE_STANDARD_EPISODE_MINUTES} minutes.`;
 
 type Tags = { tag: string; count: number }[];
-type Genres = { genre: string; name: string; shows: number }[];
+type Genres = { genres: { genre: string; name: string; shows: number }[]; names: Record<string, string> };
 // Each history's tags and genres (by API base: yours, or someone else's
 // public ones), kept for the page's life (the sheet opens often).
 const tagsMemo = new Map<string, Tags>();
@@ -425,7 +425,11 @@ function useFilterList<T>(api: string, what: string, memo: Map<string, T>, pick:
 function FilterSheet({ onClose }: { onClose: () => void }) {
   const { filter, setFilter, api, noteAuthor } = useHistoryView();
   const { list: tags, failed } = useFilterList<Tags>(api, "tags", tagsMemo, (d) => (d as { tags: Tags }).tags);
-  const { list: genres, failed: genresFailed } = useFilterList<Genres>(api, "genres", genresMemo, (d) => (d as { genres: Genres }).genres);
+  const { list: genres, failed: genresFailed } = useFilterList<Genres>(api, "genres", genresMemo, (d) => {
+    const b = d as Partial<Genres>;
+    return { genres: b.genres ?? [], names: b.names ?? {} };
+  });
+  const genreNames = new Map(Object.entries(genres?.names ?? {}));
   const [info, setInfo] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
   const drag = useRef<{ id: number; y: number; dy: number } | null>(null);
@@ -593,9 +597,10 @@ function FilterSheet({ onClose }: { onClose: () => void }) {
         <h3 className={`${heading} mt-5`}>Genres</h3>
         <FilterPills
           name="Genres"
-          items={genres ? genres.map((g) => ({ key: g.genre, label: genreName(g.genre, new Map([[g.genre, g.name]])), count: g.shows })) : genresFailed ? [] : null}
+          items={genres ? genres.genres.map((g) => ({ key: g.genre, label: genreName(g.genre, new Map([[g.genre, g.name]])), count: g.shows })) : genresFailed ? [] : null}
           selected={filter.genres}
           onToggle={toggleGenre}
+          labelFor={(k) => genreName(k, genreNames)}
           loadingText="Loading…"
           emptyText={genresFailed ? "Couldn’t load genres." : "No genres yet."}
         />

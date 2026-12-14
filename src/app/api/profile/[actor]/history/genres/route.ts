@@ -16,7 +16,7 @@ export const GET = withAuth<{ params: Promise<{ actor: string }> }>(async (_agen
   if (typeof did !== "string") return did;
   if (!publicHistoryStore(did)) return errorJson("Not available", 404);
   try {
-    return NextResponse.json({ genres: (await historyGenres(did)) ?? [] }, NO_STORE);
+    return NextResponse.json((await historyGenres(did)) ?? { genres: [], names: {} }, NO_STORE);
   } catch (err) {
     console.error("[person] genres failed", errFields(err));
     return errorJson("Unavailable", 502);

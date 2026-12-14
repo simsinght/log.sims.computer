@@ -121,6 +121,7 @@ const log = (did: string, tmdbId: number, season = 1, episode = 1, tags: string[
   const counts = s.genreCounts(D);
   const c = Object.fromEntries(counts.map((g) => [g.genre, g.shows]));
   check("counts per genre (shows, not logs), most first", c["16"] === 4 && c["anime"] === 2 && c["18"] === 3 && counts[0].genre === "16", counts);
+  check("every known name, for a chosen genre with no shows here", s.genreNames()["10768"] === undefined && s.genreNames()["anime"] === "Anime" && s.genreNames()["80"] === "Crime");
   check("names from TMDB, Anime named", counts.find((g) => g.genre === "anime")?.name === "Anime" && counts.find((g) => g.genre === "10765")?.name === "Sci-Fi & Fantasy");
   s.putShowMeta(94605, { genres: [{ id: 18, name: "Drama" }], originalLanguage: "en", originCountry: ["US"] }, 2);
   check("a re-write replaces the show's genres", !s.showsWithGenres(D, ["16"]).has("94605") && s.showsWithGenres(D, ["18"]).has("94605"));
@@ -166,6 +167,31 @@ console.log("pills");
   check("chosen first, then the most used", eq(P.visiblePills(items, ["j", "c"], "").map((p) => p.key), ["j", "c", "a", "b", "d", "e"]));
   check("a search narrows (by label)", eq(P.visiblePills(items, [], "jx").map((p) => p.key), ["j"]));
   check("more chosen than PILL_COUNT: all chosen still shown", P.visiblePills(items, items.map((i) => i.key), "").length === items.length);
+}
+
+console.log("Show all: on the pills' second row, a small popover");
+{
+  const view = { left: 0, top: 47, right: 402, bottom: 874 - 34 };
+  const size = { width: 248, height: 424 };
+  const lowAnchor = { left: 300, top: 700, right: 390, bottom: 736 };
+  const a = P.popoverPlacement(lowAnchor, view, size);
+  check("near the bottom: opens above its anchor, right-aligned, inside the view", a.above && a.top + a.maxHeight <= lowAnchor.top && a.left + 248 <= 402 - 12 && a.top >= view.top + 12, a);
+  const highAnchor = { left: 300, top: 200, right: 390, bottom: 236 };
+  const b = P.popoverPlacement(highAnchor, view, size);
+  check("with room below: opens below, full height", !b.above && b.top === 244 && b.maxHeight === 424, b);
+  const mid = P.popoverPlacement({ left: 300, top: 420, right: 390, bottom: 456 }, view, size);
+  check("no side fits it all: the roomier side, its height cut to the room", mid.maxHeight < 424 && mid.top >= view.top + 12 && mid.top + mid.maxHeight <= view.bottom - 12, mid);
+  const left = P.popoverPlacement({ left: 10, top: 200, right: 60, bottom: 236 }, view, size);
+  check("an anchor at the left: kept inside the left margin", left.left >= 12, left);
+  const src = (f: string) => fs.readFileSync(f, "utf8");
+  const ui = src("src/components/FilterPills.tsx");
+  check("Show all sits in the pills' row, at its right end, and the pills give way (two rows at most)", /ml-auto[^"]*"[\s\S]{0,200}data-show-all/.test(ui) && /const MAX_ROWS = 2;/.test(ui) && /if \(tops\.size > MAX_ROWS\) setFit/.test(ui));
+  check("the popover is not a second sheet: a floating panel anchored to Show all", !/<Sheet\b/.test(ui) && /anchor=\{anchorRef\.current\}/.test(ui) && /popoverPlacement\(a, usableView\(\)/.test(ui));
+  check("each tap changes the filter at once (no state of its own); Done only closes", /onClick=\{\(\) => onToggle\(key\)\}/.test(ui) && /onClick=\{onClose\}[\s\S]{0,200}Done/.test(ui));
+  check("a tap outside closes only the popover (on the whole tap, not the press)", /onClick=\{\(e\) => \{\s*if \(e\.target === e\.currentTarget\) onClose\(\);/.test(ui) && !/onPointerDown=|onMouseDown=/.test(ui.slice(ui.indexOf("function AllPopover"))));
+  check("Escape closes only the popover (capture, marked used before the sheet sees it)", /window\.addEventListener\("keydown", onKey, true\)/.test(ui) && /e\.preventDefault\(\);/.test(ui) && /!e\.defaultPrevented/.test(src("src/components/ui/Sheet.tsx")));
+  check("its list scrolls under the Filter sheet's scroll lock", /data-scroll-allow/.test(ui) && /closest\("\[data-scroll-allow\]"\)/.test(src("src/lib/useScrollLock.ts")));
+  check("a chosen genre with no shows here is named (the index's genre_names)", /labelFor=\{\(k\) => genreName\(k, genreNames\)\}/.test(src("src/components/HistoryControls.tsx")) && /names: store\.genreNames\(\)/.test(src("src/lib/appview/readers.ts")));
 }
 
 console.log("wiring");

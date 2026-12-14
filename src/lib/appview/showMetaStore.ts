@@ -85,6 +85,13 @@ export function showMetaStore(q: Q, tx: Tx) {
         .filter((n) => Number.isInteger(n) && n > 0);
     },
 
+    /** Every genre name the index knows (TMDB's, plus Anime), by key. */
+    genreNames(): Record<string, string> {
+      const out: Record<string, string> = {};
+      for (const r of q("SELECT genre, name FROM genre_names").all() as { genre: string; name: string }[]) out[r.genre] = r.name;
+      return out;
+    },
+
     /** The account's genres with how many of its TV shows carry each, most first. */
     genreCounts(did: string): GenreCount[] {
       return (
