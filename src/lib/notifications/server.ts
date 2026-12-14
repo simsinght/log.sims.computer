@@ -178,6 +178,15 @@ export function markNotificationsSeen(viewer: string, at: number = Date.now()): 
   }
 }
 
+/** notificationsStamp: changes whenever the viewer's notifications do ("" with no index). Never throws. */
+export function notificationsStamp(viewer: string): string {
+  try {
+    return store()?.notificationsStamp(viewer) ?? "";
+  } catch {
+    return "";
+  }
+}
+
 /** The bell's dot: is anything newer than the last visit to /notifications? Never throws. */
 export function hasUnreadNotifications(viewer: string): boolean {
   try {
