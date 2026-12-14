@@ -183,6 +183,16 @@ console.log("Show all: on the pills' second row, a small popover");
   check("no side fits it all: the roomier side, its height cut to the room", mid.maxHeight < 424 && mid.top >= view.top + 12 && mid.top + mid.maxHeight <= view.bottom - 12, mid);
   const left = P.popoverPlacement({ left: 10, top: 200, right: 60, bottom: 236 }, view, size);
   check("an anchor at the left: kept inside the left margin", left.left >= 12, left);
+  // The keyboard comes up (the view's bottom rises above the anchor): it keeps
+  // the side it opened on, and its bottom edge (the search row) stays in view.
+  const kb = { ...view, bottom: 874 - 336 };
+  const k = P.popoverPlacement(lowAnchor, kb, size, "above");
+  check("keyboard up: still above, its bottom edge above the keyboard", k.above && k.top + k.maxHeight <= kb.bottom - 12 && k.top >= kb.top + 12, k);
+  const kb2 = P.popoverPlacement(highAnchor, { ...view, bottom: 300 }, size, "below");
+  check("a side it opened on is kept even when the other has more room", !kb2.above, kb2);
+  const rows = [{ key: "a" }, { key: "b" }, { key: "c" }, { key: "d" }];
+  check("rows below: chosen first, then the most used, top down", P.popoverRows(rows, ["c"], false).map((r) => r.key).join() === "c,a,b,d");
+  check("rows above: the same order read from the bottom (most relevant nearest the search row)", P.popoverRows(rows, ["c"], true).map((r) => r.key).join() === "d,b,a,c");
   const src = (f: string) => fs.readFileSync(f, "utf8");
   const ui = src("src/components/FilterPills.tsx");
   check("Show all sits in the pills' row, at its right end, and the pills give way (two rows at most)", /ml-auto[^"]*"[\s\S]{0,200}data-show-all/.test(ui) && /const MAX_ROWS = 2;/.test(ui) && /if \(tops\.size > MAX_ROWS\) setFit/.test(ui));
@@ -190,6 +200,7 @@ console.log("Show all: on the pills' second row, a small popover");
   check("each tap changes the filter at once (no state of its own); Done only closes", /onClick=\{\(\) => onToggle\(key\)\}/.test(ui) && /onClick=\{onClose\}[\s\S]{0,200}Done/.test(ui));
   check("a tap outside closes only the popover (on the whole tap, not the press)", /onClick=\{\(e\) => \{\s*if \(e\.target === e\.currentTarget\) onClose\(\);/.test(ui) && !/onPointerDown=|onMouseDown=/.test(ui.slice(ui.indexOf("function AllPopover"))));
   check("Escape closes only the popover (capture, marked used before the sheet sees it)", /window\.addEventListener\("keydown", onKey, true\)/.test(ui) && /e\.preventDefault\(\);/.test(ui) && /!e\.defaultPrevented/.test(src("src/components/ui/Sheet.tsx")));
+  check("search + Done on the thumb's side: after the list when above, before it when below; above starts scrolled to the end", /\{above && list\}[\s\S]{0,1200}data-popover-controls[\s\S]{0,900}\{!above && list\}/.test(ui) && /if \(ul && above\) ul\.scrollTop = ul\.scrollHeight/.test(ui) && /side\.current/.test(ui));
   check("its list scrolls under the Filter sheet's scroll lock", /data-scroll-allow/.test(ui) && /closest\("\[data-scroll-allow\]"\)/.test(src("src/lib/useScrollLock.ts")));
   check("a chosen genre with no shows here is named (the index's genre_names)", /labelFor=\{\(k\) => genreName\(k, genreNames\)\}/.test(src("src/components/HistoryControls.tsx")) && /names: store\.genreNames\(\)/.test(src("src/lib/appview/readers.ts")));
 }

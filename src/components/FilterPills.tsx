@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { createPortal } from "react-dom";
 import { SmallCheckIcon } from "@/components/ui/icons/SmallCheckIcon";
 import { SmallSearchIcon } from "@/components/ui/icons/SmallSearchIcon";
-import { popoverPlacement, visiblePills, type PillItem, type Rect } from "@/lib/filterPills";
+import { popoverPlacement, popoverRows, visiblePills, type PillItem, type Rect } from "@/lib/filterPills";
 
 export type { PillItem };
 
@@ -198,14 +198,29 @@ function AllPopover({
 }) {
   const [query, setQuery] = useState("");
   const [place, setPlace] = useState<{ left: number; top: number; maxHeight: number; above: boolean } | null>(null);
+  // The side it opened on, kept while it is up (the keyboard must not flip it).
+  const side = useRef<"above" | "below" | undefined>(undefined);
+  // The chosen ones at opening come first; fixed while it is up, so a tapped
+  // row stays where the thumb is.
+  const [chosenAtOpen] = useState(() => [...selected]);
+  const listRef = useRef<HTMLUListElement>(null);
   const q = query.trim().toLowerCase();
-  const shown = q ? items.filter((i) => i.label.toLowerCase().includes(q)) : items;
+  const above = place?.above ?? false;
+  const shown = popoverRows(q ? items.filter((i) => i.label.toLowerCase().includes(q)) : items, chosenAtOpen, above);
   const lower = name.toLowerCase();
 
   const measure = useCallback(() => {
     const a = anchor.getBoundingClientRect();
-    setPlace(popoverPlacement(a, usableView(), { width: POPOVER_WIDTH, height: POPOVER_HEIGHT }));
+    const p = popoverPlacement(a, usableView(), { width: POPOVER_WIDTH, height: POPOVER_HEIGHT }, side.current);
+    side.current = p.above ? "above" : "below";
+    setPlace(p);
   }, [anchor]);
+  // Opening above, the list reads upwards from the search row: start (and,
+  // after a search, stay) scrolled to its end, nearest the thumb.
+  useLayoutEffect(() => {
+    const ul = listRef.current;
+    if (ul && above) ul.scrollTop = ul.scrollHeight;
+  }, [above, q, place?.maxHeight]);
   useLayoutEffect(() => {
     measure();
     const vv = window.visualViewport;
@@ -230,6 +245,34 @@ function AllPopover({
     return () => window.removeEventListener("keydown", onKey, true);
   }, [onClose]);
 
+  const list = (
+    <ul
+      ref={listRef}
+      className={`min-h-0 flex-1 divide-y divide-white/[0.06] overflow-y-auto overscroll-contain px-4 ${above ? "pt-1.5" : "pb-1.5"}`}
+      data-popover-list
+    >
+      {shown.map(({ key, label, count }) => {
+        const on = selected.includes(key);
+        return (
+          <li key={key}>
+            <button
+              type="button"
+              role="checkbox"
+              aria-checked={on}
+              onClick={() => onToggle(key)}
+              className="flex min-h-11 w-full items-center gap-2.5 text-left text-[15px]"
+            >
+              <span className={`min-w-0 flex-1 truncate ${on ? "text-foreground" : "text-gray-300"}`}>{label}</span>
+              <span className="shrink-0 text-xs tabular-nums text-gray-600">{count.toLocaleString()}</span>
+              <span className="w-[18px] shrink-0">{on && <SmallCheckIcon className="h-[18px] w-[18px] text-foreground" />}</span>
+            </button>
+          </li>
+        );
+      })}
+      {shown.length === 0 && <li className="py-3 text-sm text-gray-600">No match.</li>}
+    </ul>
+  );
+
   return createPortal(
     <div
       className="fixed inset-0 z-[110] bg-black/30"
@@ -250,7 +293,10 @@ function AllPopover({
           data-filter-all={lower}
           data-scroll-allow
         >
-          <div className="flex shrink-0 items-center gap-2 px-3 pb-1 pt-3">
+          {/* The search and Done sit on the edge nearest Show all (the
+              thumb): at the bottom when it opened above, else at the top. */}
+          {above && list}
+          <div className={`flex shrink-0 items-center gap-2 px-3 ${above ? "pb-3 pt-1" : "pb-1 pt-3"}`} data-popover-controls>
             <div className="min-w-0 flex-1">
               <SearchField value={query} onChange={setQuery} placeholder={`Search ${lower}`} label={`Search all ${lower}`} />
             </div>
@@ -262,27 +308,7 @@ function AllPopover({
               Done
             </button>
           </div>
-          <ul className="min-h-0 flex-1 divide-y divide-white/[0.06] overflow-y-auto overscroll-contain px-4 pb-1.5">
-            {shown.map(({ key, label, count }) => {
-              const on = selected.includes(key);
-              return (
-                <li key={key}>
-                  <button
-                    type="button"
-                    role="checkbox"
-                    aria-checked={on}
-                    onClick={() => onToggle(key)}
-                    className="flex min-h-11 w-full items-center gap-2.5 text-left text-[15px]"
-                  >
-                    <span className={`min-w-0 flex-1 truncate ${on ? "text-foreground" : "text-gray-300"}`}>{label}</span>
-                    <span className="shrink-0 text-xs tabular-nums text-gray-600">{count.toLocaleString()}</span>
-                    <span className="w-[18px] shrink-0">{on && <SmallCheckIcon className="h-[18px] w-[18px] text-foreground" />}</span>
-                  </button>
-                </li>
-              );
-            })}
-            {shown.length === 0 && <li className="py-3 text-sm text-gray-600">No match.</li>}
-          </ul>
+          {!above && list}
         </div>
       )}
     </div>,
