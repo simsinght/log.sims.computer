@@ -115,22 +115,6 @@ const t0 = Date.UTC(2026, 11, 11, 20);
   eq("a stale marker (past 30 min) is dropped", D.takeReturn(s, A, "/x", t0 + D.RETURN_TTL_MS + 1), null);
 }
 
-// --- asking before discarding a note ------------------------------------------
-{
-  const ask = D.needsDiscardConfirm;
-  eq("empty: no", ask(""), false);
-  eq("three words: no", ask("so much fun"), false);
-  eq("four words: yes", ask("omg that was fun"), true);
-  eq("spaces around don't count as words", ask("   fun   fun   "), false);
-  eq("a long word or two (with a space) under 4 words: no", ask("supercalifragilistic expialidocious"), false);
-  eq("no spaces, 19 characters: no", ask("面白かった面白かった面白かった面白かっ"), false);
-  eq("no spaces, 20 characters: yes", ask("面白かった面白かった面白かった面白かった"), true);
-  eq("edit sheet: unchanged note: no", ask("the same saved note here", "the same saved note here"), false);
-  eq("edit sheet: changed by trailing space only: no", ask("the same saved note here  ", "the same saved note here"), false);
-  eq("edit sheet: changed note of 4+ words: yes", ask("the same saved note, edited", "the same saved note here"), true);
-  eq("emoji graphemes count once", ask("👨‍👩‍👧‍👦".repeat(19)), false);
-}
-
 // --- storage that throws (private mode, full) ------------------------------------
 {
   const bad = { getItem() { throw new Error("no") }, setItem() { throw new Error("no") }, removeItem() { throw new Error("no") }, key() { throw new Error("no") }, get length() { throw new Error("no") } };

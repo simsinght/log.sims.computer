@@ -10,6 +10,7 @@ import { expandParam, favoriteLimits, kindParam, kindsOf } from "@/lib/favorites
 import { favoritesPageData, type FavoritesPageData } from "@/lib/favoritesPage";
 import { FavoritesView } from "@/components/FavoritesView";
 import { Page } from "@/components/ui/Page";
+import { handleAsName } from "@/lib/displayName";
 
 export const dynamic = "force-dynamic";
 
@@ -37,7 +38,7 @@ export default async function PersonFavoritesPage({
   const r = actor
     ? await personFavoriteSections(actor.did, { show: limits.show, season: Infinity, episode: Infinity })
     : null;
-  const name = actor ? (memberDisplayName(actor.did) ?? actor.displayName ?? actor.handle ?? actor.did) : null;
+  const name = actor ? (memberDisplayName(actor.did) ?? actor.displayName ?? handleAsName(actor.handle) ?? actor.did) : null;
   const subtitle =
     actor && name ? (
       <p className="min-w-0 truncate text-sm text-gray-400">

@@ -11,8 +11,10 @@
  *    whitespace runs folded, trimmed, capped. Rendered as text only.
  *  - personName: THE resolution order, tvlog name → Bluesky name → handle.
  *
- * Pure, no imports: scripts/members-check.ts loads it under Node.
+ * Pure (its one import, ./signupProviders.ts, is too): scripts/members-check.ts
+ * loads it under Node.
  */
+import { SIGNUP_PROVIDERS } from "./signupProviders.ts";
 
 export const DISPLAY_NAME_MAX_GRAPHEMES = 64;
 export const DISPLAY_NAME_MAX_BYTES = 640;
@@ -76,14 +78,49 @@ export function cleanDisplayName(raw: unknown): string | null {
   return v || null;
 }
 
-/** tvlog name → Bluesky name → handle (→ null when there is none of them). */
+// A handle under one of these shared hosts names the person by its first
+// label ("mksprout.bsky.social" → "mksprout"); any other (a custom domain:
+// "sims.computer") is their name as it stands. The hosts tvlog offers sign-up
+// on (src/lib/signupProviders.ts).
+const SHARED_HANDLE_HOSTS: readonly string[] = SIGNUP_PROVIDERS.map((p) => p.host.toLowerCase());
+
+// The name a handle stands in for when there is no display name: true = the
+// short form above; false = always the full handle.
+const SHORT_HANDLE_NAMES = true;
+
+/**
+ * The name line for someone with no display name, from their handle: the
+ * first label under a shared host, else the whole handle. A DID (no handle
+ * resolved) and anything that isn't a dotted handle come back unchanged.
+ */
+export function handleAsName(handle: string): string;
+export function handleAsName(handle: string | null | undefined): string | null;
+export function handleAsName(handle: string | null | undefined): string | null {
+  if (!handle) return null;
+  const h = handle.trim().replace(/^@/, "");
+  if (!SHORT_HANDLE_NAMES || h.startsWith("did:")) return handle;
+  const lower = h.toLowerCase();
+  for (const host of SHARED_HANDLE_HOSTS) {
+    if (lower.endsWith(`.${host}`)) {
+      const first = h.slice(0, h.length - host.length - 1);
+      // Only a single label (not "a.b.bsky.social").
+      if (first && !first.includes(".")) return first;
+    }
+  }
+  return h;
+}
+
+/** tvlog name → Bluesky name → the handle as a name (handleAsName) (→ null when there is none of them). */
 export function personName(p: {
   tvDisplayName?: string | null;
   displayName?: string | null;
   handle?: string | null;
 }): string | null {
-  return p.tvDisplayName?.trim() || p.displayName?.trim() || p.handle || null;
+  return p.tvDisplayName?.trim() || p.displayName?.trim() || handleAsName(p.handle) || null;
 }
+
+/** personName for a profile: its display names, else its handle as a name (the shared helper every name line uses). */
+export const displayNameFor = personName;
 
 /** Lower-cased for the members directory's search columns (and the query). */
 export function searchFold(s: string): string {

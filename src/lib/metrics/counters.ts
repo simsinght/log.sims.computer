@@ -18,6 +18,7 @@
  * Sampling, storage and reading: ./server.ts, ./store.ts, ./core.ts.
  */
 import { singleton } from "../singleton.ts";
+import { RESTORE_FAILURE_KINDS } from "../atproto/restoreErrors.ts";
 
 export const HTTP_GROUPS = ["pages", "api_log", "api_import", "api_auth", "api_other", "static"] as const;
 export type HttpGroup = (typeof HTTP_GROUPS)[number];
@@ -186,6 +187,8 @@ export const COUNTERS = [
   "preview.renderMs",
   "preview.cardFallbacks", // the static default card instead (rate, queue, no data, render failure)
   "preview.lookupsRefused", // a preview's TMDB / profile lookup refused by its budget
+  "preview.noteLookups", // a public note's preview read (index + caches only)
+  "preview.noteTmdbMisses", // ... drawn without its show: not in the TMDB cache
   // PDS record traffic (src/lib/atproto/write.ts, writeBudget.ts)
   "pds.read.bsky",
   "pds.read.other",
@@ -201,6 +204,19 @@ export const COUNTERS = [
   "import.finished",
   "import.failed",
   "import.recordsWritten",
+  // Durable imports (src/lib/import/resume.ts): picked up again after a
+  // restart, and stopped by a SIGTERM for the next process to continue.
+  "import.resumed",
+  "import.stopped",
+  // Retry passes of imports that ended a pass with transient write failures.
+  "import.retryPasses",
+  // Sign-in sessions (src/lib/atproto/agent.ts, /api/auth/expired): every
+  // failed restore of an OAuth session by class, every cookie cleared
+  // because of one, and every "try again" page shown instead of signing
+  // out. Class names only (src/lib/atproto/restoreErrors.ts).
+  ...RESTORE_FAILURE_KINDS.map((k) => `auth.restoreFailed.${k}` as const),
+  ...RESTORE_FAILURE_KINDS.map((k) => `auth.cookieCleared.${k}` as const),
+  "auth.retryShown",
   // HTTP (./server.ts, node:diagnostics_channel)
   ...HTTP_GROUPS.map((g) => `http.${g}.requests` as const),
   ...HTTP_GROUPS.map((g) => `http.${g}.errors` as const),

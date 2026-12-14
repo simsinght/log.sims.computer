@@ -3,13 +3,16 @@ import { errorJson, readJsonObject, withAuth } from "@/lib/route";
 import { deleteFavorite, putFavorite } from "@/lib/atproto/favorites";
 import { upstreamError } from "@/lib/apiErrors";
 import { isReauthError } from "@/lib/atproto/scopes";
-import { parseSubject, type FavoriteSubject } from "@/lib/favorites";
+import { favoriteRkey, parseSubject, type FavoriteSubject } from "@/lib/favorites";
+import { favorites } from "@/lib/appview/readers";
 import { getShowDetail, tmdbImageUrl } from "@/lib/tmdb";
 
 export const runtime = "nodejs";
 
 /**
- * Favorites: PUT marks a show, season or episode (JSON body { tmdbId,
+ * Favorites: GET ?tmdbId=&season=&episode= answers { favorite } for one
+ * subject (the log sheet's heart reads it when the sheet opens; pages get
+ * theirs with the page). PUT marks a show, season or episode (JSON body { tmdbId,
  * season?, episode? }), DELETE ?tmdbId=&season=&episode= unmarks it. Both are
  * idempotent (the record key is the subject; src/lib/favorites.ts) and write
  * the signed-in account's public repo whatever its diary mode, in the
@@ -66,6 +69,27 @@ export const PUT = withAuth(async (agent, request) => {
     const meta = await displayCopies(parsed.subject, title);
     const { rkey } = await putFavorite(agent, agent.did, parsed.subject, meta);
     return NextResponse.json({ favorite: true, key: rkey });
+  } catch (err) {
+    return favoriteError(err, agent.did);
+  }
+});
+
+export const GET = withAuth(async (agent, request) => {
+  const q = request.nextUrl.searchParams;
+  const parsed = parseSubject({
+    tmdbId: q.get("tmdbId") ?? undefined,
+    season: q.get("season") ?? undefined,
+    episode: q.get("episode") ?? undefined,
+    mediaType: q.get("mediaType") ?? undefined,
+  });
+  if (!parsed.ok) return errorJson(parsed.error);
+  try {
+    const key = favoriteRkey(parsed.subject);
+    const all = await favorites(agent);
+    return NextResponse.json(
+      { favorite: all.some((f) => f.rkey === key), key },
+      { headers: { "Cache-Control": "private, no-store" } },
+    );
   } catch (err) {
     return favoriteError(err, agent.did);
   }

@@ -36,7 +36,7 @@ import {
 } from "@/lib/showPages";
 import { requireAgent } from "@/lib/requireAuth";
 import { Page } from "@/components/ui/Page";
-import { HEADER_POSTER_BOX, Poster } from "@/components/ui/Poster";
+import PosterLightbox from "@/components/PosterLightbox";
 
 export const dynamic = "force-dynamic";
 
@@ -143,7 +143,11 @@ export default async function SeasonPage({
         <div className={show.backdropUrl ? "relative -mt-7" : "pt-8"}>
           <div className="flex gap-4">
             {posterUrl && (
-              <Poster url={posterUrl} alt={`${show.title} ${season.name}`} sizes="128px" box={HEADER_POSTER_BOX} />
+              <PosterLightbox
+                url={posterUrl}
+                largeUrl={tmdbImageUrl(season.posterPath, "w780") ?? tmdbImageUrl(show.posterPath, "w780")}
+                alt={`${show.title} ${season.name}`}
+              />
             )}
             <div className="min-w-0">
               <Link

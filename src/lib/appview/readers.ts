@@ -20,6 +20,7 @@ import {
   listWatchlist,
   LIST_ITEM_COLLECTION,
   toCurrentlyWatching,
+  toRecentWatchlistAdds,
   toWatchlistShows,
   type WatchlistShow,
   pickShowItem,
@@ -66,7 +67,7 @@ import {
   watchingFrom,
   type WatchingResult,
 } from "@/lib/watching";
-import { watchingCutoffMs } from "@/lib/watchingRank";
+import { watchingCutoffMs, watchlistAddsSinceMs } from "@/lib/watchingRank";
 import { getStore, indexReadiness, noteIndexReadFailure, readyListStore, readyStore } from "./service";
 import { overlayFriendsNotes, overlayNotes } from "@/lib/atproto/privateNotes";
 import { ownFriendsNotesFor } from "@/lib/friendsNotes/server";
@@ -102,6 +103,7 @@ import {
   type FilterView,
 } from "@/lib/historySearch";
 import { readerLog } from "@/lib/config";
+import { flagGroups, notedGroups } from "@/lib/historyNotesCore";
 import { byCount, byRecency, type TagUse } from "@/lib/tags";
 
 type Caller = Agent & { did: string };
@@ -394,25 +396,49 @@ export async function episodeWatchFacts(
   const base = await indexOrPds<{ watches: EpisodeWatch[]; key: string | null }>(
     "history-filter",
     store,
-    (store) => {
-      const key = `g${store.changeGeneration(did)}`;
-      const watches = cachedWatches(did, key, () =>
-        store.episodeWatchFacts(did).map((r) => ({
-          rkey: r.rkey,
-          tmdbId: r.tmdbId,
-          season: r.season,
-          episode: r.episode,
-          watchedAt: r.watchedAt,
-          ...(r.watchedAtPrecision ? { watchedAtPrecision: r.watchedAtPrecision } : {}),
-          ...(r.note && r.note.trim() ? { note: r.note } : {}),
-          ...(r.tags.length > 0 ? { tags: r.tags.filter((t) => t !== "") } : {}),
-        })),
-      );
-      return { watches, key };
-    },
+    (store) => factsFromIndex(store, did),
     async () => ({ watches: [...(await getAllWatches(agent, did, routing.diary))], key: null }),
   );
   return base;
+}
+
+/**
+ * `did`'s TV episode watches from the index's light rows, each with its
+ * PUBLIC note only (watches.note: the log record's own note), kept in memory
+ * until the account's next write (`key`). Shared by the owner's history
+ * (which lays its private and friends-only notes over copies) and someone
+ * else's (which never does): the cached rows themselves are never changed.
+ */
+function factsFromIndex(store: Store, did: string): { watches: EpisodeWatch[]; key: string } {
+  const key = `g${store.changeGeneration(did)}`;
+  const watches = cachedWatches(did, key, () =>
+    store.episodeWatchFacts(did).map((r) => ({
+      rkey: r.rkey,
+      tmdbId: r.tmdbId,
+      season: r.season,
+      episode: r.episode,
+      watchedAt: r.watchedAt,
+      ...(r.watchedAtPrecision ? { watchedAtPrecision: r.watchedAtPrecision } : {}),
+      ...(r.note && r.note.trim() ? { note: r.note } : {}),
+      ...(r.tags.length > 0 ? { tags: r.tags.filter((t) => t !== "") } : {}),
+    })),
+  );
+  return { watches, key };
+}
+
+/** `watches` (one account's, `did`) that pass `filter` on `view` (see matchWatches). */
+async function matchFiltered(
+  did: string,
+  watches: EpisodeWatch[],
+  key: string | null,
+  filter: HistoryFilter,
+  view: FilterView,
+): Promise<{ all: EpisodeWatch[]; matched: EpisodeWatch[] }> {
+  const [titles, binge] = await Promise.all([
+    filter.q ? loadTitles(watches) : undefined,
+    filter.binge ? bingeLevelsFor(did, key, watches) : undefined,
+  ]);
+  return { all: watches, matched: matchWatches(watches, filter, { titles, binge }, view) };
 }
 
 /** The caller's logs that pass `filter` on `view` (see matchWatches). */
@@ -423,11 +449,113 @@ async function filteredWatches(
   view: FilterView,
 ): Promise<{ all: EpisodeWatch[]; matched: EpisodeWatch[] }> {
   const { watches, key } = await historyFilterWatches(agent, routing);
-  const [titles, binge] = await Promise.all([
-    filter.q ? loadTitles(watches) : undefined,
-    filter.binge ? bingeLevelsFor(agent.did, key, watches) : undefined,
-  ]);
-  return { all: watches, matched: matchWatches(watches, filter, { titles, binge }, view) };
+  return matchFiltered(agent.did, watches, key, filter, view);
+}
+
+// --- someone else's history (read-only, public only) ----------------------------------
+
+/**
+ * The index, when it may answer someone else's (`did`'s) history: the
+ * account is held with its diary in its public repo, and the index is ready
+ * for it (`continuing` an index walk already begun: fully read once is
+ * enough, as for the owner's paging). Null otherwise: their page then shows
+ * only a plain Episodes list read live from their repo (src/lib/social/person.ts).
+ */
+export function publicHistoryStore(did: string, continuing = false): Store | null {
+  try {
+    const store = getStore();
+    const acct = store?.getAccount(did);
+    if (!store || !acct || acct.routing !== "public") return null;
+    if (continuing) return acct.backfillCompletedAt ? store : null;
+    return indexReadiness(did).ready ? store : null;
+  } catch (err) {
+    noteIndexReadFailure(err);
+    return null;
+  }
+}
+
+/** Their filterable watches: public notes only, never an overlay. */
+function publicFacts(store: Store, did: string): { watches: EpisodeWatch[]; key: string } {
+  const { watches, key } = factsFromIndex(store, did);
+  return { watches: watches.filter(isFilterableWatch), key };
+}
+
+/**
+ * One Episodes page of someone else's history from the index (as
+ * historyPage, without the caller's note overlays: hasNote is the log's own
+ * public note). `cursor`: "ix:…" (unfiltered) or a filtered walk's "<ms>:<rkey>".
+ */
+export async function publicHistoryPage(
+  store: Store,
+  did: string,
+  cursor?: string,
+  filter?: HistoryFilter,
+): Promise<HistoryPage> {
+  if (filter && isFilterActive(filter)) {
+    const { watches, key } = publicFacts(store, did);
+    const { matched } = await matchFiltered(did, watches, key, filter, "episodes");
+    const page = filteredEpisodesPage(matched, HISTORY_PAGE_SIZE, cursor);
+    return {
+      entries: await historyEntries(page.watches.map((w) => asWatchRecord(did, w)), "as-given"),
+      ...(page.cursor ? { cursor: page.cursor } : {}),
+      ordered: true,
+    };
+  }
+  const page = store.watchRecordsPage(did, {
+    limit: HISTORY_PAGE_SIZE,
+    cursor: cursor?.startsWith(INDEX_CURSOR) ? cursor.slice(INDEX_CURSOR.length) : null,
+  });
+  return {
+    entries: await historyEntries(asWatchRecords(did, page.records), "as-given"),
+    ...(page.cursor ? { cursor: INDEX_CURSOR + page.cursor } : {}),
+    ordered: true,
+  };
+}
+
+/** Shows / Seasons groups holding a log with a PUBLIC note (nothing else is read). */
+function publicNotedGroups(store: Store, did: string): Set<string> {
+  return notedGroups(publicFacts(store, did).watches, new Set());
+}
+
+/** A Shows page of someone else's history from the index (as historyShowsPage), public notes only. */
+export async function publicShowsPage(
+  store: Store,
+  did: string,
+  cursor?: string,
+  filter?: HistoryFilter,
+): Promise<HistoryShowsPage> {
+  let page: HistoryShowsPage;
+  if (filter && isFilterActive(filter)) {
+    const { watches, key } = publicFacts(store, did);
+    const { all, matched } = await matchFiltered(did, watches, key, filter, "shows");
+    page = await getHistoryShowsPage(watchesOfMatchedShows(all, matched), cursor);
+  } else {
+    page = await showsPageFromIndex(store, did, cursor);
+  }
+  return page.shows.length === 0 ? page : { ...page, shows: flagGroups(page.shows, publicNotedGroups(store, did)) };
+}
+
+/** A Seasons page of someone else's history from the index (as historySeasonsPage), public notes only. */
+export async function publicSeasonsPage(
+  store: Store,
+  did: string,
+  cursor?: string,
+  filter?: HistoryFilter,
+): Promise<HistorySeasonsPage> {
+  let page: HistorySeasonsPage;
+  if (filter && isFilterActive(filter)) {
+    const { watches, key } = publicFacts(store, did);
+    const { all, matched } = await matchFiltered(did, watches, key, filter, "seasons");
+    page = await getHistorySeasonsPage(watchesOfMatchedSeasons(all, matched), cursor);
+  } else {
+    page = await seasonsPageFromIndex(store, did, cursor);
+  }
+  return page.seasons.length === 0 ? page : { ...page, seasons: flagGroups(page.seasons, publicNotedGroups(store, did)) };
+}
+
+/** Their tag filter's choices: the tags on their public logs, most used first. */
+export function publicHistoryTags(store: Store, did: string): { tag: string; count: number }[] {
+  return byCount(tagUsage(publicFacts(store, did).watches)).map(({ tag, count }) => ({ tag, count }));
 }
 
 /**
@@ -700,13 +828,13 @@ export async function watching(agent: Caller, routing: RecordRouting): Promise<W
     store,
     (store) => {
       const now = Date.now();
-      const { items, lastWatched } = watchingInputsFromIndex(store, did, now);
+      const { items, lastWatched, recentAdds } = watchingInputsFromIndex(store, did, now);
       const knownTmdbIds = store
         .knownTvIds(did)
         .map(Number)
         .filter((id) => Number.isInteger(id) && id > 0);
       const flags = store.homeFlags(did);
-      return watchingFrom(items, lastWatched, now).then((r) => ({ ...r, knownTmdbIds, ...flags }));
+      return watchingFrom(items, lastWatched, now, recentAdds).then((r) => ({ ...r, knownTmdbIds, ...flags }));
     },
     () => getWatching(agent, did, routing.diary),
   );
@@ -721,11 +849,12 @@ export function watchingInputsFromIndex(store: Store, did: string, nowMs: number
   // Currently Watching plus the watchlist (a watchlisted show with watched
   // episodes is in progress too: toCurrentlyWatching picks), merged back
   // into listRecords order (newest rkey first) as the PDS scan meets them.
-  const items = [
-    ...store.listItemRecords(did, { listType: "currently_watching_tv_shows" }),
-    ...store.listItemRecords(did, { listType: "tv_show_watchlist" }),
-  ].sort((a, b) => (a.rkey < b.rkey ? 1 : a.rkey > b.rkey ? -1 : 0));
-  return { items: toCurrentlyWatching(items), lastWatched };
+  const watchlist = store.listItemRecords(did, { listType: "tv_show_watchlist" });
+  const items = [...store.listItemRecords(did, { listType: "currently_watching_tv_shows" }), ...watchlist].sort((a, b) =>
+    a.rkey < b.rkey ? 1 : a.rkey > b.rkey ? -1 : 0,
+  );
+  // Recent watchlist adds come from the same rows: no extra query.
+  return { items: toCurrentlyWatching(items), lastWatched, recentAdds: toRecentWatchlistAdds(watchlist, watchlistAddsSinceMs(nowMs)) };
 }
 
 /**

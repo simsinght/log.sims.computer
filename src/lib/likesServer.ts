@@ -33,6 +33,7 @@ import { LOG_COLLECTION, likeHome, likeView, type LikeView, type LikeVisibility,
 import { notifyLike, retractLike } from "@/lib/notifications/record";
 import { count } from "@/lib/metrics/counters";
 import { errName } from "@/lib/errors";
+import { handleAsName } from "@/lib/displayName";
 
 /** A refusal with its own answer (the route sends status, message and `reauth`). */
 export class LikeError extends Error {
@@ -213,7 +214,7 @@ export async function likersOf(viewer: string, rkey: string): Promise<Liker[]> {
   for (const did of dids) {
     const p = profiles.get(did) ?? null;
     const handle = p?.handle ?? st.getAccount(did)?.handle ?? null;
-    out.push({ did, name: friendName(p) ?? handle ?? "Someone", handle, avatar: p?.avatar ?? null });
+    out.push({ did, name: friendName(p) ?? handleAsName(handle) ?? "Someone", handle, avatar: p?.avatar ?? null });
   }
   return out;
 }

@@ -132,7 +132,7 @@ async function mw(p: string, init: { method?: string; cookie?: string; rsc?: boo
     next: res.headers.get("x-middleware-next"),
   };
 }
-for (const p of ["/show/95396", "/show/95396/season/2", "/show/95396/season/2/episode/9", "/person/36801", "/profile/alice.example.com"]) {
+for (const p of ["/show/95396", "/show/95396/season/2", "/show/95396/season/2/episode/9", "/person/36801", "/profile/alice.example.com", "/note/did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/3lzzzzzzzzz2a"]) {
   const r = await mw(p);
   check(`signed out GET ${p} → its preview shell`, r.rewrite !== null && new URL(r.rewrite, "http://x").pathname === `/preview${p}`, r);
   const s = await mw(p, { cookie });

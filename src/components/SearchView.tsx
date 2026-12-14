@@ -30,6 +30,7 @@ import { ScopeIcon } from "@/components/ui/icons/ScopeIcon";
 import { SearchIcon } from "@/components/ui/icons/SearchIcon";
 import { apiError } from "@/lib/client/apiFetch";
 import { GRID_POSTER_BOX, Poster } from "@/components/ui/Poster";
+import { handleAsName } from "@/lib/displayName";
 
 interface SearchResult {
   tmdbId: number;
@@ -239,7 +240,7 @@ function PersonRow({ person }: { person: TmdbPersonSearchResult }) {
 
 /** A Members row: avatar, name, @handle, and a quiet "Friends" / "Following" / "Follows you". */
 function MemberRow({ member }: { member: MemberResult }) {
-  const name = member.name || member.handle;
+  const name = member.name || handleAsName(member.handle);
   return (
     <li>
       <Link href={profileHref(member.handle)} prefetch={false} className={rowLink}>

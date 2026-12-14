@@ -24,6 +24,7 @@ import { getStore } from "@/lib/appview/service";
 import { friendNotesForPage, accountHandle } from "@/lib/friendsNotes/server";
 import { profilesFor } from "@/lib/friends/server";
 import { friendName } from "@/lib/friends/feed";
+import { handleAsName } from "@/lib/displayName";
 import { count } from "@/lib/metrics/counters";
 import { getShowDiaryWatches } from "@/lib/showNotes";
 import { getSeasonEpisodes } from "@/lib/tmdb";
@@ -93,7 +94,7 @@ async function withNames(
       rkey: r.rkey,
       text: r.note,
       at: new Date(r.watchedMs).toISOString(),
-      name: friendName(p) ?? handle ?? "Someone",
+      name: friendName(p) ?? handleAsName(handle) ?? "Someone",
       avatar: p?.avatar ?? null,
       home: "public" as const,
       ...(!onEpisode ? { label: episodeLabel(r.season, r.episode, names.get(`${r.season}-${r.episode}`)) } : {}),
@@ -183,7 +184,7 @@ export async function ownAsAuthor(viewer: string, mine: readonly HereNote[]): Pr
   const st = store();
   const p = (await profilesFor([viewer], 800).catch(() => new Map())).get(viewer) ?? null;
   const handle = p?.handle ?? (st ? accountHandle(st, viewer) : null);
-  const name = friendName(p) ?? handle ?? "You";
+  const name = friendName(p) ?? handleAsName(handle) ?? "You";
   return mine.map((m) => ({ ...m, name, avatar: p?.avatar ?? null, own: true }));
 }
 
@@ -243,7 +244,7 @@ export async function watchedByHere(viewer: string, where: Where): Promise<{ peo
       const handle = p?.handle ?? accountHandle(st, r.did);
       return {
         did: r.did,
-        name: friendName(p) ?? handle ?? "Someone",
+        name: friendName(p) ?? handleAsName(handle) ?? "Someone",
         handle,
         avatar: p?.avatar ?? null,
         lastAt: new Date(r.lastMs).toISOString(),

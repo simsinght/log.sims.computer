@@ -129,7 +129,7 @@ function RollupItem({
 // Where each view's rows come from.
 const KINDS = {
   shows: {
-    endpoint: "/api/history/shows",
+    path: "/shows",
     noun: "shows",
     rows: (page: unknown): { rows: RollupRow[]; cursor?: string } => {
       const p = page as HistoryShowsPage;
@@ -149,7 +149,7 @@ const KINDS = {
     },
   },
   seasons: {
-    endpoint: "/api/history/seasons",
+    path: "/seasons",
     noun: "seasons",
     rows: (page: unknown): { rows: RollupRow[]; cursor?: string } => {
       const p = page as HistorySeasonsPage;
@@ -220,7 +220,8 @@ export function HistorySeasons({ active = true }: { active?: boolean }) {
  */
 function HistoryRollup({ kind, active }: { kind: keyof typeof KINDS; active: boolean }) {
   const conf = KINDS[kind];
-  const { query } = useHistoryView();
+  const { query, api } = useHistoryView();
+  const endpoint = `${api}${conf.path}`;
   // Back on /history: the rows (and pages) as they were left.
   const restored = useRestoredList<RollupRow>(kind);
   const [shows, setShows] = useState<RollupRow[] | null>(restored?.rows ?? null);
@@ -241,10 +242,10 @@ function HistoryRollup({ kind, active }: { kind: keyof typeof KINDS; active: boo
     },
     [conf],
   );
-  const { load, loading, failed, started } = usePagedLoad(conf.endpoint, land);
+  const { load, loading, failed, started } = usePagedLoad(endpoint, land);
   useKeptPages<RollupRow>({
     view: kind,
-    endpoint: conf.endpoint,
+    endpoint,
     active,
     restored,
     part: shows && { rows: shows, cursor, shownQuery },

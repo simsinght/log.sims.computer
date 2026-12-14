@@ -79,14 +79,15 @@ export const NOTES_APP_PASSWORD_MESSAGE =
  * Where a PUBLIC-REPO diary's notes go (routing.ts NotesRoute), from the
  * account's mode and this session. `space` is the account's diary space URI.
  * Null means "refuse the whole diary": the mode couldn't be read, was never
- * read before, and this session holds a spaces-client token, so the account
- * chose a space for something at some point and we can't tell what.
+ * read before, and the account's setup called for spaces at sign-in
+ * (spacesIntent), so it chose a space for something and we can't tell what.
  */
 export function repoNotesRoute(
   mode: { noteVisibility: "public" | "friends" | "private"; verified: boolean },
   session: {
     method?: string;
     oauthClient?: string;
+    spacesIntent?: boolean;
     spacesCapable?: boolean;
     spacesUnauthorized?: boolean;
   },
@@ -94,7 +95,11 @@ export function repoNotesRoute(
   friends?: FriendsRoute,
   pdsSupport: SpacesSupportAnswer = "unknown",
 ): NotesRoute | null {
-  if (!mode.verified && session.oauthClient === "spaces") return null;
+  // Refuse while the mode is unknown only for an account whose own setup
+  // calls for spaces (spacesIntent, judged at sign-in; older cookies: the
+  // spaces client meant that), not for every full-grant sign-in.
+  const intent = session.spacesIntent ?? session.oauthClient === "spaces";
+  if (!mode.verified && intent) return null;
   // Whether this session's token reaches the diary space (for reading notes
   // kept private before the setting was turned off).
   const readable =

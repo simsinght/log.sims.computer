@@ -260,7 +260,7 @@ export function NoteRow({ href, note, meta, tags, short = false }: { href: strin
       <Link
         href={href}
         prefetch={false}
-        className="-mx-2 block rounded-md px-2 pb-3 transition-opacity active:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+        className="-mx-2 block rounded-md px-2 pb-3 press-row focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
         data-note-row
       >
         {meta}

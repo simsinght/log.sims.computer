@@ -7,6 +7,7 @@ import {
   getPersonShowEpisodes,
   getShowCredits,
   getShowDetail,
+  tmdbImageUrl,
   isConfigured,
   isSlowDown,
   seasonGuestRow,
@@ -46,7 +47,7 @@ import {
 import { requireAgent } from "@/lib/requireAuth";
 import { Page } from "@/components/ui/Page";
 import { sectionHeading } from "@/components/ui/headings";
-import { HEADER_POSTER_BOX, Poster } from "@/components/ui/Poster";
+import PosterLightbox from "@/components/PosterLightbox";
 
 export const dynamic = "force-dynamic";
 
@@ -202,9 +203,11 @@ export default async function ShowPage({
         <div className={show.backdropUrl ? "relative -mt-7" : "pt-8"}>
           <div className="flex gap-4">
             {show.posterUrl && (
-              <Poster url={show.posterUrl} alt={show.title} sizes="128px" box={HEADER_POSTER_BOX} />
+              <PosterLightbox url={show.posterUrl} largeUrl={tmdbImageUrl(show.posterPath, "w780")} alt={show.title} />
             )}
-            <div className="min-w-0">
+            {/* The title column takes the width up to Share, so the Watched by
+                stack sits at its right edge whatever the title's length. */}
+            <div className="min-w-0 flex-1">
               <h1 className="text-2xl font-bold leading-tight tracking-tight sm:text-3xl">
                 {show.title}
               </h1>

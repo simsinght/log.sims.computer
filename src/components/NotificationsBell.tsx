@@ -1,33 +1,61 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { BellIcon } from "@/components/ui/icons/BellIcon";
+import { BELL_ASK_EVENT, BELL_MIN_GAP_MS, publishNotifyState } from "@/lib/client/notifyStamp";
 
 /**
  * The bell at the right end of the header (src/lib/notifications): opens
  * /notifications; a small rose dot on it while anything is unread (no
- * number). Asked on every route change (one local query), so the dot goes
- * once /notifications marked everything seen.
+ * number). Asked (one local query) on every route change, and when the
+ * app comes back to the foreground (visibilitychange / pageshow / focus; at
+ * most every BELL_MIN_GAP_MS): a resumed PWA has no route change, so that
+ * is how it learns of anything new. The dot goes once /notifications
+ * marked everything seen. Each answer is published
+ * (lib/client/notifyStamp), so the home can refresh what it shows when
+ * the viewer's notifications moved since it rendered.
  */
 export default function NotificationsBell({ className = "" }: { className?: string }) {
   const pathname = usePathname();
   const [unread, setUnread] = useState(false);
+  const askedAt = useRef(0);
+  const onNotifications = pathname === "/notifications";
   useEffect(() => {
-    if (pathname === "/notifications") {
-      setUnread(false);
-      return;
-    }
+    if (onNotifications) setUnread(false);
     let live = true;
-    fetch("/api/notifications/unread", { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((b: { unread?: boolean } | null) => live && setUnread(!!b?.unread))
-      .catch(() => {});
+    const ask = (force: boolean) => {
+      if (document.visibilityState === "hidden") return;
+      const t = Date.now();
+      if (!force && t - askedAt.current < BELL_MIN_GAP_MS) return;
+      askedAt.current = t;
+      fetch("/api/notifications/unread", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((b: { unread?: boolean; stamp?: string; at?: number } | null) => {
+          if (!live || !b) return;
+          // On /notifications the page marks everything seen: no dot there.
+          setUnread(!onNotifications && !!b.unread);
+          publishNotifyState({ unread: !!b.unread, stamp: typeof b.stamp === "string" ? b.stamp : "", at: typeof b.at === "number" ? b.at : 0 });
+        })
+        .catch(() => {});
+    };
+    if (!onNotifications) ask(true);
+    const onShow = () => ask(false);
+    // The home's pull to refresh: the viewer asked, so now.
+    const onAsk = () => ask(true);
+    window.addEventListener(BELL_ASK_EVENT, onAsk);
+    document.addEventListener("visibilitychange", onShow);
+    window.addEventListener("pageshow", onShow);
+    window.addEventListener("focus", onShow);
     return () => {
       live = false;
+      window.removeEventListener(BELL_ASK_EVENT, onAsk);
+      document.removeEventListener("visibilitychange", onShow);
+      window.removeEventListener("pageshow", onShow);
+      window.removeEventListener("focus", onShow);
     };
-  }, [pathname]);
+  }, [onNotifications, pathname]);
   return (
     <Link
       href="/notifications"

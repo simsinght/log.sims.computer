@@ -48,6 +48,7 @@ import { count, addMsSince } from "@/lib/metrics/counters";
 import { singleton } from "@/lib/singleton";
 import { ttlCache } from "@/lib/ttlCache";
 import { errName } from "@/lib/errors";
+import { handleAsName } from "@/lib/displayName";
 
 /** A refusal with its own answer (the route sends status, message and `reauth`). */
 export class ReplyError extends Error {
@@ -144,7 +145,7 @@ async function peopleFor(st: NonNullable<ReturnType<typeof store>>, dids: string
   return (did: string) => {
     const p = profiles.get(did) ?? null;
     const handle = p?.handle ?? (st.getAccount(did)?.handle || null);
-    return { name: friendName(p) ?? handle ?? "Someone", handle: handle && handle !== did ? handle : null, avatar: p?.avatar ?? null };
+    return { name: friendName(p) ?? handleAsName(handle) ?? "Someone", handle: handle && handle !== did ? handle : null, avatar: p?.avatar ?? null };
   };
 }
 
