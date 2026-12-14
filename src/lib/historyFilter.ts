@@ -1,18 +1,24 @@
 /**
  * /history's search and filters, as the URL carries them and both sides read
- * them: `?q=` (text), `?tag=` (repeatable: any of them), `?binge=` (any /
- * smoldering / flickering / kindling / fire: BINGE_STAGES, each value named
- * for its picture, so links from before the fourth level still pick the same
- * drawing). Pure, no I/O: the page, the API routes and
+ * them: `?q=` (text), `?tag=` (repeatable: any of them), `?binge=` (a set
+ * of binge levels 1-4, comma-separated: "2,3"; "any" is all four; the older
+ * single stage names, smoldering / flickering / kindling / fire, still name
+ * their level, so old links pick the same drawing). Pure, no I/O: the page, the API routes and
  * the client share it, and scripts/history-filters-check.ts tests it. The
  * matching itself is src/lib/historySearch.ts (server only).
  *
  * Only relative imports (with .ts extensions), so the check can load it
  * under Node's native TS strip-types.
  */
-import { BINGE_STAGES, bingeStage, type BingeStage } from "./showStats.ts";
+import { BINGE_STAGES, type BingeLevel } from "./showStats.ts";
 
-export type BingeFilter = "any" | BingeStage;
+/**
+ * The binge levels a log's season (or show) must be at: distinct, ascending,
+ * 1-4, never empty (no binge filter is null). All four is "binged at any level".
+ */
+export type BingeFilter = BingeLevel[];
+
+export const ALL_BINGE_LEVELS: readonly BingeLevel[] = [1, 2, 3, 4];
 
 export interface HistoryFilter {
   // Trimmed, whitespace collapsed; "" = no search.
@@ -30,7 +36,46 @@ export const TAGS_MAX = 20;
 // The lexicon's tag bound (maxLength 640 bytes, 64 graphemes).
 const TAG_MAX = 640;
 
-export const BINGE_FILTERS: readonly BingeFilter[] = ["any", ...BINGE_STAGES];
+// A `?binge=` URL never names more than this many parts (anything after is ignored).
+const BINGE_PARTS_MAX = 8;
+
+/**
+ * One `?binge=` part as levels: "1"-"4", "any" (all four), or a stage's name
+ * (an older link: "kindling" is level 3); anything else, none.
+ */
+function bingePart(raw: string): BingeLevel[] {
+  const v = raw.trim().toLowerCase();
+  if (v === "any") return [...ALL_BINGE_LEVELS];
+  if (/^[1-4]$/.test(v)) return [Number(v) as BingeLevel];
+  const i = (BINGE_STAGES as readonly string[]).indexOf(v);
+  return i >= 0 ? [(i + 1) as BingeLevel] : [];
+}
+
+/** The set the `?binge=` values name (comma-separated, repeatable), or null when none is valid. */
+export function parseBinge(values: readonly string[]): BingeFilter | null {
+  const parts = values.flatMap((v) => v.split(",")).slice(0, BINGE_PARTS_MAX);
+  const set = new Set<BingeLevel>();
+  for (const p of parts) for (const l of bingePart(p)) set.add(l);
+  return set.size > 0 ? [...set].sort((a, b) => a - b) : null;
+}
+
+/** The canonical `?binge=` value: "any" for all four, else the levels ("2,3"). */
+export function bingeParam(b: BingeFilter): string {
+  return b.length === ALL_BINGE_LEVELS.length ? "any" : b.join(",");
+}
+
+/** `b` with `level` switched on or off (null when nothing is left). */
+export function toggleBingeLevel(b: BingeFilter | null, level: BingeLevel): BingeFilter | null {
+  const set = new Set(b ?? []);
+  if (set.has(level)) set.delete(level);
+  else set.add(level);
+  return set.size > 0 ? [...set].sort((x, y) => x - y) : null;
+}
+
+/** Whether every level is chosen ("binged at any level"). */
+export function isAllBinge(b: BingeFilter | null): boolean {
+  return b !== null && b.length === ALL_BINGE_LEVELS.length;
+}
 
 interface ParamsLike {
   get(name: string): string | null;
@@ -46,10 +91,7 @@ export function parseHistoryFilter(params: ParamsLike): HistoryFilter {
     if (t && t.length <= TAG_MAX && !tags.includes(t)) tags.push(t);
     if (tags.length >= TAGS_MAX) break;
   }
-  const b = params.get("binge");
-  const binge = (BINGE_FILTERS as readonly string[]).includes(b ?? "")
-    ? (b as BingeFilter)
-    : null;
+  const binge = parseBinge(params.getAll("binge"));
   return { q, tags, binge };
 }
 
@@ -69,7 +111,7 @@ export function filterQuery(f: HistoryFilter): string {
   const p = new URLSearchParams();
   if (f.q) p.set("q", f.q);
   for (const t of f.tags) p.append("tag", t);
-  if (f.binge) p.set("binge", f.binge);
+  if (f.binge) p.set("binge", bingeParam(f.binge));
   return p.toString();
 }
 
@@ -92,17 +134,17 @@ export function queryTokens(q: string): string[] {
   return [...new Set(normalizeText(q).split(" ").filter(Boolean))];
 }
 
-/** Whether a binge level (0-4) passes the binge filter. */
+/** Whether a binge level (0-4) passes the binge filter (any of its levels). */
 export function bingeMatches(
   level: number,
   binge: BingeFilter | null
 ): boolean {
   if (binge === null) return true;
-  const stage = bingeStage(level);
-  return binge === "any" ? stage !== null : stage === binge;
+  return (binge as readonly number[]).includes(level);
 }
 
-/** "Binged", "Smoldering"…: the filter's words on the active-filter line. */
+/** "Binged" (every level), "Smoldering", "Smoldering, Kindling"…: the filter in words. */
 export function bingeFilterLabel(b: BingeFilter): string {
-  return b === "any" ? "Binged" : b[0].toUpperCase() + b.slice(1);
+  if (isAllBinge(b)) return "Binged";
+  return b.map((l) => BINGE_STAGES[l - 1][0].toUpperCase() + BINGE_STAGES[l - 1].slice(1)).join(", ");
 }
