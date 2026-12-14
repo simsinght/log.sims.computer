@@ -21,6 +21,12 @@ export interface AppSession {
   // matching client_id. Undefined for legacy sessions and app-password logins;
   // treated as "default".
   oauthClient?: OAuthClientTag;
+  // Whether the account's own setup calls for spaces (a diary or notes kept
+  // in a space, or a spaces host) as judged at sign-in. Every sign-in uses
+  // the spaces client since the full grant went up front, so oauthClient no
+  // longer implies it. Undefined on older cookies: oauthClient === "spaces"
+  // meant this then.
+  spacesIntent?: boolean;
   // Whether tvlog can use spaces for this account: probed once at sign-in for
   // an allowlisted spaces host; set false without a probe for everyone else
   // (bsky.social included, though its PDS implements spaces since the beta).

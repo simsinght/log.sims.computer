@@ -463,7 +463,26 @@ export interface ImportResult {
   watchesSkipped: number;
   missingSubject: number;
   failures: number;
+  // failures split by kind (writeFailureKind): transient ones (network,
+  // server errors, rate limit) are worth another pass; permanent ones (the
+  // record refused) are not.
+  failedTransient: number;
+  failedPermanent: number;
   elapsedMs: number;
+}
+
+/**
+ * Whether a failed write is worth retrying. Permanent: the server answered
+ * that the request itself is wrong or not allowed (400 InvalidRecord /
+ * InvalidRequest, 403, 413, 422). Everything else (no response, 5xx, a
+ * rate limit outlasting withRateLimit, an expired token) is transient.
+ */
+export function writeFailureKind(err: unknown): "transient" | "permanent" {
+  const e = err as { status?: unknown; error?: unknown } | null;
+  const status = typeof e?.status === "number" ? e.status : null;
+  if (e?.error === "InvalidRecord" || e?.error === "InvalidRequest") return "permanent";
+  if (status === 400 || status === 403 || status === 413 || status === 422) return "permanent";
+  return "transient";
 }
 
 /**
@@ -486,6 +505,18 @@ export interface ExecuteOptions {
   log?: Logger;
   onProgress?: (progress: ImportProgress) => void;
   pace?: ImportPace;
+  // Aborted when the server is stopping (src/lib/import/resume.ts): no new
+  // write starts after it; executeImport rejects with ImportStoppedError.
+  // A write already sent may still land; the resumed job's plan finds it.
+  signal?: AbortSignal;
+}
+
+/** executeImport stopped between writes because its signal was aborted. */
+export class ImportStoppedError extends Error {
+  constructor() {
+    super("Import stopped");
+    this.name = "ImportStoppedError";
+  }
 }
 
 function pause(ms: number | undefined): Promise<void> {
@@ -555,8 +586,24 @@ export async function executeImport(
       onResume: clearWait,
     });
 
+  // Before every write: stop here when the server is going down.
+  const stopIfAsked = () => {
+    if (opts.signal?.aborted) throw new ImportStoppedError();
+  };
+  const guardedBudget = async (minPoints: number) => {
+    stopIfAsked();
+    const allowed = await budget(minPoints);
+    stopIfAsked();
+    return allowed;
+  };
+
   const started = Date.now();
   let failures = 0;
+  const failed = { transient: 0, permanent: 0 };
+  const fail = (err: unknown, n = 1) => {
+    failures += n;
+    failed[writeFailureKind(err)] += n;
+  };
   emit();
 
   let written = 0;
@@ -604,7 +651,7 @@ export async function executeImport(
             new Date().toISOString(),
             newEps,
           );
-          await budget(POINTS.create);
+          await guardedBudget(POINTS.create);
           const created = await withRateLimit(
             () =>
               writeCreate(agent, PUBLIC_REPO, {
@@ -638,7 +685,7 @@ export async function executeImport(
                 : new Date().toISOString(),
               merged,
             );
-            await budget(POINTS.update);
+            await guardedBudget(POINTS.update);
             const put = await withRateLimit(
               () =>
                 writePut(agent, PUBLIC_REPO, {
@@ -655,7 +702,8 @@ export async function executeImport(
           }
         }
       } catch (err) {
-        failures++;
+        if (err instanceof ImportStoppedError) throw err;
+        fail(err);
         log(`  ! listItem failed for ${g.key}: ${(err as Error).message}`);
       }
       progress.listItemsDone = done;
@@ -690,7 +738,7 @@ export async function executeImport(
     // Batches sized to the budget: never more than the points the reserve
     // leaves (src/lib/atproto/writeBudget), never more than WRITE_BATCH.
     for (let i = 0; i < writes.length; ) {
-      const allowed = await budget(POINTS.create);
+      const allowed = await guardedBudget(POINTS.create);
       const n = Math.max(1, Math.min(WRITE_BATCH, Math.floor(allowed / POINTS.create)));
       const batch = writes.slice(i, i + n);
       i += batch.length;
@@ -711,7 +759,8 @@ export async function executeImport(
         log(`  watches: ${written}/${writes.length}`);
         await pause(pace.batchPauseMs ?? 250);
       } catch (err) {
-        failures += batch.length;
+        if (err instanceof ImportStoppedError) throw err;
+        fail(err, batch.length);
         log(`  ! batch failed: ${(err as Error).message}`);
       }
     }
@@ -744,7 +793,7 @@ export async function executeImport(
             entry.listedAt,
             [],
           );
-          await budget(POINTS.create);
+          await guardedBudget(POINTS.create);
           await withRateLimit(
             () =>
               writeCreate(agent, PUBLIC_REPO, {
@@ -759,7 +808,8 @@ export async function executeImport(
           clearWait();
           wlWritten++;
         } catch (err) {
-          failures++;
+          if (err instanceof ImportStoppedError) throw err;
+          fail(err);
           log(`  ! watchlist item failed for ${g.key}: ${(err as Error).message}`);
         }
         progress.watchlistWritten = wlWritten;
@@ -775,7 +825,7 @@ export async function executeImport(
   const lists = await writeCustomLists(agent, did, plan.listPlans, {
     log,
     pace,
-    budget,
+    budget: guardedBudget,
     onWait,
     clearWait,
     onItem: (n) => {
@@ -788,6 +838,8 @@ export async function executeImport(
     },
   });
   failures += lists.failures;
+  failed.transient += lists.failedTransient;
+  failed.permanent += lists.failedPermanent;
 
   progress.phase = "done";
   emit();
@@ -801,6 +853,8 @@ export async function executeImport(
     watchesSkipped: listsOnly ? 0 : plan.counts.watchesSkipped,
     missingSubject,
     failures,
+    failedTransient: failed.transient,
+    failedPermanent: failed.permanent,
     elapsedMs: Date.now() - started,
   };
 }
@@ -825,8 +879,13 @@ async function writeCustomLists(
     onItem: (written: number) => void;
     onStart: () => void;
   },
-): Promise<{ created: number; written: number; failures: number }> {
-  const out = { created: 0, written: 0, failures: 0 };
+): Promise<{ created: number; written: number; failures: number; failedTransient: number; failedPermanent: number }> {
+  const out = { created: 0, written: 0, failures: 0, failedTransient: 0, failedPermanent: 0 };
+  const fail = (err: unknown, n = 1) => {
+    out.failures += n;
+    if (writeFailureKind(err) === "transient") out.failedTransient += n;
+    else out.failedPermanent += n;
+  };
   const todo = plans.filter((p) => p.toAdd.length > 0 || p.uri === null);
   if (todo.length === 0) return out;
   io.onStart();
@@ -857,7 +916,8 @@ async function writeCustomLists(
         uri = created.uri;
         out.created++;
       } catch (err) {
-        out.failures += 1 + p.toAdd.length;
+        if (err instanceof ImportStoppedError) throw err;
+        fail(err, 1 + p.toAdd.length);
         io.log(`  ! list failed: ${(err as Error).message}`);
         continue;
       }
@@ -897,7 +957,8 @@ async function writeCustomLists(
         out.written++;
         io.onItem(out.written);
       } catch (err) {
-        out.failures++;
+        if (err instanceof ImportStoppedError) throw err;
+        fail(err);
         io.log(`  ! list item failed for tv:${entry.tmdbId}: ${(err as Error).message}`);
       }
       await pause(io.pace.writePauseMs);

@@ -1,17 +1,14 @@
 /**
- * In-memory import-job registry for the web flow. One job per session (keyed by
- * DID) enforces single-flight; the status endpoint reads the live job. State is
- * intentionally not persisted — resumability comes from the importer's
- * idempotency (re-uploading the same zip skips everything already written), so a
- * server restart simply drops the in-flight job and the user re-uploads. Kept on
- * globalThis so Next's dev HMR doesn't spawn a second registry. Consistent with
- * the OAuth/TMDB caches' single-process assumption.
+ * Import-job registry for the web flow. One job per account (keyed by DID)
+ * enforces single-flight; the status endpoint reads the live job. Kept on
+ * globalThis so Next's dev HMR doesn't spawn a second registry. Idempotency
+ * comes from the importer's plan (every run re-reads the account and skips
+ * what is written), which is also what makes a resumed job safe.
  *
  * Tiers (src/lib/tiers): a friend's import starts at once with the importer's
  * normal pace. A guest's import is "queued" until the one guest slot is free
- * (src/lib/tiers/importQueue.ts), then runs slowly (GUEST_PACE). Queued jobs are
- * in memory too, holding the parsed export; a restart drops them like a
- * running job, and the guest re-uploads.
+ * (src/lib/tiers/importQueue.ts), then runs slowly (GUEST_PACE). A queued job
+ * is durable like a running one and queues again after a restart.
  *
  * The account's PDS write budget (src/lib/atproto/writeBudget) paces every
  * import on top of the tier's pace: the importer waits, sometimes for hours,
@@ -19,19 +16,28 @@
  * The job says so (progress.rateLimitedUntil / pausedReason) and carries an
  * up-front estimate of how long the plan takes.
  *
- * Restarts: a multi-day import can't survive one, because resuming would mean
- * keeping the user's export, which tvlog deliberately holds in memory only.
- * So nothing of the export is stored. Only a marker is (the "import-jobs"
- * store in the data dir, src/lib/durableStore): that an import was running and
- * how many plays of how many were written. After a restart the status
- * endpoint reports the import as interrupted at that count, and re-uploading
- * the same file continues it (the plan skips what is written).
+ * Restarts: a confirmed import is durable (./durable.ts, ./jobStore.ts).
+ * Before its first write the job is stored in the data dir with the export
+ * normalised to what the import writes (never the uploaded file, never note
+ * text) and a lease held by this process. A SIGTERM stops it between writes
+ * (./resume.ts); the next process plans it again against the account and
+ * continues, so nothing already written is written twice. The row is deleted
+ * when the import finishes or fails. Without TVLOG_DATA_DIR imports stay in
+ * memory and a restart drops them, as before.
+ *
+ * Imports interrupted by a build from before durable jobs left only a marker
+ * (the "import-jobs" key/value store): the status endpoint still reports those
+ * as interrupted at that count, and re-uploading the same file continues it.
  *
  * Web-only (never strip-typed by the CLI), so ordinary TS is fine here.
  */
 import type { Agent } from "@atproto/api";
 import type { ImportCounts, ImportPlan, ImportProgress, ImportResult, ImportScope } from "./importer.ts";
-import { executeImport, planPoints, type ImportPace } from "./importer.ts";
+import { ImportStoppedError, executeImport, planPoints, writeFailureKind, type ImportPace } from "./importer.ts";
+import { toStoredExport } from "./storedExport.ts";
+import { planImport } from "./planServer.ts";
+import { CHECKPOINT_MS, LEASE_MS, leaseOwner, withStore } from "./durable.ts";
+import { ReauthRequiredError } from "@/lib/atproto/scopes";
 import { agentHost } from "@/lib/atproto/write";
 import { forgetOwnLists } from "@/lib/ownLists";
 import { importEstimateMessage, isBlueskyHost, reportsLimits } from "@/lib/atproto/writeBudget";
@@ -48,6 +54,7 @@ import { invalidateWatchIndex } from "@/lib/watchIndex";
 import { invalidateListItems } from "@/lib/atproto/listItemCache";
 import { count } from "@/lib/metrics/counters";
 import { singleton } from "@/lib/singleton";
+import { isShuttingDown } from "@/lib/shutdown";
 
 // "ready": parsed and planned, waiting for the user to confirm (the preview);
 // nothing has been written. The plan (the parsed export) is held in memory
@@ -95,12 +102,12 @@ export interface ImportMarker {
 const jobs = singleton("__importJobs", () => new Map<string, ImportJobState>());
 const markers = singleton("__importMarkers", () => openKeyValueMap<ImportMarker>("import-jobs"));
 
-// Rewriting the marker file on every progress tick would be wasteful.
-const MARKER_EVERY_MS = 15_000;
+// Running imports' stop switches (SIGTERM: ./resume.ts stopRunningImports).
+const controllers = singleton("__importControllers", () => new Map<string, AbortController>());
 
 /**
- * An import that was running when tvlog last stopped and has no job in this
- * process: where it got to. Null otherwise.
+ * An import that a build from before durable jobs was running when tvlog last
+ * stopped, and has no job in this process: where it got to. Null otherwise.
  */
 export function interruptedImport(did: string): ImportMarker | null {
   if (jobs.has(did)) return null;
@@ -129,10 +136,20 @@ export function importsRunning(): number {
   return n;
 }
 
-/** Counts for /api/healthz. */
+/**
+ * Counts for /api/healthz: guest slots, and durable imports stored (running
+ * or waiting to resume; null without the store) and how many of them wait
+ * for their account to sign in again.
+ */
 export function importQueueHealth() {
   const s = queue.stats();
-  return { guestImportsRunning: s.guestsRunning, guestImportsQueued: s.queued };
+  const stored = withStore((st) => st.totals(), null);
+  return {
+    guestImportsRunning: s.guestsRunning,
+    guestImportsQueued: s.queued,
+    importsStored: stored ? stored.jobs : null,
+    importsWaitingSignIn: stored ? stored.signin : null,
+  };
 }
 
 /**
@@ -167,9 +184,17 @@ export function getJob(did: string): ImportJobState | undefined {
 
 export function isActive(did: string): boolean {
   const j = jobs.get(did);
-  return (
-    !!j && (j.phase === "parsing" || j.phase === "queued" || j.phase === "importing")
-  );
+  if (j && (j.phase === "parsing" || j.phase === "queued" || j.phase === "importing")) return true;
+  // Running in another process right now (an old and a new server overlap
+  // during a deploy): its lease is live.
+  const head = withStore((s) => s.head(did), null);
+  return !!head && head.leaseOwner !== null && head.leaseOwner !== leaseOwner() && (head.leaseUntil ?? 0) > Date.now();
+}
+
+/** The account's import is running in this process. */
+export function runsHere(did: string): boolean {
+  const j = jobs.get(did);
+  return !!j && (j.phase === "queued" || j.phase === "importing");
 }
 
 // Registers a fresh job in the "parsing" phase. The caller must guard with
@@ -190,8 +215,10 @@ export function beginJob(did: string): ImportJobState {
     pending: null,
   };
   jobs.set(did, job);
-  // A new upload supersedes an interrupted one.
+  // A new upload supersedes an interrupted one (the caller checked isActive,
+  // so no process is running the stored job).
   dropMarker(did);
+  withStore((s) => s.remove(did), undefined);
   return job;
 }
 
@@ -258,16 +285,99 @@ export function runJobInBackground(
   plan: ImportPlan,
   tier: JobTier,
   scope: ImportScope = "all",
+  resume?: ResumeInfo,
 ): void {
-  job.summary = plan.counts;
+  // A resumed job keeps the first plan's summary: its totals are the whole
+  // import's, not what is left.
+  job.summary = resume ? resume.original : plan.counts;
   job.scope = scope;
   job.estimate = estimateFor(agent, did, plan, scope);
   job.phase = "queued";
+  if (!resume) {
+    // Durable before the first write (the store keeps the lease this process
+    // holds). Without a store the import runs in memory only.
+    withStore(
+      (s) =>
+        s.save(
+          {
+            did,
+            tier,
+            scope,
+            diary: plan.diary,
+            exportData: toStoredExport(plan.parsed),
+            counts: plan.counts,
+            estimate: job.estimate,
+            startedAt: job.startedAt,
+          },
+          leaseOwner(),
+          Date.now(),
+          LEASE_MS,
+        ),
+      undefined,
+    );
+  }
   queue.submit({
     id: did,
     tier,
-    run: () => runJob(job, agent, did, plan, tier === "guest" ? GUEST_PACE : undefined, scope),
+    run: () => runJob(job, agent, did, plan, tier === "guest" ? GUEST_PACE : undefined, scope, resume),
   });
+}
+
+/** A job picked up again after a restart (./resume.ts). */
+export interface ResumeInfo {
+  // The first plan's counts: the totals shown, and what is already done
+  // (the first plan's count minus this plan's).
+  original: ImportCounts;
+}
+
+/** Registers a resumed job (phase "queued") in this process's registry. */
+export function adoptJob(did: string, startedAt: number): ImportJobState {
+  const job: ImportJobState = {
+    did,
+    phase: "queued",
+    summary: null,
+    estimate: null,
+    progress: null,
+    result: null,
+    error: null,
+    startedAt,
+    finishedAt: null,
+    scope: "all",
+    pending: null,
+  };
+  jobs.set(did, job);
+  return job;
+}
+
+/**
+ * Stops every import running here between writes and writes down where each
+ * got to (SIGTERM). Their stored jobs stay for the next process.
+ */
+export function stopRunningImports(): number {
+  let n = 0;
+  for (const [did, c] of controllers) {
+    c.abort();
+    n++;
+    const job = jobs.get(did);
+    if (job?.progress) withStore((s) => s.checkpoint(did, leaseOwner(), checkpointOf(job.progress!), Date.now()), undefined);
+  }
+  // Queued ones (a guest waiting for the slot) never start: runJob checks.
+  return n;
+}
+
+/** What a checkpoint keeps of the progress: counts and the phase. */
+export function checkpointOf(p: ImportProgress) {
+  return {
+    phase: p.phase,
+    listItemsDone: p.listItemsDone,
+    listItemsTotal: p.listItemsTotal,
+    watchesWritten: p.watchesWritten,
+    watchesTotal: p.watchesTotal,
+    watchlistWritten: p.watchlistWritten,
+    watchlistTotal: p.watchlistTotal,
+    listsWritten: p.listsWritten,
+    listsTotal: p.listsTotal,
+  };
 }
 
 /**
@@ -279,86 +389,186 @@ export function estimateFor(agent: Agent, did: string, plan: ImportPlan, scope: 
   return importEstimateMessage(planPoints(plan, scope), limited);
 }
 
-function runJob(
+/**
+ * Waits before each retry pass of an import that ended with transient
+ * failures (writeFailureKind): after each, the job plans again against the
+ * account (so whatever did land is skipped, never written twice) and runs
+ * what is left. Three retries, then the job ends reporting what is still
+ * missing. Mutable for the checks.
+ */
+export const RETRY_PASS_DELAYS_MS = [30_000, 2 * 60_000, 10 * 60_000];
+
+/** Sleeps `ms`; throws ImportStoppedError at once if `signal` aborts. */
+function stoppableSleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(new ImportStoppedError());
+    const t = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(t);
+      reject(new ImportStoppedError());
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+async function runJob(
   job: ImportJobState,
   agent: Agent,
   did: string,
   plan: ImportPlan,
   pace: ImportPace | undefined,
   scope: ImportScope,
+  resume: ResumeInfo | undefined,
 ): Promise<void> {
+  if (isShuttingDown()) return;
   const listsOnly = scope === "lists";
+  // Totals stay the first plan's. A later plan (a resumed job, a retry pass)
+  // holds only what is left: what the first plan had on top of it is done.
+  const first = resume?.original ?? plan.counts;
+  const doneBefore = (c: ImportCounts) => ({
+    watches: Math.max(0, first.watchesToWrite - c.watchesToWrite),
+    watchlist: Math.max(0, first.watchlistToCreate - c.watchlistToCreate),
+    lists: Math.max(0, first.lists.showsToAdd - c.lists.showsToAdd),
+  });
+  let done = doneBefore(plan.counts);
+  const shown = (p: ImportProgress): ImportProgress => ({
+    ...p,
+    watchesWritten: done.watches + p.watchesWritten,
+    watchesTotal: listsOnly ? 0 : first.watchesToWrite,
+    watchlistWritten: done.watchlist + p.watchlistWritten,
+    watchlistTotal: listsOnly ? 0 : first.watchlistToCreate,
+    listsWritten: done.lists + p.listsWritten,
+    listsTotal: first.lists.showsToAdd,
+  });
   job.phase = "importing";
-  job.progress = {
+  job.progress = shown({
     phase: listsOnly ? "lists" : "listItems",
     listItemsDone: 0,
     listItemsTotal: listsOnly ? 0 : plan.parsed.works.length,
     watchesWritten: 0,
-    watchesTotal: listsOnly ? 0 : plan.counts.watchesToWrite,
+    watchesTotal: 0,
     watchlistWritten: 0,
-    watchlistTotal: listsOnly ? 0 : plan.counts.watchlistToCreate,
+    watchlistTotal: 0,
     listsWritten: 0,
-    listsTotal: plan.counts.lists.showsToAdd,
+    listsTotal: 0,
     rateLimitedUntil: null,
     pausedReason: null,
-  };
+  });
 
-  let markedAt = 0;
-  const mark = (force = false) => {
+  const controller = new AbortController();
+  controllers.set(did, controller);
+  let checkpointAt = 0;
+  const checkpoint = (force = false) => {
     const t = Date.now();
-    if (!force && t - markedAt < MARKER_EVERY_MS) return;
-    markedAt = t;
-    try {
-      markers.set(did, {
-        startedAt: job.startedAt,
-        updatedAt: t,
-        // A lists-only import counts list shows, not plays.
-        written: (listsOnly ? job.progress?.listsWritten : job.progress?.watchesWritten) ?? 0,
-        total: listsOnly ? plan.counts.lists.showsToAdd : plan.counts.watchesToWrite,
-      });
-    } catch {
-      // never fail an import over the marker
-    }
+    if (!job.progress || (!force && t - checkpointAt < CHECKPOINT_MS)) return;
+    checkpointAt = t;
+    const progress = checkpointOf(job.progress);
+    withStore((s) => s.checkpoint(did, leaseOwner(), progress, t), undefined);
   };
-  mark(true);
-  count("import.started");
+  checkpoint(true);
+  count(resume ? "import.resumed" : "import.started");
 
-  return executeImport(agent, did, plan, {
-    scope,
-    pace,
-    onProgress: (p: ImportProgress) => {
-      const pausing = p.rateLimitedUntil !== null && job.progress?.rateLimitedUntil === null;
-      job.progress = p;
-      mark(pausing);
-    },
-  })
-    .then((result: ImportResult) => {
+  let stopped = false;
+  let current = plan;
+  // Across passes: lists created, and records written (for the metrics).
+  let listsCreated = 0;
+  let records = 0;
+  try {
+    for (let pass = 0; ; pass++) {
+      const result = await executeImport(agent, did, current, {
+        scope,
+        pace,
+        signal: controller.signal,
+        onProgress: (p: ImportProgress) => {
+          const pausing = p.rateLimitedUntil !== null && job.progress?.rateLimitedUntil === null;
+          job.progress = shown(p);
+          checkpoint(pausing);
+        },
+      });
+      listsCreated += result.listsCreated;
+      records += result.watchesWritten + result.watchlistWritten + result.listItemsProcessed + result.listsCreated + result.listShowsWritten;
       // Shows added to a Friends / Private list went to its space: the
       // owner's in-memory copy of those homes is read again.
-      if (plan.listPlans.some((p) => p.dest && p.toAdd.length > 0)) forgetOwnLists(did);
-      job.result = result;
+      if (current.listPlans.some((p) => p.dest && p.toAdd.length > 0)) forgetOwnLists(did);
+      const delay = RETRY_PASS_DELAYS_MS[pass];
+      if (result.failedTransient > 0 && delay !== undefined) {
+        // Some writes failed for a reason that may pass: wait, plan again
+        // against the account and run what is still missing.
+        if (job.progress) job.progress = { ...job.progress, rateLimitedUntil: Date.now() + delay, pausedReason: "server" };
+        checkpoint(true);
+        count("import.retryPasses");
+        await stoppableSleep(delay, controller.signal);
+        // The writes this pass made sit behind the caches' backs.
+        invalidateWatchIndex(did);
+        invalidateListItems(did);
+        // A plan that can't be made now (the PDS unreachable) waits for the
+        // next pass; past the last one the job fails as before.
+        for (;;) {
+          try {
+            current = await planImport(agent, did, current.parsed, current.diary);
+            break;
+          } catch (err) {
+            if (err instanceof ReauthRequiredError || writeFailureKind(err) === "permanent") throw err;
+            const next = RETRY_PASS_DELAYS_MS[++pass];
+            if (next === undefined) throw err;
+            count("import.retryPasses");
+            await stoppableSleep(next, controller.signal);
+          }
+        }
+        done = doneBefore(current.counts);
+        continue;
+      }
+      // What this pass wrote, plus what earlier passes and runs did; what
+      // is still missing is reported as counts.
+      job.result = {
+        ...result,
+        watchesWritten: done.watches + result.watchesWritten,
+        watchlistWritten: done.watchlist + result.watchlistWritten,
+        listShowsWritten: done.lists + result.listShowsWritten,
+        listsCreated,
+        watchesSkipped: first.watchesSkipped,
+      };
       job.phase = "done";
       job.finishedAt = Date.now();
+      withStore((s) => s.remove(did), undefined);
       count("import.finished");
-      count(
-        "import.recordsWritten",
-        result.watchesWritten + result.watchlistWritten + result.listItemsProcessed + result.listsCreated + result.listShowsWritten,
-      );
-    })
-    .catch((err: unknown) => {
-      count("import.failed");
-      const p = job.progress;
-      if (p) count("import.recordsWritten", p.watchesWritten + p.watchlistWritten + p.listItemsDone + p.listsWritten);
-      failJob(job, err instanceof Error ? err.message : "Import failed");
-    })
+      count("import.recordsWritten", records);
+      return;
+    }
+  } catch (err) {
+    if (err instanceof ImportStoppedError) {
+      // SIGTERM: the stored job stays for the next process.
+      stopped = true;
+      count("import.stopped");
+      return;
+    }
+    if (err instanceof ReauthRequiredError) {
+      // The sign-in can't write lists any more: kept until the account
+      // signs in again (./resume.ts resumeOnVisit).
+      stopped = true;
+      withStore((s) => {
+        s.setState(did, "signin", Date.now());
+        s.release(did, leaseOwner());
+      }, undefined);
+      jobs.delete(did);
+      return;
+    }
+    count("import.failed");
+    count("import.recordsWritten", records);
+    withStore((s) => s.remove(did), undefined);
+    failJob(job, err instanceof Error ? err.message : "Import failed");
+  } finally {
     // The import wrote diary records and listItems behind the Notes index's
     // and the listItem cache's backs (even a failed run may have written
     // some); drop both so the next read rebuilds.
-    .finally(() => {
-      dropMarker(did);
-      invalidateWatchIndex(did);
-      invalidateListItems(did);
-    });
+    controllers.delete(did);
+    if (!stopped) dropMarker(did);
+    invalidateWatchIndex(did);
+    invalidateListItems(did);
+  }
 }
 
 export type { ImportCounts };

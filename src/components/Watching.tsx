@@ -38,7 +38,7 @@ function WatchingCard({
     show.next.episodeNumber,
   );
   return (
-    <div className="flex flex-col overflow-hidden rounded-lg border border-gray-800 bg-surface">
+    <div className="press-card flex flex-col overflow-hidden rounded-lg border border-gray-800 bg-surface">
       <div className="relative">
         <Link
           href={href}
@@ -71,7 +71,7 @@ function WatchingCard({
             })
           }
           aria-label={`Log ${label}`}
-          className="absolute bottom-2 right-2 z-10 flex h-10 w-10 items-center justify-center rounded-full glass-on-image text-white transition-transform active:scale-95"
+          className="absolute bottom-2 right-2 z-10 flex h-10 w-10 items-center justify-center rounded-full glass-on-image text-white press-grow"
         >
           <CheckIcon strokeWidth={2.5} className="h-5 w-5" />
         </button>

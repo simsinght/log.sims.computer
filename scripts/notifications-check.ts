@@ -14,6 +14,8 @@ import { notifyFollow, notifyLike, retractFollow, retractLike } from "../src/lib
 import { createFriends } from "../src/lib/friends/core.ts";
 import { buildFollowRecord, followRkey } from "../src/lib/follows.ts";
 import type { JetEvent } from "../src/lib/appview/jetstream.ts";
+import { PTR_MIN_SPIN_MS, PTR_THRESHOLD_PX, pullDistance, pullIntent } from "../src/lib/client/pullToRefresh.ts";
+import { BELL_MIN_GAP_MS, refreshWouldDisturb } from "../src/lib/client/notifyStamp.ts";
 
 let failures = 0;
 function check(name: string, cond: boolean, detail?: unknown): void {
@@ -202,6 +204,93 @@ console.log("wiring (source)");
   check("the bell's dot comes from /api/notifications/unread, no number", /\/api\/notifications\/unread/.test(bell) && /data-unread-dot/.test(bell) && !/\{count\}/.test(bell));
   check("no dot on the home's Activity row any more", !/data-unread-dot|unread/.test(src("src/components/FriendsRow.tsx")) && !/hasUnreadNotifications/.test(src("src/app/page.tsx")));
   check("the hidden-suggestions list is not used as a block list", !/dismissedSuggestions|suggest_dismissed/.test(sql + src("src/lib/notifications/server.ts") + src("src/lib/notifications/record.ts")));
+}
+
+console.log("the home follows the bell: stamp, refresh rules");
+{
+  const s = fresh();
+  const seen = new Set<string>();
+  const step = (name: string) => {
+    const st = s.notificationsStamp(A);
+    check(name, !seen.has(st), st);
+    seen.add(st);
+  };
+  step("a stamp with none");
+  notifyFollow(s, B, A, T0);
+  step("a follow changes the stamp");
+  notifyLike(s, C, A, LOG, T0 + 5_000);
+  step("a like changes it again");
+  retractFollow(s, B, A, T0 + 9_000);
+  step("an unfollow (retraction) changes it");
+  notifyFollow(s, B, A, T0 + 12_000);
+  step("a re-follow (the row revived with its old date) changes it");
+  check("…per recipient", s.notificationsStamp(B) === "0.0.0.0");
+  const before = s.notificationsStamp(A);
+  s.markNotificationsSeen(A, T0 + 20_000);
+  check("marking seen does not change it (the page's data did not change)", s.notificationsStamp(A) === before);
+  s.close();
+
+  // The app's own follow by an account the index doesn't hold yet: the edge is there
+  // as soon as the notification, so the followed person's "Follows you" tile can show.
+  const t = fresh();
+  check("before: no edge for an unregistered follower", t.tvFollowers(A, 10).length === 0);
+  check("ownFollowApply adds the edge", t.ownFollowApply(B, followRkey(A), A, T0) && t.tvFollowers(A, 10).map((f) => f.did).join() === B);
+  check("…idempotent", !t.ownFollowApply(B, followRkey(A), A, T0 + 1) && t.tvFollowers(A, 10).length === 1);
+  check("…and the unfollow removes it", t.ownFollowApply(B, followRkey(A), null, 0) && t.tvFollowers(A, 10).length === 0);
+  t.close();
+  const route = src("src/app/api/follow/route.ts");
+  check("/api/follow: the edge before the notification", route.indexOf("ownFollowApply(agent.did, rkey, parsed.did") > 0 && route.indexOf("ownFollowApply(agent.did, rkey, parsed.did") < route.indexOf("notifyFollow(store, agent.did, parsed.did)"));
+
+  const doc = (dialog: boolean, active: { tagName: string; isContentEditable?: boolean } | null) =>
+    ({ querySelector: () => (dialog ? ({} as Element) : null), activeElement: active }) as unknown as Pick<Document, "querySelector" | "activeElement">;
+  check("refresh may run: nothing open, nothing focused", !refreshWouldDisturb(doc(false, null)) && !refreshWouldDisturb(doc(false, { tagName: "A" })));
+  check("…not while a sheet or dialog is open", refreshWouldDisturb(doc(true, null)));
+  check("…not while typing", ["INPUT", "TEXTAREA", "SELECT"].every((t) => refreshWouldDisturb(doc(false, { tagName: t }))) && refreshWouldDisturb(doc(false, { tagName: "DIV", isContentEditable: true })));
+  check("timing: the bell asks at most every 60 s on return to the foreground", BELL_MIN_GAP_MS === 60_000);
+
+  const bell = src("src/components/NotificationsBell.tsx");
+  check("the bell asks on route change and on return to the foreground (no polling), and publishes", /\[onNotifications, pathname\]/.test(bell) && /visibilitychange/.test(bell) && /pageshow/.test(bell) && !/setInterval\(/.test(bell) && /publishNotifyState\(/.test(bell));
+  const page = src("src/app/page.tsx");
+  check("the home reads the stamp before its rows and renders HomeFreshness with it", page.indexOf("notificationsStamp(session.did)") > 0 && page.indexOf("notificationsStamp(session.did)") < page.indexOf("friendsRowFor(session.did)") && /<HomeFreshness stamp=\{notifyStamp\} renderedAt=\{renderedAt\} \/>/.test(page));
+  const hf = src("src/components/HomeFreshness.tsx");
+  check("HomeFreshness: router.refresh, guarded, only on a different stamp (also for a cached home shown again)", /router\.refresh\(\)/.test(hf) && /refreshWouldDisturb\(document\)/.test(hf) && /s\.stamp === p\.stamp/.test(hf) && /lastNotifyState\(\)/.test(hf));
+  check("…and nothing independent of the bell: no visibility, pageshow, interval or retry timer", !/visibilitychange|pageshow|setInterval/.test(hf) && (hf.match(/setTimeout\(/g) ?? []).length === 1);
+  check("…only for a bell answer read after the page was rendered", /s\.at <= p\.renderedAt/.test(hf));
+  const ps = openStore(":memory:");
+  const plan = ps.explain(
+    `SELECT COALESCE(MAX(created_ms), 0) AS c, COALESCE(MAX(retracted_ms), 0) AS r,
+           SUM(retracted_ms IS NULL) AS live FROM notifications WHERE recipient = ?`,
+    A,
+  ).join(" | ");
+  check("the home's stamp read is one indexed range read (the recipient's rows only)", /SEARCH notifications USING/.test(plan) && !/SCAN notifications/.test(plan), plan);
+  check("…and notificationsStamp runs exactly that statement", src("src/lib/appview/socialStore.ts").includes("SUM(retracted_ms IS NULL) AS live FROM notifications WHERE recipient = ?"));
+  ps.close();
+  const unreadRoute = src("src/app/api/notifications/unread/route.ts");
+  check("the stamp rides on the existing unread call (one request, no new route)", /stamp: notificationsStamp\(agent\.did\)/.test(unreadRoute) && /unread: hasUnreadNotifications/.test(unreadRoute));
+  check("no polling anywhere in the bell", !/setInterval|setTimeout/.test(bell));
+}
+
+console.log("the home's pull to refresh");
+{
+  check("small moves don't decide", pullIntent(3, 4, 0) === "wait");
+  check("a downward drag at the very top is a pull", pullIntent(2, 20, 0) === "pull");
+  check("a sideways swipe (a row scrolling) is not", pullIntent(30, 10, 0) === "none" && pullIntent(-30, 12, 0) === "none");
+  check("a diagonal that isn't mostly downward is not", pullIntent(15, 18, 0) === "none");
+  check("upward is not", pullIntent(0, -20, 0) === "none");
+  check("scrolled down at all: not", pullIntent(0, 40, 1) === "none");
+  check("resistance: the content moves less than the finger, and never past 140", pullDistance(100) < 100 && pullDistance(5000) <= 140 && pullDistance(-10) === 0);
+  const travel = (() => { let d = 0; while (pullDistance(d) < PTR_THRESHOLD_PX) d++; return d; })();
+  check(`threshold ${PTR_THRESHOLD_PX}pt of stretch is about 120pt of finger travel (${travel})`, travel > 100 && travel < 140, travel);
+  check("minimum spin 400 ms", PTR_MIN_SPIN_MS === 400);
+  const ptr = src("src/components/PullToRefresh.tsx");
+  check("touchstart/touchend passive; only touchmove is not", /"touchstart", onStart, \{ passive: true \}/.test(ptr) && /"touchend", onEnd, \{ passive: true \}/.test(ptr) && /"touchmove", onMove, \{ passive: false \}/.test(ptr));
+  check("preventDefault only once the gesture is a pull", /if \(mode === "none" \|\| !start\) return;[\s\S]*mode = intent;\s*if \(mode === "none"\) return;\s*\}\s*if \(e\.cancelable\) e\.preventDefault\(\);/.test(ptr));
+  check("not with a sheet open or while typing, not while one is in flight", /refreshWouldDisturb\(document\)/.test(ptr) && /busy\.current \|\|/.test(ptr));
+  check("one user-initiated router.refresh plus one bell check; no timer-driven refresh", /startTransition\(\(\) => router\.refresh\(\)\)/.test(ptr) && /BELL_ASK_EVENT/.test(ptr) && !/setInterval/.test(ptr));
+  check("the browser's own pull-to-refresh is contained on the home", /overscrollBehaviorY = "contain"/.test(ptr));
+  check("no transform at rest (fixed sheets keep their anchor)", /dist > 0 \? `translate3d/.test(ptr));
+  check("reduced motion: no stretch", /prefers-reduced-motion: reduce/.test(ptr));
+  check("the home is wrapped in it", /<PullToRefresh>/.test(src("src/app/page.tsx")));
 }
 
 console.log(failures === 0 ? "\nall notifications checks passed" : `\n${failures} check(s) FAILED`);

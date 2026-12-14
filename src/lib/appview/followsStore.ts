@@ -88,6 +88,29 @@ export function followsStore(q: Q) {
     },
 
     /**
+     * The app's own follow write, confirmed by the PDS (/api/follow), as an
+     * edge now: the follower's index may not hold the record yet (an account
+     * not registered here, or still backfilling, gets no write-through), and
+     * the person followed is notified at once, so their home's "Follows you"
+     * tile must be able to show at once too. Same key as the record's derived
+     * row (did, rkey), so the index's own copy, when it comes, is the same
+     * row. `subject` null is the unfollow. True when a row changed.
+     */
+    ownFollowApply(did: string, rkey: string, subject: string | null, createdMs: number): boolean {
+      if (subject === null) {
+        return Number(q("DELETE FROM tv_follows WHERE did = ? AND rkey = ?").run(did, rkey).changes) > 0;
+      }
+      return (
+        Number(
+          q(
+            `INSERT INTO tv_follows (did, rkey, subject, created_ms) VALUES (?, ?, ?, ?)
+             ON CONFLICT (did, rkey) DO NOTHING`,
+          ).run(did, rkey, subject, createdMs).changes,
+        ) > 0
+      );
+    },
+
+    /**
      * A follow seen on the network feed (socket #2, src/lib/friends) by an
      * account this index doesn't hold (an indexed account's follows come
      * from its own backfill and stream). Kept only when the follower or the

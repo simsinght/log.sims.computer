@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { AnchorHTMLAttributes, ReactNode } from "react";
 import Link from "next/link";
 import { Poster } from "@/components/ui/Poster";
 import EpisodeArt from "@/components/EpisodeArt";
@@ -60,6 +60,9 @@ export interface PosterRowItem {
   onOpen?: () => void;
   // Drawn over the item, outside its link (a person tile's hide button).
   overlay?: ReactNode;
+  // More on the item's link (Discover's press-and-hold handlers and its
+  // callout/drag suppression); onClick runs before onOpen, className is added.
+  linkProps?: Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "href">;
 }
 
 /** A section heading + row; renders nothing when there are no items. */
@@ -130,11 +133,15 @@ function PosterRow({
       {items.map((item, i) => (
         <li key={item.key} className={`${item.width ?? (still ? POSTER_ROW_STILL_WIDTH : POSTER_ROW_CARD_WIDTH)} relative shrink-0 snap-start`}>
           <Link
+            {...item.linkProps}
             href={item.href}
             prefetch={false}
             aria-label={item.label}
-            className="block"
-            onClick={item.onOpen}
+            className={`block ${item.linkProps?.className ?? ""}`}
+            onClick={(e) => {
+              item.linkProps?.onClick?.(e);
+              if (!e.defaultPrevented) item.onOpen?.();
+            }}
           >
             {item.art ? (
               item.art
@@ -148,7 +155,12 @@ function PosterRow({
                 className="rounded-md"
               />
             ) : (
-              <Poster url={item.posterUrl} sizes={POSTER_ROW_IMAGE_SIZES} priority={i < eager} />
+              <Poster
+                url={item.posterUrl}
+                sizes={POSTER_ROW_IMAGE_SIZES}
+                priority={i < eager}
+                draggable={item.linkProps?.draggable === false ? false : undefined}
+              />
             )}
             {!item.byline && item.caption && <div className="mt-1">{item.caption}</div>}
           </Link>

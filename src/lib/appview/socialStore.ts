@@ -68,6 +68,9 @@ function n(row: unknown): number {
 }
 
 export function socialStore(q: Q, tx: Tx) {
+  // Per recipient, revivals in this process (notificationsStamp). Not
+  // persisted: a restart changes every stamp at most once more.
+  const revives = new Map<string, number>();
   const isLocal = (did: string) => q("SELECT 1 FROM accounts WHERE did = ?").get(did) !== undefined;
 
   function retract(recipient: string, kind: NotificationKind, actor: string, subject: string, now: number): boolean {
@@ -99,6 +102,9 @@ export function socialStore(q: Q, tx: Tx) {
         q(
           "UPDATE notifications SET retracted_ms = NULL WHERE recipient = ? AND kind = ? AND actor = ? AND subject = ?",
         ).run(r.recipient, r.kind, r.actor, r.subject);
+        // The only change that can bring the stamp's other parts back to an
+        // earlier value (notificationsStamp).
+        revives.set(r.recipient, (revives.get(r.recipient) ?? 0) + 1);
         return "revived";
       }
       const recent = n(
@@ -385,6 +391,22 @@ export function socialStore(q: Q, tx: Tx) {
           "SELECT 1 FROM notifications WHERE recipient = ? AND retracted_ms IS NULL AND created_ms > ? LIMIT 1",
         ).get(recipient, seen?.seen_ms ?? -1) !== undefined
       );
+    },
+
+    /**
+     * A stamp that changes whenever the recipient's notifications do (one
+     * added, revived or retracted): the newest created and retracted times
+     * and the live count, as one string ("0.0.0.0" with none). The home
+     * refreshes when the bell's differs from the one it rendered with.
+     * A revived row (same date) would restore an earlier value, so this
+     * process's revival count for the recipient is part of it.
+     */
+    notificationsStamp(recipient: string): string {
+      const r = q(
+        `SELECT COALESCE(MAX(created_ms), 0) AS c, COALESCE(MAX(retracted_ms), 0) AS r,
+           SUM(retracted_ms IS NULL) AS live FROM notifications WHERE recipient = ?`,
+      ).get(recipient) as { c: number; r: number; live: number | null };
+      return `${r.c}.${r.r}.${r.live ?? 0}.${revives.get(recipient) ?? 0}`;
     },
 
     /** Retention (90 days), tombstones (a week), and recipients no longer signed in here. */

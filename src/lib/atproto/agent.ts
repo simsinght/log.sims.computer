@@ -15,6 +15,7 @@ import {
 } from "@/lib/atproto/restoreErrors";
 import { count } from "@/lib/metrics/counters";
 import { errFields } from "@/lib/errors";
+import { noteImportVisit } from "@/lib/import/visit";
 import {
   forgetPasswordSession,
   latestPasswordSession,
@@ -35,7 +36,10 @@ export const getAuthedAgent = cache(async function getAuthedAgent(): Promise<Age
       // account's newest grant was made through host B (or B's spaces client).
       const { client } = await getSessionOAuthClient(session.did, session.oauthClient);
       const oauthSession = await client.restore(session.did);
-      return new Agent(oauthSession);
+      const agent = new Agent(oauthSession);
+      // A stored import waiting for this account resumes now (a Set lookup).
+      noteImportVisit(session.did, agent);
+      return agent;
     } catch (err) {
       const kind = classifyRestoreError(err, { TokenRefreshError, TokenRevokedError, TokenInvalidError });
       count(`auth.restoreFailed.${kind}`);
@@ -84,6 +88,7 @@ export const getAuthedAgent = cache(async function getAuthedAgent(): Promise<Age
     if (!start) return null;
     try {
       await agent.resumeSession(start);
+      noteImportVisit(did, agent);
       return agent;
     } catch (err) {
       // A transient failure (network) leaves the session in place; surface it

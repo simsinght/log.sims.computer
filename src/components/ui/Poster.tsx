@@ -37,6 +37,7 @@ export function Poster({
   box = POSTER_BOX,
   imageClassName = "object-cover",
   fallback = <NoPoster />,
+  draggable,
 }: {
   url: string | null | undefined;
   sizes?: string;
@@ -46,6 +47,8 @@ export function Poster({
   box?: string;
   imageClassName?: string;
   fallback?: ReactNode;
+  /** false: the image can't be dragged out (Discover's press and hold). */
+  draggable?: boolean;
 }) {
   return (
     <div className={box}>
@@ -57,6 +60,7 @@ export function Poster({
           sizes={sizes}
           {...(priority ? { priority: true } : { loading: "lazy" as const })}
           className={imageClassName}
+          draggable={draggable}
         />
       ) : (
         fallback

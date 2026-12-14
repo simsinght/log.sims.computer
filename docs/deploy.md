@@ -42,7 +42,11 @@ serves all three domains (`docs/architecture.md` → Hosts).
   signing key (`oauth-signing-key.json`), app-password tokens
   (`password-sessions.json`) — and the appview index (`appview.sqlite` +
   `-wal`/`-shm`: signed-in users' records, private diary notes included;
-  disposable, rebuilt from the PDS if deleted), plus disposable files with
+  disposable, rebuilt from the PDS if deleted), running imports
+  (`import-jobs.sqlite`: each confirmed import's normalised export and
+  progress until it finishes, so a deploy doesn't stop it: see
+  `docs/architecture.md` → Durable imports; deleting it drops running
+  imports, whose owners then re-upload), plus disposable files with
   no user data: TMDB API responses (`tmdb-cache.sqlite`, ≤ 50 MB), the resource-metrics history
   (`metrics.sqlite`, counts and sizes only, a few MB) and Next's
   optimized images (`image-cache/`, ≤ 512 MB, created at container start) — so keep it private and out of

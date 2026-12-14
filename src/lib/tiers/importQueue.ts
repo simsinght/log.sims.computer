@@ -3,10 +3,8 @@
  * never wait on anything here; guests' imports share `guestSlots` slots across
  * the whole server and queue first-come first-served behind them.
  *
- * In memory, like the import jobs themselves (src/lib/import/job.ts): a
- * restart drops running and queued imports alike, and the importer's
- * idempotency makes a re-upload pick up where it stopped. The queue holds the
- * parsed export in memory on purpose rather than writing it to disk.
+ * In memory: after a restart the durable import jobs (src/lib/import/resume.ts)
+ * are submitted again, a guest's queueing for the slot as before.
  *
  * Erasable TS, no imports (Node strip-types).
  */

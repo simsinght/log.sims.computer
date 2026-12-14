@@ -58,7 +58,7 @@ function NoteEntry({ entry }: { entry: OwnNoteEntry }) {
       <Link
         href={noteHref(entry.author, entry.rkey)}
         prefetch={false}
-        className="-mx-2 block rounded-md px-2 py-3 transition-opacity active:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+        className="-mx-2 block rounded-md px-2 py-3 press-row focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
         data-note-row
       >
         {/* Title, and the date at the right end of its line (the title gives way). */}

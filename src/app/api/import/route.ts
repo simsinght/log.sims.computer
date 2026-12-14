@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { writeFile, unlink } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { homeDest, spaceHomeRecords } from "@/lib/ownLists";
 import { join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { errorJson, withAuth } from "@/lib/route";
@@ -10,7 +9,7 @@ import { resolveRouting } from "@/lib/atproto/routing";
 import { getSession } from "@/lib/session";
 import { makeSource } from "@/lib/import/source";
 import { parseExport } from "@/lib/import/parse";
-import { computePlan } from "@/lib/import/importer";
+import { planImport } from "@/lib/import/planServer";
 import {
   beginJob,
   isActive,
@@ -127,17 +126,7 @@ export const POST = withAuth(async (agent, request) => {
     const routing = await resolveRouting(agent, await getSession());
     // The account's Friends / Private lists (src/lib/listHomes.ts): a Trakt
     // list of the same name gets its new shows there, in its own home.
-    const otherHomes = await Promise.all(
-      (["friends", "private"] as const).map(async (home) => {
-        const r = await spaceHomeRecords(agent, did, home);
-        const strip = (x: { uri: string; value: Record<string, unknown> }) => ({ uri: x.uri, cid: "", value: x.value });
-        return { dest: homeDest(did, home), lists: r.lists.map(strip), items: r.items.map(strip) };
-      }),
-    );
-    const plan = await computePlan(agent, did, parsed, {
-      diary: routing.diary,
-      otherHomes,
-    });
+    const plan = await planImport(agent, did, parsed, routing.diary);
 
     // Parked until the user confirms (POST /api/import/start); a guest's may
     // then wait its turn (phase "queued").

@@ -246,7 +246,7 @@ export interface Digest {
     bulkPausedMin: number;
   };
   http: Record<string, { requests: number; errors: number; avgMs: number | null }>;
-  imports: { started: number; finished: number; failed: number; recordsWritten: number };
+  imports: { started: number; finished: number; failed: number; recordsWritten: number; resumed: number; stopped: number; retryPasses: number };
   /** Failed OAuth session restores and cleared cookies, by class; "try again" pages shown. */
   auth: { restoreFailed: Record<string, number>; cookieCleared: Record<string, number>; retryShown: number };
   db: {
@@ -391,6 +391,9 @@ export function summarize(samples: Sample[]): Digest {
       finished: get("import.finished"),
       failed: get("import.failed"),
       recordsWritten: get("import.recordsWritten"),
+      resumed: get("import.resumed"),
+      stopped: get("import.stopped"),
+      retryPasses: get("import.retryPasses"),
     },
     db: {
       mb: typeof lastG.dbMb === "number" ? lastG.dbMb : null,
@@ -439,8 +442,10 @@ export function summarize(samples: Sample[]): Digest {
     `auth: restore failures ${nonZero(au.restoreFailed)}; cookies cleared ${nonZero(au.cookieCleared)}; try-again pages ${au.retryShown}`,
   );
   const im = digest.imports;
-  if (im.started || im.finished || im.failed) {
-    L.push(`imports: ${im.started} started, ${im.finished} finished, ${im.failed} failed, ${im.recordsWritten} records written`);
+  if (im.started || im.finished || im.failed || im.resumed) {
+    L.push(
+      `imports: ${im.started} started, ${im.resumed} resumed, ${im.finished} finished, ${im.failed} failed, ${im.recordsWritten} records written`,
+    );
   }
   if (digest.topConsumers.length) {
     L.push(`top: ${digest.topConsumers.map((c) => `${c.name} ${fmt(c.pctOfWall)}%`).join(", ")}`);

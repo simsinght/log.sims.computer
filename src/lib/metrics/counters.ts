@@ -208,6 +208,12 @@ export const COUNTERS = [
   "import.finished",
   "import.failed",
   "import.recordsWritten",
+  // Durable imports (src/lib/import/resume.ts): picked up again after a
+  // restart, and stopped by a SIGTERM for the next process to continue.
+  "import.resumed",
+  "import.stopped",
+  // Retry passes of imports that ended a pass with transient write failures.
+  "import.retryPasses",
   // Sign-in sessions (src/lib/atproto/agent.ts, /api/auth/expired): every
   // failed restore of an OAuth session by class, every cookie cleared
   // because of one, and every "try again" page shown instead of signing
