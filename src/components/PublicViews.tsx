@@ -29,7 +29,7 @@ function SignInLine({ path, text }: { path: string; text: string }) {
         prefetch={false}
         className="rounded-full bg-white px-6 py-2.5 text-sm font-semibold text-black transition-colors hover:bg-gray-200"
       >
-        Open in tvlog
+        Sign in
       </Link>
     </div>
   );
@@ -83,7 +83,7 @@ export function PublicNoteView({ note, path }: { note: PublicNote; path: string 
             </ul>
           </section>
         )}
-        <SignInLine path={path} text="Sign in to like or reply, and to keep your own TV log." />
+        <SignInLine path={path} text="Like or reply, and keep your own TV log." />
       </article>
     </div>
   );
@@ -138,7 +138,7 @@ export function PublicProfileView({ profile, path }: { profile: PublicProfile; p
           </CardRow>
         </section>
       )}
-      <SignInLine path={path} text={`Sign in to follow ${actor.name} and keep your own TV log.`} />
+      <SignInLine path={path} text={`Follow ${actor.name} and keep your own TV log.`} />
     </div>
   );
 }
