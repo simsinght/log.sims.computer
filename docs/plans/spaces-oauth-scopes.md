@@ -586,3 +586,66 @@ Do not ship this without that confirmation.
   apply), but confirm Cloudflare serves it cleanly alongside the existing
   `_atproto.*` handle records.
 ```
+
+---
+
+## Update, December 2026: the full grant up front
+
+*Supersedes the "two clients routed by PDS" migration above for new sign-ins.*
+
+Every sign-in (the handle form, "Continue as", the sign-up return) now asks
+for the **full grant**: the spaces client's scope, notes permissions included
+(`atproto include:at.stim.tv.permissions include:at.stim.tv.authApp`, or the
+explicit form), so Friends and Private notes work from the first sign-in.
+`/api/auth/upgrade` is unchanged (it exists for the full grant).
+
+**What the servers do (tested 12 Dec 2026).**
+
+- The full grant is accepted at the pushed authorization request (PAR) by
+  bsky.social, pds.sims.computer, blacksky.app, eurosky.social and
+  selfhosted.social.
+- **bsky.social is confirmed.** simtest.bsky.social completed the full grant
+  end to end with a loopback client: consent, token, three refreshes. The
+  token carried the `space:at.stim.tv.diary`, `space:at.stim.tv.friends` and
+  `space:at.stim.tv.watchlist` grants and the `repo?collection=…` grant.
+  Bluesky's consent screen lists two lines, one per permission set:
+  - "tvlog: Read and write your tvlog diary, friends-only and private notes
+    and lists, likes and replies on friends-only notes, and shared watchlists"
+  - "tvlog: Log what you watch, and keep your watchlist, lists, favorites,
+    follows, likes, replies and settings"
+
+  pds.sims.computer shows the same two lines (probe B).
+- **An unresolvable permission set fails at PAR, before anyone leaves tvlog.**
+  The error is `400 invalid_scope`: "Unable to resolve Lexicon schema <nsid>"
+  on bsky.social, pds.sims.computer, eurosky.social and selfhosted.social, and
+  "Unable to retrieve permission sets" on blacksky.app. No tested server
+  accepted the request and then dead-ended on its own page.
+
+**The fallback** (`src/lib/atproto/grantFallback.ts`, `oauth.ts authorizeSignIn`):
+
+- **Refused at PAR:** an `invalid_scope` there (after the client's own scope
+  fallbacks) starts the same sign-in with the default client's basic grant.
+  The person signs in with notes limited to Public, as basic sessions always
+  were, and the log sheet's "Sign in" line for Friends / Private covers the
+  rest.
+- **Refused after the redirect:** the server sends the callback an `error`
+  (`invalid_scope`, `server_error` or `temporarily_unavailable`). The callback
+  restarts the sign-in once with `basic=1`. It never retries for "Deny"
+  (`access_denied`), during an upgrade, or for an attempt that was already
+  basic.
+- **Never returns to tvlog:** a server that dead-ends on its own page can't be
+  caught. None of the five tested does. If one is found, add it to a
+  basic-only host list. Server metadata advertises nothing that predicts
+  permission-set support: `scopes_supported` is the same everywhere.
+
+**Routing intent.** "The spaces client" used to mean "this account keeps
+something in a space", and routing fails closed on that while the settings
+record can't be read. The old choice (settings record, else host list) is now
+computed at sign-in as an *intent*, carried through the OAuth state and stored
+as `session.spacesIntent`; `repoNotesRoute` uses it. Older cookies keep the
+old meaning.
+
+**Existing sessions** keep their grant until their next sign-in. Nobody is
+signed out, and there is no prompt to upgrade.
+
+Checks: `scripts/grant-fallback-check.ts`.

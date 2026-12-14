@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
-  authorizeWithFallback,
+  authorizeSignIn,
   oauthResolverFor,
   type OAuthClientTag,
 } from "@/lib/atproto/oauth";
@@ -17,16 +17,15 @@ import { isProduction } from "@/lib/config";
 
 export const runtime = "nodejs";
 
-// The client follows the account's diary mode (@/lib/atproto/diaryMode): its
-// public at.stim.tv.settings/self record, read here without auth. A diary in
-// a space or private notes need space grants, so the spaces client; anything
-// else — bsky.social included — gets the default client, whose scope covers
-// only the public-repo writes (./scopes). With no settings record (or one
-// that can't be read right now) the host list in @/lib/atproto/spaces-hosts
-// decides, as before: a listed host keeps its diary in a space. A failed read
-// on an unlisted host picks the default client; the callback reads the mode
-// again, and a private-notes account whose token then lacks the space grants
-// gets its note writes refused (routing fails closed), never made public.
+// Every sign-in asks for the full grant (the spaces client: notes
+// permissions included) and falls back to the basic grant (the default
+// client) where the account's server won't take it (@/lib/atproto/oauth
+// authorizeSignIn, @/lib/atproto/grantFallback). What used to pick the client
+// still runs, as the account's *intent*: its public at.stim.tv.settings/self
+// record (@/lib/atproto/diaryMode) read without auth, else the host list in
+// @/lib/atproto/spaces-hosts (a listed host keeps its diary in a space). The
+// callback stores it as session.spacesIntent, which decides how notes route
+// while the settings record can't be read (privateNotes.ts repoNotesRoute).
 //
 // This is an allowlist on purpose. An unauthenticated capability probe used to
 // live here (401/403 = method exists, 404/501 = unknown method), but mainline
@@ -141,7 +140,7 @@ function identifierShape(identifier: string): { shape: string; host?: string } {
 // Accepts a handle (you.bsky.social / sim.pds.sims.computer), a DID
 // (did:plc:… / did:web:…), or a PDS/entryway URL (https://pds.sims.computer).
 // The oauth client's authorize() resolves all three shapes itself.
-async function startLogin(identifier: string | null, next: string | null) {
+async function startLogin(identifier: string | null, next: string | null, basicOnly = false) {
   // The host this sign-in started on: its own OAuth client (client_id and
   // redirect URI on this origin), so the callback lands back here.
   const origin = await requestOrigin();
@@ -169,7 +168,13 @@ async function startLogin(identifier: string | null, next: string | null) {
     // No wire-state tagging: the SDK sends its own nonce as `state`, so the
     // client (origin + tag) is recorded by this client's wrapped state store
     // (nonce -> client) and recovered in the callback. See ./oauth-store.
-    const url = await authorizeWithFallback(tag, value, origin);
+    // Every sign-in asks for the full grant (notes permissions included) up
+    // front, and falls back to the basic grant where the account's server
+    // won't take it (@/lib/atproto/grantFallback). `tag` — what the account's
+    // own setup calls for (a diary or notes in a space, or a spaces host) —
+    // goes along as the intent, for routing when the settings record can't be
+    // read. `basic=1`: the callback is retrying after a refused full grant.
+    const { url } = await authorizeSignIn(value, origin, { intent: tag, basicOnly });
     const res = NextResponse.redirect(url, { status: 302 });
     // Return path for the callback, parked in a short-lived cookie rather than
     // the OAuth state. Validated here and again in the callback; cleared when
@@ -203,7 +208,7 @@ async function startLogin(identifier: string | null, next: string | null) {
 
 export async function GET(request: NextRequest) {
   const params = new URL(request.url).searchParams;
-  return startLogin(params.get("handle"), params.get("next"));
+  return startLogin(params.get("handle"), params.get("next"), params.get("basic") === "1");
 }
 
 export async function POST(request: NextRequest) {

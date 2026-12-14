@@ -91,10 +91,10 @@ const route = read("src/app/api/auth/signup/route.ts");
 check("the route takes a provider id and looks it up in the list", /signupProviderById\(params\.get\("provider"\)\)/.test(route));
 check("the route never takes a host or URL from the request", !/params\.get\("(host|url|service|pds)"\)/.test(route));
 check(
-  "the route authorizes with the default client, the provider's URL and prompt=create",
-  /authorizeWithFallback\("default", signupServiceUrl\(provider\), origin, \{\s*prompt: "create",?\s*\}\)/.test(route),
+  "the route starts a sign-in (full grant, basic fallback) at the provider's URL with prompt=create",
+  /authorizeSignIn\(signupServiceUrl\(provider\), origin, \{\s*intent: "default",\s*prompt: "create",?\s*\}\)/.test(route),
 );
-check("the route checks the guest ceiling first", route.indexOf("acceptingNewGuests()") > 0 && route.indexOf("acceptingNewGuests()") < route.indexOf("authorizeWithFallback("));
+check("the route checks the guest ceiling first", route.indexOf("acceptingNewGuests()") > 0 && route.indexOf("acceptingNewGuests()") < route.indexOf("authorizeSignIn("));
 const oauth = read("src/lib/atproto/oauth.ts");
 check("authorizeWithFallback: the scope can't be overridden by the extra options", /client\.authorize\(input, \{ \.\.\.extra, scope: attempts\[i\] \}\)/.test(oauth));
 const page = read("src/app/login/LoginForm.tsx");
