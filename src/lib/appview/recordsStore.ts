@@ -12,6 +12,7 @@
 import {
   FOLLOW,
   LIST,
+  RATING,
   LIST_ITEM,
   SETTINGS,
   SETTINGS_KEY,
@@ -20,6 +21,7 @@ import {
   deriveFavorite,
   deriveFollow,
   deriveList,
+  deriveRating,
   deriveListItem,
   deriveSettingsName,
   deriveWatch,
@@ -79,6 +81,8 @@ export function recordsStore(q: Q, tx: Tx, bump: (did: string) => void) {
       q("DELETE FROM favorites WHERE did = ? AND collection = ? AND rkey = ?").run(did, collection, rkey);
     } else if (collection === FOLLOW) {
       q("DELETE FROM tv_follows WHERE did = ? AND rkey = ?").run(did, rkey);
+    } else if (collection === RATING) {
+      q("DELETE FROM ratings WHERE did = ? AND rkey = ?").run(did, rkey);
     } else if (collection === SETTINGS) {
       if (rkey === SETTINGS_KEY) setTvName(q, did, null, Date.now());
     }
@@ -182,6 +186,29 @@ export function recordsStore(q: Q, tx: Tx, bump: (did: string) => void) {
           f.rkey,
           f.subject,
           f.createdMs,
+        );
+      }
+    } else if (collection === RATING) {
+      const r = deriveRating(rkey, value);
+      if (r) {
+        q(
+          `INSERT INTO ratings (did, rkey, tmdb_id, season, episode, rating, finished_at, finished_precision,
+             review, title, created_at, updated_at, updated_ms)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).run(
+          did,
+          r.rkey,
+          r.tmdbId,
+          r.season,
+          r.episode,
+          r.rating,
+          r.finishedAt || null,
+          r.finishedAtPrecision ?? null,
+          r.review,
+          r.title,
+          r.createdAt,
+          r.updatedAt,
+          r.updatedMs,
         );
       }
     } else if (collection === SETTINGS) {
@@ -315,6 +342,9 @@ export function recordsStore(q: Q, tx: Tx, bump: (did: string) => void) {
         if (collections.includes(FOLLOW)) {
           q("UPDATE accounts SET follows_indexed_at = ? WHERE did = ?").run(stats.at, did);
         }
+        if (collections.includes(RATING)) {
+          q("UPDATE accounts SET ratings_indexed_at = ? WHERE did = ?").run(stats.at, did);
+        }
         if (collections.includes(SETTINGS)) {
           // No settings record at all: no tvlog name (whatever was read before).
           const has = q("SELECT 1 FROM records WHERE did = ? AND collection = ? LIMIT 1").get(did, SETTINGS);
@@ -333,7 +363,7 @@ export function recordsStore(q: Q, tx: Tx, bump: (did: string) => void) {
     // --- diagnostics -------------------------------------------------------
 
     /** Row counts of the main tables, for the resource metrics (src/lib/metrics). */
-    tableCounts(): Record<"accounts" | "records" | "watches" | "listItems" | "lists" | "privateNotes" | "favorites" | "follows", number> {
+    tableCounts(): Record<"accounts" | "records" | "watches" | "listItems" | "lists" | "privateNotes" | "favorites" | "follows" | "ratings", number> {
       const n = (sql: string) => countOf(q(sql).get());
       return {
         accounts: n("SELECT COUNT(*) AS n FROM accounts"),
@@ -344,6 +374,7 @@ export function recordsStore(q: Q, tx: Tx, bump: (did: string) => void) {
         privateNotes: n("SELECT COUNT(*) AS n FROM private_notes"),
         favorites: n("SELECT COUNT(*) AS n FROM favorites"),
         follows: n("SELECT COUNT(*) AS n FROM tv_follows"),
+        ratings: n("SELECT COUNT(*) AS n FROM ratings"),
       };
     },
 

@@ -74,6 +74,8 @@ import { ownFriendsNotesFor } from "@/lib/friendsNotes/server";
 import { privateNotesFor } from "@/lib/privateNotesIndex";
 import type { RawRecord, Store } from "./store";
 import { listFavorites } from "@/lib/atproto/favorites";
+import { getRatingRecord } from "@/lib/atproto/ratings";
+import { ratingRkey, type Rating, type RatingSubject } from "@/lib/ratings";
 import { ownListView, pdsPublicRecords, type OwnListView } from "@/lib/atproto/lists";
 import {
   LIST_COLLECTION,
@@ -695,6 +697,36 @@ export async function favorites(agent: Caller): Promise<Favorite[]> {
     (store) => store.favorites(did),
     () => listFavorites(agent, did),
   );
+}
+
+/**
+ * The account's own rating of one subject (a show or a season), or null.
+ * Index: the ratings table, once a re-read that included at.stim.tv.rating
+ * has completed for the account (ratingsIndexedAt). PDS: one getRecord at
+ * the subject's key (the key is the subject). Public repo under either
+ * routing, like favorites.
+ */
+export async function ownRating(agent: Caller, subject: RatingSubject): Promise<Rating | null> {
+  const did = agent.did;
+  const store = ratingsStore(did);
+  return indexOrPds(
+    "rating",
+    store,
+    (store) => store.ratingOf(did, ratingRkey(subject)),
+    async () => (await getRatingRecord(agent, did, subject))?.rating ?? null,
+  );
+}
+
+/** The store when it holds `did`'s ratings (ratingsIndexedAt), else null. */
+function ratingsStore(did: string): Store | null {
+  const store = readyStore(did);
+  try {
+    if (store && store.getAccount(did)?.ratingsIndexedAt == null) return null;
+  } catch (err) {
+    noteIndexReadFailure(err);
+    return null;
+  }
+  return store;
 }
 
 /** The store when it holds `did`'s favorites (favoritesIndexedAt), else null. */

@@ -29,6 +29,7 @@ interface CatchUpBody {
   watchedAt?: unknown;
   watchedAtPrecision?: unknown;
   dryRun?: unknown;
+  scope?: unknown;
 }
 
 interface Candidate {
@@ -47,6 +48,15 @@ function positionOf(c: Candidate | undefined) {
   return c ? { season: c.season, episode: c.episode } : null;
 }
 
+/**
+ * Two scopes over the same write path:
+ *  - "before" (default): every aired, unwatched episode of the show before
+ *    the target (season, episode), specials never; the log sheet's "Catch up".
+ *  - "season": every aired, unwatched episode of `season` (no `episode`);
+ *    the rating sheet's "Mark remaining episodes watched", dated with the
+ *    finished date (or undated).
+ * `dryRun` answers the count and range without writing.
+ */
 export const POST = withAuth(async (agent, request) => {
   const did = agent.did;
 
@@ -62,7 +72,13 @@ export const POST = withAuth(async (agent, request) => {
   const season = requiredInt(body.season, 0);
   if (season === null) return errorJson("Invalid season");
 
-  const episode = requiredInt(body.episode, 1);
+  if (body.scope !== undefined && body.scope !== "before" && body.scope !== "season") {
+    return errorJson("Invalid scope");
+  }
+  const wholeSeason = body.scope === "season";
+
+  // A whole season has no target episode: everything in it counts.
+  const episode = wholeSeason ? Number.MAX_SAFE_INTEGER : requiredInt(body.episode, 1);
   if (episode === null) return errorJson("Invalid episode");
 
   // Absent (or null / ""): watched, date unknown — written without the field.
@@ -87,10 +103,14 @@ export const POST = withAuth(async (agent, request) => {
 
     // Specials (season 0) are never backfilled, and a season TMDB doesn't list
     // is never fetched — that keeps this to real seasons up to the target's.
-    const seasonNumbers = detail.seasons
-      .map((s) => s.seasonNumber)
-      .filter((n) => n >= 1 && n <= season)
-      .sort((a, b) => a - b);
+    const seasonNumbers = wholeSeason
+      ? detail.seasons.some((s) => s.seasonNumber === season)
+        ? [season]
+        : []
+      : detail.seasons
+          .map((s) => s.seasonNumber)
+          .filter((n) => n >= 1 && n <= season)
+          .sort((a, b) => a - b);
 
     const today = new Date().toISOString().slice(0, 10);
     const candidates: Candidate[] = [];
@@ -113,7 +133,9 @@ export const POST = withAuth(async (agent, request) => {
 
     if (candidates.length > MAX_CATCH_UP) {
       return errorJson(
-        `Catching up would log ${candidates.length} episodes, over the ${MAX_CATCH_UP} limit. Log a later episode first, then catch up in smaller steps.`,
+        wholeSeason
+          ? `That would log ${candidates.length} episodes, over the ${MAX_CATCH_UP} limit.`
+          : `Catching up would log ${candidates.length} episodes, over the ${MAX_CATCH_UP} limit. Log a later episode first, then catch up in smaller steps.`,
       );
     }
 
@@ -144,17 +166,21 @@ export const POST = withAuth(async (agent, request) => {
     // Known to be refused right now: say so before writing anything.
     assertWriteBudget(did, POINTS.update + candidates.length * POINTS.create);
 
+    // The shelf item's target: the logged episode (catch-up), or the
+    // season's last one marked here.
+    const target = wholeSeason ? candidates[candidates.length - 1] : { season, episode };
     const subject = await upsertListItem(agent, did, {
       tmdbId,
       title,
       watchedAt,
-      season,
-      episode,
+      season: target.season,
+      episode: target.episode,
       episodes,
     });
 
     // Each backfilled episode lands one second earlier than the next, so the
-    // whole run sorts before the target watch and stays in episode order. An
+    // whole run sorts before the target watch and stays in episode order (a
+    // whole season: the last one a second before the finished time). An
     // undated target backfills undated logs (no watchedAt field) too, and a
     // coarse one (watchedAtPrecision) copies its watchedAt and precision as
     // they are: a second off would no longer be the period's start.

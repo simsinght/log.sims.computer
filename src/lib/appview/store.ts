@@ -10,6 +10,7 @@
  *   ./watchesStore.ts        diary reads (watches)
  *   ./listsStore.ts          list reads (lists, list_items, list_item_episodes)
  *   ./favoritesStore.ts      favorite reads
+ *   ./ratingsStore.ts        rating reads (show and season ratings)
  *   ./privateNotesStore.ts   private notes (owner-only)
  *   ./friendNotesStore.ts    friends-note metadata, friend_spaces
  *   ./peopleHereStore.ts     mutuals' public notes and who watched, per page
@@ -58,6 +59,7 @@ import { watchesStore } from "./watchesStore.ts";
 import { REPLIES_MIGRATION, repliesStore } from "./repliesStore.ts";
 import { SHOW_META_MIGRATION, showMetaStore } from "./showMetaStore.ts";
 import { SOCIAL_MIGRATION, socialStore } from "./socialStore.ts";
+import { RATINGS_MIGRATION, ratingsStore } from "./ratingsStore.ts";
 
 export type { AccountRow, BackfillState, RoutingKind } from "./accountsStore.ts";
 export type { ListItemWithEpisodes } from "./listsStore.ts";
@@ -552,6 +554,9 @@ const MIGRATIONS: string[] = [
   // show_meta, show_genres (genre key -> show), genre_names. Shared across
   // accounts; filled from TMDB show details as they are read.
   SHOW_META_MIGRATION,
+  // 18: ratings of shows and seasons (./ratingsStore.ts): ratings, and
+  // accounts.ratings_indexed_at.
+  RATINGS_MIGRATION,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
@@ -673,6 +678,7 @@ function makeStore(db: DatabaseSync, file: string) {
     ...watchesStore(q),
     ...listsStore(q),
     ...favoritesStore(q),
+    ...ratingsStore(q),
     ...privateNotesStore(q, tx),
     ...friendNotesStore(q, tx),
     ...followsStore(q),
