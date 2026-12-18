@@ -117,6 +117,8 @@ check("segmented control: one white block slides (and resizes) under the selecte
 {
   const sn = src("src/components/ShowNotes.tsx");
   check("Watched by is held back by one switch: off, the component renders nothing and reads nothing; the pages render it only when on", /export const WATCHED_BY_ENABLED = (false|true);/.test(src("src/lib/notesHere.ts")) && /if \(!WATCHED_BY_ENABLED\) return null;\s*try \{\s*const viewer/.test(sn) && ["src/app/show/[tmdbId]/page.tsx", "src/app/show/[tmdbId]/season/[season]/page.tsx", "src/app/show/[tmdbId]/season/[season]/episode/[episode]/page.tsx"].every((f) => /WATCHED_BY_ENABLED && \(/.test(src(f))));
+  const wbl = src("src/components/WatchedByLine.tsx");
+  check("the Watched by sheet swipes down to close like the other sheets (the shared hook; list at its top)", /useSheetDismissDrag\(\{ panelRef, scrollRef: listRef, headerRef, onClose \}\)/.test(wbl) && /panelProps=\{dismissDrag\}/.test(wbl) && /<SheetHandle \/>/.test(wbl));
   // Trial placement (watched-by-trial): show and season pages put the stack at the right end of the heart + rating row.
   check("trial: the stack sits at the right end of the heart + rating row", ["src/app/show/[tmdbId]/page.tsx", "src/app/show/[tmdbId]/season/[season]/page.tsx"].every((f) => /(<RatingButton|\{heartAndRating\})[\s\S]{0,600}WATCHED_BY_ENABLED && \(\s*<div className="-my-2\.5 ml-auto flex">\s*<Suspense fallback=\{null\}>\s*<WatchedBy/.test(src(f))));
 }

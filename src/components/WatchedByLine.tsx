@@ -1,5 +1,6 @@
 "use client";
 
+import { useSheetDismissDrag } from "@/lib/client/useSheetDismissDrag";
 import { useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Image from "next/image";
@@ -71,9 +72,14 @@ export default function WatchedByLine({ people, total, what, className = "" }: {
 function WatchersSheet({ people, total, what, onClose }: { people: Watcher[]; total: number; what: string; onClose: () => void }) {
   const headingId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
+  const headerRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  // Swipe down to close, as the other sheets: from the header, or the list
+  // while it is scrolled to its top.
+  const dismissDrag = useSheetDismissDrag({ panelRef, scrollRef: listRef, headerRef, onClose });
   return (
-    <Sheet onClose={onClose} panelRef={panelRef} maxHeight="max-h-[70dvh]" labelledBy={headingId}>
-      <div className="shrink-0">
+    <Sheet onClose={onClose} panelRef={panelRef} maxHeight="max-h-[70dvh]" labelledBy={headingId} panelProps={dismissDrag}>
+      <div ref={headerRef} className="shrink-0">
         <SheetHandle />
         <div className="flex items-start justify-between gap-3 px-5 pb-2 pt-4 sm:pt-6">
           <div id={headingId} className="min-w-0">
@@ -83,7 +89,7 @@ function WatchersSheet({ people, total, what, onClose }: { people: Watcher[]; to
           <SheetClose onClick={onClose} />
         </div>
       </div>
-      <div className="sheet-pad-bottom min-h-0 flex-1 overflow-y-auto overscroll-contain px-5" data-watched-by-list>
+      <div ref={listRef} className="sheet-pad-bottom min-h-0 flex-1 overflow-y-auto overscroll-contain px-5" data-watched-by-list>
         <ul className="divide-y divide-white/5">
           {people.map((p) => (
             <li key={p.did}>
