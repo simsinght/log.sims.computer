@@ -24,9 +24,10 @@ import {
   type NextEpisode,
 } from "@/lib/nextEpisode";
 import {
+  floorPool,
   lastDatedTvWatches,
   nextUpCandidates,
-  pickWatchingCards,
+  pickNextUpCards,
   recentInProgress,
   watchlistAddsSinceMs,
 } from "@/lib/watchingRank";
@@ -231,11 +232,14 @@ export async function watchingFrom(
   // Shows recently put on the watchlist (./watchingRank nextUpCandidates):
   // after the shows logged this week, before the older ones, at most a few.
   recentAdds: WatchlistAdd[] = [],
+  // Every dated last watch, whole history; only for Next up's floor (see
+  // below). Absent: `lastWatched` serves.
+  olderLastWatched?: () => Map<number, number>,
 ): Promise<WatchingResult> {
   const recent = recentInProgress(items, lastWatched, nowMs);
   const today = new Date(nowMs).toISOString().slice(0, 10);
   const candidates = nextUpCandidates<CurrentlyWatchingItem>(recent, lastWatched, recentAdds, nowMs);
-  const shows = await pickWatchingCards(candidates, async ({ item, fromWatchlist }) => {
+  const toCard = async (item: CurrentlyWatchingItem, fromWatchlist: boolean) => {
     const computed = await computeNext(item, today, fromWatchlist);
     if (!computed) return null;
     return {
@@ -249,6 +253,22 @@ export async function watchingFrom(
       watched: item.watchedEpisodes,
       seasonEpisodeCounts: computed.seasonEpisodeCounts,
     } satisfies WatchingShow;
-  });
+  };
+  // Fewer than three cards: topped up with shows started long ago, most
+  // recently watched first (./watchingRank pickNextUpCards). Their last
+  // watches beyond the 180-day window come from `olderLastWatched`, asked
+  // only then (the index's whole-history query; the PDS map already holds
+  // every dated watch it read).
+  const shows = await pickNextUpCards(
+    candidates,
+    ({ item, fromWatchlist }) => toCard(item, fromWatchlist),
+    () =>
+      floorPool(
+        items,
+        olderLastWatched ? olderLastWatched() : lastWatched,
+        new Set(candidates.map((c) => c.item.tmdbId)),
+      ),
+    (item) => toCard(item, false),
+  );
   return { shows, inProgressCount: items.length, recentCount: recent.length };
 }

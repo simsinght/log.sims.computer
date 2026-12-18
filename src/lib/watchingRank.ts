@@ -152,3 +152,59 @@ export function nextUpCandidates<T extends { tmdbId: number }>(
     ...older.map((item) => ({ item, fromWatchlist: false })),
   ];
 }
+
+/** Next up never shows fewer than this many cards while there are shows to fill it. */
+export const NEXT_UP_FLOOR = 3;
+
+/**
+ * The floor's pool: shows started but not finished (at least one watched
+ * episode), however long ago, most recently watched first (shows with no
+ * known dated watch last, in the order given). `taken` are the shows the
+ * normal rules already considered (listed, or looked up and caught up).
+ */
+export function floorPool<T extends { tmdbId: number; watchedEpisodes: unknown[] }>(
+  items: T[],
+  lastWatched: Map<number, number>,
+  taken: Set<number>,
+): T[] {
+  const seen = new Set(taken);
+  const out: { item: T; ms: number; i: number }[] = [];
+  items.forEach((item, i) => {
+    if (item.watchedEpisodes.length === 0 || seen.has(item.tmdbId)) return;
+    seen.add(item.tmdbId);
+    out.push({ item, ms: lastWatched.get(item.tmdbId) ?? -1, i });
+  });
+  return out.sort((a, b) => b.ms - a.ms || a.i - b.i).map((x) => x.item);
+}
+
+/**
+ * Next up's cards: pickWatchingCards over the candidates, then, only when
+ * that gives fewer than NEXT_UP_FLOOR, cards from `pool()` (floorPool, called
+ * only then) appended until there are NEXT_UP_FLOOR, never past the cap and
+ * never reordering the cards above. A pool show is looked up only while a
+ * card is still missing (as many at once as are missing), and all lookups
+ * together stay within WATCHING_MAX_NEXT_LOOKUPS.
+ */
+export async function pickNextUpCards<T, P, C>(
+  candidates: T[],
+  lookup: (item: T) => Promise<C | null>,
+  pool: () => P[],
+  poolLookup: (item: P) => Promise<C | null>,
+): Promise<C[]> {
+  let lookups = 0;
+  const cards = await pickWatchingCards(candidates, (item) => {
+    lookups++;
+    return lookup(item);
+  });
+  if (cards.length >= NEXT_UP_FLOOR) return cards;
+  const rest = pool();
+  let at = 0;
+  while (cards.length < NEXT_UP_FLOOR && at < rest.length && lookups < WATCHING_MAX_NEXT_LOOKUPS) {
+    const n = Math.min(NEXT_UP_FLOOR - cards.length, rest.length - at, WATCHING_MAX_NEXT_LOOKUPS - lookups);
+    const wave = rest.slice(at, at + n);
+    at += n;
+    lookups += n;
+    for (const c of await Promise.all(wave.map(poolLookup))) if (c !== null) cards.push(c);
+  }
+  return cards.slice(0, WATCHING_MAX_CARDS);
+}
