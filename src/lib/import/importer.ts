@@ -661,11 +661,18 @@ export async function executeImport(
   const { existingWatchKeys, watchlistToCreate } = plan;
 
   const scope = opts.scope ?? "all";
-  const ratingsOnly = scope === "ratings";
-  // Plays, shelf items and the watchlist: scope "all" only.
-  const history = scope === "all";
-  const withLists = scope !== "ratings";
   const ratingsToCreate = plan.ratingsToCreate ?? [];
+  // What the plan found still to do. A re-upload of an export the account
+  // already holds (only its ratings new) skips the history and list phases
+  // entirely: no Popfeed copy check, no shelf read, no TMDB lookups and no
+  // writes, exactly as the "ratings" scope does.
+  const c = plan.counts;
+  const historyWork = c.watchesToWrite + c.listItemsToCreate + c.listItemsToUpdate + watchlistToCreate.length > 0;
+  const listWork = (c.lists?.toCreate ?? 0) + (c.lists?.showsToAdd ?? 0) > 0;
+  // Plays, shelf items and the watchlist: scope "all", when there are any.
+  const history = scope === "all" && historyWork;
+  const withLists = scope !== "ratings" && listWork;
+  const ratingsOnly = !history && !withLists;
 
   // The account's lists move to at.stim.tv first (a no-op once done; refused
   // for a session that must sign in again), then the shelf items are read
@@ -1027,14 +1034,14 @@ export async function executeImport(
   emit();
 
   return {
-    listItemsProcessed: history ? works.length : 0,
+    listItemsProcessed: scope === "all" ? works.length : 0,
     watchesWritten: written,
     watchlistWritten: wlWritten,
     listsCreated: lists.created,
     listShowsWritten: lists.written,
     ratingsWritten,
     ratingsNeedSignIn,
-    watchesSkipped: history ? plan.counts.watchesSkipped : 0,
+    watchesSkipped: scope === "all" ? plan.counts.watchesSkipped : 0,
     missingSubject,
     failures,
     failedTransient: failed.transient,

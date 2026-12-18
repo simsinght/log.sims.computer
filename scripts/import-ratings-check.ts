@@ -41,7 +41,10 @@ function check(name: string, cond: boolean, detail?: unknown): void {
 }
 
 // TMDB is never reached: display fields are optional for the import.
+// Counted, so a check can say an import made no lookup at all.
+let fetches = 0;
 globalThis.fetch = (async () => {
+  fetches++;
   throw new Error("offline");
 }) as typeof fetch;
 
@@ -293,7 +296,15 @@ console.log("an account that imported its history before ratings: only the ratin
   check("the history is there, no rating", logs(pds).length === 3 && pds.coll(RATING_COLLECTION).size === 0);
   const before = pds.writes.length;
   const itemsBefore = JSON.stringify([...pds.coll(LIST_ITEM_COLLECTION).entries()]);
-  const { plan, result } = await run(pds);
+  // A plain re-upload ("Import" / "Import ratings" in Settings: scope all).
+  resetBudgets();
+  const plan = await computePlan(pds.agent, pds.did, parsed);
+  pds.reads = [];
+  fetches = 0;
+  const phases: string[] = [];
+  const result = await executeImport(pds.agent, pds.did, plan, { pace: { batchPauseMs: 0 }, onProgress: (p) => phases.push(p.phase) });
+  check("re-upload of an already-imported export with ratings writes only ratings: no TMDB lookup, no list or shelf read", fetches === 0 && pds.reads.length === 0, { fetches, reads: pds.reads });
+  check("...and runs only the ratings phase", phases.every((p) => p === "ratings" || p === "done") && phases.includes("ratings"), phases);
   check("re-upload plans no play, no shelf write, the 5 ratings", plan.counts.watchesToWrite === 0 && plan.counts.listItemsToCreate === 0 && plan.counts.listItemsToUpdate === 0 && plan.counts.ratings.toCreate === 5, plan.counts);
   check("writes exactly the 5 ratings", pds.writes.length - before === 5 && pds.writes.slice(before).every((w) => w.startsWith(`${RATING_COLLECTION}/`)), pds.writes.slice(before));
   check("no duplicate log", logs(pds).length === 3 && new Set(watchKeys(logs(pds))).size === 3 && result.watchesWritten === 0);

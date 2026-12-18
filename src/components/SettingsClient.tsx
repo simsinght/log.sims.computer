@@ -703,7 +703,7 @@ function ImportSection({ sampleEnabled }: { sampleEnabled: boolean }) {
         setError(data.error ?? "Import failed to start.");
         return;
       }
-      // The preview: nothing is written until Import (or Lists / Ratings only).
+      // The preview: nothing is written until Import (or Lists only).
       setStatus({ phase: "ready", summary: data.summary, progress: null, result: null, error: null });
     } catch {
       setError("Upload failed. Check your connection and try again.");
@@ -857,18 +857,15 @@ function ImportSection({ sampleEnabled }: { sampleEnabled: boolean }) {
                 Import lists
               </button>
             ) : (
-              <button onClick={() => void start("ratings")} disabled={uploading} className={primaryClass}>
+              // A plain import: with only ratings new, it writes only them
+              // (executeImport skips phases the plan found nothing for).
+              <button onClick={() => void start("all")} disabled={uploading} className={primaryClass}>
                 Import ratings
               </button>
             )}
             {hasListWork(summary) && (hasOtherWork(summary) || hasRatingWork(summary)) && (
               <button onClick={() => void start("lists")} disabled={uploading} className={textButtonClass}>
                 Lists only
-              </button>
-            )}
-            {hasRatingWork(summary) && (hasOtherWork(summary) || hasListWork(summary)) && (
-              <button onClick={() => void start("ratings")} disabled={uploading} className={textButtonClass}>
-                Ratings only
               </button>
             )}
             <button onClick={() => void cancel()} disabled={uploading} className={textButtonClass}>
