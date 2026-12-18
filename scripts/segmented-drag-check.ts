@@ -38,6 +38,7 @@ check("pointercancel and the control's own lost capture end the drag (not a segm
 check("release chooses by clicking the segment (buttons and links alike)", /refs\.current\[index\]\?\.click\(\)/.test(sc));
 check("the click a drag leaves behind is swallowed, the synthetic one isn't", /e\.detail !== 0 && dragEnded\.current/.test(sc) && /dragEnded\.current = false;\s*drag\.current = \{/.test(sc));
 check("reduced motion: the block jumps to the segment under the finger", /prefers-reduced-motion: reduce[\s\S]{0,400}reduced \? boxes\[index\]\.left/.test(sc));
+check("while dragging: no pressed or hover style, a ghost on the chosen segment; hover only with a real hover", /cls\(on, dragging && !on && s\.value === value\)/.test(sc) && /\? "bg-white\/\[0\.08\] text-gray-200"/.test(sc) && /\[@media\(hover:hover\)\]:hover:text-gray-200/.test(sc) && !/"text-gray-400 hover:/.test(sc));
 check("aria-selected and tabIndex follow the value, not the drag", /"aria-selected": s\.value === value/.test(sc) && /tabIndex: s\.value === value \? 0 : -1/.test(sc));
 check("Notes and People both use the shared control", /<SegmentedControl/.test(src("src/components/NotesTabs.tsx")) && /<SegmentedControl/.test(src("src/components/PeopleRow.tsx")));
 
@@ -148,6 +149,35 @@ async function browserChecks(base: string): Promise<void> {
       check(`vertical move: the page scrolled${tag}`, (await page.evaluate(() => window.scrollY)) > 0);
       await page.evaluate(() => window.scrollTo(0, 0));
       await page.waitForTimeout(200);
+
+      // A drag that starts on a segment that isn't chosen: mid-drag the lens
+      // is under the finger, the grey ghost on the still-chosen segment, and
+      // the segment the touch went down on shows nothing (no :active).
+      {
+        const cast0 = await center("Cast");
+        await page.touchscreen.tap(cast0.x, cast0.y);
+        await page.waitForTimeout(300);
+        const sup = await center("Support");
+        const crew = await center("Crew");
+        await touch("touchStart", sup.x, sup.y);
+        for (let i = 1; i <= steps; i++) {
+          await touch("touchMove", sup.x + ((crew.x - sup.x) * i) / steps, sup.y);
+          await page.waitForTimeout(16);
+        }
+        await page.waitForTimeout(350);
+        const g = await compact.evaluate((el: HTMLElement) => {
+          const tabs = [...el.querySelectorAll('[role="tab"]')] as HTMLElement[];
+          const bg = (t: HTMLElement) => getComputedStyle(t).backgroundColor;
+          const clear = (c: string) => c === "rgba(0, 0, 0, 0)" || c === "transparent";
+          return { cast: clear(bg(tabs[0])), support: clear(bg(tabs[1])), lit: tabs.filter((t) => /(^|\s)text-black(\s|$)/.test(t.className)).map((t) => t.textContent) };
+        });
+        check(`ghost: mid-drag from Support, the ghost is on Cast (still chosen), none on Support, Crew lit${tag}`, !g.cast && g.support && /^Crew/.test(g.lit[0] ?? ""));
+        if (shots && reducedMotion === "no-preference") await page.screenshot({ path: path.join(shots, "mid-drag-ghost.png"), clip: { x: 0, y: Math.max(0, sup.b.y - 120), width: 402, height: 240 } });
+        await touch("touchEnd", crew.x, crew.y);
+        await page.waitForTimeout(350);
+        const after = await compact.evaluate((el: HTMLElement) => [...el.querySelectorAll('[role="tab"]')].map((t) => getComputedStyle(t).backgroundColor));
+        check(`ghost: after release Crew chosen, no ghost or pressed mark left${tag}`, (await shown("compact")) === "crew" && after.every((c: string) => c === "rgba(0, 0, 0, 0)" || c === "transparent"));
+      }
 
       // Links (Notes' tabs): drag All -> You navigates.
       if (reducedMotion === "no-preference") {
