@@ -22,6 +22,7 @@ import FavoriteButton from "@/components/FavoriteButton";
 import AddToList from "@/components/AddToList";
 import { favoriteEpisodes, favoriteRkey } from "@/lib/favorites";
 import ShareButton from "@/components/ShareButton";
+import CopyHold from "@/components/CopyHold";
 import SeasonList from "@/components/SeasonList";
 import EpisodeList from "@/components/EpisodeList";
 import PeopleRow from "@/components/PeopleRow";
@@ -209,9 +210,18 @@ export default async function ShowPage({
             {/* The title column takes the width up to Share, so the Watched by
                 stack sits at its right edge whatever the title's length. */}
             <div className="min-w-0 flex-1">
-              <h1 className="text-2xl font-bold leading-tight tracking-tight sm:text-3xl">
+              <CopyHold
+                as="h1"
+                label={show.title}
+                items={[
+                  { label: "Copy title", copy: show.title },
+                  ...(show.year ? [{ label: "Copy title and year", copy: `${show.title} (${show.year})` }] : []),
+                  { label: "Search", href: `/search?q=${encodeURIComponent(show.title)}` },
+                ]}
+                className="text-2xl font-bold leading-tight tracking-tight sm:text-3xl"
+              >
                 {show.title}
-              </h1>
+              </CopyHold>
               {/* The year, and on the same line, right-aligned, who you
                   follow on tvlog watched it (the avatar stack; its 44px tap
                   area hangs over the line without growing it). */}
@@ -255,9 +265,13 @@ export default async function ShowPage({
           {/* Filtered to a person, the episodes are the point: the overview
               is left out so they start above the fold. */}
           {show.overview && !personGroups && (
-            <p className="mt-4 text-sm leading-relaxed text-gray-300">
+            <CopyHold
+              label={`${show.title}, synopsis`}
+              items={[{ label: "Copy synopsis", copy: show.overview }]}
+              className="mt-4 text-sm leading-relaxed text-gray-300"
+            >
               {show.overview}
-            </p>
+            </CopyHold>
           )}
         </div>
 

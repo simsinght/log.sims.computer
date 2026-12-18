@@ -17,6 +17,7 @@ import PeopleRow from "@/components/PeopleRow";
 import SlowDown from "@/components/SlowDown";
 import { SLOW_DOWN_MESSAGE } from "@/lib/tiers/messages";
 import ClampedText from "@/components/ClampedText";
+import CopyHold from "@/components/CopyHold";
 import ShareButton from "@/components/ShareButton";
 import { errFields } from "@/lib/errors";
 import EpisodeList from "@/components/EpisodeList";
@@ -157,9 +158,17 @@ export default async function SeasonPage({
               >
                 {show.title}
               </Link>
-              <h1 className="mt-1 text-2xl font-bold leading-tight tracking-tight sm:text-3xl">
+              <CopyHold
+                as="h1"
+                label={season.name}
+                items={[
+                  { label: "Copy title", copy: season.name },
+                  { label: "Copy show and season", copy: `${show.title} ${season.name}` },
+                ]}
+                className="mt-1 text-2xl font-bold leading-tight tracking-tight sm:text-3xl"
+              >
                 {season.name}
-              </h1>
+              </CopyHold>
               <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-gray-500">
                 <span>
                   {[
@@ -200,7 +209,11 @@ export default async function SeasonPage({
           </div>
 
           {season.overview && (
-            <ClampedText text={season.overview} className="mt-4" />
+            <ClampedText
+              text={season.overview}
+              className="mt-4"
+              hold={{ label: `${season.name}, synopsis`, items: [{ label: "Copy synopsis", copy: season.overview }] }}
+            />
           )}
         </div>
 

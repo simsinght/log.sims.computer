@@ -1,25 +1,18 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import { PosterRowSection, type PosterRowItem } from "@/components/PosterRow";
 import { CheckIcon } from "@/components/ui/icons/CheckIcon";
 import { CloseIcon } from "@/components/ui/icons/CloseIcon";
 import { PlusIcon } from "@/components/ui/icons/PlusIcon";
+import { HoldMenu, HoldMenuDivider, holdMenuRow, swallowNextClick } from "@/components/HoldMenu";
 import { showToast } from "@/components/Toaster";
 import type { DiscoverItem, DiscoverPerson } from "@/lib/discover";
 import { createHoldTracker, isMenuKey, type HoldTracker } from "@/lib/discoverHold";
 import { apiFetch, apiJson } from "@/lib/client/apiFetch";
 import { haptic } from "@/lib/client/haptic";
 import { showHref } from "@/lib/routes";
-
-/** How long a swallowed click is waited for after the press that opens the menu. */
-const SWALLOW_MS = 800;
-/** The menu's width and its gap from the poster (CSS px). */
-const MENU_W = 220;
-const GAP = 8;
-const EDGE = 12;
 
 type WatchState = "none" | "watchlist" | "busy";
 
@@ -142,7 +135,11 @@ export default function DiscoverRow({ shows }: { shows: DiscoverItem[] }) {
                 swallowNextClick();
               },
               onPointerCancel: () => t().cancel(),
-              onPointerLeave: () => t().cancel(),
+              // The menu's dimmed page coming up under a still finger can
+              // read as a leave: only a press still being timed is given up.
+              onPointerLeave: () => {
+                if (t().pending()) t().cancel();
+              },
               onContextMenu: (e) => {
                 // No system menu or link preview: ours instead (right-click,
                 // or a platform's own long-press menu event).
@@ -191,8 +188,8 @@ export default function DiscoverRow({ shows }: { shows: DiscoverItem[] }) {
 }
 
 /**
- * The menu: the page dimmed, the poster drawn again lit and a little
- * lifted where it is, and the rows under it (above when there is no room).
+ * The menu (components/HoldMenu): the page dimmed, the poster drawn again
+ * lit and a little lifted where it is, and the rows under it.
  */
 function PosterMenu({
   show,
@@ -211,107 +208,36 @@ function PosterMenu({
   onNotInterested: () => void;
   onClose: () => void;
 }) {
-  const menuRef = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ poster: DOMRect; left: number; top: number } | null>(null);
-
-  useLayoutEffect(() => {
-    const r = anchor.querySelector("a")?.getBoundingClientRect() ?? anchor.getBoundingClientRect();
-    const h = menuRef.current?.offsetHeight ?? 100;
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const left = Math.min(Math.max(EDGE, r.left), vw - MENU_W - EDGE);
-    const below = r.bottom + GAP;
-    const top = below + h <= vh - EDGE ? below : Math.max(EDGE, r.top - GAP - h);
-    setPos({ poster: r, left, top });
-  }, [anchor]);
-
-  useEffect(() => {
-    const link = anchor.querySelector("a");
-    const close = (restore: boolean) => {
-      onClose();
-      if (restore) link?.focus();
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        close(true);
-        return;
-      }
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-        const items = [...(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
-        if (items.length === 0) return;
-        e.preventDefault();
-        const i = items.indexOf(document.activeElement as HTMLElement);
-        const next = e.key === "ArrowDown" ? (i + 1) % items.length : (i - 1 + items.length) % items.length;
-        items[next].focus();
-      }
-    };
-    const onScroll = () => close(false);
-    document.addEventListener("keydown", onKey);
-    window.addEventListener("scroll", onScroll, { capture: true, passive: true });
-    if (keyboard) menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      window.removeEventListener("scroll", onScroll, true);
-    };
-  }, [anchor, keyboard, onClose]);
-
+  const link = anchor.querySelector("a");
   const on = watch === "watchlist";
-  const row =
-    "flex h-11 w-full items-center gap-3 px-4 text-left text-[15px] outline-none active:bg-white/[0.12] focus-visible:bg-white/[0.08] disabled:opacity-50";
-  return createPortal(
-    <div className="fixed inset-0 z-50" data-discover-menu>
-      {/* The dimmed page: a tap anywhere on it closes the menu. */}
-      <div className="absolute inset-0 bg-black/60" onClick={onClose} aria-hidden />
-      {pos && (
+  return (
+    <HoldMenu
+      target={link ?? anchor}
+      label={show.title}
+      keyboard={keyboard}
+      focusOnClose={link}
+      onClose={onClose}
+      lift={(box) => (
         <div
           aria-hidden
           className="pointer-events-none absolute overflow-hidden rounded-md shadow-2xl ring-1 ring-white/10 motion-safe:scale-[1.04] motion-safe:transition-transform"
-          style={{ left: pos.poster.left, top: pos.poster.top, width: pos.poster.width, height: pos.poster.height }}
+          style={{ left: box.left, top: box.top, width: box.width, height: box.height }}
         >
           {show.posterUrl && <Image src={show.posterUrl} alt="" fill sizes="82px" className="object-cover" />}
         </div>
       )}
-      <div
-        ref={menuRef}
-        role="menu"
-        aria-label={show.title}
-        className="absolute rounded-xl bg-sheet py-1 shadow-lg ring-1 ring-white/10"
-        style={{ width: MENU_W, left: pos?.left ?? -9999, top: pos?.top ?? -9999 }}
-      >
-        <button type="button" role="menuitem" disabled={watch === "busy"} onClick={onWatchlist} className={`${row} text-gray-100`}>
-          {on ? <CheckIcon className="h-[18px] w-[18px] text-gray-400" /> : <PlusIcon className="h-[18px] w-[18px] text-gray-400" />}
-          {on ? "On watchlist" : "Add to watchlist"}
-        </button>
-        <div className="mx-4 h-px bg-white/[0.08]" aria-hidden />
-        <button type="button" role="menuitem" onClick={onNotInterested} className={`${row} text-red-300`}>
-          <CloseIcon className="h-[18px] w-[18px]" strokeWidth={2} />
-          Not interested
-        </button>
-      </div>
-    </div>,
-    document.body,
+    >
+      <button type="button" role="menuitem" disabled={watch === "busy"} onClick={onWatchlist} className={`${holdMenuRow} text-gray-100`}>
+        {on ? <CheckIcon className="h-[18px] w-[18px] text-gray-400" /> : <PlusIcon className="h-[18px] w-[18px] text-gray-400" />}
+        {on ? "On watchlist" : "Add to watchlist"}
+      </button>
+      <HoldMenuDivider />
+      <button type="button" role="menuitem" onClick={onNotInterested} className={`${holdMenuRow} text-red-300`}>
+        <CloseIcon className="h-[18px] w-[18px]" strokeWidth={2} />
+        Not interested
+      </button>
+    </HoldMenu>
   );
-}
-
-/**
- * Swallows the next click (capture phase) if it comes within SWALLOW_MS,
- * unless it lands in the menu: the press that opens the menu opens nothing.
- */
-function swallowNextClick(): void {
-  const onClick = (e: MouseEvent) => {
-    // The menu's own items, and the haptic switch's label (lib/client/haptic).
-    if ((e.target as Element | null)?.closest?.("[data-discover-menu] [role=menu], [data-haptic]")) return;
-    e.preventDefault();
-    e.stopPropagation();
-    done();
-  };
-  const timer = setTimeout(() => done(), SWALLOW_MS);
-  function done() {
-    clearTimeout(timer);
-    document.removeEventListener("click", onClick, true);
-  }
-  document.addEventListener("click", onClick, true);
 }
 
 /** "Severance, watched by Sam and Alex" (names only where known). */

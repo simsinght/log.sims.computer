@@ -20,6 +20,7 @@ import EpisodeTitleRow, {
 import { favoriteRkey } from "@/lib/favorites";
 import PeopleRow from "@/components/PeopleRow";
 import ClampedText from "@/components/ClampedText";
+import CopyHold from "@/components/CopyHold";
 import { EpisodeNote, NotesHere, WatchedBy } from "@/components/ShowNotes";
 import { WATCHED_BY_ENABLED } from "@/lib/notesHere";
 import { getShowWatchState } from "@/lib/showState";
@@ -277,7 +278,15 @@ export default async function EpisodePage({
                 {season.name}
               </Link>
             </p>
-            <h1 className="relative mt-1 break-words text-xl font-bold leading-tight tracking-tight sm:text-2xl">
+            <CopyHold
+              as="h1"
+              label={name}
+              items={[
+                { label: "Copy title", copy: name },
+                { label: "Copy show and episode", copy: `${show.title} ${label} · ${name}` },
+              ]}
+              className="relative mt-1 break-words text-xl font-bold leading-tight tracking-tight sm:text-2xl"
+            >
               <span className="text-gray-500">{label} · </span>
               {name}
               {/* The title on one line, unseen: EpisodeTitleRow measures it to
@@ -290,7 +299,7 @@ export default async function EpisodePage({
                   {label} · {name}
                 </span>
               </span>
-            </h1>
+            </CopyHold>
             {/* The air date and runtime, and on the same line who you follow
                 on tvlog watched it (the avatar stack; its 44px tap area hangs
                 over the line without growing it). */}
@@ -315,7 +324,11 @@ export default async function EpisodePage({
           {/* Straight under the title/Log control: below the people lists it
               sat a long scroll down on a phone. */}
           {episode.overview && (
-            <ClampedText text={episode.overview} className="mt-4" />
+            <ClampedText
+              text={episode.overview}
+              className="mt-4"
+              hold={{ label: `${name}, synopsis`, items: [{ label: "Copy synopsis", copy: episode.overview }] }}
+            />
           )}
 
           {detail ? (
