@@ -291,6 +291,9 @@ console.log("appview: collection, backfill plan, indexed marker");
   check("a backfill with it does", s.getAccount(D)?.ratingsIndexedAt === 7);
   check("only the usable record is a row (key mismatch skipped)", s.showRatings(D, 5).map((r) => r.rkey).join() === "5-s1");
   check("rows.ratings counts", s.tableCounts().ratings === 1);
+  check("ratingValues: key -> rating for the history filter", JSON.stringify([...s.ratingValues(D)]) === '[["5-s1",6]]');
+  const plan = s.explain("SELECT rkey, rating FROM ratings WHERE did = ?", D).join(" ");
+  check("...one primary-key range, no scan", /USING PRIMARY KEY|USING INDEX/.test(plan) && !/SCAN ratings\b(?! USING)/.test(plan), plan);
 }
 
 console.log("migration from production's v17");
@@ -388,6 +391,17 @@ console.log("the rating sheet's rules");
   check("the heart is in the stars' row, not beside Save", sheet.indexOf("<FavoriteButton") < sheet.indexOf("<StarInput") && sheet.indexOf("<StarInput") < sheet.indexOf("starsLabel(rating)"));
   check("keyboard: the log sheet's handling, and Save in the header while writing", /useSheetKeyboard\(panelRef\)/.test(sheet) && /const writing = keyboardUp && reviewFocused;/.test(sheet) &&
     /useSheetKeyboard\(panelRef\)/.test(fs.readFileSync(new URL("../src/components/LogDialog.tsx", import.meta.url), "utf8")));
+}
+
+console.log("History's Rating filter in the sheet");
+{
+  const hc = fs.readFileSync(new URL("../src/components/HistoryControls.tsx", import.meta.url), "utf8");
+  check("offered only when the index holds this history's ratings (or one is already chosen)", /\{\(genres\?\.ratings \|\| filter\.rating !== null\) && \(/.test(hc));
+  check("tapping the current minimum clears it; Rated toggles", /rating: current \? null : n \* 2/.test(hc) && /rating: filter\.rating === "rated" \? null : "rated"/.test(hc));
+  check("neutral stars (no colour classes)", /STAR_ON/.test(hc) && !/amber|yellow/.test(hc + fs.readFileSync(new URL("../src/components/Stars.tsx", import.meta.url), "utf8")));
+  for (const r of ["src/app/api/history/genres/route.ts", "src/app/api/profile/[actor]/history/genres/route.ts"]) {
+    check(`${r} says whether ratings are indexed`, /ratings: ratingsIndexed\(/.test(fs.readFileSync(new URL(`../${r}`, import.meta.url), "utf8")));
+  }
 }
 
 setWriteListener(undefined);

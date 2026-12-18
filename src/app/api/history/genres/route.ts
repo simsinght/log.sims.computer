@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/route";
 import { errFields } from "@/lib/errors";
-import { historyGenres } from "@/lib/appview/readers";
+import { historyGenres, ratingsIndexed } from "@/lib/appview/readers";
 import { upstreamError } from "@/lib/apiErrors";
 
 export const runtime = "nodejs";
@@ -14,7 +14,8 @@ export const dynamic = "force-dynamic";
 export const GET = withAuth(async (agent) => {
   try {
     const r = (await historyGenres(agent.did)) ?? { genres: [], names: {} };
-    return NextResponse.json(r, { headers: { "Cache-Control": "private, no-store" } });
+    // `ratings`: whether the sheet may offer the Rating filter (the index holds them).
+    return NextResponse.json({ ...r, ratings: ratingsIndexed(agent.did) }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (err) {
     console.error("[history] genres failed", errFields(err));
     return upstreamError(err);

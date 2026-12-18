@@ -82,6 +82,12 @@ export function ratingsStore(q: Q) {
       ).map(toRow);
     },
 
+    /** Every rating of the account as key -> 1-10 (History's rating filter; one PK range). */
+    ratingValues(did: string): Map<string, number> {
+      const rows = q("SELECT rkey, rating FROM ratings WHERE did = ?").all(did) as { rkey: string; rating: number }[];
+      return new Map(rows.map((r) => [r.rkey, Number(r.rating)]));
+    },
+
     /** How many ratings the account has (diagnostics). */
     ratingCount(did: string): number {
       return Number((q("SELECT COUNT(*) AS n FROM ratings WHERE did = ?").get(did) as Row).n);

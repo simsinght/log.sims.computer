@@ -10,6 +10,7 @@ import {
   bingeFilterLabel,
   isAllBinge,
   Q_MAX,
+  ratingFilterLabel,
   toggleBingeLevel,
   type HistoryFilter,
 } from "@/lib/historyFilter";
@@ -22,6 +23,8 @@ import { FilterIcon } from "@/components/ui/icons/FilterIcon";
 import FilterPills from "@/components/FilterPills";
 import { genreName } from "@/lib/showGenres";
 import { InfoIcon } from "@/components/ui/icons/InfoIcon";
+import { StarIcon } from "@/components/ui/icons/StarIcon";
+import { STAR_OFF, STAR_ON } from "@/components/Stars";
 import { SmallSearchIcon } from "@/components/ui/icons/SmallSearchIcon";
 import { smallSectionHeading } from "@/components/ui/headings";
 import { useKeyboardLift } from "@/lib/client/useKeyboardLift";
@@ -42,16 +45,24 @@ function SearchIcon({ className = "" }: { className?: string }) {
   return <SmallSearchIcon className={`h-[18px] w-[18px] ${className}`} />;
 }
 
-/** The active-filter line as text (its title, and for screen readers): the genres, the tags, then the binge stage. */
+/** The active-filter line's text part: the rating, the genres, the tags. */
+function textLabel(f: HistoryFilter): string {
+  return [...(f.rating !== null ? [ratingFilterLabel(f.rating)] : []), ...f.genres.map((g) => genreName(g)), ...f.tags].join(" · ");
+}
+
+/** The active-filter line as text (its title, and for screen readers): the rating, the genres, the tags, then the binge stage. */
 function activeLabel(f: HistoryFilter): string {
-  return [...f.genres.map((g) => genreName(g)), ...f.tags, ...(f.binge ? [bingeFilterLabel(f.binge)] : [])].join(
-    " · "
-  );
+  return [textLabel(f), ...(f.binge ? [bingeFilterLabel(f.binge)] : [])].filter(Boolean).join(" · ");
 }
 
 /** The sheet's filters (everything but the search) are on. */
 function sheetFiltersOn(f: HistoryFilter): boolean {
-  return f.tags.length > 0 || f.binge !== null || f.genres.length > 0;
+  return f.tags.length > 0 || f.binge !== null || f.genres.length > 0 || f.rating !== null;
+}
+
+/** Everything the sheet sets, cleared (the search stays). */
+function clearSheet(f: HistoryFilter): HistoryFilter {
+  return { ...f, tags: [], binge: null, genres: [], rating: null };
 }
 
 
@@ -214,12 +225,8 @@ export default function HistoryControls() {
             title={activeLabel(filter)}
             aria-label={activeLabel(filter)}
           >
-            {(filter.genres.length > 0 || filter.tags.length > 0) && (
-              <span className="min-w-0 truncate">
-                {[...filter.genres.map((g) => genreName(g)), ...filter.tags].join(" · ")}
-              </span>
-            )}
-            {filter.binge && (filter.tags.length > 0 || filter.genres.length > 0) && (
+            {textLabel(filter) && <span className="min-w-0 truncate">{textLabel(filter)}</span>}
+            {filter.binge && textLabel(filter) && (
               <span aria-hidden>·</span>
             )}
             {isAllBinge(filter.binge) && <span>Binged</span>}
@@ -233,7 +240,7 @@ export default function HistoryControls() {
           </p>
           <button
             type="button"
-            onClick={() => setFilter({ ...filter, tags: [], binge: null, genres: [] })}
+            onClick={() => setFilter(clearSheet(filter))}
             className="-mr-2 -my-3 flex min-h-11 shrink-0 items-center px-2 text-gray-500 hover:text-gray-300"
           >
             Clear
@@ -391,7 +398,8 @@ const STAGE_RULES: { level: BingeLevel; text: string }[] = BINGE_LEVEL_MIN.map(
 const STAGE_UNIT = `An episode counts as ${BINGE_STANDARD_EPISODE_MINUTES} minutes.`;
 
 type Tags = { tag: string; count: number }[];
-type Genres = { genres: { genre: string; name: string; shows: number }[]; names: Record<string, string> };
+// `ratings`: the index holds this history's ratings (the Rating filter is offered).
+type Genres = { genres: { genre: string; name: string; shows: number }[]; names: Record<string, string>; ratings: boolean };
 // Each history's tags and genres (by API base: yours, or someone else's
 // public ones), kept for the page's life (the sheet opens often).
 const tagsMemo = new Map<string, Tags>();
@@ -427,7 +435,7 @@ function FilterSheet({ onClose }: { onClose: () => void }) {
   const { list: tags, failed } = useFilterList<Tags>(api, "tags", tagsMemo, (d) => (d as { tags: Tags }).tags);
   const { list: genres, failed: genresFailed } = useFilterList<Genres>(api, "genres", genresMemo, (d) => {
     const b = d as Partial<Genres>;
-    return { genres: b.genres ?? [], names: b.names ?? {} };
+    return { genres: b.genres ?? [], names: b.names ?? {}, ratings: b.ratings === true };
   });
   const genreNames = new Map(Object.entries(genres?.names ?? {}));
   const [info, setInfo] = useState(false);
@@ -489,9 +497,7 @@ function FilterSheet({ onClose }: { onClose: () => void }) {
             {sheetFiltersOn(filter) && (
               <button
                 type="button"
-                onClick={() =>
-                  setFilter({ ...filter, tags: [], binge: null, genres: [] })
-                }
+                onClick={() => setFilter(clearSheet(filter))}
                 className={`${quietButton} px-3 text-gray-500 hover:text-gray-300`}
               >
                 Clear
@@ -590,6 +596,46 @@ function FilterSheet({ onClose }: { onClose: () => void }) {
             );
           })()}
         </div>
+
+        {/* Your rating: "Rated" (any), or a minimum in whole stars (tap the
+            lit minimum again to clear); the season's rating, else the
+            show's. Only when the index holds this history's ratings. */}
+        {(genres?.ratings || filter.rating !== null) && (
+          <>
+            <h3 className={`${heading} mt-5`}>Rating</h3>
+            <div role="group" aria-label="Rating" className="mt-2 flex items-center gap-1.5" data-rating-filter>
+              <button
+                type="button"
+                aria-pressed={filter.rating === "rated"}
+                onClick={() => setFilter({ ...filter, rating: filter.rating === "rated" ? null : "rated" })}
+                className={`relative flex h-11 shrink-0 items-center justify-center rounded-[10px] px-3.5 text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${
+                  filter.rating === "rated" ? "bg-white/[0.16] text-foreground" : "bg-white/[0.04] text-gray-400 hover:bg-white/[0.08] hover:text-gray-200"
+                }`}
+              >
+                Rated
+              </button>
+              <div className="flex flex-1 justify-center">
+                {[1, 2, 3, 4, 5].map((n) => {
+                  const min = typeof filter.rating === "number" ? filter.rating : 0;
+                  const lit = min >= n * 2;
+                  const current = min === n * 2;
+                  return (
+                    <button
+                      key={n}
+                      type="button"
+                      aria-pressed={current}
+                      aria-label={`${n} ${n === 1 ? "star" : "stars"} and up`}
+                      onClick={() => setFilter({ ...filter, rating: current ? null : n * 2 })}
+                      className="flex h-11 w-11 items-center justify-center transition-opacity active:opacity-70"
+                    >
+                      <StarIcon filled={lit} size={26} className={`block ${lit ? STAR_ON : STAR_OFF}`} />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </>
+        )}
 
         {/* Genres (every chosen one narrows: anime AND sci-fi) and tags
             (any chosen one), each a search field, a handful of pills and

@@ -442,7 +442,35 @@ async function matchFiltered(
     filter.binge ? bingeLevelsFor(did, key, watches) : undefined,
     filter.genres.length > 0 ? genreShowsFor(did, filter.genres) : undefined,
   ]);
-  return { all: watches, matched: matchWatches(watches, filter, { titles, binge, genreShows }, view) };
+  const ratings = filter.rating !== null ? ratingValuesFor(did) : undefined;
+  return { all: watches, matched: matchWatches(watches, filter, { titles, binge, genreShows, ratings }, view) };
+}
+
+/**
+ * `did`'s ratings (key -> 1-10) for History's rating filter: one range of
+ * the appview's ratings table, once it holds the account's ratings
+ * (ratingsIndexedAt). No PDS read: without the index, none (nothing passes
+ * the filter; the sheet only offers it when ratingsIndexed says yes).
+ */
+function ratingValuesFor(did: string): Map<string, number> {
+  const store = getStore();
+  try {
+    if (!store || store.getAccount(did)?.ratingsIndexedAt == null) return new Map();
+    return store.ratingValues(did);
+  } catch (err) {
+    noteIndexReadFailure(err);
+    return new Map();
+  }
+}
+
+/** Whether the index holds `did`'s ratings (History's sheet offers the Rating filter only then). */
+export function ratingsIndexed(did: string): boolean {
+  try {
+    return getStore()?.getAccount(did)?.ratingsIndexedAt != null;
+  } catch (err) {
+    noteIndexReadFailure(err);
+    return false;
+  }
 }
 
 /**
