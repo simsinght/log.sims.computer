@@ -81,11 +81,15 @@ function WatchingCard({
         prefetch={false}
         className="group flex flex-1 flex-col gap-0.5 p-3"
       >
-        <p className="truncate text-sm">
-          <span className="font-medium transition-colors group-hover:text-white">
+        {/* The title gives way (ellipsis) so S#E# always shows in full. */}
+        <p className="flex min-w-0 text-sm">
+          <span className="truncate font-medium transition-colors group-hover:text-white">
             {show.title}
           </span>
-          <span className="text-gray-500"> · {label}</span>
+          <span className="shrink-0 whitespace-pre text-gray-500">
+            {" · "}
+            {label}
+          </span>
         </p>
         <p className="truncate text-xs text-gray-300">{episodeName}</p>
       </Link>
@@ -188,6 +192,9 @@ export default function Watching({
           target={logTarget}
           onClose={() => setLogTarget(null)}
           onLogged={() => router.refresh()}
+          // From home a log is nearly always "just watched this": the
+          // picker opens on Time.
+          initialPrecision="exact"
         />
       )}
     </Page>

@@ -14,6 +14,7 @@ import type { WatchPrecision } from "@/lib/watchDate";
 import { useHistoryView } from "@/components/HistoryView";
 import { FilterStatus, PagedEmpty, PagedRows, listTop, useKeptPages, usePagedLoad } from "@/components/HistoryPaging";
 import { useRestoredList } from "@/lib/useHistorySnapshot";
+import { seasonRepeatsShow } from "@/lib/seasonTitle";
 import { smallSectionHeading } from "@/components/ui/headings";
 import { Poster, THUMB_POSTER_BOX } from "@/components/ui/Poster";
 
@@ -157,9 +158,13 @@ const KINDS = {
         rows: p.seasons.map((x) => ({
           key: `${x.tmdbId}:${x.season}`,
           href: seasonHref(x.tmdbId, x.season),
-          title: x.title,
+          // A season named after the show ("Show 2") stands alone.
+          title: seasonRepeatsShow(x.title, x.seasonName) ? x.seasonName : x.title,
           // A specials row's count already says "3 specials".
-          season: x.season === 0 ? undefined : x.seasonName,
+          season:
+            x.season === 0 || seasonRepeatsShow(x.title, x.seasonName)
+              ? undefined
+              : x.seasonName,
           posterUrl: x.posterUrl,
           lastWatchedAt: x.lastWatchedAt,
           lastWatchedPrecision: x.lastWatchedPrecision,

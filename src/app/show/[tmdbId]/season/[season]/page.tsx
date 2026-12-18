@@ -38,6 +38,7 @@ import {
 import { requireAgent } from "@/lib/requireAuth";
 import { Page } from "@/components/ui/Page";
 import PosterLightbox from "@/components/PosterLightbox";
+import { seasonRepeatsShow, showSeasonText } from "@/lib/seasonTitle";
 
 export const dynamic = "force-dynamic";
 
@@ -123,6 +124,7 @@ export default async function SeasonPage({
   // A season with a real title ("Book One: Water") still says which season.
   const titled =
     seasonNumber >= 1 && !/^season\s+\d+$/i.test(season.name.trim());
+  const repeatsShow = seasonRepeatsShow(show.title, season.name);
 
   return (
     <Page>
@@ -147,27 +149,41 @@ export default async function SeasonPage({
               <PosterLightbox
                 url={posterUrl}
                 largeUrl={tmdbImageUrl(season.posterPath, "w780") ?? tmdbImageUrl(show.posterPath, "w780")}
-                alt={`${show.title} ${season.name}`}
+                alt={showSeasonText(show.title, season.name, " ")}
               />
             )}
             <div className="min-w-0">
-              <Link
-                href={showHref(show.tmdbId)}
-                prefetch={false}
-                className="text-sm text-gray-400 transition-colors hover:text-white"
-              >
-                {show.title}
-              </Link>
+              {/* A season named after the show ("Show 2") stands alone. */}
+              {!repeatsShow && (
+                <Link
+                  href={showHref(show.tmdbId)}
+                  prefetch={false}
+                  className="text-sm text-gray-400 transition-colors hover:text-white"
+                >
+                  {show.title}
+                </Link>
+              )}
               <CopyHold
                 as="h1"
                 label={season.name}
                 items={[
                   { label: "Copy title", copy: season.name },
-                  { label: "Copy show and season", copy: `${show.title} ${season.name}` },
+                  { label: "Copy show and season", copy: showSeasonText(show.title, season.name, " ") },
                 ]}
                 className="mt-1 text-2xl font-bold leading-tight tracking-tight sm:text-3xl"
               >
-                {season.name}
+                {/* With the show's line gone, the title is the way to the show. */}
+                {repeatsShow ? (
+                  <Link
+                    href={showHref(show.tmdbId)}
+                    prefetch={false}
+                    className="transition-colors hover:text-white"
+                  >
+                    {season.name}
+                  </Link>
+                ) : (
+                  season.name
+                )}
               </CopyHold>
               <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-gray-500">
                 <span>
@@ -202,7 +218,7 @@ export default async function SeasonPage({
             {/* Level with the season's title (under the show's name), at the
                 column's right edge; the 44px tap target is pulled back in. */}
             <ShareButton
-              title={`${show.title} — ${season.name}`}
+              title={showSeasonText(show.title, season.name)}
               path={seasonHref(show.tmdbId, seasonNumber)}
               className="-mx-[11px] -mb-[11px] ml-auto mt-[17px] shrink-0 self-start p-[11px]"
             />
@@ -297,8 +313,8 @@ async function SeasonPeople({
       idPrefix="season-people"
       groups={[
         { id: "cast", label: "Cast", people: cast },
+        { id: "support", label: "Support", people: guests(cast) },
         { id: "crew", label: "Crew", people: crew },
-        { id: "guests", label: "Guests", people: guests(cast) },
       ]}
     />
   );

@@ -14,6 +14,7 @@ import { derivePersonSearch, type TmdbPersonSearchResult } from "@/lib/personSea
 import { singleton } from "@/lib/singleton";
 import { inRoot } from "@/lib/rootContext";
 import { tmdbApiBaseOverride, tmdbApiKey, tmdbDiskCacheOff, tmdbLogRequests } from "@/lib/config";
+import { sawShowDetail } from "@/lib/showDetailObserver";
 
 export type { TmdbPersonSearchResult };
 
@@ -471,6 +472,11 @@ export interface ShowDetail {
   nextToAir: { season: number; episode: number; airDate: string | null } | null;
   status: string | null;
   adult: boolean;
+  // For History's genre filter (the appview's show_meta, ./showGenres.ts):
+  // TMDB's genres, its original language ("ja") and origin countries (["JP"]).
+  genres: { id: number; name: string }[];
+  originalLanguage: string | null;
+  originCountry: string[];
 }
 
 interface TmdbSeasonRaw {
@@ -491,6 +497,8 @@ interface TmdbShowRaw extends TmdbDetailRaw {
   episode_run_time?: number[];
   status?: string;
   adult?: boolean;
+  original_language?: string;
+  origin_country?: string[];
 }
 
 const showDetailCache = new Map<number, Hot<ShowDetail>>();
@@ -597,7 +605,18 @@ function deriveShowDetail(raw: TmdbShowRaw): ShowDetail {
         : null,
     status: typeof raw.status === "string" && raw.status ? raw.status : null,
     adult: raw.adult === true,
+    genres: (raw.genres ?? [])
+      .filter((g): g is { id: number; name: string } => typeof (g as { id?: unknown }).id === "number" && typeof g.name === "string" && g.name !== "")
+      .map((g) => ({ id: g.id, name: g.name })),
+    originalLanguage:
+      typeof raw.original_language === "string" && /^[a-z]{2,3}$/i.test(raw.original_language)
+        ? raw.original_language.toLowerCase()
+        : null,
+    originCountry: Array.isArray(raw.origin_country)
+      ? raw.origin_country.filter((c): c is string => typeof c === "string" && /^[A-Z]{2}$/i.test(c)).map((c) => c.toUpperCase())
+      : [],
   };
+  sawShowDetail(detail);
   return detail;
 }
 
@@ -787,7 +806,7 @@ function mergeGuestStars(episodes: TmdbEpisodeRaw[] | undefined): TmdbPerson[] {
 }
 
 /**
- * The season page's Guests group: the season's guest stars (from the season
+ * The season page's Support group: the season's guest stars (from the season
  * response getSeasonEpisodes already fetched; empty when it hasn't been)
  * minus anyone in the Cast group as shown, capped at SEASON_GUEST_LIMIT.
  */

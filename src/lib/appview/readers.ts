@@ -103,6 +103,7 @@ import {
   type FilterView,
 } from "@/lib/historySearch";
 import { readerLog } from "@/lib/config";
+import { ensureShowMeta } from "@/lib/showMetaFill";
 import { flagGroups, notedGroups } from "@/lib/historyNotesCore";
 import { byCount, byRecency, type TagUse } from "@/lib/tags";
 
@@ -434,11 +435,49 @@ async function matchFiltered(
   filter: HistoryFilter,
   view: FilterView,
 ): Promise<{ all: EpisodeWatch[]; matched: EpisodeWatch[] }> {
-  const [titles, binge] = await Promise.all([
+  const [titles, binge, genreShows] = await Promise.all([
     filter.q ? loadTitles(watches) : undefined,
     filter.binge ? bingeLevelsFor(did, key, watches) : undefined,
+    filter.genres.length > 0 ? genreShowsFor(did, filter.genres) : undefined,
   ]);
-  return { all: watches, matched: matchWatches(watches, filter, { titles, binge }, view) };
+  return { all: watches, matched: matchWatches(watches, filter, { titles, binge, genreShows }, view) };
+}
+
+/**
+ * The account's shows carrying every genre in `genres` (AND): one query of
+ * the appview's show_genres, after making sure its shows have metadata
+ * (ensureShowMeta: bounded, on demand). No appview: none.
+ */
+async function genreShowsFor(did: string, genres: readonly string[]): Promise<Set<string>> {
+  const store = getStore();
+  if (!store) return new Set();
+  try {
+    await ensureShowMeta(store, did);
+    return store.showsWithGenres(did, genres);
+  } catch (err) {
+    noteIndexReadFailure(err);
+    return new Set();
+  }
+}
+
+/**
+ * `did`'s genres for the filter (most of their shows first), with counts of
+ * their shows: the same index, own history or someone else's (the caller
+ * decides whose may be asked). Null without an appview.
+ */
+export async function historyGenres(
+  did: string,
+): Promise<{ genres: { genre: string; name: string; shows: number }[]; names: Record<string, string> } | null> {
+  const store = getStore();
+  if (!store) return null;
+  try {
+    await ensureShowMeta(store, did);
+    // `names`: every genre the index can name, for a chosen one (a URL's) with no shows here.
+    return { genres: store.genreCounts(did), names: store.genreNames() };
+  } catch (err) {
+    noteIndexReadFailure(err);
+    return null;
+  }
 }
 
 /** The caller's logs that pass `filter` on `view` (see matchWatches). */

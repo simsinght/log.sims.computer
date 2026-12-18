@@ -37,6 +37,7 @@ import type { EpisodeRef } from "@/lib/nextEpisode";
 import { requireAgent } from "@/lib/requireAuth";
 import { LOG_PILL_WIDTH, iconsFootprint } from "@/components/WatchedMarkers";
 import { Page } from "@/components/ui/Page";
+import { showAndSeason } from "@/lib/seasonTitle";
 
 export const dynamic = "force-dynamic";
 
@@ -190,6 +191,7 @@ export default async function EpisodePage({
 
   const name = episode.name.trim() || `Episode ${episodeNumber}`;
   const label = `S${seasonNumber}E${episodeNumber}`;
+  const crumb = showAndSeason(show.title, season.name);
   const today = todayIso();
   const meta = [airDateLabel(episode.airDate, today), formatRuntime(episode.runtime)]
     .filter(Boolean)
@@ -261,19 +263,24 @@ export default async function EpisodePage({
           >
             {/* Narrower beside the Log control, so a long show title is
                 what truncates; the season name always stays readable. */}
+            {/* A season named after the show ("Show 2") stands alone. */}
             <p className="flex min-w-0 text-sm text-gray-400">
-              <Link
-                href={showHref(show.tmdbId)}
-                prefetch={false}
-                className="truncate transition-colors hover:text-white"
-              >
-                {show.title}
-              </Link>
-              <span className="shrink-0 whitespace-pre text-gray-600"> · </span>
+              {crumb.show && (
+                <>
+                  <Link
+                    href={showHref(show.tmdbId)}
+                    prefetch={false}
+                    className="truncate transition-colors hover:text-white"
+                  >
+                    {crumb.show}
+                  </Link>
+                  <span className="shrink-0 whitespace-pre text-gray-600"> · </span>
+                </>
+              )}
               <Link
                 href={seasonHref(show.tmdbId, seasonNumber)}
                 prefetch={false}
-                className="max-w-[70%] shrink-0 truncate transition-colors hover:text-white"
+                className={`${crumb.show ? "max-w-[70%] shrink-0" : ""} truncate transition-colors hover:text-white`}
               >
                 {season.name}
               </Link>
@@ -334,11 +341,14 @@ export default async function EpisodePage({
           {detail ? (
             <PeopleRow
               idPrefix="episode-people"
+              // The same order as the show and season pages; an episode
+              // opens on its Support (TMDB guest_stars) when it has any.
               groups={[
-                { id: "guests", label: "Guests", people: detail.guestStars },
                 { id: "cast", label: "Cast", people: detail.cast },
+                { id: "support", label: "Support", people: detail.guestStars },
                 { id: "crew", label: "Crew", people: detail.crew },
               ]}
+              initialId="support"
             />
           ) : (
             <p className="mt-8 text-sm text-gray-500">

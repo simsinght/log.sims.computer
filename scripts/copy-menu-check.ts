@@ -205,10 +205,26 @@ async function browserChecks(base: string) {
   check("…with no selection", (await selection()) === "");
   await shot("episode-synopsis.png");
   await closeMenu();
-  await open("/show/105248/season/1");
-  await hold(TITLE);
-  check("season title: rows Copy title, Copy show and season", JSON.stringify(await items()) === JSON.stringify(["Copy title", "Copy show and season"]), await items());
-  await closeMenu();
+  // A season named after its show (lib/seasonTitle): the heading is the
+  // link to the show, and "Copy show and season" does not say the show twice.
+  for (const url of ["/show/105248/season/1", "/show/1399/season/1"]) {
+    await open(url);
+    const seasonName = (await page.locator(TITLE).first().innerText()).trim();
+    const showTitle = url.includes("105248") ? "Cyberpunk: Edgerunners" : "Game of Thrones";
+    const repeats = seasonName.toLowerCase().startsWith(showTitle.toLowerCase());
+    await hold(TITLE);
+    check(`season title (${url}): rows Copy title, Copy show and season`, JSON.stringify(await items()) === JSON.stringify(["Copy title", "Copy show and season"]), await items());
+    check("…Copy title", (await pick("Copy title")) === seasonName);
+    await hold(TITLE);
+    const both = await pick("Copy show and season");
+    check(`…Copy show and season, the show once (${both})`, both === (repeats ? seasonName : `${showTitle} ${seasonName}`));
+    check("…no navigation from the hold", new URL(page.url()).pathname === url);
+    if (repeats) {
+      await page.locator(`${TITLE} a`).tap();
+      await page.waitForURL((u: URL) => u.pathname === "/show/105248", { timeout: 10000 }).catch(() => {});
+      check("…a tap on the linked heading still opens the show", new URL(page.url()).pathname === "/show/105248", page.url());
+    }
+  }
 
   // A synopsis long enough to be clamped: the first of these that has "more".
   let expandChecked = false;
