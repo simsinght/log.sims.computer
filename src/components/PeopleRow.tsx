@@ -56,7 +56,7 @@ function PersonCard({
 }
 
 /**
- * People (cast, guest stars, crew) as one horizontally scrolling row of
+ * People (cast, support (TMDB guest stars), crew) as one horizontally scrolling row of
  * cards, each a link to that person's page. With more than one non-empty group, a segmented control (a tablist)
  * switches which group the row shows; with one it is just a heading; with
  * none the section isn't rendered. Every group arrives as props, so
@@ -70,14 +70,20 @@ export default function PeopleRow({
   groups,
   idPrefix,
   label = "Cast & crew",
+  initialId,
 }: {
-  // In display order; the first non-empty group is selected on load.
+  // In display order (Cast | Support | Crew on every page).
   groups: PeopleGroup[];
   idPrefix: string;
   label?: string;
+  // The group selected on load when it has people; else the first
+  // non-empty group.
+  initialId?: string;
 }) {
   const visible = groups.filter((g) => g.people.length > 0);
-  const [selectedId, setSelectedId] = useState(visible[0]?.id ?? "");
+  const [selectedId, setSelectedId] = useState(
+    (visible.find((g) => g.id === initialId) ?? visible[0])?.id ?? "",
+  );
   const rowRef = useRef<HTMLUListElement>(null);
 
   // A new group starts at its first card.

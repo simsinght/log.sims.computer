@@ -168,18 +168,18 @@ export default async function ShowPage({
       idPrefix="show-people"
       groups={[
         { id: "cast", label: "Cast", people: credits.cast },
-        { id: "crew", label: "Crew", people: credits.crew },
-        // Unfurled, the season page is out of the way, so its Guests group
+        // Unfurled, the season page is out of the way, so its Support group
         // lives here too (from the season response fetched above; no request).
         ...(unfurled && onlySeason
           ? [
               {
-                id: "guests",
-                label: "Guests",
+                id: "support",
+                label: "Support",
                 people: seasonGuestRow(tmdbId, onlySeason.seasonNumber, credits.cast),
               },
             ]
           : []),
+        { id: "crew", label: "Crew", people: credits.crew },
       ]}
     />
   );

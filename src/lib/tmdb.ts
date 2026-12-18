@@ -787,7 +787,7 @@ function mergeGuestStars(episodes: TmdbEpisodeRaw[] | undefined): TmdbPerson[] {
 }
 
 /**
- * The season page's Guests group: the season's guest stars (from the season
+ * The season page's Support group: the season's guest stars (from the season
  * response getSeasonEpisodes already fetched; empty when it hasn't been)
  * minus anyone in the Cast group as shown, capped at SEASON_GUEST_LIMIT.
  */

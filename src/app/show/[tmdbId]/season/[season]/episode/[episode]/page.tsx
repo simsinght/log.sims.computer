@@ -321,11 +321,14 @@ export default async function EpisodePage({
           {detail ? (
             <PeopleRow
               idPrefix="episode-people"
+              // The same order as the show and season pages; an episode
+              // opens on its Support (TMDB guest_stars) when it has any.
               groups={[
-                { id: "guests", label: "Guests", people: detail.guestStars },
                 { id: "cast", label: "Cast", people: detail.cast },
+                { id: "support", label: "Support", people: detail.guestStars },
                 { id: "crew", label: "Crew", people: detail.crew },
               ]}
+              initialId="support"
             />
           ) : (
             <p className="mt-8 text-sm text-gray-500">
