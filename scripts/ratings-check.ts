@@ -379,6 +379,17 @@ console.log("\"Rate season\" when a log finishes a season");
   check("the episode rows offer it only when a rating control for the season is on the page", /canRequestRate\(rateKey\) &&\s*seasonJustFinished/.test(ui));
 }
 
+console.log("the rating sheet's rules");
+{
+  const sheet = fs.readFileSync(new URL("../src/components/RatingSheet.tsx", import.meta.url), "utf8");
+  check("no checkbox: remaining episodes are marked only for a season with a finished date", !/type="checkbox"/.test(sheet) &&
+    /const willMark = isSeason && finishedSet && remaining > 0 \? remaining : 0;/.test(sheet) && /if \(willMark > 0 && finished\.finishedAt\)/.test(sheet));
+  check("marked with the finished date and its precision, through the season scope", /watchedAt: finished\.finishedAt, \.\.\.\(finished\.finishedAtPrecision/.test(sheet) && /scope: "season"/.test(sheet));
+  check("the heart is in the stars' row, not beside Save", sheet.indexOf("<FavoriteButton") < sheet.indexOf("<StarInput") && sheet.indexOf("<StarInput") < sheet.indexOf("starsLabel(rating)"));
+  check("keyboard: the log sheet's handling, and Save in the header while writing", /useSheetKeyboard\(panelRef\)/.test(sheet) && /const writing = keyboardUp && reviewFocused;/.test(sheet) &&
+    /useSheetKeyboard\(panelRef\)/.test(fs.readFileSync(new URL("../src/components/LogDialog.tsx", import.meta.url), "utf8")));
+}
+
 setWriteListener(undefined);
 console.log(failures ? `\n${failures} FAILED` : "\nall ok");
 process.exit(failures ? 1 : 0);

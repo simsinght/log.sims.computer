@@ -1,10 +1,12 @@
 "use client";
 
 import { useCallback, useId, useRef, useState } from "react";
+import { useSheetKeyboard } from "@/lib/client/useSheetKeyboard";
 import { useRouter } from "next/navigation";
 import { showToast } from "@/components/Toaster";
 import FavoriteButton from "@/components/FavoriteButton";
 import { StarInput } from "@/components/Stars";
+import { HeartIcon } from "@/components/ui/icons/HeartIcon";
 import WheelDatePicker, { type PickPrecision } from "@/components/WheelDatePicker";
 import { Sheet, SheetClose, SheetHandle } from "@/components/ui/Sheet";
 import { ChevronDownIcon } from "@/components/ui/icons/ChevronDownIcon";
@@ -28,7 +30,7 @@ export const PENDING_RATING_KEY = "tvlog.pendingRating";
 
 export interface PendingRating {
   key: string;
-  draft: { rating: number; finished: { at: string; precision: WatchPrecision } | null; review: string; markRemaining: boolean };
+  draft: { rating: number; finished: { at: string; precision: WatchPrecision } | null; review: string };
 }
 
 const PRECISIONS = ["day", "month", "year"] as const;
@@ -54,11 +56,16 @@ function startDate(at: string | undefined): Date {
  * The rating sheet for a show or a season (the log sheet's shell and looks):
  * five stars with halves, the heart (the subject's favorite, toggled at
  * once as everywhere), the finished date (Day / Month / Year; the Year
- * wheel's "Unknown" is no date), an optional review and, for a season with
- * unwatched aired episodes, "Mark remaining episodes watched" (off unless
- * ticked; logs them through the catch-up route's season scope, dated with
- * the finished date, or undated when there is none). Save puts the one rating
- * record; "Clear rating" deletes it.
+ * wheel's "Unknown" is no date) and an optional review. One rule instead of
+ * a choice: saving a SEASON rating with a finished date also logs the
+ * season's aired episodes still unwatched (the catch-up route's season
+ * scope) at that date and precision, said in one quiet line under the
+ * date; without a date nothing is logged, and a show rating logs nothing.
+ * The heart, the stars and their value share one row (heart left, as
+ * elsewhere). Save (full width) puts the one rating record; "Clear rating"
+ * deletes it. While the review is written on the on-screen keyboard the
+ * header's X becomes Save and the footer steps aside (the log sheet's
+ * keyboard handling, src/lib/client/useSheetKeyboard.ts).
  */
 export default function RatingSheet({
   subject,
@@ -106,7 +113,12 @@ export default function RatingSheet({
   );
   const [dateOpen, setDateOpen] = useState(false);
   const [review, setReview] = useState(draft?.review ?? initial?.review ?? "");
-  const [markRemaining, setMarkRemaining] = useState(draft?.markRemaining ?? false);
+  const [reviewFocused, setReviewFocused] = useState(false);
+  const { keyboardUp } = useSheetKeyboard(panelRef);
+  // Writing the review on the on-screen keyboard: Save moves to the header.
+  const writing = keyboardUp && reviewFocused;
+  // Logged with a season rating that has a date (see the header).
+  const willMark = isSeason && finishedSet && remaining > 0 ? remaining : 0;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -127,7 +139,7 @@ export default function RatingSheet({
     try {
       const pending: PendingRating = {
         key,
-        draft: { rating, finished: finishedSet ? { at: date.toISOString(), precision } : null, review, markRemaining },
+        draft: { rating, finished: finishedSet ? { at: date.toISOString(), precision } : null, review },
       };
       window.sessionStorage.setItem(PENDING_RATING_KEY, JSON.stringify(pending));
     } catch {
@@ -161,10 +173,8 @@ export default function RatingSheet({
 
       let added = 0;
       let warning: string | null = null;
-      if (isSeason && markRemaining && remaining > 0) {
-        const when = finished.finishedAt
-          ? { watchedAt: finished.finishedAt, ...(finished.finishedAtPrecision ? { watchedAtPrecision: finished.finishedAtPrecision } : {}) }
-          : {};
+      if (willMark > 0 && finished.finishedAt) {
+        const when = { watchedAt: finished.finishedAt, ...(finished.finishedAtPrecision ? { watchedAtPrecision: finished.finishedAtPrecision } : {}) };
         try {
           const r = await apiFetch("/api/log/catch-up", {
             method: "POST",
@@ -219,24 +229,74 @@ export default function RatingSheet({
     "flex min-h-[44px] items-center justify-center px-3 text-sm text-gray-400 transition-colors hover:text-gray-200 active:text-gray-200 disabled:opacity-50";
 
   const dateLabel = finishedSet ? dateRowLabel({ date, precision }) : "Not set";
+  // The header's X and its Save (while writing) swap in one fixed slot, as
+  // in the log sheet.
+  const swapClass =
+    "absolute right-0 top-0 transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none";
 
   return (
     <Sheet onClose={onClose} panelRef={panelRef} maxHeight="max-h-[92dvh]" labelledBy={headingId}>
       <SheetHandle />
-      <div className="flex items-start justify-between gap-3 px-5 pt-1 sm:pt-6">
+      <div className="flex shrink-0 items-start justify-between gap-3 px-5 pt-1 sm:pt-6">
         <div id={headingId} className="min-w-0">
           <h2 className="text-lg font-semibold leading-tight">{title}</h2>
           {subtitle && <p className="mt-0.5 text-sm text-gray-400">{subtitle}</p>}
         </div>
-        <SheetClose onClick={onClose} />
+        <div className="relative h-9 w-16 shrink-0">
+          <div
+            inert={writing}
+            aria-hidden={writing || undefined}
+            className={`${swapClass} ${writing ? "pointer-events-none scale-90 opacity-0" : "scale-100 opacity-100"}`}
+          >
+            <SheetClose onClick={onClose} />
+          </div>
+          <div
+            inert={!writing}
+            aria-hidden={!writing || undefined}
+            className={`${swapClass} ${writing ? "scale-100 opacity-100" : "pointer-events-none scale-90 opacity-0"}`}
+          >
+            <button
+              type="button"
+              data-sheet-cta
+              // Keep the review focused through the press, so the keyboard
+              // (and this button) stay put until the save runs.
+              onPointerDown={(e) => e.preventDefault()}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => void save()}
+              disabled={busy || !rating}
+              className="group -mr-2 -mt-2 flex h-11 shrink-0 items-center px-2 disabled:cursor-default"
+            >
+              <span className="block rounded-xl bg-white px-3.5 py-1.5 text-sm font-semibold text-black transition-colors group-hover:bg-gray-200 group-active:bg-gray-200 group-disabled:opacity-50">
+                {busy ? "Saving…" : "Save"}
+              </span>
+            </button>
+          </div>
+        </div>
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5">
-        <div className="flex flex-col items-center pb-3 pt-2">
-          <StarInput value={rating} onChange={setRating} label={`Rate ${name}`} />
-          <p className="mt-1 h-5 text-sm tabular-nums text-gray-400" aria-hidden="true">
+        {/* The heart, the stars, their value: one row. */}
+        <div className="flex items-center gap-3 pb-3 pt-2">
+          {favorite === null ? (
+            <span aria-hidden="true" className="flex h-12 w-12 shrink-0 items-center justify-center text-gray-700">
+              <HeartIcon size={26} className="block" />
+            </span>
+          ) : (
+            <FavoriteButton
+              subject={{ tmdbId: subject.tmdbId, season: subject.season, episode: null }}
+              title={title}
+              initial={favorite}
+              name={name}
+              size={26}
+              className="-ml-3 flex h-12 w-12 items-center justify-center"
+            />
+          )}
+          <div className="flex min-w-0 flex-1 justify-center">
+            <StarInput value={rating} onChange={setRating} label={`Rate ${name}`} size={38} />
+          </div>
+          <span className="w-8 shrink-0 text-right text-[15px] tabular-nums text-gray-300" aria-hidden="true">
             {rating ? starsLabel(rating) : ""}
-          </p>
+          </span>
         </div>
 
         <div className="divide-y divide-white/[0.07] border-t border-white/[0.07]">
@@ -258,6 +318,11 @@ export default function RatingSheet({
                 <ChevronDownIcon className={`h-4 w-4 shrink-0 transition-transform ${dateOpen ? "rotate-180" : ""}`} />
               </span>
             </button>
+            {willMark > 0 && (
+              <p className="-mt-2 pb-2.5 text-xs text-gray-500" data-will-mark>
+                {plural(willMark, "remaining episode")} will be marked watched
+              </p>
+            )}
             {dateOpen && (
               <div id={dateId} className="pb-1 pt-1">
                 <WheelDatePicker
@@ -288,21 +353,6 @@ export default function RatingSheet({
             )}
           </div>
 
-          {isSeason && remaining > 0 && (
-            <label className="flex min-h-[44px] cursor-pointer items-center gap-3">
-              <input
-                type="checkbox"
-                checked={markRemaining}
-                onChange={(e) => setMarkRemaining(e.target.checked)}
-                className="h-4 w-4 shrink-0 rounded accent-white"
-              />
-              <span className="flex min-w-0 items-baseline gap-2 whitespace-nowrap">
-                <span className="shrink-0 text-sm text-gray-200">Mark remaining episodes watched</span>
-                <span className="truncate text-xs text-gray-500">{remaining}</span>
-              </span>
-            </label>
-          )}
-
           <div>
             <label htmlFor={reviewId} className="sr-only">
               Review
@@ -311,6 +361,13 @@ export default function RatingSheet({
               id={reviewId}
               value={review}
               onChange={(e) => setReview(e.target.value)}
+              onFocus={(e) => {
+                setReviewFocused(true);
+                // Above the keyboard once it has come up.
+                const el = e.currentTarget;
+                window.setTimeout(() => el.scrollIntoView({ block: "nearest" }), 350);
+              }}
+              onBlur={() => setReviewFocused(false)}
               rows={3}
               placeholder="Add review…"
               className="block min-h-[76px] w-full resize-none bg-transparent py-3 text-sm leading-5 placeholder-gray-500 outline-none"
@@ -330,24 +387,12 @@ export default function RatingSheet({
         </div>
       </div>
 
-      <div className="sheet-pad-bottom px-5 pt-2">
-        <div className="flex items-center gap-1">
-          {favorite === null ? (
-            <span aria-hidden="true" className="flex h-12 w-12 shrink-0 items-center justify-center text-gray-700" />
-          ) : (
-            <FavoriteButton
-              subject={{ tmdbId: subject.tmdbId, season: subject.season, episode: null }}
-              title={title}
-              initial={favorite}
-              name={name}
-              size={24}
-              className="flex h-12 w-12 items-center justify-center"
-            />
-          )}
-          <button type="button" onClick={() => void save()} disabled={busy || !rating} className={`${primaryClass} min-w-0 flex-1`}>
-            {busy ? "Saving…" : "Save"}
-          </button>
-        </div>
+      {/* With the review being written, the footer steps aside (Save is in
+          the header). */}
+      <div className={writing ? "hidden" : keyboardUp ? "px-5 pb-2 pt-2" : "sheet-pad-bottom px-5 pt-2"}>
+        <button type="button" onClick={() => void save()} disabled={busy || !rating} className={primaryClass}>
+          {busy ? "Saving…" : "Save"}
+        </button>
         {initial && (
           <button type="button" onClick={() => void clear()} disabled={busy} className={`${textButtonClass} -mb-2 mt-1 w-full`}>
             Clear rating
