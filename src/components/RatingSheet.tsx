@@ -2,6 +2,7 @@
 
 import { useCallback, useId, useRef, useState } from "react";
 import { useSheetKeyboard } from "@/lib/client/useSheetKeyboard";
+import { useSheetDismissDrag } from "@/lib/client/useSheetDismissDrag";
 import { useRouter } from "next/navigation";
 import { showToast } from "@/components/Toaster";
 import FavoriteButton from "@/components/FavoriteButton";
@@ -115,6 +116,11 @@ export default function RatingSheet({
   const [review, setReview] = useState(draft?.review ?? initial?.review ?? "");
   const [reviewFocused, setReviewFocused] = useState(false);
   const { keyboardUp } = useSheetKeyboard(panelRef);
+  // Swipe down to close, as the log sheet (header, or the body at its top;
+  // the star row drags stars, never the sheet).
+  const headerRef = useRef<HTMLDivElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const dismissDrag = useSheetDismissDrag({ panelRef, scrollRef, headerRef, onClose });
   // Writing the review on the on-screen keyboard: Save moves to the header.
   const writing = keyboardUp && reviewFocused;
   // Logged with a season rating that has a date (see the header).
@@ -235,7 +241,8 @@ export default function RatingSheet({
     "absolute right-0 top-0 transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none";
 
   return (
-    <Sheet onClose={onClose} panelRef={panelRef} maxHeight="max-h-[92dvh]" labelledBy={headingId}>
+    <Sheet onClose={onClose} panelRef={panelRef} maxHeight="max-h-[92dvh]" labelledBy={headingId} panelProps={dismissDrag}>
+      <div ref={headerRef} className="shrink-0">
       <SheetHandle />
       <div className="flex shrink-0 items-start justify-between gap-3 px-5 pt-1 sm:pt-6">
         <div id={headingId} className="min-w-0">
@@ -274,7 +281,9 @@ export default function RatingSheet({
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5">
+      </div>
+
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5">
         {/* The heart, the stars, their value: one row. */}
         <div className="flex items-center gap-3 pb-3 pt-2">
           {favorite === null ? (

@@ -111,6 +111,7 @@ export function StarInput({
       // The row owns horizontal moves (a drag rates); vertical ones still scroll.
       className="touch-pan-y select-none rounded-lg py-1 outline-none [-webkit-tap-highlight-color:transparent] focus-visible:ring-2 focus-visible:ring-white/40"
       data-star-input
+      data-no-sheet-drag
     >
       <StarRow value={value} size={size} gap={Math.round(size / 5)} />
     </div>
