@@ -4,8 +4,10 @@ import { useRef, type KeyboardEvent, type PointerEvent } from "react";
 import { StarIcon } from "@/components/ui/icons/StarIcon";
 import { MAX_RATING, MIN_RATING, starsLabel } from "@/lib/ratings";
 
-// The stars' colour when lit (and the rating shown on a page).
-export const STAR_ON = "text-amber-300";
+// Neutral like the rest of the app (only posters bring colour): lit stars in
+// the text colour, unlit ones in the grey of the heart's outline.
+export const STAR_ON = "text-foreground";
+export const STAR_OFF = "text-gray-500";
 
 /**
  * Five stars drawn for a rating of 0-10 (0: none lit; 7: three and a half).
@@ -19,7 +21,7 @@ export function StarRow({ value, size, gap = 2 }: { value: number; size: number;
         const fill = Math.max(0, Math.min(2, value - (i - 1) * 2)) / 2;
         return (
           <span key={i} className="relative block shrink-0" style={{ width: size, height: size }}>
-            <StarIcon size={size} className="absolute inset-0 block text-gray-600" />
+            <StarIcon size={size} className={`absolute inset-0 block ${STAR_OFF}`} />
             {fill > 0 && (
               <span className="absolute inset-y-0 left-0 block overflow-hidden" style={{ width: `${fill * 100}%` }}>
                 <StarIcon filled size={size} className={`block ${STAR_ON}`} />

@@ -57,7 +57,7 @@ function startDate(at: string | undefined): Date {
  * wheel's "Unknown" is no date), an optional review and, for a season with
  * unwatched aired episodes, "Mark remaining episodes watched" (off unless
  * ticked; logs them through the catch-up route's season scope, dated with
- * the finished date, or now when there is none). Save puts the one rating
+ * the finished date, or undated when there is none). Save puts the one rating
  * record; "Clear rating" deletes it.
  */
 export default function RatingSheet({
@@ -164,7 +164,7 @@ export default function RatingSheet({
       if (isSeason && markRemaining && remaining > 0) {
         const when = finished.finishedAt
           ? { watchedAt: finished.finishedAt, ...(finished.finishedAtPrecision ? { watchedAtPrecision: finished.finishedAtPrecision } : {}) }
-          : { watchedAt: new Date().toISOString() };
+          : {};
         try {
           const r = await apiFetch("/api/log/catch-up", {
             method: "POST",
