@@ -39,7 +39,8 @@ import {
 import { requireAgent } from "@/lib/requireAuth";
 import { Page } from "@/components/ui/Page";
 import PosterLightbox from "@/components/PosterLightbox";
-import { seasonRepeatsShow, showSeasonText } from "@/lib/seasonTitle";
+import { showSeasonText } from "@/lib/seasonTitle";
+import { CrumbLink } from "@/components/ui/CrumbLink";
 import RatingButton from "@/components/RatingButton";
 import { ratingFor, remainingEpisodes } from "@/lib/ratingState";
 
@@ -129,7 +130,6 @@ export default async function SeasonPage({
   // A season with a real title ("Book One: Water") still says which season.
   const titled =
     seasonNumber >= 1 && !/^season\s+\d+$/i.test(season.name.trim());
-  const repeatsShow = seasonRepeatsShow(show.title, season.name);
 
   return (
     <Page>
@@ -158,16 +158,11 @@ export default async function SeasonPage({
               />
             )}
             <div className="min-w-0 flex-1">
-              {/* A season named after the show ("Show 2") stands alone. */}
-              {!repeatsShow && (
-                <Link
-                  href={showHref(show.tmdbId)}
-                  prefetch={false}
-                  className="text-sm text-gray-400 transition-colors hover:text-white"
-                >
-                  {show.title}
-                </Link>
-              )}
+              {/* Always the show's line, also when the season's name repeats
+                  it: the way back to the show. */}
+              <CrumbLink href={showHref(show.tmdbId)} className="w-fit max-w-full text-sm">
+                {show.title}
+              </CrumbLink>
               <CopyHold
                 as="h1"
                 label={season.name}
@@ -177,18 +172,7 @@ export default async function SeasonPage({
                 ]}
                 className="mt-1 text-2xl font-bold leading-tight tracking-tight sm:text-3xl"
               >
-                {/* With the show's line gone, the title is the way to the show. */}
-                {repeatsShow ? (
-                  <Link
-                    href={showHref(show.tmdbId)}
-                    prefetch={false}
-                    className="transition-colors hover:text-white"
-                  >
-                    {season.name}
-                  </Link>
-                ) : (
-                  season.name
-                )}
+                {season.name}
               </CopyHold>
               <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-gray-500">
                 <span>

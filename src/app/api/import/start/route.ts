@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { errorJson, withAuth } from "@/lib/route";
-import { cancelPrepared, isActive, startPrepared } from "@/lib/import/job";
-import type { ImportScope } from "@/lib/import/importer";
+import { cancelPrepared, getJob, isActive, startPrepared } from "@/lib/import/job";
+import { importNeedsListGrant, type ImportScope } from "@/lib/import/importer";
 import { sessionCanWriteLists } from "@/lib/atproto/listCopy";
 import { REAUTH_HEADER, REAUTH_MESSAGE } from "@/lib/apiErrors";
 
@@ -25,9 +25,13 @@ export const POST = withAuth(async (agent, request) => {
   } catch {
     // no body: everything
   }
-  // An import writes shelf items and lists: a session from before the lists
-  // moved must sign in again first (the job would fail at its first write).
-  if (!(await sessionCanWriteLists(agent))) {
+  // An import that writes shelf items or lists needs a session from after the
+  // lists moved (else it would fail at its first write); one that writes only
+  // ratings (scope "ratings", or a plan with nothing else new) touches no
+  // list and needs only the rating grant (checked by the importer, which
+  // skips the ratings and says so without it).
+  const counts = getJob(agent.did)?.pending?.plan.counts;
+  if (importNeedsListGrant(scope, counts) && !(await sessionCanWriteLists(agent))) {
     return NextResponse.json(
       { error: REAUTH_MESSAGE, reauth: true },
       { status: 403, headers: { [REAUTH_HEADER]: "1" } },

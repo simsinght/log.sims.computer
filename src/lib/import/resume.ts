@@ -32,7 +32,7 @@ import { inRoot } from "@/lib/rootContext";
 import { singleton } from "@/lib/singleton";
 import { errName } from "@/lib/errors";
 import { count } from "@/lib/metrics/counters";
-import type { ImportCounts } from "./importer.ts";
+import { importNeedsListGrant, type ImportCounts } from "./importer.ts";
 import { fromStoredExport } from "./storedExport.ts";
 import { planImport } from "./planServer.ts";
 import { adoptJob, runJobInBackground, runsHere, stopRunningImports } from "./job.ts";
@@ -156,7 +156,8 @@ async function resumeJob(did: string, given: Agent | null): Promise<boolean> {
       return false;
     }
     const agent = given && given.did === did ? given : await agentForDid(did);
-    if (!agent || !(await sessionCanWriteLists(agent))) {
+    // The lists grant only when the run writes more than ratings (importWork).
+    if (!agent || (importNeedsListGrant(h.scope, h.counts) && !(await sessionCanWriteLists(agent)))) {
       // Waits for the account's next visit with a sign-in that can write.
       withStore((s) => {
         s.setState(did, "signin", Date.now());

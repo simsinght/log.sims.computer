@@ -534,6 +534,31 @@ export function planListTypes(plan: Pick<ImportPlan, "counts" | "watchlistToCrea
  * not there yet, plus a create per custom list and show added to one, and
  * a create per rating.
  */
+/**
+ * What a run of `scope` over a plan with these counts writes besides
+ * ratings: plays, shelf items and the watchlist ("history", scope "all"
+ * only) and custom lists (scopes "all" and "lists"), each only when the plan
+ * found something to write. A run with neither writes only ratings: it
+ * touches no list, so it needs only the rating grant (the start route and
+ * resume ask for the lists grant only when this says so).
+ */
+export function importWork(
+  scope: ImportScope,
+  c: Pick<ImportCounts, "watchesToWrite" | "listItemsToCreate" | "listItemsToUpdate" | "watchlistToCreate"> & { lists?: Pick<ListCounts, "toCreate" | "showsToAdd"> },
+): { history: boolean; lists: boolean } {
+  const history = scope === "all" && c.watchesToWrite + c.listItemsToCreate + c.listItemsToUpdate + c.watchlistToCreate > 0;
+  const lists = scope !== "ratings" && (c.lists?.toCreate ?? 0) + (c.lists?.showsToAdd ?? 0) > 0;
+  return { history, lists };
+}
+
+/** Whether a run must be able to write the lists (see importWork). */
+export function importNeedsListGrant(scope: ImportScope, counts: unknown): boolean {
+  if (scope === "ratings") return false;
+  if (!counts || typeof counts !== "object") return true;
+  const w = importWork(scope, counts as ImportCounts);
+  return w.history || w.lists;
+}
+
 export function planPoints(
   plan: Pick<ImportPlan, "counts" | "existingLists" | "watchlistToCreate">,
   scope: ImportScope = "all",
@@ -666,12 +691,10 @@ export async function executeImport(
   // already holds (only its ratings new) skips the history and list phases
   // entirely: no Popfeed copy check, no shelf read, no TMDB lookups and no
   // writes, exactly as the "ratings" scope does.
-  const c = plan.counts;
-  const historyWork = c.watchesToWrite + c.listItemsToCreate + c.listItemsToUpdate + watchlistToCreate.length > 0;
-  const listWork = (c.lists?.toCreate ?? 0) + (c.lists?.showsToAdd ?? 0) > 0;
+  const work = importWork(scope, { ...plan.counts, watchlistToCreate: watchlistToCreate.length });
   // Plays, shelf items and the watchlist: scope "all", when there are any.
-  const history = scope === "all" && historyWork;
-  const withLists = scope !== "ratings" && listWork;
+  const history = work.history;
+  const withLists = work.lists;
   const ratingsOnly = !history && !withLists;
 
   // The account's lists move to at.stim.tv first (a no-op once done; refused

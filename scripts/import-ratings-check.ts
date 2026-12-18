@@ -22,6 +22,7 @@
  * No network, no accounts: the export is an in-memory Source and the PDS an
  * in-memory fake. Run: node scripts/import-ratings-check.ts (Node >= 22.18).
  */
+import fs from "node:fs";
 import type { Agent } from "@atproto/api";
 import { parseExport, parseRatings } from "../src/lib/import/parse.ts";
 import type { Source } from "../src/lib/import/source.ts";
@@ -354,6 +355,20 @@ console.log("a lost ratings batch: the next pass writes it once");
   check("a batch lost outright", lost.result.failedTransient === 5 && pds2.coll(RATING_COLLECTION).size === 0);
   const retry = await run(pds2);
   check("...is written by the next pass", retry.result.ratingsWritten === 5 && JSON.stringify(ratingKeys(pds2)) === JSON.stringify(EXPECTED_KEYS));
+}
+
+console.log("which runs need the lists grant");
+{
+  const { importNeedsListGrant, importWork } = await import("../src/lib/import/importer.ts");
+  const none = { watchesToWrite: 0, listItemsToCreate: 0, listItemsToUpdate: 0, watchlistToCreate: 0, lists: { toCreate: 0, showsToAdd: 0 } };
+  check("ratings scope: never", !importNeedsListGrant("ratings", { ...none, watchesToWrite: 9 }));
+  check("a re-upload with only ratings new (scope all): no", !importNeedsListGrant("all", none) && JSON.stringify(importWork("all", none)) === '{"history":false,"lists":false}');
+  check("plays, shelf or watchlist to write: yes", importNeedsListGrant("all", { ...none, watchesToWrite: 1 }) && importNeedsListGrant("all", { ...none, listItemsToUpdate: 1 }) && importNeedsListGrant("all", { ...none, watchlistToCreate: 1 }));
+  check("lists to make or fill: yes (all, lists)", importNeedsListGrant("all", { ...none, lists: { toCreate: 1, showsToAdd: 0 } }) && importNeedsListGrant("lists", { ...none, lists: { toCreate: 0, showsToAdd: 2 } }));
+  check("unknown counts: yes (as before)", importNeedsListGrant("all", null));
+  const start = fs.readFileSync(new URL("../src/app/api/import/start/route.ts", import.meta.url), "utf8");
+  const resume = fs.readFileSync(new URL("../src/lib/import/resume.ts", import.meta.url), "utf8");
+  check("the start route and resume ask for the lists grant only then", /importNeedsListGrant\(scope, counts\) && !\(await sessionCanWriteLists\(agent\)\)/.test(start) && /importNeedsListGrant\(h\.scope, h\.counts\) && !\(await sessionCanWriteLists\(agent\)\)/.test(resume));
 }
 
 console.log(failures ? `\n${failures} FAILED` : "\nall ok");

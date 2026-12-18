@@ -38,6 +38,7 @@ import { requireAgent } from "@/lib/requireAuth";
 import { LOG_PILL_WIDTH, iconsFootprint } from "@/components/WatchedMarkers";
 import { Page } from "@/components/ui/Page";
 import { showAndSeason } from "@/lib/seasonTitle";
+import { CrumbLink } from "@/components/ui/CrumbLink";
 
 export const dynamic = "force-dynamic";
 
@@ -263,27 +264,19 @@ export default async function EpisodePage({
           >
             {/* Narrower beside the Log control, so a long show title is
                 what truncates; the season name always stays readable. */}
-            {/* A season named after the show ("Show 2") stands alone. */}
+            {/* Show › Season ›; a season named after the show ("Show 2") stands alone. */}
             <p className="flex min-w-0 text-sm text-gray-400">
               {crumb.show && (
-                <>
-                  <Link
-                    href={showHref(show.tmdbId)}
-                    prefetch={false}
-                    className="truncate transition-colors hover:text-white"
-                  >
-                    {crumb.show}
-                  </Link>
-                  <span className="shrink-0 whitespace-pre text-gray-600"> · </span>
-                </>
+                <CrumbLink href={showHref(show.tmdbId)} className="mr-1.5">
+                  {crumb.show}
+                </CrumbLink>
               )}
-              <Link
+              <CrumbLink
                 href={seasonHref(show.tmdbId, seasonNumber)}
-                prefetch={false}
-                className={`${crumb.show ? "max-w-[70%] shrink-0" : ""} truncate transition-colors hover:text-white`}
+                className={crumb.show ? "max-w-[70%] shrink-0" : ""}
               >
                 {season.name}
-              </Link>
+              </CrumbLink>
             </p>
             <CopyHold
               as="h1"
