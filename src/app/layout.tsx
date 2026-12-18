@@ -6,6 +6,7 @@ import { getSession } from "@/lib/session";
 import ServiceWorkerRegister from "@/components/ServiceWorkerRegister";
 import RouterSettle from "@/components/RouterSettle";
 import PressFeedback from "@/components/PressFeedback";
+import PagePush from "@/components/PagePush";
 import RememberAccount from "@/components/RememberAccount";
 import ReauthPrompt from "@/components/ReauthPrompt";
 import LogDraftReopener from "@/components/LogDraftReopener";
@@ -93,7 +94,7 @@ export default async function RootLayout({
         <Suspense fallback={null}>
           <AppChrome signedIn={Boolean(session.did)} />
         </Suspense>
-        {children}
+        <PagePush>{children}</PagePush>
         <ServiceWorkerRegister accountKey={offlineKey} />
         <RouterSettle />
         <PressFeedback />

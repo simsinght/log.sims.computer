@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { PAGE_PUSH_END, pagePushing } from "@/components/PagePush";
 
 // Air between a line's end and the text it points at.
 const GAP = 7;
@@ -115,6 +116,9 @@ export default function TitleSwitch<V extends string>({
   const shown = candidate ?? view;
 
   const measure = useCallback(() => {
+    // Mid-push the page is shifted but the header's wordmark isn't: keep the
+    // last measurement and take a new one when the push ends.
+    if (pagePushing()) return;
     const row = rowRef.current?.getBoundingClientRect();
     const title = titleRef.current?.getBoundingClientRect();
     if (!row || !title || title.width === 0) return;
@@ -163,10 +167,12 @@ export default function TitleSwitch<V extends string>({
       if (el) ro.observe(el);
     }
     window.addEventListener("resize", measure);
+    window.addEventListener(PAGE_PUSH_END, measure);
     document.fonts?.ready.then(measure).catch(() => {});
     return () => {
       ro.disconnect();
       window.removeEventListener("resize", measure);
+      window.removeEventListener(PAGE_PUSH_END, measure);
     };
     // VIEWS changes only with `measure`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
