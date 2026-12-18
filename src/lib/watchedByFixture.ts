@@ -18,6 +18,8 @@ export function fixtureWatchers(n: number): Watcher[] {
     avatar: null,
     lastAt: new Date(Date.UTC(2026, 11, 12 - i)).toISOString(),
     noteRkey: null,
+    // A mix to judge the sheet by: rating + heart, rating only, heart only, neither.
+    ...([{ rating: 9, favorite: true }, { rating: 7 }, { favorite: true }, {}][i % 4]),
   }));
 }
 

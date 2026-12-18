@@ -47,6 +47,15 @@ export function favoritesStore(q: Q) {
       }));
     },
 
+    /** Of `dids`, who has the subject with key `rkey` (of `kind`) as a favorite (favorites_by_rkey). */
+    favoritedBy(dids: readonly string[], rkey: string, kind: FavoriteKind): Set<string> {
+      if (dids.length === 0) return new Set();
+      const rows = q(
+        `SELECT DISTINCT did FROM favorites WHERE rkey = ? AND kind = ? AND did IN (${dids.map(() => "?").join(",")})`,
+      ).all(rkey, kind, ...dids) as { did: string }[];
+      return new Set(rows.map((r) => r.did));
+    },
+
     /** How many favorites of each kind the account has. */
     favoriteCounts(did: string): Record<FavoriteKind, number> {
       const out: Record<FavoriteKind, number> = { show: 0, season: 0, episode: 0 };

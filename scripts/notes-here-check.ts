@@ -119,6 +119,10 @@ check("segmented control: one white block slides (and resizes) under the selecte
   check("Watched by is held back by one switch: off, the component renders nothing and reads nothing; the pages render it only when on", /export const WATCHED_BY_ENABLED = (false|true);/.test(src("src/lib/notesHere.ts")) && /if \(!WATCHED_BY_ENABLED\) return null;\s*try \{\s*const viewer/.test(sn) && ["src/app/show/[tmdbId]/page.tsx", "src/app/show/[tmdbId]/season/[season]/page.tsx", "src/app/show/[tmdbId]/season/[season]/episode/[episode]/page.tsx"].every((f) => /WATCHED_BY_ENABLED && \(/.test(src(f))));
   const wbl = src("src/components/WatchedByLine.tsx");
   check("the Watched by sheet swipes down to close like the other sheets (the shared hook; list at its top)", /useSheetDismissDrag\(\{ panelRef, scrollRef: listRef, headerRef, onClose \}\)/.test(wbl) && /panelProps=\{dismissDrag\}/.test(wbl) && /<SheetHandle \/>/.test(wbl));
+  const wbl2 = src("src/components/WatchedByLine.tsx");
+  check("Watched by rows: their heart and their rating of this subject, quiet at the right (one star and the value)", /data-watcher-marks/.test(wbl2) && /p\.favorite && \(/.test(wbl2) && /starsLabel\(p\.rating\)/.test(wbl2));
+  const nh = src("src/lib/notesHere.ts");
+  check("...read with the list: two index queries for all of them, this subject's key only", /st\.ratingsOfSubject\(dids, key\)/.test(nh) && /st\.favoritedBy\(dids, key, favoriteKind\(subject\)\)/.test(nh));
   // Trial placement (watched-by-trial): show and season pages put the stack at the right end of the heart + rating row.
   check("trial: the stack sits at the right end of the heart + rating row", ["src/app/show/[tmdbId]/page.tsx", "src/app/show/[tmdbId]/season/[season]/page.tsx"].every((f) => /(<RatingButton|\{heartAndRating\})[\s\S]{0,600}WATCHED_BY_ENABLED && \(\s*<div className="-my-2\.5 ml-auto flex">\s*<Suspense fallback=\{null\}>\s*<WatchedBy/.test(src(f))));
 }
@@ -128,6 +132,21 @@ const here = src("src/lib/notesHere.ts");
 check("friends-only notes stay on their own path (viewer's credential; text never stored)", /friendNotesForPage\(\{/.test(here) && !/setFriendNote|INSERT/.test(here));
 check("the page section never waits on friends-only notes", /const extra = \(async \(\) => \{/.test(src("src/components/ShowNotes.tsx")) && !/await extra/.test(src("src/components/ShowNotes.tsx")));
 check("metrics carry counts only", !/count\([^)]*(did|text|note\b|name)/.test(here.replace(/count\("notesHere\.[a-zA-Z]+"(, [a-z.]+)?\)/g, "")));
+
+{
+  // The two index queries behind the marks: own subject only, no inheritance.
+  const m = openStore(":memory:");
+  const A = "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa", B = "did:plc:bbbbbbbbbbbbbbbbbbbbbbbb", C = "did:plc:cccccccccccccccccccccccc";
+  m.applyUpsert(A, "at.stim.tv.rating", "94605-s1", "c1", "repo", { tmdbId: "94605", season: 1, rating: 9, createdAt: "2026-12-01T00:00:00Z" });
+  m.applyUpsert(B, "at.stim.tv.rating", "94605", "c2", "repo", { tmdbId: "94605", rating: 6, createdAt: "2026-12-01T00:00:00Z" });
+  m.applyUpsert(A, "at.stim.tv.favoriteSeason", "94605-s1", "c3", "repo", { tmdbId: "94605", season: 1, createdAt: "2026-12-01T00:00:00Z" });
+  m.applyUpsert(C, "at.stim.tv.favorite", "94605", "c4", "repo", { tmdbId: "94605", createdAt: "2026-12-01T00:00:00Z" });
+  const dids = [A, B, C];
+  check("watchers' ratings: the season's own (A), not the show's (B)", JSON.stringify([...m.ratingsOfSubject(dids, "94605-s1")]) === JSON.stringify([[A, 9]]));
+  check("...the show's own (B) on the show", JSON.stringify([...m.ratingsOfSubject(dids, "94605")]) === JSON.stringify([[B, 6]]));
+  check("watchers' hearts: season (A) vs show (C), by kind", [...m.favoritedBy(dids, "94605-s1", "season")].join() === A && [...m.favoritedBy(dids, "94605", "show")].join() === C);
+  check("no one asked: none", m.ratingsOfSubject([], "94605").size === 0 && m.favoritedBy([], "94605", "show").size === 0);
+}
 
 console.log(failures === 0 ? "\nall notes-here checks passed" : `\n${failures} notes-here check(s) FAILED`);
 process.exit(failures === 0 ? 0 : 1);

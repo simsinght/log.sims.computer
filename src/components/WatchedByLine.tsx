@@ -1,6 +1,10 @@
 "use client";
 
 import { useSheetDismissDrag } from "@/lib/client/useSheetDismissDrag";
+import { HEART_ON } from "@/components/FavoriteButton";
+import { HeartIcon } from "@/components/ui/icons/HeartIcon";
+import { StarIcon } from "@/components/ui/icons/StarIcon";
+import { starsLabel } from "@/lib/ratings";
 import { useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Image from "next/image";
@@ -107,6 +111,24 @@ function WatchersSheet({ people, total, what, onClose }: { people: Watcher[]; to
                     {p.noteRkey && " · Note"}
                   </span>
                 </span>
+                {/* Their heart and rating of this very subject, quiet, at the right. */}
+                {(p.favorite || p.rating !== undefined) && (
+                  <span className="flex shrink-0 items-center gap-2 text-xs tabular-nums text-gray-400" data-watcher-marks>
+                    {p.favorite && (
+                      <>
+                        <HeartIcon filled className={`block h-3 w-3 ${HEART_ON}`} />
+                        <span className="sr-only">Favorite. </span>
+                      </>
+                    )}
+                    {p.rating !== undefined && (
+                      <span className="flex items-center gap-0.5">
+                        <StarIcon filled size={10} className="block" />
+                        <span className="sr-only">Rated </span>
+                        {starsLabel(p.rating)}
+                      </span>
+                    )}
+                  </span>
+                )}
               </Link>
             </li>
           ))}

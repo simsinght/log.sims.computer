@@ -88,6 +88,17 @@ export function ratingsStore(q: Q) {
       return new Map(rows.map((r) => [r.rkey, Number(r.rating)]));
     },
 
+    /** Of `dids`, who rated the subject with key `rkey`, and how (did -> 1-10): one PK probe each. */
+    ratingsOfSubject(dids: readonly string[], rkey: string): Map<string, number> {
+      const out = new Map<string, number>();
+      if (dids.length === 0) return out;
+      const rows = q(
+        `SELECT did, rating FROM ratings WHERE rkey = ? AND did IN (${dids.map(() => "?").join(",")})`,
+      ).all(rkey, ...dids) as { did: string; rating: number }[];
+      for (const r of rows) out.set(r.did, Number(r.rating));
+      return out;
+    },
+
     /** How many ratings the account has (diagnostics). */
     ratingCount(did: string): number {
       return Number((q("SELECT COUNT(*) AS n FROM ratings WHERE did = ?").get(did) as Row).n);

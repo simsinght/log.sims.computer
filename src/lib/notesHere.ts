@@ -30,7 +30,10 @@ import { getShowDiaryWatches } from "@/lib/showNotes";
 import { getSeasonEpisodes } from "@/lib/tmdb";
 import type { EpisodeWatch } from "@/lib/watchIndex";
 import type { HereNote } from "@/lib/notesHereCore";
+import { ratingRkey } from "@/lib/ratings";
+import { favoriteKind } from "@/lib/favorites";
 export { PREVIEW_ROWS, mergeNotes, previewRows, type HereNote } from "@/lib/notesHereCore";
+
 
 export interface Where {
   tmdbId: number;
@@ -232,6 +235,10 @@ export interface Watcher {
   lastAt: string;
   // Their note on it (an episode page), when they wrote a public one.
   noteRkey: string | null;
+  // Their own rating of this very subject (1-10; no inheritance), when the
+  // index holds one, and whether it is one of their favorites.
+  rating?: number;
+  favorite?: boolean;
 }
 
 /**
@@ -258,8 +265,20 @@ export async function watchedByHere(viewer: string, where: Where): Promise<{ peo
         noteRkey: r.noteRkey,
       };
     });
+    // Their rating and heart of this subject: two index queries for the
+    // whole list (the ratings and favorites tables; no PDS read).
+    const subject = { tmdbId: where.tmdbId, season: where.season ?? null, episode: where.season === undefined ? null : (where.episode ?? null) };
+    const key = ratingRkey(subject);
+    const dids = people.map((p) => p.did);
+    const ratings = st.ratingsOfSubject(dids, key);
+    const hearts = st.favoritedBy(dids, key, favoriteKind(subject));
+    const marked = people.map((p) => ({
+      ...p,
+      ...(ratings.has(p.did) ? { rating: ratings.get(p.did) } : {}),
+      ...(hearts.has(p.did) ? { favorite: true } : {}),
+    }));
     count("notesHere.watchers", total);
-    return { people, total };
+    return { people: marked, total };
   } catch {
     count("notesHere.watchersReadFailures");
     return { people: [], total: 0 };
