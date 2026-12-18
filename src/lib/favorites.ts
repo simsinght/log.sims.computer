@@ -303,3 +303,14 @@ export function favoriteEpisodes(keys: readonly string[], season: number): numbe
     return s && s.season === season && s.episode !== null ? [s.episode] : [];
   });
 }
+
+/**
+ * Which kind a profile's Favorites row shows: shows when there are any,
+ * else seasons, else episodes (the favorites page's default view); null
+ * with none at all. The row is never an empty section (ProfileRows.tsx
+ * FavoritesSection).
+ */
+export function favoriteRowKind(favorites: readonly Favorite[]): FavoriteKind | null {
+  for (const k of FAVORITE_KINDS) if (favorites.some((f) => favoriteKind(f) === k)) return k;
+  return null;
+}

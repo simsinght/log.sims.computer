@@ -3,7 +3,7 @@ import Link from "next/link";
 import WatchedAgo from "@/components/WatchedAgo";
 import type { RecentSeason } from "@/lib/recentWatches";
 import type { WatchlistShow } from "@/lib/atproto/records";
-import type { Favorite } from "@/lib/favorites";
+import { favoriteKind, favoriteRowKind, type Favorite } from "@/lib/favorites";
 import { seasonHref, showHref } from "@/lib/routes";
 import { favoriteLink } from "@/components/favoriteItem";
 import { sectionHeading } from "@/components/ui/headings";
@@ -154,35 +154,33 @@ export function FavoriteCard({ favorite, sizes = "96px" }: { favorite: Favorite;
 
 /**
  * A profile's Favorites (own and other people's alike), directly under
- * Recently watched: favorite SHOWS only, in the owner's order (given
- * sorted), at most FAVORITES_ROW_LIMIT, then "See all" (`seeAllHref`: the
- * favorites page, with seasons and episodes too). Someone else's: nothing
- * when they have no favorite shows. Your own (`own`): "See all" always, so
- * the page (and its Edit) is always one tap away, and with favorites but no
- * favorite shows just the heading and "See all".
+ * Recently watched: one kind, the one the favorites page opens on (shows
+ * when there are any, else seasons, else episodes; favoriteRowKind), in
+ * the given order, at most FAVORITES_ROW_LIMIT, then "See all"
+ * (`seeAllHref`: the favorites page, with every kind). Never an empty
+ * section: nothing at all without a favorite to show. Your own (`own`):
+ * "See all" always, so the page (and its Edit) is one tap away.
  */
 export function FavoritesSection({
   favorites,
   seeAllHref,
   own = false,
-  hasAny = favorites.length > 0,
 }: {
   favorites: Favorite[];
   seeAllHref: string;
   own?: boolean;
-  // Own profile: whether there are favorites of any kind.
-  hasAny?: boolean;
 }) {
-  const showsOnly = favorites.filter((f) => f.season === null);
-  if (showsOnly.length === 0 && !(own && hasAny)) return null;
-  const shown = showsOnly.slice(0, FAVORITES_ROW_LIMIT);
+  const kind = favoriteRowKind(favorites);
+  const row = kind ? favorites.filter((f) => favoriteKind(f) === kind) : [];
+  if (row.length === 0) return null;
+  const shown = row.slice(0, FAVORITES_ROW_LIMIT);
   return (
     <section aria-labelledby="favorites-heading" className="mt-8">
       <div className={`flex items-center justify-between ${shown.length > 0 ? "mb-3" : ""}`}>
         <h2 id="favorites-heading" className={sectionHeading}>
           Favorites
         </h2>
-        {(own || showsOnly.length > shown.length) && <SeeAll href={seeAllHref} />}
+        {(own || row.length > shown.length) && <SeeAll href={seeAllHref} />}
       </div>
       {shown.length > 0 && (
         <CardRow>
