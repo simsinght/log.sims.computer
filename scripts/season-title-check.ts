@@ -45,7 +45,8 @@ check("showAndSeason keeps both", showAndSeason(show, "Season 2").show === show)
 check("text: repeat", showSeasonText(show, "Cyberpunk: Edgerunners 2") === "Cyberpunk: Edgerunners 2");
 check("text: both", showSeasonText(show, "Season 2") === `${show} — Season 2`);
 
-// The places that show the two titles together use the helper.
+// The places that show the two titles together use the helper. (The season
+// page keeps the show's line above a season named after it: the way back.)
 for (const f of [
   "src/app/show/[tmdbId]/season/[season]/page.tsx",
   "src/app/show/[tmdbId]/season/[season]/episode/[episode]/page.tsx",
@@ -53,6 +54,10 @@ for (const f of [
 ]) {
   check(`${f} uses lib/seasonTitle`, fs.readFileSync(f, "utf8").includes('from "@/lib/seasonTitle"'));
 }
+
+const seasonPage = fs.readFileSync("src/app/show/[tmdbId]/season/[season]/page.tsx", "utf8");
+check("season page: the show's line always shows (no seasonRepeatsShow there)", !seasonPage.includes("seasonRepeatsShow") && /<CrumbLink href=\{showHref\(show\.tmdbId\)\}/.test(seasonPage));
+check("season page: the heading has no link in it", !/<CopyHold\s+as="h1"[\s\S]*?<Link[\s\S]*?<\/CopyHold>/.test(seasonPage.slice(seasonPage.indexOf('<CopyHold\n                as="h1"'), seasonPage.indexOf("</CopyHold>") + 11)));
 
 if (failures) {
   console.log(`\n${failures} failed`);

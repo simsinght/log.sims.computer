@@ -205,25 +205,29 @@ async function browserChecks(base: string) {
   check("…with no selection", (await selection()) === "");
   await shot("episode-synopsis.png");
   await closeMenu();
-  // A season named after its show (lib/seasonTitle): the heading is the
-  // link to the show, and "Copy show and season" does not say the show twice.
-  for (const url of ["/show/105248/season/1", "/show/1399/season/1"]) {
+  // Every season page: the heading is plain text (no link inside the hold
+  // area), the show's line above it is the way to the show; a season named
+  // after its show (lib/seasonTitle) keeps "Copy show and season" to the
+  // show once.
+  for (const url of ["/show/105248/season/2", "/show/1399/season/1"]) {
     await open(url);
     const seasonName = (await page.locator(TITLE).first().innerText()).trim();
     const showTitle = url.includes("105248") ? "Cyberpunk: Edgerunners" : "Game of Thrones";
     const repeats = seasonName.toLowerCase().startsWith(showTitle.toLowerCase());
+    check(`season title (${url}): no link inside the heading`, (await page.locator(`${TITLE} a`).count()) === 0);
     await hold(TITLE);
-    check(`season title (${url}): rows Copy title, Copy show and season`, JSON.stringify(await items()) === JSON.stringify(["Copy title", "Copy show and season"]), await items());
+    check(`…rows Copy title, Copy show and season`, JSON.stringify(await items()) === JSON.stringify(["Copy title", "Copy show and season"]), await items());
     check("…Copy title", (await pick("Copy title")) === seasonName);
     await hold(TITLE);
     const both = await pick("Copy show and season");
     check(`…Copy show and season, the show once (${both})`, both === (repeats ? seasonName : `${showTitle} ${seasonName}`));
     check("…no navigation from the hold", new URL(page.url()).pathname === url);
-    if (repeats) {
-      await page.locator(`${TITLE} a`).tap();
-      await page.waitForURL((u: URL) => u.pathname === "/show/105248", { timeout: 10000 }).catch(() => {});
-      check("…a tap on the linked heading still opens the show", new URL(page.url()).pathname === "/show/105248", page.url());
-    }
+    const showPath = url.slice(0, url.indexOf("/season"));
+    const crumb = page.locator(`a[href="${showPath}"]`, { hasText: showTitle }).first();
+    check("…the show's line with a chevron above the heading", (await crumb.count()) === 1 && (await crumb.locator("svg").count()) === 1);
+    await crumb.tap();
+    await page.waitForURL((u: URL) => u.pathname === showPath, { timeout: 10000 }).catch(() => {});
+    check("…a tap on the show's line opens the show", new URL(page.url()).pathname === showPath, page.url());
   }
 
   // A synopsis long enough to be clamped: the first of these that has "more".

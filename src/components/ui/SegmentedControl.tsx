@@ -87,6 +87,8 @@ export default function SegmentedControl<T extends string>({
   const selected = Math.max(0, segments.findIndex((s) => s.value === value));
   // The block's place, measured; null until the first measurement.
   const [box, setBox] = useState<{ left: number; width: number } | null>(null);
+  // Every segment's place (for the dark copy of the labels under the block).
+  const [boxes, setBoxes] = useState<{ left: number; width: number }[]>([]);
   // Slides only after it has been placed once (no slide on first render).
   const [animate, setAnimate] = useState(false);
   useLayoutEffect(() => {
@@ -100,6 +102,13 @@ export default function SegmentedControl<T extends string>({
       const left = r.left - t.left - track.clientLeft;
       const width = r.width;
       setBox((b) => (b && Math.abs(b.left - left) < 0.01 && Math.abs(b.width - width) < 0.01 ? b : { left, width }));
+      const all = refs.current.slice(0, segments.length).map((s) => {
+        const sr = s?.getBoundingClientRect();
+        return sr ? { left: sr.left - t.left - track.clientLeft, width: sr.width } : { left: 0, width: 0 };
+      });
+      setBoxes((prev) =>
+        prev.length === all.length && prev.every((b, i) => Math.abs(b.left - all[i].left) < 0.01 && Math.abs(b.width - all[i].width) < 0.01) ? prev : all,
+      );
     };
     measure();
     if (!track || typeof ResizeObserver === "undefined") return;
@@ -204,7 +213,6 @@ export default function SegmentedControl<T extends string>({
       e.stopPropagation();
     }
   };
-  const lit = dragAt ? dragAt.index : selected;
   const lens = dragAt ?? box;
   const onKeyDown = (e: KeyboardEvent<HTMLElement>, i: number) => {
     let next: number | null = null;
@@ -222,18 +230,27 @@ export default function SegmentedControl<T extends string>({
   // state (iOS keeps :active on the one the touch went down on). Hover only
   // where there is a real hover (no sticky hover after a tap).
   const dragging = dragAt !== null;
+  // The label's padding and type, shared by the segments and their dark copy.
+  const labelCls = `${compact ? `${dense ? "px-3" : "px-4"} text-sm` : "px-2 text-[15px]"} flex items-center justify-center gap-1.5 whitespace-nowrap font-semibold`;
+  // `on`: the chosen segment before the block is measured (it paints its own
+  // block and dark label then). Once the block is there every segment's own
+  // label is the light one and the block, drawn over them, carries the dark
+  // copy: the colour changes exactly where the block's edge is.
   const cls = (on: boolean, ghost: boolean) =>
     `${
       compact
-        ? `relative h-7 min-w-14 flex-none ${dense ? "px-3" : "px-4"} text-sm before:absolute before:inset-x-0 before:-inset-y-2 before:content-[''] rounded-full`
-        : "h-11 min-w-0 flex-1 basis-0 px-2 text-[15px] rounded-[10px]"
-    } relative z-[1] flex items-center justify-center gap-1.5 whitespace-nowrap font-semibold transition-colors duration-200 ease-out motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${
+        ? `relative h-7 min-w-14 flex-none before:absolute before:inset-x-0 before:-inset-y-2 before:content-[''] rounded-full`
+        : "h-11 min-w-0 flex-1 basis-0 rounded-[10px]"
+    } ${labelCls} relative z-[1] transition-colors duration-200 ease-out motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${
       on
-        ? `${box ? "" : "bg-white"} text-black ${dragging ? "" : "active:bg-black/[0.06]"}`
+        ? `${box ? "" : "bg-white"} text-black active:bg-black/[0.06]`
         : ghost
           ? "bg-white/[0.08] text-gray-200"
           : `text-gray-400 ${dragging ? "" : "[@media(hover:hover)]:hover:text-gray-200 active:bg-white/[0.08]"}`
     }`;
+  // The block and its copy move together: the same transition on both, the
+  // copy translated back by the block's offset, so they never drift.
+  const slide = dragAt ? "" : animate ? "transition-transform duration-200 ease-out motion-reduce:transition-none" : "";
   return (
     <div
       role="tablist"
@@ -254,7 +271,7 @@ export default function SegmentedControl<T extends string>({
         <span
           aria-hidden
           data-segment-indicator
-          className={`pointer-events-none absolute bottom-0.5 top-0.5 left-0 bg-white ${compact ? "rounded-full" : "!bottom-1 !top-1 rounded-[10px]"} ${
+          className={`pointer-events-none absolute bottom-0.5 top-0.5 left-0 z-[2] overflow-hidden bg-white ${compact ? "rounded-full" : "!bottom-1 !top-1 rounded-[10px]"} ${
             dragAt
               ? "transition-[width] duration-200 ease-out motion-reduce:transition-none"
               : animate
@@ -262,10 +279,31 @@ export default function SegmentedControl<T extends string>({
                 : ""
           }`}
           style={{ width: lens.width, transform: `translateX(${lens.left}px)` }}
-        />
+        >
+          {/* The labels again, dark, where the segments are: only the part
+              under the block shows. Inert copy: hidden from assistive tech,
+              nothing to focus or press. */}
+          <span
+            data-segment-copy
+            className={`absolute inset-y-0 left-0 ${slide}`}
+            style={{ transform: `translateX(${-lens.left}px)` }}
+          >
+            {boxes.length === segments.length &&
+              segments.map((s, i) => (
+                <span
+                  key={s.value}
+                  className={`absolute inset-y-0 ${labelCls} text-black`}
+                  style={{ left: boxes[i].left, width: boxes[i].width }}
+                >
+                  {s.label}
+                  {countOf(s, true)}
+                </span>
+              ))}
+          </span>
+        </span>
       )}
       {segments.map((s, i) => {
-        const on = i === lit;
+        const on = !box && s.value === value;
         const common = {
           role: "tab" as const,
           "aria-selected": s.value === value,
@@ -273,7 +311,7 @@ export default function SegmentedControl<T extends string>({
           tabIndex: s.value === value ? 0 : -1,
           id: s.id,
           onKeyDown: (e: KeyboardEvent<HTMLElement>) => onKeyDown(e, i),
-          className: cls(on, dragging && !on && s.value === value),
+          className: cls(on, dragging && s.value === value),
         };
         return hrefFor ? (
           <Link
