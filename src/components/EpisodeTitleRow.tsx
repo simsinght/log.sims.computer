@@ -7,11 +7,11 @@ import { useEpisodeLog, type EpisodeLogProps } from "@/components/EpisodeActions
 import FavoriteButton from "@/components/FavoriteButton";
 import type { FavoriteSubject } from "@/lib/favorites";
 
-// The episode page's title block (breadcrumb, title, date) with the log
-// control and the heart on its right (Share is on the hero image, the page's).
-// The log control is a small white pill with a "+" in it, level with the
-// title's first line; when the episode is watched a green "✓ Watched" sits on
-// the breadcrumb's line above it, right-aligned over the pill and the heart.
+// The episode page's title block (title and the date line under it; the
+// breadcrumb is over the hero's fade, the page's) with the log control and
+// the heart on its right (Share is on the hero too). The log control is a
+// small white pill with a "+" in it, level with the title's first line; when
+// the episode is watched a green "✓ Watched" ends the date line (`meta`).
 // The heart sits either to the left of the pill or under it:
 //
 // - "inline": the heart beside the pill. Chosen whenever that costs the
@@ -61,11 +61,16 @@ function wrappedHeight(probe: HTMLElement, width: number): number {
 
 export default function EpisodeTitleRow({
   children,
+  meta = null,
   log,
   initialPlacement,
   favorite = null,
 }: {
+  // The title (with its data-title-probe).
   children: ReactNode;
+  // The date line's own items (air date and runtime, who watched it); the
+  // line also gets "✓ Watched" when watched, and is left out when empty.
+  meta?: ReactNode;
   // The episode's heart, beside the pill; null (signed out) leaves it out.
   favorite?: EpisodeFavoriteProps | null;
   // null when signed out: no log control (and no right column at all).
@@ -74,7 +79,6 @@ export default function EpisodeTitleRow({
 }) {
   const rowRef = useRef<HTMLDivElement>(null);
   const actionsRef = useRef<HTMLDivElement>(null);
-  const labelRef = useRef<HTMLSpanElement>(null);
   const [placement, setPlacement] = useState<SharePlacement>(initialPlacement);
   const { isWatched, open, dialog } = useEpisodeLog(log);
   const label = log ? `S${log.season}E${log.episode}` : "";
@@ -88,15 +92,10 @@ export default function EpisodeTitleRow({
       const actionsWidth =
         actionsRef.current?.getBoundingClientRect().width ?? 0;
       const available = row.clientWidth - ROW_GAP;
-      // The column is as wide as its widest line: the label's (when
-      // watched), or the pill with or without the icon beside it.
-      const labelWidth = isWatched
-        ? (labelRef.current?.getBoundingClientRect().width ?? 0)
-        : 0;
-      const inlineWidth =
-        available - Math.max(labelWidth, actionsWidth + INLINE_GAP + iconFootprint);
-      const stackedWidth =
-        available - Math.max(labelWidth, actionsWidth, iconFootprint);
+      // The column is as wide as its widest line: the pill with or without
+      // the heart beside it.
+      const inlineWidth = available - (actionsWidth + INLINE_GAP + iconFootprint);
+      const stackedWidth = available - Math.max(actionsWidth, iconFootprint);
       const needed = probe.getBoundingClientRect().width;
       // A pixel of slack: sub-pixel text widths must not tip a title that
       // only just fits into wrapping beside the icon.
@@ -111,35 +110,33 @@ export default function EpisodeTitleRow({
     ro.observe(probe); // web font swaps change the text's width
     if (actionsRef.current) ro.observe(actionsRef.current);
     return () => ro.disconnect();
-  }, [isWatched, iconFootprint]);
+  }, [iconFootprint]);
 
   const inline = placement === "inline";
 
   return (
     <>
-      {/* Top-aligned: the right column mirrors the title block's lines. Its
-          first line (20px, the breadcrumb's) holds "✓ Watched" when watched
-          and stays empty otherwise, so the pill sits level with the title's
-          first line in both states; the heart is beside the pill, or under
-          it when stacked. */}
-      <div ref={rowRef} className="mt-4 flex items-start gap-3">
-        <div className="min-w-0 flex-1">{children}</div>
+      {/* Top-aligned: the pill sits level with the title's first line; the
+          heart is beside the pill, or under it when stacked. */}
+      <div ref={rowRef} className="mt-2 flex items-start gap-3">
+        <div className="min-w-0 flex-1">
+          {children}
+          {(meta || isWatched) && (
+            <div className="mt-1 flex min-h-5 items-center gap-3">
+              {meta}
+              {isWatched && (
+                <span className="flex items-center gap-1 whitespace-nowrap text-sm font-medium text-green-300">
+                  <CheckIcon strokeWidth={3} className="h-3.5 w-3.5" />
+                  Watched
+                </span>
+              )}
+            </div>
+          )}
+        </div>
         {(log || favorite) && (
           <div className="flex shrink-0 flex-col items-end">
-            {log && (
-              <span
-                ref={labelRef}
-                className={`flex h-5 items-center gap-1 whitespace-nowrap text-sm font-medium leading-5 text-green-300 ${
-                  isWatched ? "" : "invisible"
-                }`}
-                aria-hidden={!isWatched}
-              >
-                <CheckIcon strokeWidth={3} className="h-3.5 w-3.5" />
-                Watched
-              </span>
-            )}
             <div
-              className={`flex ${log ? "mt-0.5" : ""} ${
+              className={`flex ${
                 inline ? "flex-row-reverse items-center gap-3" : "flex-col items-end"
               }`}
             >
