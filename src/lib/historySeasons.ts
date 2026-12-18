@@ -18,6 +18,8 @@ export interface HistorySeason {
   posterUrl: string | null;
   // Your rating of the season (1-10), when it has one (src/lib/historyRatings.ts).
   rating?: number;
+  // One of your favorites itself (the season, not its show).
+  favorite?: boolean;
   // Newest watch of any of the season's episodes (ISO); "" when none has a time.
   lastWatchedAt: string;
   // Its precision when that watch is coarse (src/lib/watchDate.ts).

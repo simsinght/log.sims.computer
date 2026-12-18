@@ -24,6 +24,7 @@ import FilterPills from "@/components/FilterPills";
 import { genreName } from "@/lib/showGenres";
 import { InfoIcon } from "@/components/ui/icons/InfoIcon";
 import { StarIcon } from "@/components/ui/icons/StarIcon";
+import { HeartIcon } from "@/components/ui/icons/HeartIcon";
 import { STAR_OFF, STAR_ON } from "@/components/Stars";
 import { SmallSearchIcon } from "@/components/ui/icons/SmallSearchIcon";
 import { smallSectionHeading } from "@/components/ui/headings";
@@ -47,7 +48,7 @@ function SearchIcon({ className = "" }: { className?: string }) {
 
 /** The active-filter line's text part: the rating, the genres, the tags. */
 function textLabel(f: HistoryFilter): string {
-  return [...(f.rating !== null ? [ratingFilterLabel(f.rating)] : []), ...f.genres.map((g) => genreName(g)), ...f.tags].join(" · ");
+  return [...(f.liked ? ["Liked"] : []), ...(f.rating !== null ? [ratingFilterLabel(f.rating)] : []), ...f.genres.map((g) => genreName(g)), ...f.tags].join(" · ");
 }
 
 /** The active-filter line as text (its title, and for screen readers): the rating, the genres, the tags, then the binge stage. */
@@ -57,12 +58,12 @@ function activeLabel(f: HistoryFilter): string {
 
 /** The sheet's filters (everything but the search) are on. */
 function sheetFiltersOn(f: HistoryFilter): boolean {
-  return f.tags.length > 0 || f.binge !== null || f.genres.length > 0 || f.rating !== null;
+  return f.tags.length > 0 || f.binge !== null || f.genres.length > 0 || f.rating !== null || f.liked;
 }
 
 /** Everything the sheet sets, cleared (the search stays). */
 function clearSheet(f: HistoryFilter): HistoryFilter {
-  return { ...f, tags: [], binge: null, genres: [], rating: null };
+  return { ...f, tags: [], binge: null, genres: [], rating: null, liked: false };
 }
 
 
@@ -398,8 +399,16 @@ const STAGE_RULES: { level: BingeLevel; text: string }[] = BINGE_LEVEL_MIN.map(
 const STAGE_UNIT = `An episode counts as ${BINGE_STANDARD_EPISODE_MINUTES} minutes.`;
 
 type Tags = { tag: string; count: number }[];
-// `ratings`: the index holds this history's ratings (the Rating filter is offered).
-type Genres = { genres: { genre: string; name: string; shows: number }[]; names: Record<string, string>; ratings: boolean };
+// `ratings` / `favorites`: the index holds this history's ratings /
+// favorites (the Rated / Liked filters are offered).
+type Genres = { genres: { genre: string; name: string; shows: number }[]; names: Record<string, string>; ratings: boolean; favorites: boolean };
+// The Liked / Rated toggles: Binge's "Any" look, a little narrower.
+function toggleClass(on: boolean): string {
+  return `relative flex h-11 shrink-0 items-center justify-center rounded-[10px] px-3 text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${
+    on ? "bg-white/[0.16] text-foreground" : "bg-white/[0.04] text-gray-400 hover:bg-white/[0.08] hover:text-gray-200"
+  }`;
+}
+
 // Each history's tags and genres (by API base: yours, or someone else's
 // public ones), kept for the page's life (the sheet opens often).
 const tagsMemo = new Map<string, Tags>();
@@ -441,7 +450,7 @@ function FilterSheet({ onClose }: { onClose: () => void }) {
   const { list: tags, failed } = useFilterList<Tags>(api, "tags", tagsMemo, (d) => (d as { tags: Tags }).tags);
   const { list: genres, failed: genresFailed } = useFilterList<Genres>(api, "genres", genresMemo, (d) => {
     const b = d as Partial<Genres>;
-    return { genres: b.genres ?? [], names: b.names ?? {}, ratings: b.ratings === true };
+    return { genres: b.genres ?? [], names: b.names ?? {}, ratings: b.ratings === true, favorites: b.favorites === true };
   });
   const genreNames = new Map(Object.entries(genres?.names ?? {}));
   const [info, setInfo] = useState(false);
@@ -608,39 +617,55 @@ function FilterSheet({ onClose }: { onClose: () => void }) {
             seasons on Seasons, shows on Shows (choosing one on Episodes
             switches to Seasons). Only when the index holds this history's
             ratings. */}
-        {(genres?.ratings || filter.rating !== null) && (
+        {((genres?.ratings || filter.rating !== null) || (genres?.favorites || filter.liked)) && (
           <>
-            <h3 className={`${heading} mt-5`}>Rating</h3>
-            <div role="group" aria-label="Rating" className="mt-2 flex items-center gap-1.5" data-rating-filter>
-              <button
-                type="button"
-                aria-pressed={filter.rating === "rated"}
-                onClick={() => setRating(filter.rating === "rated" ? null : "rated")}
-                className={`relative flex h-11 shrink-0 items-center justify-center rounded-[10px] px-3.5 text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${
-                  filter.rating === "rated" ? "bg-white/[0.16] text-foreground" : "bg-white/[0.04] text-gray-400 hover:bg-white/[0.08] hover:text-gray-200"
-                }`}
-              >
-                Rated
-              </button>
-              <div className="flex flex-1 justify-center">
-                {[1, 2, 3, 4, 5].map((n) => {
-                  const min = typeof filter.rating === "number" ? filter.rating : 0;
-                  const lit = min >= n * 2;
-                  const current = min === n * 2;
-                  return (
-                    <button
-                      key={n}
-                      type="button"
-                      aria-pressed={current}
-                      aria-label={`${n} ${n === 1 ? "star" : "stars"} and up`}
-                      onClick={() => setRating(current ? null : n * 2)}
-                      className="flex h-11 w-11 items-center justify-center transition-opacity active:opacity-70"
-                    >
-                      <StarIcon filled={lit} size={26} className={`block ${lit ? STAR_ON : STAR_OFF}`} />
-                    </button>
-                  );
-                })}
-              </div>
+            <h3 className={`${heading} mt-5`}>Liked and rated</h3>
+            {/* One row: Liked, Rated, then the stars (a minimum in whole
+                stars). Compact enough for 402pt: 13px toggles, 38px stars. */}
+            <div role="group" aria-label="Liked and rated" className="mt-2 flex items-center gap-1" data-rating-filter>
+              {(genres?.favorites || filter.liked) && (
+                <button
+                  type="button"
+                  aria-pressed={filter.liked}
+                  onClick={() => setFilter({ ...filter, liked: !filter.liked })}
+                  className={`${toggleClass(filter.liked)} gap-1`}
+                  data-liked-filter
+                >
+                  <HeartIcon filled={filter.liked} className="block h-3.5 w-3.5" />
+                  Liked
+                </button>
+              )}
+              {(genres?.ratings || filter.rating !== null) && (
+                <>
+                  <button
+                    type="button"
+                    aria-pressed={filter.rating === "rated"}
+                    onClick={() => setRating(filter.rating === "rated" ? null : "rated")}
+                    className={toggleClass(filter.rating === "rated")}
+                  >
+                    Rated
+                  </button>
+                  <div className="flex min-w-0 flex-1 justify-end">
+                    {[1, 2, 3, 4, 5].map((n) => {
+                      const min = typeof filter.rating === "number" ? filter.rating : 0;
+                      const lit = min >= n * 2;
+                      const current = min === n * 2;
+                      return (
+                        <button
+                          key={n}
+                          type="button"
+                          aria-pressed={current}
+                          aria-label={`${n} ${n === 1 ? "star" : "stars"} and up`}
+                          onClick={() => setRating(current ? null : n * 2)}
+                          className="flex h-11 w-[38px] items-center justify-center transition-opacity active:opacity-70"
+                        >
+                          <StarIcon filled={lit} size={24} className={`block ${lit ? STAR_ON : STAR_OFF}`} />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
             </div>
           </>
         )}

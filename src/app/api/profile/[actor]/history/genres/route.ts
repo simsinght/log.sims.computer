@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { errorJson, withAuth } from "@/lib/route";
 import { errFields } from "@/lib/errors";
-import { historyGenres, publicHistoryStore, ratingsIndexed } from "@/lib/appview/readers";
+import { favoritesIndexed, historyGenres, publicHistoryStore, ratingsIndexed } from "@/lib/appview/readers";
 import { NO_STORE, personDidFor } from "@/lib/social/personRoute";
 
 export const runtime = "nodejs";
@@ -17,7 +17,7 @@ export const GET = withAuth<{ params: Promise<{ actor: string }> }>(async (_agen
   if (!publicHistoryStore(did)) return errorJson("Not available", 404);
   try {
     // `ratings`: their ratings are in the index (else the sheet hides the Rating filter).
-    return NextResponse.json({ ...((await historyGenres(did)) ?? { genres: [], names: {} }), ratings: ratingsIndexed(did) }, NO_STORE);
+    return NextResponse.json({ ...((await historyGenres(did)) ?? { genres: [], names: {} }), ratings: ratingsIndexed(did), favorites: favoritesIndexed(did) }, NO_STORE);
   } catch (err) {
     console.error("[person] genres failed", errFields(err));
     return errorJson("Unavailable", 502);

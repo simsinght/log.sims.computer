@@ -404,7 +404,20 @@ console.log("History's Rating filter in the sheet");
   const hs = fs.readFileSync(new URL("../src/components/HistoryShows.tsx", import.meta.url), "utf8");
   check("Seasons and Shows rows show your rating (compact, neutral)", /data-row-rating/.test(hs) && (hs.match(/\.\.\.\(x\.rating \? \{ rating: x\.rating \} : \{\}\)/g) ?? []).length === 2);
   const hr = fs.readFileSync(new URL("../src/lib/historyRatings.ts", import.meta.url), "utf8");
-  check("rows take the season's own and the show's own rating", /r\.get\(`\$\{s\.tmdbId\}-s\$\{s\.season\}`\)/.test(hr) && /r\.get\(String\(s\.tmdbId\)\)/.test(hr));
+  check("rows take the season's own and the show's own rating", /const key = `\$\{s\.tmdbId\}-s\$\{s\.season\}`;/.test(hr) && /const key = String\(s\.tmdbId\);/.test(hr) && (hr.match(/r\.get\(key\)/g) ?? []).length === 2);
+  check("Liked sits in the same row as Rated and the stars, offered when favorites are indexed", /data-liked-filter/.test(hc) && hc.indexOf("data-liked-filter") > hc.indexOf("data-rating-filter") && hc.indexOf("data-liked-filter") < hc.indexOf("Rated\n") && /genres\?\.favorites \|\| filter\.liked/.test(hc));
+  check("Liked never switches the view (episodes can be favorites)", !/liked[^\n]*setView/.test(hc));
+  const fm = fs.readFileSync(new URL("../src/components/FavoriteMark.tsx", import.meta.url), "utf8");
+  const fb = fs.readFileSync(new URL("../src/components/FavoriteButton.tsx", import.meta.url), "utf8");
+  check("row hearts: the list heart's colour (FavoriteButton HEART_ON)", /const HEART_ON = "([^"]+)"/.exec(fm)?.[1] === /export const HEART_ON = "([^"]+)"/.exec(fb)?.[1]);
+  check("hearts on Episodes, Seasons and Shows rows", /entry\.favorite && <FavoriteMark \/>/.test(fs.readFileSync(new URL("../src/components/HistoryList.tsx", import.meta.url), "utf8")) && /row\.favorite && <FavoriteMark \/>/.test(hs));
+  check("own subject only: episode key for episodes, season key for seasons", /f\.has\(`\$\{e\.tmdbId\}-s\$\{e\.season\}e\$\{e\.episode\}`\)/.test(hr) && /const key = `\$\{s\.tmdbId\}-s\$\{s\.season\}`;/.test(hr));
+  for (const r of ["src/app/api/history/route.ts", "src/app/history/page.tsx", "src/lib/social/person.ts"]) {
+    check(`${r} adds the episode hearts`, /withEpisodeFavorites\(/.test(fs.readFileSync(new URL(`../${r}`, import.meta.url), "utf8")));
+  }
+  for (const r of ["src/app/api/history/genres/route.ts", "src/app/api/profile/[actor]/history/genres/route.ts"]) {
+    check(`${r} says whether favorites are indexed`, /favorites: favoritesIndexed\(/.test(fs.readFileSync(new URL(`../${r}`, import.meta.url), "utf8")));
+  }
   for (const r of ["src/app/api/history/seasons/route.ts", "src/app/api/history/shows/route.ts", "src/app/api/profile/[actor]/history/seasons/route.ts", "src/app/api/profile/[actor]/history/shows/route.ts"]) {
     check(`${r} adds the ratings`, /with(Season|Show)Ratings\(/.test(fs.readFileSync(new URL(`../${r}`, import.meta.url), "utf8")));
   }

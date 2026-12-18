@@ -263,6 +263,9 @@ export interface MatchContext {
   // The account's ratings by record key ("<tmdbId>", "<tmdbId>-s<season>";
   // the appview's ratings). Needed for a rating filter.
   ratings?: ReadonlyMap<string, number>;
+  // The account's favorites by record key (show / season / episode). Needed
+  // for the Liked filter.
+  favorites?: ReadonlySet<string>;
 }
 
 /**
@@ -294,6 +297,12 @@ export function matchWatches(
     )
       return false;
     if (filter.genres.length > 0 && !ctx.genreShows?.has(w.tmdbId)) return false;
+    if (filter.liked) {
+      // Only what is a favorite itself, on its own view.
+      const key =
+        view === "shows" ? w.tmdbId : view === "seasons" ? `${w.tmdbId}-s${w.season}` : `${w.tmdbId}-s${w.season}e${w.episode}`;
+      if (!ctx.favorites?.has(key)) return false;
+    }
     if (filter.rating !== null) {
       // Only what is rated itself: the season's own rating on Seasons, the
       // show's own on Shows; episodes have no ratings, so nothing on Episodes.
