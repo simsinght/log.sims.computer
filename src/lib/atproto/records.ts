@@ -211,11 +211,12 @@ export function toShowListItem(existing: {
   cid: string;
   value: Record<string, unknown>;
 }): ShowListItem {
+  const watchedEpisodes = watchedEpisodesOf(existing.value);
   return {
     uri: existing.uri,
     cid: existing.cid,
-    state: stateFromListType(existing.value.listType),
-    watchedEpisodes: watchedEpisodesOf(existing.value),
+    state: showStateOf(existing.value.listType, watchedEpisodes.length),
+    watchedEpisodes,
   };
 }
 
@@ -655,6 +656,20 @@ export function toCurrentlyWatching(
 // moves onto the watchlist with its watched episodes), "watchlist" -> remove,
 // and a fully watched show isn't a watchlist candidate.
 export type ShowListState = "none" | "watchlist" | "watching" | "watched";
+
+/**
+ * The show's state from its shelf item: the shelf, except that a
+ * Currently Watching item without a single watched episode is "none". Such
+ * an item is what is left when the last episode comes off the shelf
+ * ("Delete log" of the last log, or the log sheet's "Mark unwatched":
+ * unwatchEpisode keeps the item and its shelf), and nothing about it is
+ * being watched. The record is left as it is; logging an episode or
+ * adding the show to the watchlist rewrites it in place (same key).
+ */
+export function showStateOf(listType: unknown, watchedCount: number): ShowListState {
+  const state = stateFromListType(listType);
+  return state === "watching" && watchedCount === 0 ? "none" : state;
+}
 
 function stateFromListType(listType: unknown): ShowListState {
   return listType === "tv_show_watchlist"

@@ -197,5 +197,14 @@ console.log("a new watchlist add: at the show's key, nothing else written");
   check("one write (a create), no list created, no Popfeed collection touched", ops.join() === `create ${ITEM}` && coll(ITEM).has("600") && ![...data.keys()].some((c) => c.startsWith("social.popfeed")), ops);
 }
 
+console.log("show state: a Currently Watching item with no episode is none");
+{
+  const item = (listType: string, eps: { seasonNumber: number; episodeNumber: number }[] = []) =>
+    records.toShowListItem({ uri: "at://x/at.stim.tv.listItem/105248", cid: "c", value: { creativeWorkType: "tv_show", listType, identifiers: { tmdbId: "105248" }, ...(eps.length ? { watchedEpisodes: eps } : {}) } }).state;
+  check("currently watching, no watchedEpisodes (the last episode unwatched): none", item("currently_watching_tv_shows") === "none");
+  check("currently watching with an episode: watching", item("currently_watching_tv_shows", [{ seasonNumber: 1, episodeNumber: 1 }]) === "watching");
+  check("watchlist stays watchlist, watched stays watched", item("tv_show_watchlist") === "watchlist" && item("watched_tv_shows") === "watched");
+}
+
 console.log(failures ? `\n${failures} FAILED` : "\nall ok");
 process.exit(failures ? 1 : 0);

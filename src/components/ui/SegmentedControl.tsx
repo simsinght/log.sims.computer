@@ -217,15 +217,22 @@ export default function SegmentedControl<T extends string>({
     refs.current[next]?.focus();
     if (!hrefFor) onChange?.(segments[next].value);
   };
-  const cls = (on: boolean) =>
+  // While dragging the only marks are the lens (under the finger) and a grey
+  // ghost on the segment still chosen; no segment shows its pressed or hover
+  // state (iOS keeps :active on the one the touch went down on). Hover only
+  // where there is a real hover (no sticky hover after a tap).
+  const dragging = dragAt !== null;
+  const cls = (on: boolean, ghost: boolean) =>
     `${
       compact
         ? `relative h-7 min-w-14 flex-none ${dense ? "px-3" : "px-4"} text-sm before:absolute before:inset-x-0 before:-inset-y-2 before:content-[''] rounded-full`
         : "h-11 min-w-0 flex-1 basis-0 px-2 text-[15px] rounded-[10px]"
     } relative z-[1] flex items-center justify-center gap-1.5 whitespace-nowrap font-semibold transition-colors duration-200 ease-out motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${
       on
-        ? `${box ? "" : "bg-white"} text-black active:bg-black/[0.06]`
-        : "text-gray-400 hover:text-gray-200 active:bg-white/[0.08]"
+        ? `${box ? "" : "bg-white"} text-black ${dragging ? "" : "active:bg-black/[0.06]"}`
+        : ghost
+          ? "bg-white/[0.08] text-gray-200"
+          : `text-gray-400 ${dragging ? "" : "[@media(hover:hover)]:hover:text-gray-200 active:bg-white/[0.08]"}`
     }`;
   return (
     <div
@@ -266,7 +273,7 @@ export default function SegmentedControl<T extends string>({
           tabIndex: s.value === value ? 0 : -1,
           id: s.id,
           onKeyDown: (e: KeyboardEvent<HTMLElement>) => onKeyDown(e, i),
-          className: cls(on),
+          className: cls(on, dragging && !on && s.value === value),
         };
         return hrefFor ? (
           <Link
