@@ -50,6 +50,8 @@ import { requireAgent } from "@/lib/requireAuth";
 import { Page } from "@/components/ui/Page";
 import { sectionHeading } from "@/components/ui/headings";
 import PosterLightbox from "@/components/PosterLightbox";
+import RatingButton from "@/components/RatingButton";
+import { ratingFor } from "@/lib/ratingState";
 
 export const dynamic = "force-dynamic";
 
@@ -64,7 +66,7 @@ export default async function ShowPage({
 }) {
   // Signed-in only (middleware redirects first; this also catches a cookie
   // whose OAuth session was wiped by a restart).
-  await requireAgent();
+  const agent = await requireAgent();
   const { tmdbId: raw } = await params;
   const tmdbId = parseRouteInt(raw, 1);
   if (tmdbId === null || !isConfigured()) notFound();
@@ -102,7 +104,7 @@ export default async function ShowPage({
 
   // The account state, the cast and (for a one-season show) the episodes are
   // independent; none of them may take the page down.
-  const [state, credits, inlineEpisodes, personFilter] = await Promise.all([
+  const [state, credits, inlineEpisodes, personFilter, rating] = await Promise.all([
     getShowWatchState(tmdbId, "show"),
     getShowCredits(tmdbId, show.creators).catch((err): ShowCredits => {
       console.error("[show] credits failed; rendering without them", {
@@ -135,11 +137,13 @@ export default async function ShowPage({
             return null;
           },
         ),
+    ratingFor(agent, { tmdbId, season: null, episode: null }),
   ]);
   const favorites = new Set(state.favorites);
   const showSubject = { tmdbId: show.tmdbId, season: null, episode: null };
-  // The heart, then "add to list" (src/components/AddToList.tsx), on the
-  // watchlist control's line.
+  // The heart and "add to list" (src/components/AddToList.tsx), on the
+  // watchlist control's line; your rating ("Rate" until there is one) on its
+  // own line under it (that line is full on a phone).
   const heart = (
     <>
       <FavoriteButton
@@ -249,6 +253,15 @@ export default async function ShowPage({
                   ) : (
                     <div className="flex items-center gap-5">{heart}</div>
                   )}
+                  <div className="mt-3 flex">
+                    <RatingButton
+                      subject={showSubject}
+                      title={show.title}
+                      subtitle={show.year}
+                      initial={rating}
+                      favorite={favorites.has(favoriteRkey(showSubject))}
+                    />
+                  </div>
                 </div>
               )}
 

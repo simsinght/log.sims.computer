@@ -13,6 +13,10 @@ import { episodeMetaLabel } from "@/lib/format";
 import { episodeHref } from "@/lib/routes";
 import type { EpisodeRef } from "@/lib/nextEpisode";
 import { earlierWhen, formatWatchWhen, type WatchWhen } from "@/lib/watchDate";
+import { showToast } from "@/components/Toaster";
+import { canRequestRate, requestRate } from "@/lib/client/rateRequests";
+import { ratingRkey } from "@/lib/ratings";
+import { seasonJustFinished } from "@/lib/seasonFinished";
 
 export interface EpisodeRow {
   episodeNumber: number;
@@ -244,12 +248,31 @@ export default function EpisodeList({
         <LogDialog
           target={logTarget}
           onClose={() => setLogTarget(null)}
-          onLogged={(when) => {
+          onLogged={(when, { caughtUp }) => {
             const key = episodeKey(logTarget.season, logTarget.episode);
             setJustLogged((prev) => ({
               ...prev,
               [key]: earliest(prev[key], when) ?? when,
             }));
+            // The season's last unwatched aired episode: offer its rating
+            // (in place of the log sheet's toast, which said the same "Logged").
+            const rateKey = ratingRkey({ tmdbId, season: seasonNumber, episode: null });
+            if (
+              canRequestRate(rateKey) &&
+              seasonJustFinished({
+                episodes,
+                watchedBefore: watchedKeys,
+                logged: logTarget.episode,
+                season: seasonNumber,
+                caughtUp,
+                today,
+              })
+            ) {
+              showToast(`Logged ${title}. Season finished.`, "success", {
+                label: "Rate season",
+                run: () => requestRate(rateKey),
+              });
+            }
             router.refresh();
           }}
           onEdited={({ unwatched }) => {

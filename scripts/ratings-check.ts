@@ -365,6 +365,20 @@ console.log("mark remaining episodes watched (catch-up, season scope)");
   check("again: nothing left to mark", second.added === 0);
 }
 
+console.log("\"Rate season\" when a log finishes a season");
+{
+  const { seasonJustFinished } = await import("../src/lib/seasonFinished.ts");
+  const eps = [1, 2, 3].map((n) => ({ episodeNumber: n, airDate: "2020-01-0" + n })).concat([{ episodeNumber: 4, airDate: "2999-01-01" }]);
+  const base = { episodes: eps, season: 1, caughtUp: false, today: "2026-12-17" };
+  check("the last unwatched aired episode finishes it (an unaired one doesn't count)", seasonJustFinished({ ...base, watchedBefore: new Set(["1-1", "1-2"]), logged: 3 }));
+  check("another one left: not yet", !seasonJustFinished({ ...base, watchedBefore: new Set(["1-1"]), logged: 3 }));
+  check("a catch-up with the last episode finishes it", seasonJustFinished({ ...base, watchedBefore: new Set(), logged: 3, caughtUp: true }));
+  check("a rewatch in a finished season: no offer", !seasonJustFinished({ ...base, watchedBefore: new Set(["1-1", "1-2", "1-3"]), logged: 2 }));
+  check("other seasons' episodes don't count", !seasonJustFinished({ ...base, watchedBefore: new Set(["2-1", "2-2"]), logged: 3 }));
+  const ui = fs.readFileSync(new URL("../src/components/EpisodeList.tsx", import.meta.url), "utf8");
+  check("the episode rows offer it only when a rating control for the season is on the page", /canRequestRate\(rateKey\) &&\s*seasonJustFinished/.test(ui));
+}
+
 setWriteListener(undefined);
 console.log(failures ? `\n${failures} FAILED` : "\nall ok");
 process.exit(failures ? 1 : 0);

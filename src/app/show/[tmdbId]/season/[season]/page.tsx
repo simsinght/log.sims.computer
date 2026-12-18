@@ -39,6 +39,8 @@ import { requireAgent } from "@/lib/requireAuth";
 import { Page } from "@/components/ui/Page";
 import PosterLightbox from "@/components/PosterLightbox";
 import { seasonRepeatsShow, showSeasonText } from "@/lib/seasonTitle";
+import RatingButton from "@/components/RatingButton";
+import { ratingFor, remainingEpisodes } from "@/lib/ratingState";
 
 export const dynamic = "force-dynamic";
 
@@ -49,7 +51,7 @@ export default async function SeasonPage({
 }) {
   // Signed-in only (middleware redirects first; this also catches a cookie
   // whose OAuth session was wiped by a restart).
-  await requireAgent();
+  const agent = await requireAgent();
   const { tmdbId: rawId, season: rawSeason } = await params;
   const tmdbId = parseRouteInt(rawId, 1);
   const seasonNumber = parseRouteInt(rawSeason, 0);
@@ -90,7 +92,8 @@ export default async function SeasonPage({
   });
 
   let slowedDown = false;
-  const [state, episodes] = await Promise.all([
+  const ratingSubject = { tmdbId, season: seasonNumber, episode: null };
+  const [state, episodes, rating] = await Promise.all([
     getShowWatchState(tmdbId, "season"),
     getSeasonEpisodes(tmdbId, seasonNumber).catch((err) => {
       if (isSlowDown(err)) {
@@ -104,6 +107,7 @@ export default async function SeasonPage({
       });
       return null;
     }),
+    ratingFor(agent, ratingSubject),
   ]);
 
   const watchedHere = new Set(
@@ -203,7 +207,8 @@ export default async function SeasonPage({
                 />
               </div>
               {state.signedIn && (
-                <div className="mt-3 flex">
+                // The heart, then your rating ("Rate" until there is one).
+                <div className="mt-3 flex items-center gap-5">
                   <FavoriteButton
                     subject={{ tmdbId: show.tmdbId, season: seasonNumber, episode: null }}
                     title={show.title}
@@ -211,6 +216,14 @@ export default async function SeasonPage({
                     initial={state.favorites.includes(
                       favoriteRkey({ tmdbId: show.tmdbId, season: seasonNumber, episode: null }),
                     )}
+                  />
+                  <RatingButton
+                    subject={ratingSubject}
+                    title={show.title}
+                    subtitle={season.name}
+                    initial={rating}
+                    favorite={state.favorites.includes(favoriteRkey(ratingSubject))}
+                    remaining={remainingEpisodes(episodes, state.watched, seasonNumber, todayIso())}
                   />
                 </div>
               )}

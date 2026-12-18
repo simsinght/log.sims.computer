@@ -283,8 +283,9 @@ export default function LogDialog({
   target: LogTarget;
   onClose: () => void;
   // Called with the watch's watchedAt (ISO; "" for "Date unknown") and
-  // precision once the log succeeded.
-  onLogged?: (when: WatchWhen) => void;
+  // precision once the log succeeded; `caughtUp` when a catch-up also logged
+  // every earlier unwatched episode.
+  onLogged?: (when: WatchWhen, info: { caughtUp: boolean }) => void;
   // Called after an existing log was saved or deleted; `unwatched` when that
   // delete took the episode off the shelf; `deleted` when the log itself
   // went; `noteRemoved` when a save cleared its note (the log stays).
@@ -1525,10 +1526,13 @@ export default function LogDialog({
         );
       }
       finishDraft();
-      onLogged?.({
-        watchedAt: picked.watchedAt ?? "",
-        ...(picked.watchedAtPrecision ? { watchedAtPrecision: picked.watchedAtPrecision } : {}),
-      });
+      onLogged?.(
+        {
+          watchedAt: picked.watchedAt ?? "",
+          ...(picked.watchedAtPrecision ? { watchedAtPrecision: picked.watchedAtPrecision } : {}),
+        },
+        { caughtUp: catchUpEligible && catchUp && !warning },
+      );
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to log");
