@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { debugRoutesEnabled } from "@/lib/debugRoutes";
 import WatchedByLine from "@/components/WatchedByLine";
-import type { Watcher } from "@/lib/notesHere";
+import { fixtureWatchers } from "@/lib/watchedByFixture";
 import { Page } from "@/components/ui/Page";
 
 export const dynamic = "force-dynamic";
@@ -9,16 +9,7 @@ export const dynamic = "force-dynamic";
 // A fixture for the "Watched by" stack (more watchers than the test accounts
 // can make): only where debug routes are on (src/lib/debugRoutes.ts); 404
 // otherwise. Fixture people, no real accounts or records.
-const NAMES = ["Avery", "Blake", "Casey", "Drew", "Emery", "Finley", "Gray", "Harper"];
-const people = (n: number): Watcher[] =>
-  NAMES.slice(0, n).map((name, i) => ({
-    did: `did:plc:fixture${i}`,
-    name,
-    handle: null,
-    avatar: null,
-    lastAt: new Date(Date.UTC(2026, 11, 12 - i)).toISOString(),
-    noteRkey: null,
-  }));
+const people = fixtureWatchers;
 
 export default function WatchedByFixture() {
   if (!debugRoutesEnabled()) notFound();

@@ -243,15 +243,10 @@ export default async function ShowPage({
               {/* The year, and on the same line, right-aligned, who you
                   follow on tvlog watched it (the avatar stack; its 44px tap
                   area hangs over the line without growing it). */}
-              {(yearLine || (state.signedIn && WATCHED_BY_ENABLED)) && (
-                <div className="mt-1 flex min-h-6 items-center justify-between gap-3">
-                  {yearLine ? <p className="text-gray-400" data-year-line>{yearLine}</p> : <span />}
-                  {state.signedIn && WATCHED_BY_ENABLED && (
-                    <Suspense fallback={null}>
-                      <WatchedBy tmdbId={show.tmdbId} what={show.title} className="-my-2.5" />
-                    </Suspense>
-                  )}
-                </div>
+              {yearLine && (
+                <p className="mt-1 text-gray-400" data-year-line>
+                  {yearLine}
+                </p>
               )}
               {/* Beside the poster, under the year: the watchlist control
                   and the heart on one line. */}
@@ -268,6 +263,15 @@ export default async function ShowPage({
                   <div className="flex items-center gap-5">
                     {heartAndRating}
                     {!watchlistRow && addToList}
+                    {/* Trial: who you follow watched it, at the row's right
+                        end; nothing (and no space) without anyone. */}
+                    {WATCHED_BY_ENABLED && (
+                      <div className="-my-2.5 ml-auto flex">
+                        <Suspense fallback={null}>
+                          <WatchedBy tmdbId={show.tmdbId} what={show.title} />
+                        </Suspense>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}

@@ -24,7 +24,8 @@ import EpisodeList from "@/components/EpisodeList";
 import FavoriteButton from "@/components/FavoriteButton";
 import { favoriteEpisodes, favoriteRkey } from "@/lib/favorites";
 import { SeasonProgress } from "@/components/WatchedMarkers";
-import { NotesHere } from "@/components/ShowNotes";
+import { NotesHere, WatchedBy } from "@/components/ShowNotes";
+import { WATCHED_BY_ENABLED } from "@/lib/notesHere";
 import { getShowWatchState } from "@/lib/showState";
 import { getShowDiaryWatches } from "@/lib/showNotes";
 import { firstWatchedAt } from "@/lib/watchIndex";
@@ -156,7 +157,7 @@ export default async function SeasonPage({
                 alt={showSeasonText(show.title, season.name, " ")}
               />
             )}
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               {/* A season named after the show ("Show 2") stands alone. */}
               {!repeatsShow && (
                 <Link
@@ -225,6 +226,15 @@ export default async function SeasonPage({
                     favorite={state.favorites.includes(favoriteRkey(ratingSubject))}
                     remaining={remainingEpisodes(episodes, state.watched, seasonNumber, todayIso())}
                   />
+                  {/* Trial: who you follow watched this season, at the row's
+                      right end; nothing (and no space) without anyone. */}
+                  {WATCHED_BY_ENABLED && (
+                    <div className="-my-2.5 ml-auto flex">
+                      <Suspense fallback={null}>
+                        <WatchedBy tmdbId={show.tmdbId} season={seasonNumber} what={`${show.title} ${season.name}`} />
+                      </Suspense>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

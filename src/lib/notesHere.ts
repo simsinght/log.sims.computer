@@ -222,7 +222,7 @@ export async function ownNotesHere(
  * pages) is held back for now: off, nothing renders and its query never
  * runs. One line to bring it back.
  */
-export const WATCHED_BY_ENABLED = false;
+export const WATCHED_BY_ENABLED = true;
 
 export interface Watcher {
   did: string;

@@ -10,7 +10,8 @@ import { initials } from "@/lib/format";
 import { noteHref, profileHref } from "@/lib/routes";
 import type { Watcher } from "@/lib/notesHere";
 
-const SHOWN = 5;
+// Three faces, then "+N" (the trial placement shares the controls row).
+const SHOWN = 3;
 
 function Face({ p, size }: { p: Watcher; size: number }) {
   return (
@@ -31,7 +32,7 @@ function Face({ p, size }: { p: Watcher; size: number }) {
  * "Watched by": the people you follow on tvlog who logged this, as avatars
  * only: a tight overlapping stack (24px, each tucked a third under the one
  * before it, the newest on top at the left, a ring in the page colour so
- * the overlap reads), up to five, then a small grey "+N". No names and no
+ * the overlap reads), up to three, then a small grey "+N". No names and no
  * visible label: the sheet a tap opens is titled "Watched by" and lists
  * them; screen readers get "Watched by N people you follow".
  */
