@@ -404,6 +404,19 @@ console.log("Activity events from the new collections");
   check("the network socket takes all three", feed.FAVORITE_COLLECTION_NSIDS.every((c) => feed.EVENT_COLLECTION_NSIDS.includes(c)));
 }
 
+console.log("the profile's Favorites row");
+{
+  const f = (rkey: string) => fav.toFavorite(rkey, { tmdbId: rkey.split("-")[0], ...(rkey.includes("-s") ? { season: Number(/-s(\d+)/.exec(rkey)![1]) } : {}), ...(rkey.includes("e") ? { episode: Number(/e(\d+)$/.exec(rkey)![1]) } : {}), createdAt: "x" }, rkey.includes("e") ? FAVORITE_EPISODE_COLLECTION : rkey.includes("-s") ? FAVORITE_SEASON_COLLECTION : FAVORITE_COLLECTION)!;
+  check("shows first", fav.favoriteRowKind([f("9-s1"), f("7"), f("5-s1e2")]) === "show");
+  check("only a season favorite (Arcane S1): the row shows seasons", fav.favoriteRowKind([f("94605-s1")]) === "season");
+  check("then episodes", fav.favoriteRowKind([f("5-s1e2")]) === "episode");
+  check("none: no kind", fav.favoriteRowKind([]) === null);
+  const rows = fs.readFileSync(new URL("../src/components/ProfileRows.tsx", import.meta.url), "utf8");
+  check("the section renders nothing for an empty row", /const row = kind \? favorites\.filter\(\(f\) => favoriteKind\(f\) === kind\) : \[\];\s*if \(row\.length === 0\) return null;/.test(rows));
+  const own = fs.readFileSync(new URL("../src/app/profile/page.tsx", import.meta.url), "utf8");
+  check("your profile reads all three kinds for the row", /favoriteSections\(agent, \{ show: n, season: n, episode: n \}\)/.test(own));
+}
+
 setWriteListener(undefined);
 console.log(failures ? `\n${failures} FAILED` : "\nall ok");
 process.exit(failures ? 1 : 0);
