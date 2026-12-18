@@ -14,6 +14,7 @@ import {
 import SlowDown from "@/components/SlowDown";
 import { errFields } from "@/lib/errors";
 import EpisodeArt from "@/components/EpisodeArt";
+import ShareButton from "@/components/ShareButton";
 import EpisodeTitleRow, {
   type SharePlacement,
 } from "@/components/EpisodeTitleRow";
@@ -46,13 +47,12 @@ export const dynamic = "force-dynamic";
 // and a full-width phone at 3x, without pulling a 4K original upstream.
 const HEADER_IMAGE_SIZE = "w1280";
 
-// The server's guess at the Share icon's placement (see EpisodeTitleRow), so
+// The server's guess at the heart's placement (see EpisodeTitleRow), so
 // a full page load usually paints the right one before EpisodeTitleRow
 // measures it. Tuned for a 402px phone (the owner's iPhone): the bold 20px
 // title runs ~9.6px a character in a 370px column; the log control is the
 // pill (LOG_PILL_WIDTH; "✓ Watched" sits above it, so no wider), the icons
-// (the heart and Share, 22px each 16px apart; Share alone signed out) plus
-// a 12px gap. Inline when the title fits on one line beside the
+// (the heart, 22px; nothing signed out) plus a 12px gap. Inline when the title fits on one line beside the
 // icon, or wraps to the same number of lines either way. Signed out there is
 // no pill.
 function guessSharePlacement(title: string, signedIn: boolean): SharePlacement {
@@ -215,23 +215,32 @@ export default async function EpisodePage({
   return (
     <Page>
       <div className="container mx-auto max-w-3xl pb-16 sm:px-4 sm:pt-6">
-        <EpisodeArt
-          stillUrl={tmdbImageUrl(episode.stillPath, HEADER_IMAGE_SIZE)}
-          backdropUrl={tmdbImageUrl(show.backdropPath, HEADER_IMAGE_SIZE)}
-          posterUrl={show.posterUrl}
-          sizes="(min-width: 768px) 768px, 100vw"
-          priority
-          className="hero-under-header sm:rounded-lg"
-        />
+        {/* Share sits on the hero's bottom-right corner, at the page's
+            right gutter, on the home cards' glass (legible over any still);
+            the title row keeps the heart and the log control. */}
+        <div className="relative">
+          <EpisodeArt
+            stillUrl={tmdbImageUrl(episode.stillPath, HEADER_IMAGE_SIZE)}
+            backdropUrl={tmdbImageUrl(show.backdropPath, HEADER_IMAGE_SIZE)}
+            posterUrl={show.posterUrl}
+            sizes="(min-width: 768px) 768px, 100vw"
+            priority
+            className="hero-under-header sm:rounded-lg"
+          />
+          <ShareButton
+            onImage
+            title={`${show.title} — ${label} · ${name}`}
+            path={episodeHref(show.tmdbId, seasonNumber, episodeNumber)}
+            className="absolute bottom-3 right-4 sm:right-3"
+          />
+        </div>
 
         <div className="px-4 sm:px-0">
           {/* Breadcrumb, title and date/runtime as one block, with the Log
               control centred against it on the right rather than on a row of
-              its own, and the Share button beside it (or under it when the
-              title takes two lines). */}
+              its own, and the heart beside it (or under it when the title
+              takes two lines). */}
           <EpisodeTitleRow
-            shareTitle={`${show.title} — ${label} · ${name}`}
-            sharePath={episodeHref(show.tmdbId, seasonNumber, episodeNumber)}
             initialPlacement={guessSharePlacement(
               `${prefix} · ${name}`,
               state.signedIn,

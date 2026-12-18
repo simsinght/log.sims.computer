@@ -93,11 +93,12 @@ export function LogControl({
 // the pressed state (`group`). Keep LOG_PILL_WIDTH in step with the class.
 export const LOG_PILL_WIDTH = 56;
 
-// The episode page's header icons beside the pill (EpisodeTitleRow): Share
-// alone, or the heart and Share side by side (22px each, gap-4). Here, not
-// in the client component, so the server page's placement guess can use it.
+// The episode page's header icon beside the pill (EpisodeTitleRow): the
+// heart (22px) when signed in, nothing signed out (Share is on the hero).
+// Here, not in the client component, so the server page's placement guess
+// can use it.
 export function iconsFootprint(withHeart: boolean): number {
-  return withHeart ? 22 * 2 + 16 : 22;
+  return withHeart ? 22 : 0;
 }
 export function LogPill() {
   return (

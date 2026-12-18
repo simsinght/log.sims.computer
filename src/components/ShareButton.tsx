@@ -20,6 +20,7 @@ export default function ShareButton({
   text,
   label = "Share",
   className = "",
+  onImage = false,
 }: {
   title: string;
   path: string;
@@ -27,6 +28,9 @@ export default function ShareButton({
   text?: string;
   label?: string;
   className?: string;
+  // Over artwork (the episode page's hero): a white glyph on the home cards'
+  // glass circle (.glass-on-image), legible over any still.
+  onImage?: boolean;
 }) {
   const share = async () => {
     const url = new URL(path, window.location.origin).href;
@@ -54,7 +58,11 @@ export default function ShareButton({
       type="button"
       aria-label={label}
       onClick={share}
-      className={`text-gray-500 transition-colors hover:text-gray-300 active:text-gray-200 ${className}`}
+      className={`${
+        onImage
+          ? "glass-on-image flex h-11 w-11 items-center justify-center rounded-full text-white press-grow"
+          : "text-gray-500 transition-colors hover:text-gray-300 active:text-gray-200"
+      } ${className}`}
     >
       <ShareIcon size={22} className="block" />
     </button>
