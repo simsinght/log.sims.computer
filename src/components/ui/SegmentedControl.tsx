@@ -1,6 +1,13 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import Link from "next/link";
 
 export interface Segment<T extends string> {
@@ -25,10 +32,23 @@ export interface Segment<T extends string> {
  * first render or with reduced motion. It is measured from the segments
  * (ResizeObserver, so it stays right after fonts load or the layout
  * changes); until then the chosen segment paints its own block.
+ * Dragging (the Apple Music tab bar's): a finger (or mouse) put down on the
+ * control and moved sideways past DRAG_START_PX picks the block up: it
+ * follows the finger (with reduced motion it jumps from segment to segment
+ * instead), the segment under it lit, and the segment under the finger on
+ * release is chosen (by clicking it, so buttons and links work alike). A
+ * mostly vertical move lets go and leaves the page to scroll; the control is
+ * touch-action: pan-y, so a sideways drag neither scrolls the page nor (away
+ * from the screen edge) goes back. Pointer capture holds the drag once it
+ * starts, never before, so a plain tap is the same click as ever.
  * Tab semantics (tablist / tab, arrow keys, Home / End). Either buttons
  * (`onChange`) or links (`hrefFor`: the URL holds the choice, e.g. a full
  * page's tabs). `panelId`: the element the tabs control.
  */
+// Sideways movement that starts a drag; vertical movement that ends one.
+const DRAG_START_PX = 6;
+const DRAG_VERTICAL_PX = 10;
+
 function countOf<T extends string>(s: Segment<T>, on: boolean) {
   if (s.count === undefined) return null;
   return (
@@ -94,6 +114,98 @@ export default function SegmentedControl<T extends string>({
       return () => cancelAnimationFrame(id);
     }
   }, [box, animate]);
+  // The drag in progress: where it started; active once it moved sideways.
+  const drag = useRef<{ id: number; x: number; y: number; active: boolean; index: number } | null>(null);
+  // While dragging: the segment under the finger and the block's place.
+  const [dragAt, setDragAt] = useState<{ index: number; left: number; width: number } | null>(null);
+  // Set when a drag ends: the click it can leave on the control is swallowed
+  // (cleared by that click or the next press).
+  const dragEnded = useRef(false);
+  const rel = (el: HTMLElement) => {
+    const track = trackRef.current!;
+    const r = el.getBoundingClientRect();
+    return { left: r.left - track.getBoundingClientRect().left - track.clientLeft, width: r.width };
+  };
+  const follow = (clientX: number) => {
+    const track = trackRef.current;
+    const els = refs.current.slice(0, segments.length);
+    if (!track || els.some((el) => !el)) return;
+    const x = clientX - track.getBoundingClientRect().left - track.clientLeft;
+    const boxes = els.map((el) => rel(el!));
+    // The segment under the finger, or the nearest one.
+    let index = 0;
+    let best = Infinity;
+    boxes.forEach((b, i) => {
+      const d = x < b.left ? b.left - x : x > b.left + b.width ? x - b.left - b.width : 0;
+      if (d < best) {
+        best = d;
+        index = i;
+      }
+    });
+    const width = boxes[index].width;
+    const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const first = boxes[0].left;
+    const last = boxes[boxes.length - 1].left + boxes[boxes.length - 1].width - width;
+    if (drag.current) drag.current.index = index;
+    const left = reduced ? boxes[index].left : Math.min(Math.max(x - width / 2, first), last);
+    setDragAt((d) => (d && d.index === index && Math.abs(d.left - left) < 0.5 && Math.abs(d.width - width) < 0.01 ? d : { index, left, width }));
+  };
+  const endDrag = () => {
+    drag.current = null;
+    setDragAt(null);
+  };
+  const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!e.isPrimary || (e.pointerType === "mouse" && e.button !== 0) || segments.length < 2) return;
+    dragEnded.current = false;
+    drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, active: false, index: selected };
+  };
+  const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    if (!d || d.id !== e.pointerId) return;
+    if (!d.active) {
+      const dx = Math.abs(e.clientX - d.x);
+      const dy = Math.abs(e.clientY - d.y);
+      if (dy > DRAG_VERTICAL_PX && dy > dx) {
+        endDrag();
+        return;
+      }
+      if (dx < DRAG_START_PX || dx < dy) return;
+      d.active = true;
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // The pointer is gone already; the drag just ends with it.
+      }
+    }
+    follow(e.clientX);
+  };
+  const onPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    if (!d || d.id !== e.pointerId) return;
+    const { active, index } = d;
+    endDrag();
+    if (!active) return;
+    dragEnded.current = true;
+    if (index !== selected) refs.current[index]?.click();
+  };
+  const onPointerCancel = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (drag.current?.id === e.pointerId) endDrag();
+  };
+  // Only the control's own capture: a touch's implicit capture on the segment
+  // it went down on is lost (bubbling up here) when the control takes over.
+  const onLostPointerCapture = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.target === e.currentTarget) onPointerCancel(e);
+  };
+  const onClickCapture = (e: ReactMouseEvent<HTMLDivElement>) => {
+    // The click a drag leaves behind (a synthetic .click() has detail 0).
+    if (e.detail !== 0 && dragEnded.current) {
+      dragEnded.current = false;
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  };
+  const lit = dragAt ? dragAt.index : selected;
+  const lens = dragAt ?? box;
   const onKeyDown = (e: KeyboardEvent<HTMLElement>, i: number) => {
     let next: number | null = null;
     if (e.key === "ArrowRight") next = (i + 1) % segments.length;
@@ -120,26 +232,38 @@ export default function SegmentedControl<T extends string>({
       role="tablist"
       aria-label={label}
       ref={trackRef}
-      className={`relative ${compact ? "inline-flex gap-0.5 rounded-full p-0.5" : "flex gap-1 rounded-xl p-1"} bg-white/[0.06] ${className}`}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerCancel}
+      onLostPointerCapture={onLostPointerCapture}
+      onClickCapture={onClickCapture}
+      onDragStart={(e) => e.preventDefault()}
+      className={`relative touch-pan-y select-none ${compact ? "inline-flex gap-0.5 rounded-full p-0.5" : "flex gap-1 rounded-xl p-1"} bg-white/[0.06] ${className}`}
       data-segmented={size}
+      data-dragging={dragAt ? "" : undefined}
     >
-      {box && (
+      {lens && (
         <span
           aria-hidden
           data-segment-indicator
           className={`pointer-events-none absolute bottom-0.5 top-0.5 left-0 bg-white ${compact ? "rounded-full" : "!bottom-1 !top-1 rounded-[10px]"} ${
-            animate ? "transition-[transform,width] duration-200 ease-out motion-reduce:transition-none" : ""
+            dragAt
+              ? "transition-[width] duration-200 ease-out motion-reduce:transition-none"
+              : animate
+                ? "transition-[transform,width] duration-200 ease-out motion-reduce:transition-none"
+                : ""
           }`}
-          style={{ width: box.width, transform: `translateX(${box.left}px)` }}
+          style={{ width: lens.width, transform: `translateX(${lens.left}px)` }}
         />
       )}
       {segments.map((s, i) => {
-        const on = s.value === value;
+        const on = i === lit;
         const common = {
           role: "tab" as const,
-          "aria-selected": on,
+          "aria-selected": s.value === value,
           "aria-controls": panelId,
-          tabIndex: on ? 0 : -1,
+          tabIndex: s.value === value ? 0 : -1,
           id: s.id,
           onKeyDown: (e: KeyboardEvent<HTMLElement>) => onKeyDown(e, i),
           className: cls(on),
@@ -154,6 +278,7 @@ export default function SegmentedControl<T extends string>({
             replace
             scroll={false}
             prefetch={false}
+            draggable={false}
             {...common}
           >
             {s.label}
