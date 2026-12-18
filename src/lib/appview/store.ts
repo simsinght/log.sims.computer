@@ -56,6 +56,7 @@ import { recordsStore } from "./recordsStore.ts";
 import { suggestionsStore } from "./suggestionsStore.ts";
 import { watchesStore } from "./watchesStore.ts";
 import { REPLIES_MIGRATION, repliesStore } from "./repliesStore.ts";
+import { SHOW_META_MIGRATION, showMetaStore } from "./showMetaStore.ts";
 import { SOCIAL_MIGRATION, socialStore } from "./socialStore.ts";
 
 export type { AccountRow, BackfillState, RoutingKind } from "./accountsStore.ts";
@@ -547,6 +548,10 @@ const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS watches_notes_by_episode ON watches (tmdb_id, season, episode, watched_ms) WHERE has_note = 1;
   CREATE INDEX IF NOT EXISTS network_logs_by_show ON network_logs (tmdb_id, season, episode, watched_ms);
   `,
+  // 17: show metadata for History's genre filter (./showMetaStore.ts):
+  // show_meta, show_genres (genre key -> show), genre_names. Shared across
+  // accounts; filled from TMDB show details as they are read.
+  SHOW_META_MIGRATION,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
@@ -660,6 +665,8 @@ function makeStore(db: DatabaseSync, file: string) {
     ...socialStore(q, tx),
     // Replies on notes (schema v15).
     ...repliesStore(q, tx),
+    // Show genres for History's genre filter (schema v17).
+    ...showMetaStore(q, tx),
 
     ...accountsStore(q),
     ...membersStore(q, tx),

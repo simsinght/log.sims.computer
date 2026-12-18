@@ -36,6 +36,7 @@ import {
   sessionCanWriteLists,
 } from "@/lib/atproto/listCopy";
 import { inRoot } from "@/lib/rootContext";
+import { onShowDetail } from "@/lib/showDetailObserver";
 import { singleton } from "@/lib/singleton";
 import { appviewOff, jetstreamHosts, listCopyOff } from "@/lib/config";
 
@@ -159,6 +160,16 @@ export function getStore(): Store | null {
       S.routingByDid.set(a.did, a.routing);
     }
     setWriteListener(onWrite);
+    // Every show detail tvlog reads keeps its genres for History's genre
+    // filter (show_meta): no request of its own.
+    const store = S.store;
+    onShowDetail((d) => {
+      try {
+        store.putShowMeta(d.tmdbId, d, Date.now());
+      } catch (err) {
+        noteIndexReadFailure(err);
+      }
+    });
     log("store open", { driver: DRIVER, schema: S.store.schemaVersion(), accounts: S.dids.size });
     return S.store;
   } catch (err) {

@@ -42,6 +42,7 @@ import {
   type LogDraft,
 } from "@/lib/logDraft";
 import { dateRowLabel, type DateRowValue } from "@/lib/dateRowLabel";
+import { enterTime } from "@/lib/wheelHour";
 import {
   backspacePressed,
   backspaceReleased,
@@ -69,6 +70,12 @@ export interface LogTarget {
     watched: EpisodeRef[];
     seasonEpisodeCounts: Record<number, number> | null;
   };
+}
+
+// Where the picker's wheels start for a new log: today at noon at Day (and
+// coarser), the current hour at Time (as switching to Time would set).
+function initialPickDate(precision: PickPrecision): Date {
+  return precision === "exact" ? enterTime(todayNoon(), null, new Date()) : todayNoon();
 }
 
 function todayNoon(): Date {
@@ -271,6 +278,7 @@ export default function LogDialog({
   editRkey,
   refreshAfter = true,
   returnedFromSignIn = false,
+  initialPrecision = "day",
 }: {
   target: LogTarget;
   onClose: () => void;
@@ -290,6 +298,10 @@ export default function LogDialog({
   // Reopened by LogDraftReopener after a sign-in round trip: say quietly
   // that the draft came back.
   returnedFromSignIn?: boolean;
+  // The precision the Date row's picker opens on for a new log: "day" by
+  // default; "exact" (Time, on the current hour) from the home page, where a
+  // log is nearly always "just watched this".
+  initialPrecision?: PickPrecision;
 }) {
   const router = useRouter();
   const headingId = useId();
@@ -302,7 +314,7 @@ export default function LogDialog({
   const watchesSeq = useRef(0);
   // The Date row: a new log is "Now" until a wheel, precision or shortcut in
   // the picker is used (`pickedSet`); then the picked date is written. The
-  // picker starts on Day: a Day log is written as its local day's start with
+  // picker starts on `initialPrecision` (Day unless the opener says): a Day log is written as its local day's start with
   // watchedAtPrecision "day"; at Time it is "exact" (the chosen local hour,
   // no precision, like a "Now" log); the Year wheel's "Unknown" writes no
   // watchedAt at all.
@@ -310,8 +322,8 @@ export default function LogDialog({
   // A new log's Date row spells out the moment the sheet opened; saving
   // still writes the time of the save (currentWhen).
   const [openedAt] = useState(() => new Date());
-  const [pickedDate, setPickedDate] = useState<Date>(() => todayNoon());
-  const [pickedPrecision, setPickedPrecision] = useState<PickPrecision>("day");
+  const [pickedDate, setPickedDate] = useState<Date>(() => initialPickDate(initialPrecision));
+  const [pickedPrecision, setPickedPrecision] = useState<PickPrecision>(initialPrecision);
   const [pickedUndated, setPickedUndated] = useState(false);
   // Bumped to remount the picker when "Now" puts it back to its defaults.
   const [pickerKey, setPickerKey] = useState(0);
@@ -332,8 +344,8 @@ export default function LogDialog({
   }, []);
   function backToNow() {
     setPickedSet(false);
-    setPickedDate(todayNoon());
-    setPickedPrecision("day");
+    setPickedDate(initialPickDate(initialPrecision));
+    setPickedPrecision(initialPrecision);
     setPickedUndated(false);
     setPickerKey((k) => k + 1);
     setDateOpen(false);
@@ -887,7 +899,6 @@ export default function LogDialog({
     if (!keyboard) {
       panel.style.paddingBottom = "";
       panel.style.maxHeight = "";
-      panel.style.boxShadow = "";
       panel.style.marginBottom = "";
       wasLeaving.current = false;
       return;
@@ -897,7 +908,6 @@ export default function LogDialog({
       const lift = keyboard.inset + keyboard.resized;
       panel.style.paddingBottom = "";
       panel.style.maxHeight = "";
-      panel.style.boxShadow = "";
       panel.style.marginBottom = keyboard.resized ? `-${keyboard.resized}px` : "";
       if (!wasLeaving.current && lift > 0 && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
         panel.animate([{ transform: `translateY(-${lift}px)` }, { transform: "translateY(0)" }], {
@@ -909,15 +919,18 @@ export default function LogDialog({
       return;
     }
     wasLeaving.current = false;
-    panel.style.marginBottom = "";
-    panel.style.paddingBottom = `${keyboard.inset}px`;
-    panel.style.maxHeight = `${keyboard.visible + keyboard.inset - 8}px`;
-    // A layout viewport that shrank leaves the sheet's bottom above the
-    // keyboard's (translucent) accessory bar: carry the sheet's surface on
-    // below its edge, so the page doesn't show through there either.
-    panel.style.boxShadow = keyboard.resized
-      ? `0 ${keyboard.resized}px 0 0 ${getComputedStyle(panel).backgroundColor}`
-      : "";
+    // A layout viewport that shrank would leave the sheet's bottom at the
+    // keyboard's top edge, with the page showing through the (translucent)
+    // accessory bar and around the keyboard's rounded corners. On phones the
+    // sheet instead runs on to the screen's real bottom (the negative margin
+    // the leaving layout above uses too), so whatever is behind the keyboard
+    // is always the sheet itself, however short the sheet is; the padding
+    // keeps its content above the keyboard either way. (A centred dialog, sm
+    // and up, is left where it is.)
+    const below = keyboard.resized && !window.matchMedia("(min-width: 640px)").matches ? keyboard.resized : 0;
+    panel.style.marginBottom = below ? `-${below}px` : "";
+    panel.style.paddingBottom = `${keyboard.inset + below}px`;
+    panel.style.maxHeight = `${keyboard.visible + keyboard.inset + below - 8}px`;
   }, [keyboard]);
   // Writing the note with the on-screen keyboard: the visibility line and
   // Log watch / Save step aside for the note. They come back in their
