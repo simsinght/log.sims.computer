@@ -899,7 +899,6 @@ export default function LogDialog({
     if (!keyboard) {
       panel.style.paddingBottom = "";
       panel.style.maxHeight = "";
-      panel.style.boxShadow = "";
       panel.style.marginBottom = "";
       wasLeaving.current = false;
       return;
@@ -909,7 +908,6 @@ export default function LogDialog({
       const lift = keyboard.inset + keyboard.resized;
       panel.style.paddingBottom = "";
       panel.style.maxHeight = "";
-      panel.style.boxShadow = "";
       panel.style.marginBottom = keyboard.resized ? `-${keyboard.resized}px` : "";
       if (!wasLeaving.current && lift > 0 && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
         panel.animate([{ transform: `translateY(-${lift}px)` }, { transform: "translateY(0)" }], {
@@ -921,15 +919,18 @@ export default function LogDialog({
       return;
     }
     wasLeaving.current = false;
-    panel.style.marginBottom = "";
-    panel.style.paddingBottom = `${keyboard.inset}px`;
-    panel.style.maxHeight = `${keyboard.visible + keyboard.inset - 8}px`;
-    // A layout viewport that shrank leaves the sheet's bottom above the
-    // keyboard's (translucent) accessory bar: carry the sheet's surface on
-    // below its edge, so the page doesn't show through there either.
-    panel.style.boxShadow = keyboard.resized
-      ? `0 ${keyboard.resized}px 0 0 ${getComputedStyle(panel).backgroundColor}`
-      : "";
+    // A layout viewport that shrank would leave the sheet's bottom at the
+    // keyboard's top edge, with the page showing through the (translucent)
+    // accessory bar and around the keyboard's rounded corners. On phones the
+    // sheet instead runs on to the screen's real bottom (the negative margin
+    // the leaving layout above uses too), so whatever is behind the keyboard
+    // is always the sheet itself, however short the sheet is; the padding
+    // keeps its content above the keyboard either way. (A centred dialog, sm
+    // and up, is left where it is.)
+    const below = keyboard.resized && !window.matchMedia("(min-width: 640px)").matches ? keyboard.resized : 0;
+    panel.style.marginBottom = below ? `-${below}px` : "";
+    panel.style.paddingBottom = `${keyboard.inset + below}px`;
+    panel.style.maxHeight = `${keyboard.visible + keyboard.inset + below - 8}px`;
   }, [keyboard]);
   // Writing the note with the on-screen keyboard: the visibility line and
   // Log watch / Save step aside for the note. They come back in their
