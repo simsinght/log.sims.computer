@@ -549,3 +549,21 @@ A short plain-text reply under someone's note (or your own). `lexicons/at.stim.t
 1. **Publish the lexicons** (`scripts/publish-lexicons.mjs`): `at.stim.tv.permissions` (the friends entry gains `reply`), `at.stim.tv.friends` (its collections), `at.stim.tv.authApp` (gains `reply`) and `at.stim.tv.reply` (new). Before the deploy is harmless (older builds ignore the extra grants). **With `TVLOG_OAUTH_INCLUDE=on`, publish `authApp` before deploying**, or include sign-ins come back without the reply grant (the composer then asks again).
 2. **Deploy.** The appview migrates to schema v15 (`note_replies`; nothing re-read). New sign-ins get `repo:at.stim.tv.reply`; everyone else is asked only when they send a reply. Replies on friends-only notes need a spaces sign-in consented after step 1.
 3. Note for the merge: the scope change and the v15 number are isolated (`scopes.ts`, `PREVIOUS_*`, the three permission files, one `MIGRATIONS` entry that is `REPLIES_MIGRATION`); renumber when rebasing.
+
+## 19. Ratings of shows and seasons (December 2026)
+
+A new record, `at.stim.tv.rating` (`lexicons/at.stim.tv.rating.json`; code `src/lib/ratings.ts`, `src/lib/atproto/ratings.ts`), not a stretched log: a rating is about a whole show or season ("rated season 2 when she finished it"), not one play.
+
+- **One record per subject**, key derived from it: `<tmdbId>` (show), `<tmdbId>-s<season>` (season; `s0` specials), `<tmdbId>-s<season>e<episode>` reserved for episodes (the fields and the key grammar take one now, so adding episode ratings later is no breaking change; tvlog writes none yet and the routes refuse them). The favorites' key grammar. Rating again overwrites with `putRecord`; putting the same rating twice is idempotent; clearing deletes the record. Readers ignore a record whose key doesn't match its fields.
+- **Fields**: `tmdbId` (string), `season`, `episode` (integers, optional), `rating` (integer 1-10, shown as five stars with halves; Trakt's and Popfeed's 10-point scale), `finishedAt` + `finishedAtPrecision` (optional; exactly the diary's `watchedAt` / `watchedAtPrecision` rules, `src/lib/watchDate.ts`), `review` (optional, plain text, 3,000 graphemes), `title` (display copy), `createdAt` (first rating, kept on change), `updatedAt` (last change).
+- **The heart is not here**: it is the subject's favorite (`at.stim.tv.favorite` / `.favoriteSeason`). The rating sheet shows and toggles it.
+- **Where**: always the PUBLIC repo, whatever the diary mode, like favorites.
+- **Review visibility is not decided.** For now the review is public, inside the record. `reviewHome()` in `src/lib/ratings.ts` is the one switch: following the notes' Public / Friends / Private homes later would mean an `at.stim.tv.note`-like record in the friends or diary space under the same rkey, read and written in that one place.
+- **Popfeed (`social.popfeed.feed.review`)**, for comparison: rating `integer 0-10` (same scale: interop is a straight copy), the work named by an `identifiers` object (`tmdbId`, `tmdbTvSeriesId`, `seasonNumber`, `episodeNumber`, plus a dozen other ids) and `creativeWorkType` (`tv_season`, ...), TID keys (any number of reviews per work, rating required in each), and many display copies (poster and backdrop blobs and URLs, genres, main credit, cross-posts, facets). tvlog keeps the show's TMDB id + season number as its logs do and one record per subject.
+- **Permissions.** `repo:at.stim.tv.rating` joins both clients' explicit scopes and `at.stim.tv.authApp`; `PREVIOUS_*` are now main's ten-collection strings (replies included). A session without the grant is asked only when it saves or clears a rating (`/api/rating` 403 `{ reauth, did }` without `X-Tvlog-Reauth`; the sheet's toast offers "Sign in" and reopens the unsaved rating on return).
+
+### Deploy order
+
+1. **Publish the lexicons** (`at.stim.tv.rating`, and `at.stim.tv.authApp` with the rating grant). Not done on the branch; needs the owner.
+2. **Deploy.** The appview migrates to schema v18 (`ratings`; accounts already backfilled are marked as holding their ratings, since the collection is new). New sign-ins get `repo:at.stim.tv.rating`; everyone else is asked only when they rate.
+3. For the merge: the scope change and v18 are isolated (`scopes.ts`, `PREVIOUS_*`, `authApp.json`, one `MIGRATIONS` entry, `RATINGS_MIGRATION`); renumber when rebasing.

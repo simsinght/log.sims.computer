@@ -10,6 +10,7 @@ flowchart TB
     WATCH["at.stim.tv.log — one per play (the diary layer)<br/>watchedAt · tags · note · rewatch · season/episode"]
     FAV["at.stim.tv.favorite · favoriteSeason · favoriteEpisode<br/>key = the subject; optional position"]
     FOLLOW["at.stim.tv.follow — one per followed account<br/>key = their DID"]
+    RATING["at.stim.tv.rating — one per rated show or season<br/>key = the subject; rating 1-10 · finishedAt · review"]
     SET["at.stim.tv.settings/self<br/>where diary + notes live · display name"]
   end
   ITEM -->|listUri| LIST
