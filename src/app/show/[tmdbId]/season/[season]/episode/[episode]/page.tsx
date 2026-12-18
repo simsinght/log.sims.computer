@@ -217,7 +217,7 @@ export default async function EpisodePage({
             heroes' gradient, over the bottom 30% only, darker
             through its lower half so the text on it reads over a bright still), and the breadcrumb
             and Share sit on that fade as one row: Show › Season › on the
-            left, Share on the home cards' glass at the right gutter. The
+            left, Share (plain icon) at the right gutter. The
             title row follows right under it. */}
         <div className="relative">
           <EpisodeArt
@@ -245,11 +245,12 @@ export default async function EpisodePage({
                 {season.name}
               </CrumbLink>
             </p>
+            {/* The show and season pages' plain icon; its 44px tap target
+                is pulled back in, so the glyph's edge is on the gutter. */}
             <ShareButton
-              onImage
               title={`${show.title} — ${label} · ${name}`}
               path={episodeHref(show.tmdbId, seasonNumber, episodeNumber)}
-              className="pointer-events-auto shrink-0"
+              className="pointer-events-auto -m-[11px] shrink-0 p-[11px]"
             />
           </div>
         </div>
