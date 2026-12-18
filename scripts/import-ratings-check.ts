@@ -338,6 +338,19 @@ console.log("a sign-in without the rating grant: ratings skipped, the rest impor
   check("no rating written, no failure", pds.coll(RATING_COLLECTION).size === 0 && result.failures === 0 && result.ratingsNeedSignIn === 5, result);
   check("the plays still imported", result.watchesWritten === 3 && logs(pds).length === 3);
   check("no points planned for ratings", planPoints(plan, "ratings") === 0);
+  // Signed in again (a token with the grant), the waiting preview plans its
+  // ratings again from the export it holds: no new upload.
+  const { replanRatings } = await import("../src/lib/import/importer.ts");
+  const after = new Pds("did:plc:zzratings6");
+  for (const [k, v] of pds.coll(WATCH_COLLECTION)) after.coll(WATCH_COLLECTION).set(k, v);
+  const again = await replanRatings(after.agent, after.did, plan);
+  check("replanned after a new sign-in: the 5 ratings to create, nothing else changed", again.counts.ratings.toCreate === 5 && again.counts.ratings.needSignIn === 0 && again.ratingsToCreate.length === 5 && again.counts.watchesToWrite === plan.counts.watchesToWrite && again.parsed === plan.parsed);
+  const job = fs.readFileSync(new URL("../src/lib/import/job.ts", import.meta.url), "utf8");
+  const status = fs.readFileSync(new URL("../src/app/api/import/status/route.ts", import.meta.url), "utf8");
+  const start = fs.readFileSync(new URL("../src/app/api/import/start/route.ts", import.meta.url), "utf8");
+  check("the status read and the start refresh a waiting preview's ratings", /await refreshPreparedRatings\(agent, agent\.did\)/.test(status) && /await refreshPreparedRatings\(agent, agent\.did\)/.test(start) && /needSignIn > 0/.test(job) && /sessionCanRate\(agent\)/.test(job));
+  const settings = fs.readFileSync(new URL("../src/components/SettingsClient.tsx", import.meta.url), "utf8");
+  check("Settings: a preview whose ratings need a sign-in offers Sign in again first, back to Settings", /needsRatingSignIn\(summary\) \?/.test(settings) && /data-import-signin/.test(settings) && /next=\$\{encodeURIComponent\("\/settings"\)\}/.test(settings) && /Import without ratings/.test(settings));
 }
 
 console.log("a lost ratings batch: the next pass writes it once");

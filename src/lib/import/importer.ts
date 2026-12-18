@@ -368,6 +368,17 @@ export function emptyRatingCounts(): RatingCounts {
  * never overwritten. A session that can't write ratings plans none (counted
  * in needSignIn); without an agent (the CLI's dry run) the account is empty.
  */
+/**
+ * `plan` with its ratings planned again against the account as it is now
+ * (the same rules as computePlan): a preview made with a sign-in that
+ * couldn't write ratings (needSignIn) becomes one that writes them once the
+ * account has signed in again, with no new upload and nothing else redone.
+ */
+export async function replanRatings(agent: Agent, did: string, plan: ImportPlan): Promise<ImportPlan> {
+  const { ratingsToCreate, counts } = await planRatings(agent, did, plan.parsed.ratings ?? [], plan.parsed.ratingsSkipped);
+  return { ...plan, ratingsToCreate, counts: { ...plan.counts, ratings: counts } };
+}
+
 async function planRatings(
   agent: Agent | null,
   did: string,

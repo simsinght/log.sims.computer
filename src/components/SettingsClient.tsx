@@ -209,12 +209,23 @@ function ratingNotes(r: RatingCounts | null | undefined): string[] {
   if (!r) return [];
   const out: string[] = [];
   if (r.episodesSkipped > 0) out.push(`${count(r.episodesSkipped, "episode rating")} left out.`);
-  if (r.needSignIn > 0) out.push("Sign in again to import ratings; the rest imports now.");
+  if (r.needSignIn > 0) out.push("Your sign-in can’t save ratings yet. Sign in again: this upload waits here.");
   return out;
 }
 
 function hasRatingWork(s: Summary | null): boolean {
   return Boolean(s?.ratings && s.ratings.toCreate > 0);
+}
+
+// Ratings to import that this sign-in can't write (the rating grant came
+// after it): the preview offers "Sign in again" first.
+function needsRatingSignIn(s: Summary | null): boolean {
+  return Boolean(s?.ratings && s.ratings.needSignIn > 0);
+}
+
+// The sign-in for this account, back to Settings' import (its waiting preview).
+function signInAgainHref(did: string): string {
+  return `/api/auth/login?handle=${encodeURIComponent(did)}&next=${encodeURIComponent("/settings")}`;
 }
 
 function hasListWork(s: Summary | null): boolean {
@@ -565,7 +576,7 @@ function FriendsSection() {
   );
 }
 
-function ImportSection({ sampleEnabled }: { sampleEnabled: boolean }) {
+function ImportSection({ sampleEnabled, did }: { sampleEnabled: boolean; did: string }) {
   const router = useRouter();
   const [file, setFile] = useState<File | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
@@ -848,7 +859,22 @@ function ImportSection({ sampleEnabled }: { sampleEnabled: boolean }) {
             <p className="mt-2 text-sm text-gray-500">{summary.estimate}</p>
           )}
           <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1">
-            {hasOtherWork(summary) || hasListWork(summary) === hasRatingWork(summary) ? (
+            {needsRatingSignIn(summary) ? (
+              <>
+                {/* Ratings to import but this sign-in can't write them: sign in
+                    again first. The preview (and the uploaded export) waits on
+                    the server; back here, it shows the ratings and one tap
+                    imports them. Importing now would leave them out. */}
+                <a href={signInAgainHref(did)} className={primaryClass} data-import-signin>
+                  Sign in again
+                </a>
+                {(hasOtherWork(summary) || hasListWork(summary)) && (
+                  <button onClick={() => void start("all")} disabled={uploading} className={textButtonClass}>
+                    Import without ratings
+                  </button>
+                )}
+              </>
+            ) : hasOtherWork(summary) || hasListWork(summary) === hasRatingWork(summary) ? (
               <button onClick={() => void start("all")} disabled={uploading} className={primaryClass}>
                 Import
               </button>
@@ -997,7 +1023,7 @@ export default function SettingsClient({
         <NotesSection initial={notes} initialMessage={notesMessage} />
       )}
       {spacesCapable !== false && <SpacesSection />}
-      <ImportSection sampleEnabled={sampleImportEnabled} />
+      <ImportSection sampleEnabled={sampleImportEnabled} did={did} />
     </div>
   );
 }

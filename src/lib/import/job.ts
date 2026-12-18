@@ -33,7 +33,8 @@
  */
 import type { Agent } from "@atproto/api";
 import type { ImportCounts, ImportPlan, ImportProgress, ImportResult, ImportScope } from "./importer.ts";
-import { ImportStoppedError, emptyRatingCounts, executeImport, planPoints, writeFailureKind, type ImportPace } from "./importer.ts";
+import { ImportStoppedError, emptyRatingCounts, executeImport, planPoints, replanRatings, writeFailureKind, type ImportPace } from "./importer.ts";
+import { sessionCanRate } from "@/lib/atproto/ratings";
 import { toStoredExport } from "./storedExport.ts";
 import { planImport } from "./planServer.ts";
 import { CHECKPOINT_MS, LEASE_MS, leaseOwner, withStore } from "./durable.ts";
@@ -254,6 +255,27 @@ export function prepareJob(
   job.estimate = estimateFor(agent, did, plan);
   job.pending = { plan, tier, readyAt: Date.now() };
   job.phase = "ready";
+}
+
+/**
+ * A preview whose ratings were left out for want of the rating grant
+ * (needSignIn), on a request whose sign-in now has it (the account signed
+ * in again from the preview's "Sign in again"): plans its ratings again, so
+ * the waiting preview shows them and one tap imports them. The parsed
+ * export is the one already held; nothing is uploaded again. A no-op
+ * otherwise.
+ */
+export async function refreshPreparedRatings(agent: Agent, did: string): Promise<void> {
+  const job = getJob(did);
+  const pending = job?.phase === "ready" ? job.pending : null;
+  if (!job || !pending || !(pending.plan.counts.ratings?.needSignIn > 0)) return;
+  if (!(await sessionCanRate(agent))) return;
+  const plan = await replanRatings(agent, did, pending.plan);
+  // Started or dropped meanwhile: leave it.
+  if (job.pending !== pending) return;
+  job.pending = { ...pending, plan };
+  job.summary = plan.counts;
+  job.estimate = estimateFor(agent, did, plan);
 }
 
 /**

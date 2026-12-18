@@ -1,11 +1,14 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/route";
-import { getJob, interruptedImport, queuePosition, summaryFields } from "@/lib/import/job";
+import { getJob, interruptedImport, queuePosition, refreshPreparedRatings, summaryFields } from "@/lib/import/job";
 import { resumeOnVisit, storedImportStatus } from "@/lib/import/resume";
 
 export const runtime = "nodejs";
 
 export const GET = withAuth(async (agent) => {
+  // A waiting preview that left its ratings out for want of the rating
+  // grant: planned again now that this sign-in may have it.
+  await refreshPreparedRatings(agent, agent.did).catch(() => {});
   const job = getJob(agent.did);
   if (!job) {
     // A stored import not running here (src/lib/import/resume.ts): about to

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { errorJson, withAuth } from "@/lib/route";
-import { cancelPrepared, getJob, isActive, startPrepared } from "@/lib/import/job";
+import { cancelPrepared, getJob, isActive, refreshPreparedRatings, startPrepared } from "@/lib/import/job";
 import { importNeedsListGrant, type ImportScope } from "@/lib/import/importer";
 import { sessionCanWriteLists } from "@/lib/atproto/listCopy";
 import { REAUTH_HEADER, REAUTH_MESSAGE } from "@/lib/apiErrors";
@@ -30,6 +30,9 @@ export const POST = withAuth(async (agent, request) => {
   // ratings (scope "ratings", or a plan with nothing else new) touches no
   // list and needs only the rating grant (checked by the importer, which
   // skips the ratings and says so without it).
+  // Ratings the preview left out for want of the grant, now that this
+  // sign-in may have it.
+  await refreshPreparedRatings(agent, agent.did).catch(() => {});
   const counts = getJob(agent.did)?.pending?.plan.counts;
   if (importNeedsListGrant(scope, counts) && !(await sessionCanWriteLists(agent))) {
     return NextResponse.json(
