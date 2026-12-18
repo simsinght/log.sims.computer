@@ -9,15 +9,16 @@ export const runtime = "nodejs";
 
 /**
  * Confirms the account's previewed import (POST /api/import parked it in
- * phase "ready"): POST { scope: "all" | "lists" } starts it in the
- * background, "lists" writing only the export's custom lists. DELETE drops
- * the preview without writing anything.
+ * phase "ready"): POST { scope: "all" | "lists" | "ratings" } starts it in
+ * the background, "lists" writing only the export's custom lists and
+ * "ratings" only its show and season ratings. DELETE drops the preview
+ * without writing anything.
  */
 export const POST = withAuth(async (agent, request) => {
   let scope: ImportScope = "all";
   try {
     const body = (await request.json()) as { scope?: unknown };
-    if (body?.scope === "lists") scope = "lists";
+    if (body?.scope === "lists" || body?.scope === "ratings") scope = body.scope;
     else if (body?.scope !== undefined && body.scope !== "all") {
       return errorJson("Invalid scope");
     }

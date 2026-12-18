@@ -212,6 +212,10 @@ export const COUNTERS = [
   "import.stopped",
   // Retry passes of imports that ended a pass with transient write failures.
   "import.retryPasses",
+  // Ratings the import created, and ratings it left out because the
+  // account's sign-in can't write ratings yet (counts only).
+  "import.ratingsWritten",
+  "import.ratingsNeedSignIn",
   // Sign-in sessions (src/lib/atproto/agent.ts, /api/auth/expired): every
   // failed restore of an OAuth session by class, every cookie cleared
   // because of one, and every "try again" page shown instead of signing

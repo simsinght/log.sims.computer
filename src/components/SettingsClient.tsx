@@ -25,8 +25,26 @@ interface Summary {
   moviesSkipped?: { plays: number; titles: number; watchlist: number; lists?: number } | null;
   // The export's custom lists (src/lib/import/importer.ts ListCounts).
   lists?: ListCounts | null;
+  // The export's show and season ratings (src/lib/import/importer.ts RatingCounts).
+  ratings?: RatingCounts | null;
   // What the confirmed import writes.
-  scope?: "all" | "lists";
+  scope?: ImportScope;
+}
+
+type ImportScope = "all" | "lists" | "ratings";
+
+interface RatingCounts {
+  shows: number;
+  seasons: number;
+  toCreate: number;
+  showsToCreate: number;
+  seasonsToCreate: number;
+  existing: number;
+  needSignIn: number;
+  episodesSkipped: number;
+  moviesSkipped: number;
+  noTmdb: number;
+  invalid: number;
 }
 
 interface ListCounts {
@@ -46,7 +64,7 @@ interface ListCounts {
 }
 
 interface Progress {
-  subPhase: "listItems" | "watches" | "watchlist" | "lists" | "done";
+  subPhase: "listItems" | "watches" | "watchlist" | "lists" | "ratings" | "done";
   listItemsDone: number;
   listItemsTotal: number;
   watchesWritten: number;
@@ -55,6 +73,8 @@ interface Progress {
   watchlistTotal: number;
   listsWritten?: number;
   listsTotal?: number;
+  ratingsWritten?: number;
+  ratingsTotal?: number;
   rateLimitedUntil: number | null;
   // What the import waits on: the hourly or daily write limit, or a refusal.
   pausedReason?: "hour" | "day" | "server" | null;
@@ -66,6 +86,8 @@ interface Result {
   watchesSkipped: number;
   listsCreated?: number;
   listShowsWritten?: number;
+  ratingsWritten?: number;
+  ratingsNeedSignIn?: number;
   failures: number;
   missingSubject?: number;
 }
@@ -139,6 +161,17 @@ function listsLine(l: ListCounts): string | null {
   return parts.join(" · ");
 }
 
+// "12 shows · 30 seasons": the ratings the import adds.
+function ratingsLine(r: RatingCounts): string | null {
+  if (r.shows + r.seasons === 0) return null;
+  if (r.showsToCreate + r.seasonsToCreate === 0) return `${count(r.existing, "rating")} already here`;
+  const parts: string[] = [];
+  if (r.showsToCreate > 0) parts.push(count(r.showsToCreate, "show"));
+  if (r.seasonsToCreate > 0) parts.push(count(r.seasonsToCreate, "season"));
+  if (r.existing > 0) parts.push(`${fmt(r.existing)} already here`);
+  return parts.join(" · ");
+}
+
 // Everything in the export that isn't TV, said before anything is written.
 function notTvLine(s: Summary): string | null {
   const m = s.moviesSkipped;
@@ -148,6 +181,7 @@ function notTvLine(s: Summary): string | null {
   if (m?.watchlist) parts.push(count(m.watchlist, "watchlist movie"));
   if (l?.movies) parts.push(`${count(l.movies, "movie")} on lists`);
   if (l?.other) parts.push(`${fmt(l.other)} other list ${l.other === 1 ? "entry" : "entries"}`);
+  if (s.ratings?.moviesSkipped) parts.push(count(s.ratings.moviesSkipped, "movie rating"));
   if (parts.length === 0) return null;
   let line = `Not TV, left out: ${parts.join(", ")}.`;
   if (l?.moviesOnly) {
@@ -171,6 +205,18 @@ function listNotes(l: ListCounts | null | undefined): string[] {
   return out;
 }
 
+function ratingNotes(r: RatingCounts | null | undefined): string[] {
+  if (!r) return [];
+  const out: string[] = [];
+  if (r.episodesSkipped > 0) out.push(`${count(r.episodesSkipped, "episode rating")} left out.`);
+  if (r.needSignIn > 0) out.push("Sign in again to import ratings; the rest imports now.");
+  return out;
+}
+
+function hasRatingWork(s: Summary | null): boolean {
+  return Boolean(s?.ratings && s.ratings.toCreate > 0);
+}
+
 function hasListWork(s: Summary | null): boolean {
   const l = s?.lists;
   return Boolean(l && (l.toCreate > 0 || l.showsToAdd > 0));
@@ -183,6 +229,8 @@ function hasOtherWork(s: Summary | null): boolean {
 function phaseLabel(p: Progress): string {
   if (p.subPhase === "lists" && !isPaused(p))
     return `Adding to lists ${fmt(p.listsWritten ?? 0)} of ${fmt(p.listsTotal ?? 0)}`;
+  if (p.subPhase === "ratings" && !isPaused(p))
+    return `Adding ratings ${fmt(p.ratingsWritten ?? 0)} of ${fmt(p.ratingsTotal ?? 0)}`;
   if (isPaused(p)) {
     const at = `${fmt(p.watchesWritten)} of ${fmt(p.watchesTotal)}`;
     const resumes = `Resumes in ${aboutDuration((p.rateLimitedUntil ?? 0) - Date.now())}.`;
@@ -207,13 +255,15 @@ function progressFraction(p: Progress): number {
   if (p.subPhase === "watchlist")
     return ratio(p.watchlistWritten, p.watchlistTotal);
   if (p.subPhase === "lists") return ratio(p.listsWritten ?? 0, p.listsTotal ?? 0);
+  if (p.subPhase === "ratings") return ratio(p.ratingsWritten ?? 0, p.ratingsTotal ?? 0);
   return 1;
 }
 
 function doneLine(r: Result): string {
   const listShows = r.listShowsWritten ?? 0;
   const listsMade = r.listsCreated ?? 0;
-  if (r.watchesWritten === 0 && r.watchlistWritten === 0 && listShows === 0 && listsMade === 0)
+  const ratings = r.ratingsWritten ?? 0;
+  if (r.watchesWritten === 0 && r.watchlistWritten === 0 && listShows === 0 && listsMade === 0 && ratings === 0)
     return r.failures + (r.missingSubject ?? 0) > 0
       ? `Nothing imported. ${fmt(r.failures + (r.missingSubject ?? 0))} couldn't be written.`
       : "Nothing new to import.";
@@ -223,6 +273,7 @@ function doneLine(r: Result): string {
     parts.push(count(r.watchlistWritten, "watchlist item"));
   if (listsMade > 0 || listShows > 0)
     parts.push(listsMade > 0 ? `${count(listsMade, "list")} (${count(listShows, "show")})` : `${count(listShows, "show")} on lists`);
+  if (ratings > 0) parts.push(count(ratings, "rating"));
   const missed = r.failures + (r.missingSubject ?? 0);
   return `Imported ${parts.join(", ")}.${missed > 0 ? ` ${fmt(missed)} couldn't be written.` : ""}`;
 }
@@ -652,7 +703,7 @@ function ImportSection({ sampleEnabled }: { sampleEnabled: boolean }) {
         setError(data.error ?? "Import failed to start.");
         return;
       }
-      // The preview: nothing is written until Import (or Lists only).
+      // The preview: nothing is written until Import (or Lists / Ratings only).
       setStatus({ phase: "ready", summary: data.summary, progress: null, result: null, error: null });
     } catch {
       setError("Upload failed. Check your connection and try again.");
@@ -681,7 +732,7 @@ function ImportSection({ sampleEnabled }: { sampleEnabled: boolean }) {
     void submit({ body });
   }
 
-  async function start(scope: "all" | "lists") {
+  async function start(scope: ImportScope) {
     setError(null);
     setUploading(true);
     try {
@@ -784,8 +835,11 @@ function ImportSection({ sampleEnabled }: { sampleEnabled: boolean }) {
           {summary.lists && listsLine(summary.lists) && (
             <p className="text-sm tabular-nums text-gray-300">Lists: {listsLine(summary.lists)}</p>
           )}
+          {summary.ratings && ratingsLine(summary.ratings) && (
+            <p className="text-sm tabular-nums text-gray-300">Ratings: {ratingsLine(summary.ratings)}</p>
+          )}
           {notTvLine(summary) && <p className="mt-2 text-sm text-gray-400">{notTvLine(summary)}</p>}
-          {listNotes(summary.lists).map((n) => (
+          {[...listNotes(summary.lists), ...ratingNotes(summary.ratings)].map((n) => (
             <p key={n} className="text-sm text-gray-500">
               {n}
             </p>
@@ -794,18 +848,27 @@ function ImportSection({ sampleEnabled }: { sampleEnabled: boolean }) {
             <p className="mt-2 text-sm text-gray-500">{summary.estimate}</p>
           )}
           <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1">
-            {hasOtherWork(summary) || !hasListWork(summary) ? (
+            {hasOtherWork(summary) || hasListWork(summary) === hasRatingWork(summary) ? (
               <button onClick={() => void start("all")} disabled={uploading} className={primaryClass}>
                 Import
               </button>
-            ) : (
+            ) : hasListWork(summary) ? (
               <button onClick={() => void start("lists")} disabled={uploading} className={primaryClass}>
                 Import lists
               </button>
+            ) : (
+              <button onClick={() => void start("ratings")} disabled={uploading} className={primaryClass}>
+                Import ratings
+              </button>
             )}
-            {hasOtherWork(summary) && hasListWork(summary) && (
+            {hasListWork(summary) && (hasOtherWork(summary) || hasRatingWork(summary)) && (
               <button onClick={() => void start("lists")} disabled={uploading} className={textButtonClass}>
                 Lists only
+              </button>
+            )}
+            {hasRatingWork(summary) && (hasOtherWork(summary) || hasListWork(summary)) && (
+              <button onClick={() => void start("ratings")} disabled={uploading} className={textButtonClass}>
+                Ratings only
               </button>
             )}
             <button onClick={() => void cancel()} disabled={uploading} className={textButtonClass}>

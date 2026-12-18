@@ -5,8 +5,9 @@
  *   computePlan  — reads existing records for idempotency and diffs the export
  *                  against them (create/update/skip counts). Pure read side.
  *   executeImport — the write phases (listItems, watch diary via batched
- *                  applyWrites, watchlist, custom lists), driven off the plan;
- *                  scope "lists" runs only the last.
+ *                  applyWrites, watchlist, custom lists, ratings), driven off
+ *                  the plan; scope "lists" runs only the custom lists, scope
+ *                  "ratings" only the ratings.
  *
  * Idempotency is a property of the diff, not of any persisted job state: both
  * functions re-read the account's records every run, so a re-upload after a
@@ -20,6 +21,8 @@ import type {
   MoviesSkipped,
   ParsedExport,
   PlayEvent,
+  RatingEntry,
+  RatingsSkipped,
   TraktCustomList,
   WatchlistEntry,
   WatchedEpisode,
@@ -41,6 +44,8 @@ import {
   shelfItemRkey,
 } from "../lists.ts";
 import { ensureOwnLists, readListRecords } from "../atproto/listCopy.ts";
+import { sessionCanRate } from "../atproto/ratings.ts";
+import { RATING_COLLECTION, buildRatingRecord, ratingRkey } from "../ratings.ts";
 import {
   getCachedDetail,
   getTmdbCallCount,
@@ -95,7 +100,36 @@ export interface ImportCounts {
   watchlistSkipped: number;
   // The export's custom lists (src/lib/lists.ts): what would be created/added.
   lists: ListCounts;
+  // The export's show and season ratings (src/lib/ratings.ts).
+  ratings: RatingCounts;
   tmdbCallsNeeded: number;
+}
+
+/**
+ * The ratings side of the plan, in counts ("Ratings: 12 shows · 30
+ * seasons"). A subject the account has rated already (any record at its
+ * key, e.g. a rating changed in tvlog) is never overwritten.
+ */
+export interface RatingCounts {
+  // Show and season ratings in the export (one per subject).
+  shows: number;
+  seasons: number;
+  // Ratings to create (0 when the session can't write ratings), and of the
+  // ratings the account lacks, how many are shows and seasons.
+  toCreate: number;
+  showsToCreate: number;
+  seasonsToCreate: number;
+  // Subjects the account already rated: skipped.
+  existing: number;
+  // Ratings left out because this sign-in can't write ratings (an OAuth
+  // token granted before ratings existed); the rest of the import runs.
+  needSignIn: number;
+  // Left out of the export: episode ratings (not imported yet), movie
+  // ratings (TV only), entries without a show TMDB id, ratings not 1-10.
+  episodesSkipped: number;
+  moviesSkipped: number;
+  noTmdb: number;
+  invalid: number;
 }
 
 /** The custom-list side of the plan, in counts (the preview's "N lists, M shows"). */
@@ -139,8 +173,12 @@ export interface ListPlan {
   already: number;
 }
 
-/** What to write: everything, or only the custom lists (no plays, shelves, watchlist). */
-export type ImportScope = "all" | "lists";
+/**
+ * What to write: everything, only the custom lists, or only the ratings (the
+ * last two: no plays, shelves or watchlist, and no TMDB lookups for the
+ * history's shows).
+ */
+export type ImportScope = "all" | "lists" | "ratings";
 
 export interface ImportPlan {
   parsed: ParsedExport;
@@ -149,6 +187,8 @@ export interface ImportPlan {
   existingLists: RepoRecord[];
   watchlistToCreate: WatchlistEntry[];
   listPlans: ListPlan[];
+  // Ratings the account has no record for yet, to create at their keys.
+  ratingsToCreate: RatingEntry[];
   counts: ImportCounts;
   // Where the diary (at.stim.tv.log) records live: read for
   // idempotency here and written to by executeImport. The shelf
@@ -253,6 +293,14 @@ export async function computePlan(
   );
   const watchlistSkipped = watchlistEntries.length - watchlistToCreate.length;
 
+  const { ratingsToCreate, counts: ratingCounts } = await planRatings(agent, did, parsed.ratings ?? [], parsed.ratingsSkipped);
+  if (agent && ratingCounts.shows + ratingCounts.seasons > 0) {
+    log(
+      `  ratings: ${ratingCounts.toCreate} to create, ${ratingCounts.existing} already rated` +
+        (ratingCounts.needSignIn > 0 ? `, ${ratingCounts.needSignIn} need a new sign-in` : ""),
+    );
+  }
+
   const others = opts.otherHomes ?? [];
   const { plans: listPlans, counts: listCounts } = planCustomLists(
     parsed.customLists ?? [],
@@ -279,6 +327,7 @@ export async function computePlan(
     watchlistToCreate: watchlistToCreate.length,
     watchlistSkipped,
     lists: listCounts,
+    ratings: ratingCounts,
     tmdbCallsNeeded: agent && opts.prefetch ? getTmdbCallCount() : tmdbNeeded,
   };
 
@@ -289,9 +338,73 @@ export async function computePlan(
     existingLists,
     watchlistToCreate,
     listPlans,
+    ratingsToCreate,
     counts,
     diary,
   };
+}
+
+/** No ratings at all (an export without them, or a stored job from before). */
+export function emptyRatingCounts(): RatingCounts {
+  return {
+    shows: 0,
+    seasons: 0,
+    toCreate: 0,
+    showsToCreate: 0,
+    seasonsToCreate: 0,
+    existing: 0,
+    needSignIn: 0,
+    episodesSkipped: 0,
+    moviesSkipped: 0,
+    noTmdb: 0,
+    invalid: 0,
+  };
+}
+
+/**
+ * The export's ratings against the account's: a create for each subject
+ * with no record at its key yet. Any record there counts (even one tvlog
+ * can't read), so a create never collides and a rating changed in tvlog is
+ * never overwritten. A session that can't write ratings plans none (counted
+ * in needSignIn); without an agent (the CLI's dry run) the account is empty.
+ */
+async function planRatings(
+  agent: Agent | null,
+  did: string,
+  ratings: RatingEntry[],
+  skipped: RatingsSkipped | undefined,
+): Promise<{ ratingsToCreate: RatingEntry[]; counts: RatingCounts }> {
+  const counts = emptyRatingCounts();
+  counts.episodesSkipped = skipped?.episodes ?? 0;
+  counts.moviesSkipped = skipped?.movies ?? 0;
+  counts.noTmdb = skipped?.noTmdb ?? 0;
+  counts.invalid = skipped?.invalid ?? 0;
+  for (const r of ratings) {
+    if (r.season === null) counts.shows++;
+    else counts.seasons++;
+  }
+  if (ratings.length === 0) return { ratingsToCreate: [], counts };
+  const have = new Set<string>();
+  let canRate = true;
+  if (agent) {
+    for (const r of await listAllRecords(agent, did, RATING_COLLECTION)) have.add(rkeyOf(r.uri));
+    canRate = await sessionCanRate(agent);
+  }
+  const missing: RatingEntry[] = [];
+  for (const r of ratings) {
+    if (have.has(ratingRkey({ tmdbId: r.tmdbId, season: r.season, episode: null }))) counts.existing++;
+    else missing.push(r);
+  }
+  for (const r of missing) {
+    if (r.season === null) counts.showsToCreate++;
+    else counts.seasonsToCreate++;
+  }
+  if (!canRate) {
+    counts.needSignIn = missing.length;
+    return { ratingsToCreate: [], counts };
+  }
+  counts.toCreate = missing.length;
+  return { ratingsToCreate: missing, counts };
 }
 
 /**
@@ -418,7 +531,8 @@ export function planListTypes(plan: Pick<ImportPlan, "counts" | "watchlistToCrea
  * (src/lib/atproto/writeBudget): a create per play and per watchlist item, a
  * create or an update per show's shelf item (one per show, however many
  * plays), and up to one create per shelf list the plan writes into that is
- * not there yet.
+ * not there yet, plus a create per custom list and show added to one, and
+ * a create per rating.
  */
 export function planPoints(
   plan: Pick<ImportPlan, "counts" | "existingLists" | "watchlistToCreate">,
@@ -426,18 +540,22 @@ export function planPoints(
 ): number {
   const c = plan.counts;
   const lists = c.lists ? (c.lists.toCreate + c.lists.showsToAdd) * POINTS.create : 0;
+  // Counts stored by a build from before ratings have none.
+  const ratings = (c.ratings?.toCreate ?? 0) * POINTS.create;
   if (scope === "lists") return lists;
+  if (scope === "ratings") return ratings;
   const existing = new Set(plan.existingLists.map((l) => l.value.listType));
   const listsMissing = [...planListTypes(plan)].filter((t) => !existing.has(t)).length;
   return (
     (c.watchesToWrite + c.listItemsToCreate + c.watchlistToCreate + listsMissing) * POINTS.create +
     c.listItemsToUpdate * POINTS.update +
-    lists
+    lists +
+    ratings
   );
 }
 
 export interface ImportProgress {
-  phase: "listItems" | "watches" | "watchlist" | "lists" | "done";
+  phase: "listItems" | "watches" | "watchlist" | "lists" | "ratings" | "done";
   listItemsDone: number;
   listItemsTotal: number;
   watchesWritten: number;
@@ -447,6 +565,9 @@ export interface ImportProgress {
   // Custom lists: shows added to them (and lists created along the way).
   listsWritten: number;
   listsTotal: number;
+  // Ratings created.
+  ratingsWritten: number;
+  ratingsTotal: number;
   // While waiting for the account's write budget (src/lib/atproto/writeBudget):
   // when writing resumes (epoch ms) and which limit it waits on.
   rateLimitedUntil: number | null;
@@ -460,6 +581,10 @@ export interface ImportResult {
   // Custom lists created, and shows added to custom lists.
   listsCreated: number;
   listShowsWritten: number;
+  // Ratings created, and ratings left out because this sign-in can't write
+  // ratings (RatingCounts.needSignIn).
+  ratingsWritten: number;
+  ratingsNeedSignIn: number;
   watchesSkipped: number;
   missingSubject: number;
   failures: number;
@@ -499,8 +624,9 @@ export interface ImportPace {
 }
 
 export interface ExecuteOptions {
-  // "lists": only the custom lists (phases 1-3 are skipped: no plays, shelf
-  // items or watchlist are read from TMDB or written). Default "all".
+  // "lists": only the custom lists; "ratings": only the ratings (phases 1-3
+  // are skipped for both: no plays, shelf items or watchlist are read from
+  // TMDB or written). Default "all".
   scope?: ImportScope;
   log?: Logger;
   onProgress?: (progress: ImportProgress) => void;
@@ -534,26 +660,38 @@ export async function executeImport(
   const { events, rewatchFlags, works } = plan.parsed;
   const { existingWatchKeys, watchlistToCreate } = plan;
 
+  const scope = opts.scope ?? "all";
+  const ratingsOnly = scope === "ratings";
+  // Plays, shelf items and the watchlist: scope "all" only.
+  const history = scope === "all";
+  const withLists = scope !== "ratings";
+  const ratingsToCreate = plan.ratingsToCreate ?? [];
+
   // The account's lists move to at.stim.tv first (a no-op once done; refused
   // for a session that must sign in again), then the shelf items are read
-  // again: the plan may have been made from what the copy would write.
-  await ensureOwnLists(agent, did);
-  const current = await readListRecords(agent, did);
-  const itemByTmdb = indexExistingItems(current.items);
+  // again: the plan may have been made from what the copy would write. A
+  // ratings-only run touches no list.
+  let itemByTmdb = new Map<string, RepoRecord>();
+  if (!ratingsOnly) {
+    await ensureOwnLists(agent, did);
+    const current = await readListRecords(agent, did);
+    itemByTmdb = indexExistingItems(current.items);
+  }
 
-  const listsOnly = opts.scope === "lists";
-  const listShowsTotal = plan.listPlans.reduce((n, p) => n + p.toAdd.length, 0);
+  const listShowsTotal = withLists ? plan.listPlans.reduce((n, p) => n + p.toAdd.length, 0) : 0;
 
   const progress: ImportProgress = {
-    phase: listsOnly ? "lists" : "listItems",
+    phase: history ? "listItems" : ratingsOnly ? "ratings" : "lists",
     listItemsDone: 0,
-    listItemsTotal: listsOnly ? 0 : works.length,
+    listItemsTotal: history ? works.length : 0,
     watchesWritten: 0,
-    watchesTotal: listsOnly ? 0 : plan.counts.watchesToWrite,
+    watchesTotal: history ? plan.counts.watchesToWrite : 0,
     watchlistWritten: 0,
-    watchlistTotal: listsOnly ? 0 : watchlistToCreate.length,
+    watchlistTotal: history ? watchlistToCreate.length : 0,
     listsWritten: 0,
     listsTotal: listShowsTotal,
+    ratingsWritten: 0,
+    ratingsTotal: scope === "lists" ? 0 : ratingsToCreate.length,
     rateLimitedUntil: null,
     pausedReason: null,
   };
@@ -609,7 +747,7 @@ export async function executeImport(
   let written = 0;
   let missingSubject = 0;
   let wlWritten = 0;
-  if (!listsOnly) {
+  if (history) {
     // TMDB details drive the target list + display fields; cache-guarded so the
     // CLI's earlier prefetch is a no-op and the web route (which skips prefetch in
     // computePlan) fetches here.
@@ -822,7 +960,7 @@ export async function executeImport(
   }
 
   // --- phase 4: custom lists (create-only; idempotent via the plan) ---
-  const lists = await writeCustomLists(agent, did, plan.listPlans, {
+  const lists = await writeCustomLists(agent, did, withLists ? plan.listPlans : [], {
     log,
     pace,
     budget: guardedBudget,
@@ -841,16 +979,62 @@ export async function executeImport(
   failed.transient += lists.failedTransient;
   failed.permanent += lists.failedPermanent;
 
+  // --- phase 5: ratings (applyWrites creates at their keys; idempotent via
+  // the plan: a key the account has is never planned) ---
+  let ratingsWritten = 0;
+  const ratingWrites: BatchCreate[] =
+    scope === "lists"
+      ? []
+      : ratingsToCreate.map((r) => {
+          const subject = { tmdbId: r.tmdbId, season: r.season, episode: null };
+          return {
+            collection: RATING_COLLECTION,
+            rkey: ratingRkey(subject),
+            value: buildRatingRecord(subject, { rating: r.rating, title: r.title }, null),
+          };
+        });
+  if (ratingWrites.length > 0) {
+    progress.phase = "ratings";
+    emit();
+    log(`\nPhase 5: writing ${ratingWrites.length} ratings...`);
+    for (let i = 0; i < ratingWrites.length; ) {
+      const allowed = await guardedBudget(POINTS.create);
+      const n = Math.max(1, Math.min(WRITE_BATCH, Math.floor(allowed / POINTS.create)));
+      const batch = ratingWrites.slice(i, i + n);
+      i += batch.length;
+      try {
+        await withRateLimit(
+          () => applyWritesCreate(agent, PUBLIC_REPO, { repo: did, validate: false, creates: batch }),
+          { onWait },
+        );
+        clearWait();
+        ratingsWritten += batch.length;
+        progress.ratingsWritten = ratingsWritten;
+        emit();
+        log(`  ratings: ${ratingsWritten}/${ratingWrites.length}`);
+        await pause(pace.batchPauseMs ?? 250);
+      } catch (err) {
+        if (err instanceof ImportStoppedError) throw err;
+        fail(err, batch.length);
+        log(`  ! ratings batch failed: ${(err as Error).message}`);
+      }
+    }
+  }
+  const ratingsNeedSignIn = scope === "lists" ? 0 : (plan.counts.ratings?.needSignIn ?? 0);
+  if (ratingsNeedSignIn > 0) log(`\n${ratingsNeedSignIn} ratings left out: this sign-in can't write ratings.`);
+
   progress.phase = "done";
   emit();
 
   return {
-    listItemsProcessed: listsOnly ? 0 : works.length,
+    listItemsProcessed: history ? works.length : 0,
     watchesWritten: written,
     watchlistWritten: wlWritten,
     listsCreated: lists.created,
     listShowsWritten: lists.written,
-    watchesSkipped: listsOnly ? 0 : plan.counts.watchesSkipped,
+    ratingsWritten,
+    ratingsNeedSignIn,
+    watchesSkipped: history ? plan.counts.watchesSkipped : 0,
     missingSubject,
     failures,
     failedTransient: failed.transient,

@@ -12,6 +12,7 @@
  */
 import type { Source } from "./source.ts";
 import { readJson } from "./source.ts";
+import { isRatingValue } from "../ratings.ts";
 
 export type Logger = (msg: string) => void;
 const noop: Logger = () => {};
@@ -346,6 +347,114 @@ export function parseCustomLists(source: Source, entries: string[]): TraktCustom
 }
 
 // ---------------------------------------------------------------------------
+// Ratings: ratings-shows.json, ratings-seasons.json (imported), and
+// ratings-episodes.json, ratings-movies.json (counted, never imported).
+// A season entry's `season.ids.tmdb` is TMDB's SEASON id, not the show's:
+// the subject is always the show's TMDB id plus the season number.
+// ---------------------------------------------------------------------------
+
+interface TraktRatingEntry {
+  rated_at?: string;
+  rating?: unknown;
+  type?: string;
+  show?: { ids?: TraktIds; title?: string };
+  season?: { number?: unknown; ids?: TraktIds };
+  episode?: unknown;
+  movie?: unknown;
+}
+
+/** A show or season rating as the import writes it (src/lib/ratings.ts). */
+export interface RatingEntry {
+  tmdbId: number;
+  // null: the show.
+  season: number | null;
+  // 1-10.
+  rating: number;
+  title: string;
+}
+
+/** Ratings in the export the import leaves out, by why. */
+export interface RatingsSkipped {
+  episodes: number;
+  movies: number;
+  // No usable show TMDB id (or season number).
+  noTmdb: number;
+  // A rating that isn't an integer 1-10.
+  invalid: number;
+}
+
+const RATING_FILE = /(^|\/)ratings-(shows|seasons|episodes|movies)(-\d+)?\.json$/;
+
+function ratingKindOf(e: TraktRatingEntry, file: string): "show" | "season" | "episode" | "movie" {
+  const t = e.type;
+  if (t === "movie" || t === "show" || t === "season" || t === "episode") return t;
+  if (e.movie) return "movie";
+  if (e.episode) return "episode";
+  if (e.season) return "season";
+  const m = RATING_FILE.exec(file);
+  return m?.[2] === "movies" ? "movie" : m?.[2] === "episodes" ? "episode" : m?.[2] === "seasons" ? "season" : "show";
+}
+
+/**
+ * The export's show and season ratings (pure over the source), one per
+ * subject: when Trakt has a subject twice, the latest rated_at wins.
+ */
+export function parseRatings(
+  source: Source,
+  entries: string[],
+): { ratings: RatingEntry[]; skipped: RatingsSkipped } {
+  const skipped: RatingsSkipped = { episodes: 0, movies: 0, noTmdb: 0, invalid: 0 };
+  const bySubject = new Map<string, { entry: RatingEntry; at: string }>();
+  const files = entries.filter((e) => RATING_FILE.test(e)).sort();
+  for (const file of files) {
+    let raw: TraktRatingEntry[];
+    try {
+      raw = readJson<TraktRatingEntry[]>(source, file);
+    } catch {
+      continue;
+    }
+    if (!Array.isArray(raw)) continue;
+    for (const e of raw) {
+      if (typeof e !== "object" || e === null) continue;
+      const kind = ratingKindOf(e, file);
+      if (kind === "movie") {
+        skipped.movies++;
+        continue;
+      }
+      if (kind === "episode") {
+        skipped.episodes++;
+        continue;
+      }
+      const tmdb = e.show?.ids?.tmdb;
+      if (typeof tmdb !== "number" || !Number.isInteger(tmdb) || tmdb <= 0) {
+        skipped.noTmdb++;
+        continue;
+      }
+      let season: number | null = null;
+      if (kind === "season") {
+        const n = e.season?.number;
+        if (typeof n !== "number" || !Number.isInteger(n) || n < 0) {
+          skipped.noTmdb++;
+          continue;
+        }
+        season = n;
+      }
+      if (!isRatingValue(e.rating)) {
+        skipped.invalid++;
+        continue;
+      }
+      const key = season === null ? String(tmdb) : `${tmdb}-s${season}`;
+      const at = typeof e.rated_at === "string" ? e.rated_at : "";
+      const prev = bySubject.get(key);
+      // Same subject twice: the later rating stands (ISO instants compare as text).
+      if (prev && prev.at >= at) continue;
+      bySubject.set(key, { entry: { tmdbId: tmdb, season, rating: e.rating, title: e.show?.title ?? "" }, at });
+    }
+  }
+  return { ratings: [...bySubject.values()].map((v) => v.entry), skipped };
+}
+
+// ---------------------------------------------------------------------------
 // Full parse pipeline
 // ---------------------------------------------------------------------------
 
@@ -374,6 +483,10 @@ export interface ParsedExport {
   skippedNoTmdb: number;
   historyFileCount: number;
   moviesSkipped: MoviesSkipped;
+  // Show and season ratings (optional: a job stored by an earlier build, and
+  // hand-made exports in the checks, have none).
+  ratings?: RatingEntry[];
+  ratingsSkipped?: RatingsSkipped;
 }
 
 export function findHistoryFiles(entries: string[]): string[] {
@@ -462,6 +575,12 @@ export function parseExport(
   );
   if (moviesSkipped.lists > 0) log(`Leaving out ${moviesSkipped.lists} movies on custom lists.`);
 
+  // Ratings are not plays: --since and --limit leave them alone.
+  const { ratings, skipped: ratingsSkipped } = parseRatings(source, entries);
+  log(
+    `Parsed ${ratings.length} show/season ratings (left out: ${ratingsSkipped.episodes} episode, ${ratingsSkipped.movies} movie, ${ratingsSkipped.noTmdb + ratingsSkipped.invalid} unusable).`,
+  );
+
   return {
     events,
     rewatchFlags,
@@ -471,6 +590,8 @@ export function parseExport(
     skippedNoTmdb,
     historyFileCount: historyFiles.length,
     moviesSkipped,
+    ratings,
+    ratingsSkipped,
   };
 }
 
@@ -498,16 +619,9 @@ export function reportSideChannels(
   entries: string[],
   log: Logger,
 ): void {
-  const ratings =
-    countJson(source, entries, /ratings-movies.*\.json$/) +
-    countJson(source, entries, /ratings-shows.*\.json$/) +
-    countJson(source, entries, /ratings-seasons.*\.json$/) +
-    countJson(source, entries, /ratings-episodes.*\.json$/);
+  // Show and season ratings are imported (parseRatings); favorites aren't.
   const favorites = countJson(source, entries, /lists-favorites\.json$/);
-  log(
-    `\nOther sections (not imported):\n` +
-      `  ratings: ${ratings}   favorites: ${favorites}`,
-  );
+  log(`\nOther sections (not imported):\n` + `  favorites: ${favorites}`);
 }
 
 export function crossCheck(

@@ -43,7 +43,7 @@ const MIGRATIONS: string[] = [
     did TEXT PRIMARY KEY,
     state TEXT NOT NULL,            -- 'run' | 'signin' (waits for the account to sign in again)
     tier TEXT NOT NULL,             -- 'friend' | 'guest'
-    scope TEXT NOT NULL,            -- 'all' | 'lists'
+    scope TEXT NOT NULL,            -- 'all' | 'lists' | 'ratings'
     diary TEXT NOT NULL,            -- JSON WriteDestination
     export BLOB NOT NULL,           -- gzip(JSON StoredExport)
     export_bytes INTEGER NOT NULL,  -- length(export)
@@ -77,7 +77,7 @@ export interface StoredJobHead {
   did: string;
   state: StoredJobState;
   tier: "friend" | "guest";
-  scope: "all" | "lists";
+  scope: "all" | "lists" | "ratings";
   diary: unknown;
   counts: unknown;
   estimate: string | null;
@@ -94,7 +94,7 @@ export interface StoredJobHead {
 export interface NewStoredJob {
   did: string;
   tier: "friend" | "guest";
-  scope: "all" | "lists";
+  scope: "all" | "lists" | "ratings";
   diary: unknown;
   exportData: unknown;
   counts: unknown;
@@ -203,7 +203,7 @@ function toHead(r: Record<string, unknown>): StoredJobHead {
     did: String(r.did),
     state: r.state === "signin" ? "signin" : "run",
     tier: r.tier === "guest" ? "guest" : "friend",
-    scope: r.scope === "lists" ? "lists" : "all",
+    scope: r.scope === "lists" || r.scope === "ratings" ? r.scope : "all",
     diary: parse(r.diary),
     counts: parse(r.counts),
     estimate: typeof r.estimate === "string" ? r.estimate : null,

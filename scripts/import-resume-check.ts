@@ -19,7 +19,11 @@
  *    writes only what is missing, never twice; a refused write (permanent)
  *    is not retried and is reported as a count; retries are bounded;
  *  - a failed resume backs off and keeps the job; SIGTERM stops a running
- *    import between writes and keeps it for the next process.
+ *    import between writes and keeps it for the next process;
+ *  - ratings: a job stored by a build from before ratings (no ratings in
+ *    its export or counts) still resumes; a ratings batch that landed
+ *    without an answer is skipped by the retry pass (no duplicate); a
+ *    "ratings" scope job is stored with its scope and writes only ratings.
  *
  * No network, no accounts: the PDS is in memory, TMDB fetches fail fast.
  * Run: node scripts/import-resume-check.ts (Node >= 22.18).
@@ -57,6 +61,7 @@ const durable = await import("../src/lib/import/durable.ts");
 const job = await import("../src/lib/import/job.ts");
 const resume = await import("../src/lib/import/resume.ts");
 const counters = await import("../src/lib/metrics/counters.ts");
+const { RATING_COLLECTION } = await import("../src/lib/ratings.ts");
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function until(cond: () => boolean, ms = 20_000): Promise<boolean> {
@@ -137,6 +142,9 @@ class Pds {
   seq = 0;
   batches = 0;
   failReads = false;
+  // A fault for the nth ratings batch.
+  ratingFault: ((n: number) => "land-then-fail" | null) | null = null;
+  ratingBatches = 0;
   // Called after each diary batch lands, before the importer hears back.
   afterBatch: ((n: number) => void) | null = null;
   // A fault for the nth diary batch: lost, landed but unanswered, refused.
@@ -177,6 +185,10 @@ class Pds {
             },
             applyWrites: async (p: { writes: { collection: string; rkey?: string; value?: Record<string, unknown> }[] }) => {
               const diary = p.writes.some((w) => w.collection === WATCH_COLLECTION);
+              const ratingFault = p.writes.some((w) => w.collection === RATING_COLLECTION) ? self.ratingFault?.(++self.ratingBatches) ?? null : null;
+              for (const w of p.writes) {
+                if (w.rkey && self.coll(w.collection).has(w.rkey)) throw Object.assign(new Error("record already exists"), { status: 400, error: "InvalidRequest" });
+              }
               const fault = diary ? self.fault?.(self.batches + 1, p.writes.map((w) => w.value ?? {})) ?? null : null;
               if (fault === "fail" || fault === "refuse") {
                 if (diary) self.batches++;
@@ -195,7 +207,7 @@ class Pds {
                 self.afterBatch?.(self.batches);
               }
               // The batch landed, but the answer never arrived (a timeout).
-              if (fault === "land-then-fail") throw Object.assign(new Error("Upstream timed out"), { status: 504 });
+              if (fault === "land-then-fail" || ratingFault === "land-then-fail") throw Object.assign(new Error("Upstream timed out"), { status: 504 });
               return { data: { results }, headers };
             },
           },
@@ -367,6 +379,90 @@ console.log("retry passes: transient failures are written on a later pass, never
     check("retries are bounded (three passes)", passes === 3, passes);
     check("ends reporting the transient failures", j.phase === "done" && (j.result?.failedTransient ?? 0) > 0, j.result);
     check("nothing written twice", logs(pds).length === distinctKeys(pds) && logs(pds).length + (j.result?.failedTransient ?? 0) === PLAYS, { logs: logs(pds).length, failed: j.result?.failedTransient });
+  }
+}
+
+console.log("ratings: old stored jobs, lost batches, the ratings scope");
+{
+  // An export with ratings: 452 plays plus two show and one season rating.
+  const withRatings = {
+    listEntries: () => ["watched-history-1.json", "ratings-shows.json", "ratings-seasons.json"],
+    read: (n: string) =>
+      JSON.stringify(
+        n === "ratings-shows.json"
+          ? [
+              { rated_at: "2023-01-01T00:00:00.000Z", rating: 8, type: "show", show: { title: "zz-import-test show 1396", ids: { tmdb: 1396 } } },
+              { rated_at: "2023-01-01T00:00:00.000Z", rating: 5, type: "show", show: { title: "zz-import-test show 1399", ids: { tmdb: 1399 } } },
+            ]
+          : n === "ratings-seasons.json"
+            ? [{ rated_at: "2023-01-01T00:00:00.000Z", rating: 9, type: "season", season: { number: 2, ids: { tmdb: 3573 } }, show: { title: "zz-import-test show 1396", ids: { tmdb: 1396 } } }]
+            : history,
+      ),
+  };
+  const parsedR = parseExport(withRatings, withRatings.listEntries());
+  const ratingKeys = (pds: Pds) => [...pds.coll(RATING_COLLECTION).keys()].sort().join();
+
+  {
+    // A job a build from before ratings stored: no ratings in its export,
+    // none in its counts.
+    const DID = "did:plc:zzimporttest9";
+    const pds = new Pds(DID);
+    resetBudgets();
+    const plan = await computePlan(pds.agent, DID, parsed);
+    const exportData = JSON.parse(JSON.stringify(toStoredExport(parsed)));
+    delete exportData.ratings;
+    delete exportData.ratingsSkipped;
+    const counts = JSON.parse(JSON.stringify(plan.counts));
+    delete counts.ratings;
+    store().save({ did: DID, tier: "friend", scope: "all", diary: { kind: "publicRepo" }, exportData, counts, estimate: null, startedAt: Date.now() }, "an-old-build", 1, 1);
+    nextProcess();
+    check("status of the old job reads", resume.storedImportStatus(DID)?.counts?.watchesToWrite === PLAYS);
+    check("it resumes", (await resume.resumeOnVisit(DID, pds.agent)) === true);
+    await until(() => job.getJob(DID)?.phase === "done" || job.getJob(DID)?.phase === "error");
+    const j = job.getJob(DID);
+    check("finished: every play once, no rating", j?.phase === "done" && logs(pds).length === PLAYS && distinctKeys(pds) === PLAYS && pds.coll(RATING_COLLECTION).size === 0, j && { phase: j.phase, error: j.error });
+    check("its summary has empty ratings", JSON.stringify(job.summaryFields(j!.summary!, null).ratings) === JSON.stringify({ shows: 0, seasons: 0, toCreate: 0, showsToCreate: 0, seasonsToCreate: 0, existing: 0, needSignIn: 0, episodesSkipped: 0, moviesSkipped: 0, noTmdb: 0, invalid: 0 }));
+  }
+  {
+    // The ratings batch lands, its answer is lost: the retry pass plans
+    // again, finds them, writes nothing twice.
+    const DID = "did:plc:zzimporttest10";
+    const pds = new Pds(DID);
+    resetBudgets();
+    const plan = await computePlan(pds.agent, DID, parsedR);
+    check("plan: three ratings", plan.counts.ratings.toCreate === 3, plan.counts.ratings);
+    pds.ratingFault = (n) => (n === 1 ? "land-then-fail" : null);
+    const before = counters.counterTotals()["import.retryPasses"] ?? 0;
+    job.runJobInBackground(job.beginJob(DID), pds.agent, DID, plan, "friend", "all");
+    await until(() => job.getJob(DID)?.phase === "done" || job.getJob(DID)?.phase === "error");
+    const j = job.getJob(DID)!;
+    check("one retry pass", (counters.counterTotals()["import.retryPasses"] ?? 0) - before === 1);
+    check("the ratings once, at their keys", ratingKeys(pds) === "1396,1396-s2,1399" && pds.ratingBatches === 1, { keys: ratingKeys(pds), batches: pds.ratingBatches });
+    check("done, nothing missing, counted as written", j.phase === "done" && j.result?.failures === 0 && j.result.ratingsWritten === 3 && j.progress?.ratingsWritten === 3, j.result);
+    check("every play once", logs(pds).length === PLAYS && distinctKeys(pds) === PLAYS);
+  }
+  {
+    // Scope "ratings", killed before its write and resumed by the next
+    // process: stored with its scope, writes only the ratings.
+    const DID = "did:plc:zzimporttest11";
+    const pds = new Pds(DID);
+    resetBudgets();
+    const plan = await computePlan(pds.agent, DID, parsedR);
+    const j = job.beginJob(DID);
+    job.runJobInBackground(j, pds.agent, DID, plan, "guest", "ratings");
+    check("stored with its scope", store().head(DID)?.scope === "ratings", store().head(DID)?.scope);
+    // The guest slot is free, so it may already be running: stop it before
+    // it writes, as SIGTERM would, and let the next process take over.
+    job.stopRunningImports();
+    await settled(DID);
+    store().cutLeases(durable.leaseOwner(), Date.now());
+    nextProcess();
+    pds.coll(RATING_COLLECTION).clear();
+    check("resumed", (await resume.resumeOnVisit(DID, pds.agent)) === true);
+    await until(() => job.getJob(DID)?.phase === "done" || job.getJob(DID)?.phase === "error");
+    const done = job.getJob(DID)!;
+    check("only ratings written", ratingKeys(pds) === "1396,1396-s2,1399" && logs(pds).length === 0 && done.result?.ratingsWritten === 3 && done.scope === "ratings", { keys: ratingKeys(pds), logs: logs(pds).length, result: done.result });
+    check("cleaned up", store().head(DID) === null);
   }
 }
 
