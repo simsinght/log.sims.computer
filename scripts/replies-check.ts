@@ -348,11 +348,14 @@ console.log("the network socket: public replies, hostile input");
 
 console.log("scopes and permissions");
 {
+  // The release before replies (main 8e8f920: likes, no replies).
   const MAIN_DEFAULT =
     "atproto repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:at.stim.tv.list repo:at.stim.tv.listItem repo:at.stim.tv.follow repo:at.stim.tv.favoriteSeason repo:at.stim.tv.favoriteEpisode repo:at.stim.tv.like";
   const MAIN_SPACES =
     "atproto include:at.stim.tv.permissions repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:at.stim.tv.list repo:at.stim.tv.listItem repo:at.stim.tv.follow repo:at.stim.tv.favoriteSeason repo:at.stim.tv.favoriteEpisode repo:at.stim.tv.like";
-  check("PREVIOUS_* = what production requests today (main 8e8f920)", PREVIOUS_OAUTH_SCOPE === MAIN_DEFAULT && PREVIOUS_SPACES_OAUTH_SCOPE === MAIN_SPACES);
+  // PREVIOUS_* moved on with ratings (scripts/oauth-scope-check.ts): now main
+  // with replies, i.e. the release before plus the reply grant.
+  check("PREVIOUS_* = main 8e8f920's strings plus the reply grant", PREVIOUS_OAUTH_SCOPE === `${MAIN_DEFAULT} repo:${REPLY_SCOPE_COLLECTION}` && PREVIOUS_SPACES_OAUTH_SCOPE === `${MAIN_SPACES} repo:${REPLY_SCOPE_COLLECTION}`);
   // When the commit is in this clone, compare with its file too (CI clones may be shallow).
   let mainSrc: string | null = null;
   try {
@@ -366,7 +369,8 @@ console.log("scopes and permissions");
   } else console.log("  skip main 8e8f920 not in this clone");
   check("the reply collection is granted (both clients)", (PUBLIC_REPO_COLLECTIONS as readonly string[]).includes(REPLY_SCOPE_COLLECTION) && REPLY_SCOPE_COLLECTION === REPLY_COLLECTION);
   check("new sessions may reply", scopeCanReply(OAUTH_SCOPE) && scopeCanReply(SPACES_OAUTH_SCOPE));
-  check("today's production sessions may not (asked at the composer only)", !scopeCanReply(PREVIOUS_OAUTH_SCOPE) && !scopeCanReply(PREVIOUS_SPACES_OAUTH_SCOPE));
+  check("sessions from before replies may not (asked at the composer only)", !scopeCanReply(MAIN_DEFAULT) && !scopeCanReply(MAIN_SPACES));
+  check("today's production sessions may", scopeCanReply(PREVIOUS_OAUTH_SCOPE) && scopeCanReply(PREVIOUS_SPACES_OAUTH_SCOPE));
   check("transition:generic may", scopeCanReply("atproto transition:generic") && scopeCanReplyInFriends("atproto transition:generic", R));
   const perms = JSON.parse(src("lexicons/at.stim.tv.permissions.json"));
   const friends = perms.defs.main.permissions.find((p: { spaceType: string }) => p.spaceType === "at.stim.tv.friends");
