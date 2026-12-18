@@ -147,9 +147,9 @@ function CopyMenu({
 }
 
 /**
- * The held text drawn again over the dimmed page, where it is, on the
- * page's background: a copy of the element (its own classes carry the
- * type; its color is read from the original).
+ * The held text drawn again over the dimmed page, exactly where it is, with
+ * nothing around it (no panel, border or padding): a copy of the element
+ * (its own classes carry the type; its color is read from the original).
  */
 function TextLift({ target, box }: { target: HTMLElement; box: DOMRect }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -163,12 +163,11 @@ function TextLift({ target, box }: { target: HTMLElement; box: DOMRect }) {
     host.style.color = getComputedStyle(target).color;
     host.replaceChildren(clone);
   }, [target, box]);
-  const PAD = 8;
   return (
     <div
       aria-hidden
-      className="pointer-events-none absolute overflow-hidden rounded-lg bg-background shadow-2xl ring-1 ring-white/10"
-      style={{ left: box.left - PAD, top: box.top - PAD, width: box.width + PAD * 2, height: box.height + PAD * 2, padding: PAD }}
+      className="pointer-events-none absolute"
+      style={{ left: box.left, top: box.top, width: box.width, height: box.height }}
     >
       <div ref={ref} />
     </div>
