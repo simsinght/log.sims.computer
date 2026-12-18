@@ -37,3 +37,14 @@ export function showSeasonText(showTitle: string, seasonName: string, sep = " â€
   const t = showAndSeason(showTitle, seasonName);
   return t.show ? `${t.show}${sep}${t.season}` : t.season;
 }
+
+/**
+ * The episode page title's prefix. The breadcrumb right above names the
+ * season; when that is the plain "Season N" the number is already in view,
+ * so the title says just "E1". A season with its own name ("Cyberpunk:
+ * Edgerunners 2", "Specials", "Book One: Water") keeps "S2E1".
+ */
+export function episodeTitlePrefix(seasonName: string, season: number, episode: number): string {
+  const plain = new RegExp(`^season\\s+0*${season}$`, "i").test(seasonName.trim());
+  return plain ? `E${episode}` : `S${season}E${episode}`;
+}
