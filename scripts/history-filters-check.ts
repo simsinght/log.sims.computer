@@ -128,9 +128,9 @@ console.log("URL form");
   check("a set across repeated params, names and numbers mixed", eq(set("binge=4&binge=smoldering"), [1, 4]));
   check("junk parts dropped, the rest kept", eq(set("binge=0,2,5,x,,kindling"), [2, 3]));
   check("nothing valid: no binge filter", set("binge=0,5,x") === null && set("binge=") === null);
-  check("all four reads back as any", F.filterQuery({ q: "", tags: [], binge: [1, 2, 3, 4] }) === "binge=any" && eq(set("binge=1,2,3,4"), [1, 2, 3, 4]));
-  check("canonical set query", F.filterQuery({ q: "", tags: [], binge: [2, 3] }) === "binge=2%2C3", F.filterQuery({ q: "", tags: [], binge: [2, 3] }));
-  check("set round trip", eq(set(F.filterQuery({ q: "", tags: [], binge: [1, 4] })), [1, 4]));
+  check("all four reads back as any", F.filterQuery({ q: "", tags: [], binge: [1, 2, 3, 4], genres: [] }) === "binge=any" && eq(set("binge=1,2,3,4"), [1, 2, 3, 4]));
+  check("canonical set query", F.filterQuery({ q: "", tags: [], binge: [2, 3], genres: [] }) === "binge=2%2C3", F.filterQuery({ q: "", tags: [], binge: [2, 3], genres: [] }));
+  check("set round trip", eq(set(F.filterQuery({ q: "", tags: [], binge: [1, 4], genres: [] })), [1, 4]));
   check("toggle on, off, to nothing", eq(F.toggleBingeLevel(null, 3), [3]) && eq(F.toggleBingeLevel([3], 1), [1, 3]) && eq(F.toggleBingeLevel([1, 3], 3), [1]) && F.toggleBingeLevel([1], 1) === null);
   check("labels", F.bingeFilterLabel([1, 2, 3, 4]) === "Binged" && F.bingeFilterLabel([2, 3]) === "Flickering, Kindling" && F.bingeFilterLabel([4]) === "Fire");
   check("q cut at Q_MAX", F.parseHistoryFilter(params(`q=${"a".repeat(500)}`)).q.length === F.Q_MAX);
@@ -138,7 +138,7 @@ console.log("URL form");
   check("tags cut at TAGS_MAX", F.parseHistoryFilter(params(many)).tags.length === F.TAGS_MAX);
   check("an over-long tag dropped", F.parseHistoryFilter(params(`tag=${"x".repeat(700)}`)).tags.length === 0);
   const rec = F.parseHistoryFilter(F.paramsFromRecord({ q: "x", tag: ["a", "b"], binge: "fire" }));
-  check("page searchParams object", eq(rec, { q: "x", tags: ["a", "b"], binge: [4] }), rec);
+  check("page searchParams object", eq(rec, { q: "x", tags: ["a", "b"], binge: [4], genres: [] }), rec);
   check("normalize: case and accents", F.normalizeText("  Pokémon  ÉCOLE ") === "pokemon ecole");
   check("tokens: distinct words", eq(F.queryTokens("The  the office"), ["the", "office"]));
   const any = [1, 2, 3, 4] as const;
@@ -193,7 +193,7 @@ check("show titles loaded", titles.shows.get("1") === "The Office" && titles.sho
 check("episode titles loaded", titles.episodes.get("1:2:1") === "Dinner Party");
 {
   const m = (q: string, tags: string[] = [], view: "episodes" | "shows" = "episodes") =>
-    S.matchWatches(history, { q, tags, binge: null }, { titles }, view);
+    S.matchWatches(history, { q, tags, binge: null, genres: [] }, { titles }, view);
   const shows = (ws: EpisodeWatch[]) => [...new Set(ws.map((w) => w.tmdbId))].sort();
   check("show title, any case", m("office").length === 19 && eq(shows(m("OFFICE")), ["1"]));
   check("accents ignored both ways", eq(shows(m("pokemon")), ["3"]) && eq(shows(m("Pokémon")), ["3"]));
@@ -206,7 +206,7 @@ check("episode titles loaded", titles.episodes.get("1:2:1") === "Dinner Party");
   check("tag filter: any of the chosen", eq(shows(m("", ["at-home"])), ["3"]) && eq(shows(m("", ["at-home", "with-alex"])), ["2", "3"]));
   check("tag filter matches stored case", m("", ["at-home"]).length === 8);
   check("tag + text narrow together", eq(shows(m("breaking", ["with-alex"])), ["2"]) && m("office", ["with-alex"]).length === 0);
-  check("a private note (overlaid) is searched", S.matchWatches([{ ...history[0], note: "secret dumpling" }], { q: "dumpling", tags: [], binge: null }, { titles }, "episodes").length === 1);
+  check("a private note (overlaid) is searched", S.matchWatches([{ ...history[0], note: "secret dumpling" }], { q: "dumpling", tags: [], binge: null, genres: [] }, { titles }, "episodes").length === 1);
   const all = S.watchesOfMatchedShows(history, m("dinner"));
   check("Shows rows get the whole show's watches", all.length === 19);
   const seasonAll = S.watchesOfMatchedSeasons(history, m("dinner"));
@@ -241,7 +241,7 @@ const levels = await S.computeBingeLevels(history);
   check("The Office pooled: S2's kindling drowned by slow S1", levels.shows.get("1") === 0, levels.shows.get("1"));
 
   const pick = (b: string, view: "episodes" | "seasons" | "shows") =>
-    [...new Set(S.matchWatches(history, { q: "", tags: [], binge: F.parseBinge([b]) }, { binge: levels }, view).map((w) => (view === "shows" ? w.tmdbId : `${w.tmdbId}:${w.season}`)))].sort();
+    [...new Set(S.matchWatches(history, { q: "", tags: [], binge: F.parseBinge([b]), genres: [] }, { binge: levels }, view).map((w) => (view === "shows" ? w.tmdbId : `${w.tmdbId}:${w.season}`)))].sort();
   check("Shows, any", eq(pick("any", "shows"), ["2", "3", "7"]), pick("any", "shows"));
   check("Shows, smoldering", eq(pick("smoldering", "shows"), ["7"]), pick("smoldering", "shows"));
   check("Shows, flickering", eq(pick("flickering", "shows"), ["3"]), pick("flickering", "shows"));
@@ -253,13 +253,13 @@ const levels = await S.computeBingeLevels(history);
   check("one whole-history computation serves every combination (levels keyed by account + generation, never by the filter)", /filter\.binge \? bingeLevelsFor\(did, key, watches\) : undefined/.test(fs.readFileSync("src/lib/appview/readers.ts", "utf8")));
   check("Seasons, a combination (flickering + kindling) is the union", eq(pick("2,3", "seasons"), ["1:2", "3:1"]), pick("2,3", "seasons"));
   check("Shows, a combination (smoldering + fire)", eq(pick("1,4", "shows"), ["2", "7"]), pick("1,4", "shows"));
-  check("Episodes use the season's level", S.matchWatches(history, { q: "", tags: [], binge: [3] }, { binge: levels }, "episodes").length === 9);
-  check("binge + text", eq([...new Set(S.matchWatches(history, { q: "office", tags: [], binge: [1, 2, 3, 4] }, { titles, binge: levels }, "seasons").map((w) => w.season))], [2]));
+  check("Episodes use the season's level", S.matchWatches(history, { q: "", tags: [], binge: [3], genres: [] }, { binge: levels }, "episodes").length === 9);
+  check("binge + text", eq([...new Set(S.matchWatches(history, { q: "office", tags: [], binge: [1, 2, 3, 4], genres: [] }, { titles, binge: levels }, "seasons").map((w) => w.season))], [2]));
 }
 
 console.log("Episodes walk");
 {
-  const matched = S.matchWatches(history, { q: "", tags: ["with-alex"], binge: null }, {}, "episodes");
+  const matched = S.matchWatches(history, { q: "", tags: ["with-alex"], binge: null, genres: [] }, {}, "episodes");
   const seen: string[] = [];
   let cursor: string | undefined;
   let pages = 0;
@@ -425,8 +425,8 @@ console.log("measure: 5,000 logs over 154 shows");
   const seasonsWatched = new Set(ws.map((w) => `${w.tmdbId}:${w.season}`)).size;
   check(`154 shows, ${seasonsWatched} seasons levelled`, lv.shows.size === 154 && lv.seasons.size === seasonsWatched, [lv.shows.size, lv.seasons.size]);
   const ti = await time("loadTitles, warm", () => S.loadTitles(ws));
-  await time("matchWatches, search 'show 1010'", () => S.matchWatches(ws, { q: "show 1010", tags: [], binge: null }, { titles: ti }, "episodes"));
-  await time("matchWatches, binge=any on Shows", () => S.matchWatches(ws, { q: "", tags: [], binge: [1, 2, 3, 4] }, { binge: lv }, "shows"));
+  await time("matchWatches, search 'show 1010'", () => S.matchWatches(ws, { q: "show 1010", tags: [], binge: null, genres: [] }, { titles: ti }, "episodes"));
+  await time("matchWatches, binge=any on Shows", () => S.matchWatches(ws, { q: "", tags: [], binge: [1, 2, 3, 4], genres: [] }, { binge: lv }, "shows"));
   await time("tagCounts", () => S.tagCounts(ws));
   const counts = [0, 1, 2, 3].map((l) => [...lv.seasons.values()].filter((x) => x === l).length);
   console.log(`  ..   season levels 0/1/2/3: ${counts.join("/")}`);

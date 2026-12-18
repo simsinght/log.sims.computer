@@ -87,8 +87,10 @@ export function useScrollLock(
       // Leave pinch-zoom alone.
       if (e.touches.length !== 1 || !e.cancelable) return;
       const dy = e.touches[0].clientY - startY;
-      const root = allowWithin?.current ?? null;
       let node = e.target instanceof HTMLElement ? e.target : null;
+      // A panel floating over the locked one (History's Show-all popover)
+      // marks itself data-scroll-allow: its own list scrolls too.
+      const root = (node?.closest("[data-scroll-allow]") as HTMLElement | null) ?? allowWithin?.current ?? null;
       // A drag inside the focused field is caret/selection work; leave it be.
       if (
         node &&

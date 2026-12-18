@@ -192,6 +192,9 @@ export default function Watching({
           target={logTarget}
           onClose={() => setLogTarget(null)}
           onLogged={() => router.refresh()}
+          // From home a log is nearly always "just watched this": the
+          // picker opens on Time.
+          initialPrecision="exact"
         />
       )}
     </Page>

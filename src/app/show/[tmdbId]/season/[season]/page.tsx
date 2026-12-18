@@ -300,8 +300,8 @@ async function SeasonPeople({
       idPrefix="season-people"
       groups={[
         { id: "cast", label: "Cast", people: cast },
+        { id: "support", label: "Support", people: guests(cast) },
         { id: "crew", label: "Crew", people: crew },
-        { id: "guests", label: "Guests", people: guests(cast) },
       ]}
     />
   );
