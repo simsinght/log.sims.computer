@@ -40,6 +40,8 @@ import {
   customItemRkey,
   itemTmdbId,
   listNameKey,
+  listImportSource,
+  TRAKT_SERVICE,
   rkeyOf,
   shelfItemRkey,
 } from "../lists.ts";
@@ -156,6 +158,9 @@ export interface ListCounts {
   // shows not added because a list would pass MAX_LIST_ITEMS.
   overLimit: number;
   showsOverLimit: number;
+  // Existing lists, found by name or by their shows, that get their Trakt
+  // id stored (importedFrom; optional for counts from before it).
+  toTag?: number;
 }
 
 /** One custom list as the import will write it. */
@@ -163,8 +168,14 @@ export interface ListPlan {
   name: string;
   // Trakt's privacy for the list ("private", "public", ...).
   privacy: string;
-  // The account's existing custom list of this name (reused), or null: created.
+  // The account's existing custom list for it (reused), or null: created.
+  // Found by its Trakt id (importedFrom), else by name, else as the one list
+  // holding exactly the same shows (a list renamed before ids were stored).
   uri: string | null;
+  // The Trakt list's id: stored on a created list (importedFrom), and added
+  // to a matched list that doesn't carry it yet (`tagValue`: its record).
+  traktId?: string;
+  tagValue?: Record<string, unknown>;
   // Where that existing list lives when it isn't the public repo (a Friends
   // or Private list, src/lib/listHomes.ts): its shows are added there. New
   // lists are always public.
@@ -445,14 +456,20 @@ export function planCustomLists(
     private: 0,
     overLimit: 0,
     showsOverLimit: 0,
+    toTag: 0,
   };
   const custom = existingLists.filter((l) => isCustomListRecord(l.value));
   const byKey = new Map<string, RepoRecord>();
-  for (const l of custom) {
+  const byTrakt = new Map<string, RepoRecord>();
+  // Oldest first, so where several match, the oldest wins.
+  const oldestFirst = [...custom].sort((a, b) => String(a.value.createdAt ?? "").localeCompare(String(b.value.createdAt ?? "")));
+  for (const l of oldestFirst) {
     const name = typeof l.value.name === "string" ? l.value.name : "";
     const key = listNameKey(name);
     // The oldest of same-named lists (another client may allow duplicates).
     if (key && !byKey.has(key)) byKey.set(key, l);
+    const src = listImportSource(l.value);
+    if (src?.service === TRAKT_SERVICE && !byTrakt.has(src.id)) byTrakt.set(src.id, l);
   }
   const onList = new Map<string, Set<number>>();
   for (const it of existingItems) {
@@ -464,6 +481,22 @@ export function planCustomLists(
     if (!set) onList.set(uri, (set = new Set()));
     set.add(id);
   }
+
+  // The one existing custom list holding exactly this export list's shows
+  // (none when no list or more than one does).
+  const showKey = (ids: Iterable<number>) => [...new Set(ids)].sort((a, b) => a - b).join(",");
+  const bySet = new Map<string, RepoRecord[]>();
+  for (const l of oldestFirst) {
+    const ids = onList.get(l.uri);
+    if (!ids || ids.size === 0) continue;
+    const k = showKey(ids);
+    bySet.set(k, [...(bySet.get(k) ?? []), l]);
+  }
+  const sameShows = (l: TraktCustomList): RepoRecord | undefined => {
+    if (l.shows.length === 0) return undefined;
+    const hits = bySet.get(showKey(l.shows.map((s) => s.tmdbId)));
+    return hits && hits.length === 1 ? hits[0] : undefined;
+  };
 
   const plans = new Map<string, ListPlan>();
   let listsAfter = custom.length;
@@ -478,10 +511,14 @@ export function planCustomLists(
     counts.withShows++;
     if (l.privacy === "private") counts.private++;
     const name = clampListName(l.name) || "Untitled list";
-    const key = listNameKey(name);
+    // Which existing list this is: by Trakt id, else by name, else the one
+    // custom list with exactly this list's shows (renamed before ids were
+    // stored). Plans are keyed by that list, so two export lists that find
+    // the same one fill it once.
+    const match = (l.traktId ? byTrakt.get(l.traktId) : undefined) ?? byKey.get(listNameKey(name)) ?? sameShows(l) ?? null;
+    const key = match ? `uri:${match.uri}` : `name:${listNameKey(name)}`;
     let plan = plans.get(key);
     if (!plan) {
-      const match = byKey.get(key) ?? null;
       if (!match) {
         if (listsAfter >= MAX_CUSTOM_LISTS) {
           counts.overLimit++;
@@ -489,7 +526,18 @@ export function planCustomLists(
         }
         listsAfter++;
       }
-      plan = { name, privacy: l.privacy, uri: match?.uri ?? null, toAdd: [], already: 0 };
+      const tagged = match ? listImportSource(match.value) : null;
+      plan = {
+        name,
+        privacy: l.privacy,
+        uri: match?.uri ?? null,
+        toAdd: [],
+        already: 0,
+        ...(l.traktId ? { traktId: l.traktId } : {}),
+        // A matched list without the id gets it (one update), so a rename
+        // later can't hide it from the next import.
+        ...(match && l.traktId && !tagged ? { tagValue: match.value } : {}),
+      };
       plans.set(key, plan);
     } else if (l.privacy === "private") {
       plan.privacy = "private";
@@ -515,6 +563,7 @@ export function planCustomLists(
     if (p.uri) counts.existing++;
     else counts.toCreate++;
     counts.showsToAdd += p.toAdd.length;
+    if (p.tagValue) counts.toTag = (counts.toTag ?? 0) + 1;
     counts.showsAlready += p.already;
   }
   return { plans: out, counts };
@@ -555,10 +604,10 @@ export function planListTypes(plan: Pick<ImportPlan, "counts" | "watchlistToCrea
  */
 export function importWork(
   scope: ImportScope,
-  c: Pick<ImportCounts, "watchesToWrite" | "listItemsToCreate" | "listItemsToUpdate" | "watchlistToCreate"> & { lists?: Pick<ListCounts, "toCreate" | "showsToAdd"> },
+  c: Pick<ImportCounts, "watchesToWrite" | "listItemsToCreate" | "listItemsToUpdate" | "watchlistToCreate"> & { lists?: Pick<ListCounts, "toCreate" | "showsToAdd" | "toTag"> },
 ): { history: boolean; lists: boolean } {
   const history = scope === "all" && c.watchesToWrite + c.listItemsToCreate + c.listItemsToUpdate + c.watchlistToCreate > 0;
-  const lists = scope !== "ratings" && (c.lists?.toCreate ?? 0) + (c.lists?.showsToAdd ?? 0) > 0;
+  const lists = scope !== "ratings" && (c.lists?.toCreate ?? 0) + (c.lists?.showsToAdd ?? 0) + (c.lists?.toTag ?? 0) > 0;
   return { history, lists };
 }
 
@@ -1111,7 +1160,7 @@ async function writeCustomLists(
     if (writeFailureKind(err) === "transient") out.failedTransient += n;
     else out.failedPermanent += n;
   };
-  const todo = plans.filter((p) => p.toAdd.length > 0 || p.uri === null);
+  const todo = plans.filter((p) => p.toAdd.length > 0 || p.uri === null || p.tagValue !== undefined);
   if (todo.length === 0) return out;
   io.onStart();
   io.log(`\nPhase 4: writing ${todo.length} custom lists...`);
@@ -1124,6 +1173,23 @@ async function writeCustomLists(
   });
   for (const p of todo) {
     let uri = p.uri;
+    // A list matched by name or shows that doesn't carry its Trakt id yet:
+    // add it (the record's other fields kept), so a later rename can't hide
+    // it from the next import. A failure here only costs that.
+    if (uri && p.tagValue && p.traktId) {
+      try {
+        await io.budget(POINTS.update);
+        const record = { ...p.tagValue, importedFrom: { service: TRAKT_SERVICE, id: p.traktId } };
+        await withRateLimit(
+          () => writePut(agent, p.dest ?? PUBLIC_REPO, { repo: did, collection: LIST_COLLECTION, rkey: rkeyOf(uri!), record, validate: false }),
+          { onWait: io.onWait },
+        );
+        io.clearWait();
+      } catch (err) {
+        if (err instanceof ImportStoppedError) throw err;
+        io.log(`  ! list id not stored: ${(err as Error).message}`);
+      }
+    }
     if (!uri) {
       try {
         await io.budget(POINTS.create);
@@ -1132,7 +1198,11 @@ async function writeCustomLists(
             writeCreate(agent, PUBLIC_REPO, {
               repo: did,
               collection: LIST_COLLECTION,
-              record: customListRecord(p.name, new Date().toISOString()),
+              record: customListRecord(
+                p.name,
+                new Date().toISOString(),
+                p.traktId ? { service: TRAKT_SERVICE, id: p.traktId } : undefined,
+              ),
               validate: false,
             }),
           { onWait: io.onWait },

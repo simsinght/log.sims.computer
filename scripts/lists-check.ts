@@ -441,5 +441,71 @@ console.log("Trakt import of custom lists");
   );
 }
 
+console.log("re-uploads never duplicate a list (Trakt id, then name, then the same shows)");
+{
+  const show = (tmdb: number) => ({ type: "show", show: { title: `Show ${tmdb}`, ids: { tmdb } }, listed_at: "2024-02-01T00:00:00.000Z" });
+  const exportWith = (shows: number[], name = "TV Show Watchlist", trakt = 77, ratings = false) => {
+    const files: Record<string, unknown> = {
+      ...(ratings ? { "ratings-shows.json": [{ rated_at: "2026-01-01T00:00:00.000Z", rating: 8, type: "show", show: { title: "Show 1", ids: { tmdb: 1 } } }] } : {}),
+      "watched-history-1.json": [],
+      "lists-lists.json": [{ name, privacy: "public", ids: { trakt, slug: "tv" } }],
+      [`lists-list-${trakt}-tv.json`]: shows.map(show),
+    };
+    const source: Source = { listEntries: () => Object.keys(files), read: (n) => JSON.stringify(files[n]) };
+    return parseExport(source, source.listEntries());
+  };
+  const customLists = (r: Repo) => [...r.coll(LIST).entries()].filter(([, v]) => v.listType === "default");
+  const itemsOn = (r: Repo, rkey: string) => r.values(ITEM).filter((v) => v.listUri === `at://${DID}/${LIST}/${rkey}`);
+  const rename = (r: Repo, rkey: string, name: string) => r.coll(LIST).set(rkey, { ...r.coll(LIST).get(rkey)!, name });
+
+  resetListGate();
+  const repo = new Repo();
+  const agent = asAgent(repo);
+  resetBudgets();
+  await executeImport(agent, DID, await computePlan(agent, DID, exportWith([1, 2, 3])), { scope: "all" });
+  const [[rk, made]] = customLists(repo);
+  check("a created list stores its Trakt id (importedFrom)", JSON.stringify(made.importedFrom) === '{"service":"trakt","id":"77"}', made);
+
+  // The owner renames it, then re-uploads the same export (ratings new or not).
+  rename(repo, rk, "TV Show Watchlist (trakt)");
+  const same = await computePlan(agent, DID, exportWith([1, 2, 3], undefined, undefined, true));
+  check("renamed, same export (now with ratings): matched by its Trakt id, nothing to create or add", same.counts.lists.toCreate === 0 && same.counts.lists.existing === 1 && same.counts.lists.showsToAdd === 0 && same.counts.ratings.toCreate === 1, { lists: same.counts.lists, ratings: same.counts.ratings });
+  await executeImport(agent, DID, same, { scope: "all" });
+  check("...one list, three items; the rating written", customLists(repo).length === 1 && itemsOn(repo, rk).length === 3 && repo.coll("at.stim.tv.rating").size === 1);
+
+  // A newer export: the same Trakt list with one more show.
+  const newer = await computePlan(agent, DID, exportWith([1, 2, 3, 4]));
+  await executeImport(agent, DID, newer, { scope: "all" });
+  check("renamed, newer export: only the new show goes on the same list", customLists(repo).length === 1 && itemsOn(repo, rk).length === 4, newer.counts.lists);
+
+  // A list from before ids were stored (the Popfeed copy, then renamed): no
+  // id, other name, the same shows.
+  resetListGate();
+  const old = new Repo();
+  old.coll(LIST).set("3n45bfi7ek726", L.customListRecord("TV Show Watchlist (trakt)", "2026-12-08T06:56:19.081Z"));
+  for (const id of [1, 2, 3]) old.coll(ITEM).set(`3n45bfi7ek726-${id}`, L.customListItemRecord(`at://${DID}/${LIST}/3n45bfi7ek726`, { tmdbId: id, title: "x" }, "2026-01-01T00:00:00.000Z"));
+  const oldAgent = asAgent(old);
+  resetBudgets();
+  const pOld = await computePlan(oldAgent, DID, exportWith([1, 2, 3]));
+  check("pre-id list, renamed, same shows: matched by its shows, not created again", pOld.counts.lists.toCreate === 0 && pOld.counts.lists.existing === 1 && pOld.listPlans[0].uri?.endsWith("/3n45bfi7ek726") === true, pOld.counts.lists);
+  check("...and it will get the Trakt id stored", pOld.listPlans[0].tagValue !== undefined && pOld.listPlans[0].traktId === "77");
+  await executeImport(oldAgent, DID, pOld, { scope: "lists" });
+  check("...stored, the record's other fields kept", JSON.stringify(old.coll(LIST).get("3n45bfi7ek726")!.importedFrom) === '{"service":"trakt","id":"77"}' && old.coll(LIST).get("3n45bfi7ek726")!.name === "TV Show Watchlist (trakt)" && customLists(old).length === 1);
+  const pOld2 = await computePlan(oldAgent, DID, exportWith([1, 2, 3, 5]));
+  check("...so a newer export with a changed list still finds it (by id)", pOld2.counts.lists.toCreate === 0 && pOld2.counts.lists.showsToAdd === 1 && pOld2.listPlans[0].uri?.endsWith("/3n45bfi7ek726") === true);
+
+  // Two lists with the same shows: no guess, a new list (as before).
+  resetListGate();
+  const two = new Repo();
+  for (const rkey of ["3laaaaaaaaaa2", "3laaaaaaaaaa3"]) {
+    two.coll(LIST).set(rkey, L.customListRecord(`Other ${rkey}`, "2026-01-01T00:00:00.000Z"));
+    for (const id of [1, 2, 3]) two.coll(ITEM).set(`${rkey}-${id}`, L.customListItemRecord(`at://${DID}/${LIST}/${rkey}`, { tmdbId: id, title: "x" }, "2026-01-01T00:00:00.000Z"));
+  }
+  const pTwo = await computePlan(asAgent(two), DID, exportWith([1, 2, 3]));
+  check("two lists hold the same shows: not matched by shows (ambiguous), made new", pTwo.counts.lists.toCreate === 1);
+  // Different shows and a different name: a genuinely new list.
+  check("a different list stays different", (await computePlan(oldAgent, DID, exportWith([9], "Foreign Movies", 78))).counts.lists.toCreate === 1);
+}
+
 console.log(failures === 0 ? "\nall ok" : `\n${failures} FAILED`);
 process.exit(failures === 0 ? 0 : 1);

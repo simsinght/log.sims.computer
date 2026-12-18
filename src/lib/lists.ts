@@ -136,8 +136,34 @@ export function clampListName(raw: string): string {
 }
 
 /** A new custom list record (key: a TID). */
-export function customListRecord(name: string, createdAt: string): Record<string, unknown> {
-  return { $type: LIST_COLLECTION, name, listType: CUSTOM_LIST_TYPE, createdAt };
+export function customListRecord(
+  name: string,
+  createdAt: string,
+  importedFrom?: ListImportSource,
+): Record<string, unknown> {
+  return { $type: LIST_COLLECTION, name, listType: CUSTOM_LIST_TYPE, createdAt, ...(importedFrom ? { importedFrom } : {}) };
+}
+
+/**
+ * Where a custom list was imported from (at.stim.tv.list#importedFrom): the
+ * service and its own id for the list (Trakt's numeric list id). A re-import
+ * finds the list by it, whatever it has been renamed to since. Kept through
+ * renames and moves (they keep the record's other fields).
+ */
+export interface ListImportSource {
+  service: string;
+  id: string;
+}
+
+export const TRAKT_SERVICE = "trakt";
+
+/** A list record's import source, or null (none, or not a usable one). */
+export function listImportSource(value: Record<string, unknown>): ListImportSource | null {
+  const v = value.importedFrom;
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const { service, id } = v as Record<string, unknown>;
+  if (typeof service !== "string" || !service || typeof id !== "string" || !id || id.length > 100) return null;
+  return { service, id };
 }
 
 /** A shelf's list record (key: the listType itself, shelfListRkey). */

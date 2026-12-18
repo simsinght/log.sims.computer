@@ -567,3 +567,7 @@ A new record, `at.stim.tv.rating` (`lexicons/at.stim.tv.rating.json`; code `src/
 1. **Publish the lexicons** (`at.stim.tv.rating`, and `at.stim.tv.authApp` with the rating grant). Not done on the branch; needs the owner.
 2. **Deploy.** The appview migrates to schema v18 (`ratings`; accounts already backfilled are marked as holding their ratings, since the collection is new). New sign-ins get `repo:at.stim.tv.rating`; everyone else is asked only when they rate.
 3. For the merge: the scope change and v18 are isolated (`scopes.ts`, `PREVIOUS_*`, `authApp.json`, one `MIGRATIONS` entry, `RATINGS_MIGRATION`); renumber when rebasing.
+
+## 20. Imported lists remember their source (December 2026)
+
+`at.stim.tv.list` gains an optional `importedFrom` (`#importSource`: `service`, e.g. "trakt", and that service's `id` for the list). The Trakt import sets it on the lists it makes, and on an existing list it matched by name or by its shows, so a later import finds the list by it whatever the owner renamed it to (renames keep the record's other fields). Readers ignore it. Optional and additive: writes work before the updated lexicon is published; publish `at.stim.tv.list` with the next lexicon publish.
