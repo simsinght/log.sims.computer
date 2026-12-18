@@ -955,24 +955,28 @@ export async function watching(agent: Caller, routing: RecordRouting): Promise<W
     store,
     (store) => {
       const now = Date.now();
-      const { items, lastWatched, recentAdds } = watchingInputsFromIndex(store, did, now);
+      const { items, lastWatched, recentAdds, olderLastWatched } = watchingInputsFromIndex(store, did, now);
       const knownTmdbIds = store
         .knownTvIds(did)
         .map(Number)
         .filter((id) => Number.isInteger(id) && id > 0);
       const flags = store.homeFlags(did);
-      return watchingFrom(items, lastWatched, now, recentAdds).then((r) => ({ ...r, knownTmdbIds, ...flags }));
+      return watchingFrom(items, lastWatched, now, recentAdds, olderLastWatched).then((r) => ({ ...r, knownTmdbIds, ...flags }));
     },
     () => getWatching(agent, did, routing.diary),
   );
 }
 
 export function watchingInputsFromIndex(store: Store, did: string, nowMs: number = Date.now()) {
-  const lastWatched = new Map<number, number>();
-  for (const r of store.lastDatedTvWatchesSince(did, watchingCutoffMs(nowMs))) {
-    const id = Number(r.tmdbId);
-    if (Number.isInteger(id) && id > 0) lastWatched.set(id, r.lastMs);
-  }
+  const lastWatchedSince = (sinceMs: number) => {
+    const out = new Map<number, number>();
+    for (const r of store.lastDatedTvWatchesSince(did, sinceMs)) {
+      const id = Number(r.tmdbId);
+      if (Number.isInteger(id) && id > 0) out.set(id, r.lastMs);
+    }
+    return out;
+  };
+  const lastWatched = lastWatchedSince(watchingCutoffMs(nowMs));
   // Currently Watching plus the watchlist (a watchlisted show with watched
   // episodes is in progress too: toCurrentlyWatching picks), merged back
   // into listRecords order (newest rkey first) as the PDS scan meets them.
@@ -981,7 +985,14 @@ export function watchingInputsFromIndex(store: Store, did: string, nowMs: number
     a.rkey < b.rkey ? 1 : a.rkey > b.rkey ? -1 : 0,
   );
   // Recent watchlist adds come from the same rows: no extra query.
-  return { items: toCurrentlyWatching(items), lastWatched, recentAdds: toRecentWatchlistAdds(watchlist, watchlistAddsSinceMs(nowMs)) };
+  return {
+    items: toCurrentlyWatching(items),
+    lastWatched,
+    recentAdds: toRecentWatchlistAdds(watchlist, watchlistAddsSinceMs(nowMs)),
+    // Next up's floor only (fewer than three cards): the same query over the
+    // whole history, run only then.
+    olderLastWatched: () => lastWatchedSince(0),
+  };
 }
 
 /**

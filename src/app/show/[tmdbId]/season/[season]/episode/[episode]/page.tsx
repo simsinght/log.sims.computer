@@ -37,7 +37,7 @@ import type { EpisodeRef } from "@/lib/nextEpisode";
 import { requireAgent } from "@/lib/requireAuth";
 import { LOG_PILL_WIDTH, iconsFootprint } from "@/components/WatchedMarkers";
 import { Page } from "@/components/ui/Page";
-import { showAndSeason } from "@/lib/seasonTitle";
+import { episodeTitlePrefix, showAndSeason } from "@/lib/seasonTitle";
 import { CrumbLink } from "@/components/ui/CrumbLink";
 
 export const dynamic = "force-dynamic";
@@ -193,6 +193,8 @@ export default async function EpisodePage({
   const name = episode.name.trim() || `Episode ${episodeNumber}`;
   const label = `S${seasonNumber}E${episodeNumber}`;
   const crumb = showAndSeason(show.title, season.name);
+  // The title's own prefix: "E1" under a "Season 1" breadcrumb.
+  const prefix = episodeTitlePrefix(season.name, seasonNumber, episodeNumber);
   const today = todayIso();
   const meta = [airDateLabel(episode.airDate, today), formatRuntime(episode.runtime)]
     .filter(Boolean)
@@ -231,7 +233,7 @@ export default async function EpisodePage({
             shareTitle={`${show.title} — ${label} · ${name}`}
             sharePath={episodeHref(show.tmdbId, seasonNumber, episodeNumber)}
             initialPlacement={guessSharePlacement(
-              `${label} · ${name}`,
+              `${prefix} · ${name}`,
               state.signedIn,
             )}
             favorite={
@@ -287,7 +289,7 @@ export default async function EpisodePage({
               ]}
               className="relative mt-1 break-words text-xl font-bold leading-tight tracking-tight sm:text-2xl"
             >
-              <span className="text-gray-500">{label} · </span>
+              <span className="text-gray-500">{prefix} · </span>
               {name}
               {/* The title on one line, unseen: EpisodeTitleRow measures it to
                   decide whether the Share button fits beside the Log control. */}
@@ -296,7 +298,7 @@ export default async function EpisodePage({
                 className="pointer-events-none invisible absolute inset-0 select-none overflow-hidden"
               >
                 <span data-title-probe className="whitespace-nowrap">
-                  {label} · {name}
+                  {prefix} · {name}
                 </span>
               </span>
             </CopyHold>

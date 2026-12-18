@@ -15,7 +15,7 @@ function check(name: string, cond: boolean, detail?: unknown): void {
     console.log(`  FAIL ${name}${detail === undefined ? "" : ` :: ${JSON.stringify(detail)}`}`);
   }
 }
-const { seasonRepeatsShow, showAndSeason, showSeasonText } = await import("../src/lib/seasonTitle.ts");
+const { seasonRepeatsShow, showAndSeason, showSeasonText, episodeTitlePrefix } = await import("../src/lib/seasonTitle.ts");
 
 const show = "Cyberpunk: Edgerunners";
 const repeats = [
@@ -54,6 +54,24 @@ for (const f of [
 ]) {
   check(`${f} uses lib/seasonTitle`, fs.readFileSync(f, "utf8").includes('from "@/lib/seasonTitle"'));
 }
+
+// The episode title's prefix: "E1" when the breadcrumb says "Season N".
+const prefixes: [string, number, number, string][] = [
+  ["Season 1", 1, 1, "E1"],
+  ["season 12", 12, 3, "E3"],
+  [" Season 01 ", 1, 2, "E2"],
+  ["Season 2", 1, 1, "S1E1"], // a name that says another number
+  ["Cyberpunk: Edgerunners 2", 2, 1, "S2E1"],
+  ["Specials", 0, 4, "S0E4"],
+  ["Book One: Water", 1, 1, "S1E1"],
+  ["Season 1: The Beginning", 1, 1, "S1E1"],
+];
+for (const [name, se, ep, want] of prefixes) {
+  const got = episodeTitlePrefix(name, se, ep);
+  check(`prefix: ${name} S${se}E${ep} -> ${want}`, got === want, got);
+}
+const episodePage = fs.readFileSync("src/app/show/[tmdbId]/season/[season]/episode/[episode]/page.tsx", "utf8");
+check("episode page: the title uses the prefix; Copy show and episode keeps S#E#", /\{prefix\} · <\/span>/.test(episodePage) && /"Copy show and episode", copy: `\$\{show\.title\} \$\{label\} · \$\{name\}`/.test(episodePage));
 
 const seasonPage = fs.readFileSync("src/app/show/[tmdbId]/season/[season]/page.tsx", "utf8");
 check("season page: the show's line always shows (no seasonRepeatsShow there)", !seasonPage.includes("seasonRepeatsShow") && /<CrumbLink href=\{showHref\(show\.tmdbId\)\}/.test(seasonPage));
