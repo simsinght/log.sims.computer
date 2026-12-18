@@ -37,11 +37,14 @@ export interface HistoryFilter {
   // view), a show by its own (Shows view); Episodes never (episodes have no
   // ratings yet). `?rating=8` / `?rating=rated`.
   rating: RatingFilter | null;
+  // Only what is one of your favorites itself (the heart), no inheritance:
+  // a show on Shows, a season on Seasons, an episode on Episodes. `?liked=1`.
+  liked: boolean;
 }
 
 export type RatingFilter = number | "rated";
 
-export const NO_FILTER: HistoryFilter = { q: "", tags: [], binge: null, genres: [], rating: null };
+export const NO_FILTER: HistoryFilter = { q: "", tags: [], binge: null, genres: [], rating: null, liked: false };
 
 /** `?rating=`: an integer 1-10 or "rated"; anything else is no filter. */
 export function parseRatingFilter(raw: string | null): RatingFilter | null {
@@ -129,7 +132,8 @@ export function parseHistoryFilter(params: ParamsLike): HistoryFilter {
   const binge = parseBinge(params.getAll("binge"));
   const genres = parseGenres(params.getAll("genre"));
   const rating = parseRatingFilter(params.get("rating"));
-  return { q, tags, binge, genres, rating };
+  const liked = params.get("liked") === "1";
+  return { q, tags, binge, genres, rating, liked };
 }
 
 /** Next's page `searchParams` object as a ParamsLike. */
@@ -150,12 +154,13 @@ export function filterQuery(f: HistoryFilter): string {
   for (const t of f.tags) p.append("tag", t);
   if (f.binge) p.set("binge", bingeParam(f.binge));
   if (f.genres.length > 0) p.set("genre", f.genres.join(","));
+  if (f.liked) p.set("liked", "1");
   if (f.rating !== null) p.set("rating", String(f.rating));
   return p.toString();
 }
 
 export function isFilterActive(f: HistoryFilter): boolean {
-  return f.q !== "" || f.tags.length > 0 || f.binge !== null || f.genres.length > 0 || f.rating !== null;
+  return f.q !== "" || f.tags.length > 0 || f.binge !== null || f.genres.length > 0 || f.rating !== null || f.liked;
 }
 
 /** For matching: lowercase, accents dropped, whitespace collapsed. */

@@ -443,7 +443,35 @@ async function matchFiltered(
     filter.genres.length > 0 ? genreShowsFor(did, filter.genres) : undefined,
   ]);
   const ratings = filter.rating !== null ? ratingValuesFor(did) : undefined;
-  return { all: watches, matched: matchWatches(watches, filter, { titles, binge, genreShows, ratings }, view) };
+  const favorites = filter.liked ? favoriteKeysFor(did) : undefined;
+  return { all: watches, matched: matchWatches(watches, filter, { titles, binge, genreShows, ratings, favorites }, view) };
+}
+
+/**
+ * `did`'s favorites as record keys ("<id>", "<id>-s<n>", "<id>-s<n>e<m>"):
+ * History's Liked filter and row hearts. The appview's favorites table, once
+ * it holds the account's favorites (favoritesIndexedAt); none otherwise. No
+ * PDS read.
+ */
+export function favoriteKeysFor(did: string): Set<string> {
+  const store = getStore();
+  try {
+    if (!store || store.getAccount(did)?.favoritesIndexedAt == null) return new Set();
+    return new Set(store.favorites(did).map((f) => f.rkey));
+  } catch (err) {
+    noteIndexReadFailure(err);
+    return new Set();
+  }
+}
+
+/** Whether the index holds `did`'s favorites (the sheet offers Liked only then). */
+export function favoritesIndexed(did: string): boolean {
+  try {
+    return getStore()?.getAccount(did)?.favoritesIndexedAt != null;
+  } catch (err) {
+    noteIndexReadFailure(err);
+    return false;
+  }
 }
 
 /**

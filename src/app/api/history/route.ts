@@ -5,6 +5,7 @@ import { resolveRouting } from "@/lib/atproto/routing";
 import { errFields } from "@/lib/errors";
 import { historyPage } from "@/lib/appview/readers";
 import { withNoteFlags } from "@/lib/historyNotes";
+import { withEpisodeFavorites } from "@/lib/historyRatings";
 import { upstreamError } from "@/lib/apiErrors";
 import { isFilterActive, parseHistoryFilter } from "@/lib/historyFilter";
 import { isValidFilteredCursor } from "@/lib/historySearch";
@@ -35,7 +36,7 @@ export const GET = withAuth(async (agent, request) => {
 
   try {
     const routing = await resolveRouting(agent, await getSession());
-    const page = await withNoteFlags(agent, routing, await historyPage(agent, routing, cursor, filter));
+    const page = withEpisodeFavorites(agent.did, await withNoteFlags(agent, routing, await historyPage(agent, routing, cursor, filter)));
     return NextResponse.json(page, {
       headers: { "Cache-Control": "private, no-store" },
     });

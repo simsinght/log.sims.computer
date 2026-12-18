@@ -6,6 +6,7 @@ import { resolveRouting } from "@/lib/atproto/routing";
 import { errFields } from "@/lib/errors";
 import type { HistoryPage } from "@/lib/history";
 import { historyPage } from "@/lib/appview/readers";
+import { withEpisodeFavorites } from "@/lib/historyRatings";
 import { withNoteFlags } from "@/lib/historyNotes";
 import HistoryList from "@/components/HistoryList";
 import { EpisodesFallback } from "@/components/HistoryRestored";
@@ -45,10 +46,13 @@ async function FirstPage({
   let page: HistoryPage;
   try {
     const routing = await resolveRouting(agent, session);
-    page = await withNoteFlags(
-      agent,
-      routing,
-      await historyPage(agent, routing, undefined, isFilterActive(filter) ? filter : undefined),
+    page = withEpisodeFavorites(
+      agent.did,
+      await withNoteFlags(
+        agent,
+        routing,
+        await historyPage(agent, routing, undefined, isFilterActive(filter) ? filter : undefined),
+      ),
     );
   } catch (err) {
     console.error("[history] first page failed; rendering error line", {

@@ -7,6 +7,7 @@ import type { HistorySeasonsPage } from "@/lib/historySeasons";
 import { bingeStage, countLabel, paceLabel, type ShowStats } from "@/lib/showStats";
 import BingeBadge, { AsAiredBadge, drawsOutside } from "@/components/BingeBadge";
 import HistoryNoteGlyph from "@/components/HistoryNoteGlyph";
+import { FavoriteMark } from "@/components/FavoriteMark";
 import { StarIcon } from "@/components/ui/icons/StarIcon";
 import { starsLabel } from "@/lib/ratings";
 import { seasonHref, showHref } from "@/lib/routes";
@@ -45,6 +46,8 @@ interface RollupRow {
   hasNote?: boolean;
   // Your rating of it (1-10): the season's own on Seasons, the show's on Shows.
   rating?: number;
+  // One of your favorites itself.
+  favorite?: boolean;
 }
 
 function RollupItem({
@@ -84,6 +87,7 @@ function RollupItem({
             {/* A note of yours in here (the Episodes rows' glyph, after the
                 same second line); the page the row opens lists it. */}
             {row.hasNote && <HistoryNoteGlyph />}
+            {row.favorite && <FavoriteMark />}
             {/* Your rating, compact: one small neutral star and the value. */}
             {row.rating !== undefined && (
               <span className="flex shrink-0 items-center gap-0.5 tabular-nums text-gray-400" data-row-rating>
@@ -157,6 +161,7 @@ const KINDS = {
           stats: x.stats,
           ...(x.hasNote ? { hasNote: true } : {}),
           ...(x.rating ? { rating: x.rating } : {}),
+          ...(x.favorite ? { favorite: true } : {}),
         })),
         cursor: p.cursor,
       };
@@ -184,6 +189,7 @@ const KINDS = {
           stats: x.stats,
           ...(x.hasNote ? { hasNote: true } : {}),
           ...(x.rating ? { rating: x.rating } : {}),
+          ...(x.favorite ? { favorite: true } : {}),
         })),
         cursor: p.cursor,
       };

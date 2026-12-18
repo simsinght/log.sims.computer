@@ -21,6 +21,7 @@
  * (not `shared`) lookups, so a guest viewer spends their own TMDB allowance
  * on someone else's shows, never the shared one.
  */
+import { withEpisodeFavorites } from "@/lib/historyRatings";
 import { getStore, indexReadiness } from "@/lib/appview/service";
 import {
   customListFromIndex,
@@ -381,7 +382,7 @@ export async function personHistoryPage(
     // A new walk (no cursor) or one the index began; a search/filter only
     // ever runs on the index (the page offers none otherwise).
     const store = fromIndex || !cursor ? publicHistoryStore(did, fromIndex) : null;
-    if (store) return { ok: true, page: await publicHistoryPage(store, did, cursor, filtered ? filter : undefined) };
+    if (store) return { ok: true, page: withEpisodeFavorites(did, await publicHistoryPage(store, did, cursor, filtered ? filter : undefined)) };
     if (filtered) return { ok: true, page: { entries: [] } };
   } catch (err) {
     console.warn("[person] index history read failed; reading the PDS", { error: errName(err) });
