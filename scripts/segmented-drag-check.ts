@@ -38,7 +38,8 @@ check("pointercancel and the control's own lost capture end the drag (not a segm
 check("release chooses by clicking the segment (buttons and links alike)", /refs\.current\[index\]\?\.click\(\)/.test(sc));
 check("the click a drag leaves behind is swallowed, the synthetic one isn't", /e\.detail !== 0 && dragEnded\.current/.test(sc) && /dragEnded\.current = false;\s*drag\.current = \{/.test(sc));
 check("reduced motion: the block jumps to the segment under the finger", /prefers-reduced-motion: reduce[\s\S]{0,400}reduced \? boxes\[index\]\.left/.test(sc));
-check("while dragging: no pressed or hover style, a ghost on the chosen segment; hover only with a real hover", /cls\(on, dragging && !on && s\.value === value\)/.test(sc) && /\? "bg-white\/\[0\.08\] text-gray-200"/.test(sc) && /\[@media\(hover:hover\)\]:hover:text-gray-200/.test(sc) && !/"text-gray-400 hover:/.test(sc));
+check("while dragging: no pressed or hover style, a ghost on the chosen segment; hover only with a real hover", /cls\(on, dragging && s\.value === value\)/.test(sc) && /\? "bg-white\/\[0\.08\] text-gray-200"/.test(sc) && /\[@media\(hover:hover\)\]:hover:text-gray-200/.test(sc) && !/"text-gray-400 hover:/.test(sc));
+check("labels darken exactly under the block: a dark copy inside it (overflow-hidden, over the segments), translated back by the block's offset with the same transition", /z-\[2\] overflow-hidden bg-white/.test(sc) && /data-segment-copy[\s\S]{0,120}\$\{slide\}[\s\S]{0,80}translateX\(\$\{-lens\.left\}px\)/.test(sc) && /const slide = dragAt \? "" : animate \? "transition-transform duration-200 ease-out motion-reduce:transition-none"/.test(sc) && /countOf\(s, true\)/.test(sc));
 check("aria-selected and tabIndex follow the value, not the drag", /"aria-selected": s\.value === value/.test(sc) && /tabIndex: s\.value === value \? 0 : -1/.test(sc));
 check("Notes and People both use the shared control", /<SegmentedControl/.test(src("src/components/NotesTabs.tsx")) && /<SegmentedControl/.test(src("src/components/PeopleRow.tsx")));
 
@@ -114,7 +115,7 @@ async function browserChecks(base: string): Promise<void> {
         const lr = lens.getBoundingClientRect();
         return {
           dragging: el.hasAttribute("data-dragging"),
-          lit: tabs.filter((t) => /(^|\s)text-black(\s|$)/.test(t.className)).map((t) => t.textContent),
+          lit: tabs.filter((t) => { const b = t.getBoundingClientRect(); const c = b.left + b.width / 2; const L = (el.querySelector("[data-segment-indicator]") as HTMLElement).getBoundingClientRect(); return c > L.left && c < L.right; }).map((t) => t.textContent),
           selected: tabs.filter((t) => t.getAttribute("aria-selected") === "true").map((t) => t.textContent),
           lensCenter: lr.left + lr.width / 2 - r.left,
           supportLeft: tabs[1].getBoundingClientRect().left - lr.left,
@@ -127,8 +128,50 @@ async function browserChecks(base: string): Promise<void> {
         check("the block follows the finger mid-drag", Math.abs(mid.lensCenter - fingerX) < 3);
         if (shots) await page.screenshot({ path: path.join(shots, "mid-drag.png"), clip: { x: 0, y: Math.max(0, s.b.y - 120), width: 402, height: 240 } });
       }
+      // The finger on the Cast | Support border: the block half over a label.
+      // The dark copy under the block sits exactly on the light label, so the
+      // part covered is dark and the rest light, letter by letter.
+      const border = c0.b.x + c0.b.width;
+      for (let i = 1; i <= 6; i++) {
+        await touch("touchMove", s.x + ((border - s.x) * i) / 6, s.y);
+        await page.waitForTimeout(16);
+      }
+      await page.waitForTimeout(250);
+      const half = await compact.evaluate((el: HTMLElement) => {
+        const L = (el.querySelector("[data-segment-indicator]") as HTMLElement).getBoundingClientRect();
+        const tabs = [...el.querySelectorAll('[role="tab"]')] as HTMLElement[];
+        const copies = [...el.querySelectorAll("[data-segment-copy] > span")] as HTMLElement[];
+        const textRect = (n: HTMLElement) => {
+          const r = document.createRange();
+          r.selectNodeContents(n.firstChild as Node);
+          return r.getBoundingClientRect();
+        };
+        return tabs.map((t, i) => {
+          const tr = textRect(t);
+          const cr = textRect(copies[i]);
+          const covered = Math.max(0, Math.min(tr.right, L.right) - Math.max(tr.left, L.left)) / tr.width;
+          return {
+            label: t.firstChild?.textContent,
+            covered,
+            aligned: Math.abs(tr.left - cr.left) < 0.5 && Math.abs(tr.top - cr.top) < 0.5 && Math.abs(tr.width - cr.width) < 0.5,
+            light: getComputedStyle(t).color,
+            dark: getComputedStyle(copies[i]).color,
+            inert: copies[i].closest("[aria-hidden]") !== null && getComputedStyle(copies[i]).pointerEvents === "none" && copies[i].querySelector("a,button,[tabindex]") === null,
+          };
+        });
+      });
+      const halfLabel = half.find((h: { covered: number }) => h.covered > 0.15 && h.covered < 0.85);
+      if (reducedMotion === "no-preference") {
+        check("half-covered: a label is partly under the block (both colours at once)", Boolean(halfLabel));
+        check("half-covered: the dark copy sits exactly on the light label", half.every((h: { aligned: boolean }) => h.aligned));
+        check("half-covered: light label, dark copy", Boolean(halfLabel) && halfLabel.light !== halfLabel.dark && /rgb\(0, 0, 0\)/.test(halfLabel.dark));
+        check("the copy is inert: aria-hidden, pointer-events none, nothing focusable", half.every((h: { inert: boolean }) => h.inert));
+        if (shots) await page.screenshot({ path: path.join(shots, "mid-drag-half.png"), clip: { x: 0, y: Math.max(0, s.b.y - 120), width: 402, height: 240 } });
+      } else {
+        check("reduced motion: the block jumps, never half over a label", !halfLabel);
+      }
       for (let i = 1; i <= steps; i++) {
-        await touch("touchMove", s.x + ((cr.x - s.x) * i) / steps, s.y);
+        await touch("touchMove", border + ((cr.x - border) * i) / steps, s.y);
         await page.waitForTimeout(16);
       }
       await touch("touchEnd", cr.x, cr.y);
@@ -169,7 +212,7 @@ async function browserChecks(base: string): Promise<void> {
           const tabs = [...el.querySelectorAll('[role="tab"]')] as HTMLElement[];
           const bg = (t: HTMLElement) => getComputedStyle(t).backgroundColor;
           const clear = (c: string) => c === "rgba(0, 0, 0, 0)" || c === "transparent";
-          return { cast: clear(bg(tabs[0])), support: clear(bg(tabs[1])), lit: tabs.filter((t) => /(^|\s)text-black(\s|$)/.test(t.className)).map((t) => t.textContent) };
+          return { cast: clear(bg(tabs[0])), support: clear(bg(tabs[1])), lit: tabs.filter((t) => { const b = t.getBoundingClientRect(); const c = b.left + b.width / 2; const L = (el.querySelector("[data-segment-indicator]") as HTMLElement).getBoundingClientRect(); return c > L.left && c < L.right; }).map((t) => t.textContent) };
         });
         check(`ghost: mid-drag from Support, the ghost is on Cast (still chosen), none on Support, Crew lit${tag}`, !g.cast && g.support && /^Crew/.test(g.lit[0] ?? ""));
         if (shots && reducedMotion === "no-preference") await page.screenshot({ path: path.join(shots, "mid-drag-ghost.png"), clip: { x: 0, y: Math.max(0, sup.b.y - 120), width: 402, height: 240 } });
