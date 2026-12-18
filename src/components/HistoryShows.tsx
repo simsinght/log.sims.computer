@@ -7,6 +7,8 @@ import type { HistorySeasonsPage } from "@/lib/historySeasons";
 import { bingeStage, countLabel, paceLabel, type ShowStats } from "@/lib/showStats";
 import BingeBadge, { AsAiredBadge, drawsOutside } from "@/components/BingeBadge";
 import HistoryNoteGlyph from "@/components/HistoryNoteGlyph";
+import { StarIcon } from "@/components/ui/icons/StarIcon";
+import { starsLabel } from "@/lib/ratings";
 import { seasonHref, showHref } from "@/lib/routes";
 import { UNDATED_LABEL, groupByTimeBucket } from "@/lib/timeBuckets";
 import { watchRangeLines } from "@/lib/watchRange";
@@ -41,6 +43,8 @@ interface RollupRow {
   stats: ShowStats;
   // One of your logs in it has a note (what its page's Notes section lists).
   hasNote?: boolean;
+  // Your rating of it (1-10): the season's own on Seasons, the show's on Shows.
+  rating?: number;
 }
 
 function RollupItem({
@@ -80,6 +84,14 @@ function RollupItem({
             {/* A note of yours in here (the Episodes rows' glyph, after the
                 same second line); the page the row opens lists it. */}
             {row.hasNote && <HistoryNoteGlyph />}
+            {/* Your rating, compact: one small neutral star and the value. */}
+            {row.rating !== undefined && (
+              <span className="flex shrink-0 items-center gap-0.5 tabular-nums text-gray-400" data-row-rating>
+                <StarIcon filled size={10} className="block" />
+                <span className="sr-only">Rated </span>
+                {starsLabel(row.rating)}
+              </span>
+            )}
           </p>
           {s.paceMs !== null && (
             // The binge drawing leaves its line, so that line can't clip; it is
@@ -144,6 +156,7 @@ const KINDS = {
           lastWatchedPrecision: x.lastWatchedPrecision,
           stats: x.stats,
           ...(x.hasNote ? { hasNote: true } : {}),
+          ...(x.rating ? { rating: x.rating } : {}),
         })),
         cursor: p.cursor,
       };
@@ -170,6 +183,7 @@ const KINDS = {
           lastWatchedPrecision: x.lastWatchedPrecision,
           stats: x.stats,
           ...(x.hasNote ? { hasNote: true } : {}),
+          ...(x.rating ? { rating: x.rating } : {}),
         })),
         cursor: p.cursor,
       };

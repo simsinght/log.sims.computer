@@ -295,8 +295,14 @@ export function matchWatches(
       return false;
     if (filter.genres.length > 0 && !ctx.genreShows?.has(w.tmdbId)) return false;
     if (filter.rating !== null) {
-      // The season's rating, else the show's.
-      const r = ctx.ratings?.get(`${w.tmdbId}-s${w.season}`) ?? ctx.ratings?.get(w.tmdbId);
+      // Only what is rated itself: the season's own rating on Seasons, the
+      // show's own on Shows; episodes have no ratings, so nothing on Episodes.
+      const r =
+        view === "shows"
+          ? ctx.ratings?.get(w.tmdbId)
+          : view === "seasons"
+            ? ctx.ratings?.get(`${w.tmdbId}-s${w.season}`)
+            : undefined;
       if (!ratingMatches(r, filter.rating)) return false;
     }
     if (filter.binge !== null) {

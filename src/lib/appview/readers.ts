@@ -452,7 +452,7 @@ async function matchFiltered(
  * (ratingsIndexedAt). No PDS read: without the index, none (nothing passes
  * the filter; the sheet only offers it when ratingsIndexed says yes).
  */
-function ratingValuesFor(did: string): Map<string, number> {
+export function ratingValuesFor(did: string): Map<string, number> {
   const store = getStore();
   try {
     if (!store || store.getAccount(did)?.ratingsIndexedAt == null) return new Map();

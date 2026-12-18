@@ -431,7 +431,13 @@ function useFilterList<T>(api: string, what: string, memo: Map<string, T>, pick:
 }
 
 function FilterSheet({ onClose }: { onClose: () => void }) {
-  const { filter, setFilter, api, noteAuthor } = useHistoryView();
+  const { filter, setFilter, api, noteAuthor, view, setView } = useHistoryView();
+  // A rating chosen on Episodes (which have no ratings) shows Seasons,
+  // where ratings are; Shows stays as it is.
+  function setRating(rating: HistoryFilter["rating"]) {
+    setFilter({ ...filter, rating });
+    if (rating !== null && view === "episodes") setView("seasons");
+  }
   const { list: tags, failed } = useFilterList<Tags>(api, "tags", tagsMemo, (d) => (d as { tags: Tags }).tags);
   const { list: genres, failed: genresFailed } = useFilterList<Genres>(api, "genres", genresMemo, (d) => {
     const b = d as Partial<Genres>;
@@ -598,8 +604,10 @@ function FilterSheet({ onClose }: { onClose: () => void }) {
         </div>
 
         {/* Your rating: "Rated" (any), or a minimum in whole stars (tap the
-            lit minimum again to clear); the season's rating, else the
-            show's. Only when the index holds this history's ratings. */}
+            lit minimum again to clear). Matches only what is rated itself:
+            seasons on Seasons, shows on Shows (choosing one on Episodes
+            switches to Seasons). Only when the index holds this history's
+            ratings. */}
         {(genres?.ratings || filter.rating !== null) && (
           <>
             <h3 className={`${heading} mt-5`}>Rating</h3>
@@ -607,7 +615,7 @@ function FilterSheet({ onClose }: { onClose: () => void }) {
               <button
                 type="button"
                 aria-pressed={filter.rating === "rated"}
-                onClick={() => setFilter({ ...filter, rating: filter.rating === "rated" ? null : "rated" })}
+                onClick={() => setRating(filter.rating === "rated" ? null : "rated")}
                 className={`relative flex h-11 shrink-0 items-center justify-center rounded-[10px] px-3.5 text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${
                   filter.rating === "rated" ? "bg-white/[0.16] text-foreground" : "bg-white/[0.04] text-gray-400 hover:bg-white/[0.08] hover:text-gray-200"
                 }`}
@@ -625,7 +633,7 @@ function FilterSheet({ onClose }: { onClose: () => void }) {
                       type="button"
                       aria-pressed={current}
                       aria-label={`${n} ${n === 1 ? "star" : "stars"} and up`}
-                      onClick={() => setFilter({ ...filter, rating: current ? null : n * 2 })}
+                      onClick={() => setRating(current ? null : n * 2)}
                       className="flex h-11 w-11 items-center justify-center transition-opacity active:opacity-70"
                     >
                       <StarIcon filled={lit} size={26} className={`block ${lit ? STAR_ON : STAR_OFF}`} />

@@ -101,7 +101,7 @@ export default function HistoryList({
   initial: HistoryPage;
   initialQuery?: string;
 }) {
-  const { query, view, api, noteAuthor } = useHistoryView();
+  const { query, view, api, noteAuthor, filter } = useHistoryView();
   // Back on /history: the rows (and pages) as they were left.
   const restored = useRestoredList<HistoryEntry>("episodes");
   const [entries, setEntries] = useState(restored?.rows ?? initial.entries);
@@ -155,7 +155,12 @@ export default function HistoryList({
   if (entries.length === 0 && !cursor) {
     return (
       <PagedEmpty status={status} stale={stale}>
-        {shownQuery ? "No episodes match." : "Nothing watched yet."}
+        {/* Episodes have no ratings: the rating filter matches seasons and shows. */}
+        {shownQuery && filter.rating !== null
+          ? "Episodes aren’t rated. Ratings are on seasons and shows."
+          : shownQuery
+            ? "No episodes match."
+            : "Nothing watched yet."}
       </PagedEmpty>
     );
   }

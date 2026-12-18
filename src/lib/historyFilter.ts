@@ -32,8 +32,10 @@ export interface HistoryFilter {
   // (AND); [] = no genre filter. `?genre=16,anime`.
   genres: string[];
   // Your rating (src/lib/ratings.ts): at least this on the 1-10 scale, or
-  // "rated" (any rating); null = no rating filter. A log counts its
-  // season's rating, else its show's. `?rating=8` / `?rating=rated`.
+  // "rated" (any rating); null = no rating filter. Only what is rated
+  // itself matches, no inheritance: a season by its own rating (Seasons
+  // view), a show by its own (Shows view); Episodes never (episodes have no
+  // ratings yet). `?rating=8` / `?rating=rated`.
   rating: RatingFilter | null;
 }
 

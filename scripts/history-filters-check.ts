@@ -443,14 +443,13 @@ console.log("rating filter");
   // Show 1: rated 4 stars as a show, its season 2 rated 2 stars; show 2 unrated.
   const ratings = new Map([["1", 8], ["1-s2", 4]]);
   const ws = history.filter((w) => w.tmdbId === "1" || w.tmdbId === "2");
-  const seasons = (r: number | "rated", tags: string[] = []) =>
-    [...new Set(S.matchWatches(ws, { ...F.NO_FILTER, tags, rating: r }, { ratings }, "seasons").map((w) => `${w.tmdbId}:${w.season}`))].sort();
-  const allSeasons1 = [...new Set(ws.filter((w) => w.tmdbId === "1").map((w) => `${w.tmdbId}:${w.season}`))].sort();
-  check("a season's own rating wins over the show's", !seasons(6).includes("1:2") && seasons(4).includes("1:2"));
-  check("other seasons fall back to the show's rating", eq(seasons(8), allSeasons1.filter((k) => k !== "1:2")), seasons(8));
-  check("an unrated show never passes", !seasons("rated").some((k) => k.startsWith("2:")) && eq(seasons("rated"), allSeasons1));
-  check("ANDed with tags", seasons("rated", ["with-alex"]).every((k) => k.startsWith("1:")) && seasons("rated", ["no-such-tag"]).length === 0);
-  check("without the ratings (not indexed) nothing passes", S.matchWatches(ws, { ...F.NO_FILTER, rating: "rated" }, {}, "episodes").length === 0);
+  const rows = (view: "seasons" | "shows" | "episodes", r: number | "rated", tags: string[] = []) =>
+    [...new Set(S.matchWatches(ws, { ...F.NO_FILTER, tags, rating: r }, { ratings }, view).map((w) => (view === "shows" ? w.tmdbId : `${w.tmdbId}:${w.season}`)))].sort();
+  check("Seasons: only a season rated itself (no inheritance from the show)", eq(rows("seasons", "rated"), ["1:2"]) && eq(rows("seasons", 4), ["1:2"]) && rows("seasons", 6).length === 0, rows("seasons", "rated"));
+  check("Shows: only a show rated itself (a rated season doesn't make its show match)", eq(rows("shows", 8), ["1"]) && rows("shows", 10).length === 0);
+  check("Episodes: never (episodes have no ratings)", rows("episodes", "rated").length === 0);
+  check("ANDed with tags", rows("shows", "rated", ["no-such-tag"]).length === 0);
+  check("without the ratings (not indexed) nothing passes", S.matchWatches(ws, { ...F.NO_FILTER, rating: "rated" }, {}, "seasons").length === 0);
 }
 
 console.log(failures === 0 ? "\nall history-filters checks passed" : `\n${failures} history-filters check(s) FAILED`);

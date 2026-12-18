@@ -6,6 +6,7 @@ import { errFields } from "@/lib/errors";
 import { isValidShowsCursor } from "@/lib/historyShows";
 import { historyShowsPage } from "@/lib/appview/readers";
 import { withShowNoteFlags } from "@/lib/historyNotes";
+import { withShowRatings } from "@/lib/historyRatings";
 import { upstreamError } from "@/lib/apiErrors";
 import { parseHistoryFilter } from "@/lib/historyFilter";
 
@@ -32,7 +33,7 @@ export const GET = withAuth(async (agent, request) => {
 
   try {
     const routing = await resolveRouting(agent, await getSession());
-    const page = await withShowNoteFlags(agent, routing, await historyShowsPage(agent, routing, cursor, filter));
+    const page = withShowRatings(agent.did, await withShowNoteFlags(agent, routing, await historyShowsPage(agent, routing, cursor, filter)));
     return NextResponse.json(page, {
       headers: { "Cache-Control": "private, no-store" },
     });

@@ -397,7 +397,17 @@ console.log("History's Rating filter in the sheet");
 {
   const hc = fs.readFileSync(new URL("../src/components/HistoryControls.tsx", import.meta.url), "utf8");
   check("offered only when the index holds this history's ratings (or one is already chosen)", /\{\(genres\?\.ratings \|\| filter\.rating !== null\) && \(/.test(hc));
-  check("tapping the current minimum clears it; Rated toggles", /rating: current \? null : n \* 2/.test(hc) && /rating: filter\.rating === "rated" \? null : "rated"/.test(hc));
+  check("tapping the current minimum clears it; Rated toggles", /setRating\(current \? null : n \* 2\)/.test(hc) && /setRating\(filter\.rating === "rated" \? null : "rated"\)/.test(hc));
+  check("a rating chosen on Episodes switches to Seasons", /if \(rating !== null && view === "episodes"\) setView\("seasons"\);/.test(hc));
+  const hl = fs.readFileSync(new URL("../src/components/HistoryList.tsx", import.meta.url), "utf8");
+  check("Episodes with a rating filter say where ratings are", /Episodes aren’t rated\. Ratings are on seasons and shows\./.test(hl));
+  const hs = fs.readFileSync(new URL("../src/components/HistoryShows.tsx", import.meta.url), "utf8");
+  check("Seasons and Shows rows show your rating (compact, neutral)", /data-row-rating/.test(hs) && (hs.match(/\.\.\.\(x\.rating \? \{ rating: x\.rating \} : \{\}\)/g) ?? []).length === 2);
+  const hr = fs.readFileSync(new URL("../src/lib/historyRatings.ts", import.meta.url), "utf8");
+  check("rows take the season's own and the show's own rating", /r\.get\(`\$\{s\.tmdbId\}-s\$\{s\.season\}`\)/.test(hr) && /r\.get\(String\(s\.tmdbId\)\)/.test(hr));
+  for (const r of ["src/app/api/history/seasons/route.ts", "src/app/api/history/shows/route.ts", "src/app/api/profile/[actor]/history/seasons/route.ts", "src/app/api/profile/[actor]/history/shows/route.ts"]) {
+    check(`${r} adds the ratings`, /with(Season|Show)Ratings\(/.test(fs.readFileSync(new URL(`../${r}`, import.meta.url), "utf8")));
+  }
   check("neutral stars (no colour classes)", /STAR_ON/.test(hc) && !/amber|yellow/.test(hc + fs.readFileSync(new URL("../src/components/Stars.tsx", import.meta.url), "utf8")));
   for (const r of ["src/app/api/history/genres/route.ts", "src/app/api/profile/[actor]/history/genres/route.ts"]) {
     check(`${r} says whether ratings are indexed`, /ratings: ratingsIndexed\(/.test(fs.readFileSync(new URL(`../${r}`, import.meta.url), "utf8")));
