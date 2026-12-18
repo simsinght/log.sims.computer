@@ -214,11 +214,12 @@ export default async function EpisodePage({
     <Page>
       <div className="container mx-auto max-w-3xl pb-16 sm:px-4 sm:pt-6">
         {/* The still's bottom fades into the page (the show and season
-            heroes' gradient, over the bottom 30% only, darker
-            through its lower half so the text on it reads over a bright still), and the breadcrumb
-            and Share sit on that fade as one row: Show › Season › on the
-            left, Share (plain icon) at the right gutter. The
-            title row follows right under it. */}
+            heroes' gradient, over the bottom 30% only, darker through its
+            lower half so the text on it reads over a bright still), and the
+            breadcrumb and Share sit on that fade as one row: Show › Season ›
+            on the left, Share (plain icon) at the right gutter. The row hangs
+            8px below the image's edge so it sits ~5px over the title, as the
+            season page's show line does. */}
         <div className="relative">
           <EpisodeArt
             stillUrl={tmdbImageUrl(episode.stillPath, HEADER_IMAGE_SIZE)}
@@ -229,7 +230,7 @@ export default async function EpisodePage({
             className="hero-under-header sm:rounded-lg"
           />
           <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[30%] bg-gradient-to-t from-background via-background/70 to-transparent sm:rounded-b-lg" />
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center gap-3 px-4 pb-1 sm:px-3">
+          <div className="pointer-events-none absolute inset-x-0 -bottom-2 flex items-center gap-3 px-4 sm:px-3">
             {/* Show › Season ›; a season named after the show ("Show 2")
                 stands alone. A long show title is what truncates. */}
             <p className="pointer-events-auto flex min-w-0 flex-1 text-sm text-gray-400">
