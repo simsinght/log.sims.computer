@@ -141,10 +141,12 @@ export default async function ShowPage({
   ]);
   const favorites = new Set(state.favorites);
   const showSubject = { tmdbId: show.tmdbId, season: null, episode: null };
-  // The heart and "add to list" (src/components/AddToList.tsx), on the
-  // watchlist control's line; your rating ("Rate" until there is one) on its
-  // own line under it (that line is full on a phone).
-  const heart = (
+  // The controls, two rows: the watchlist control and "add to list"
+  // (src/components/AddToList.tsx); then the heart and your rating ("Rate"
+  // until there is one), heart first, as on the season page and in the
+  // rating sheet. A watched show has no watchlist control: "add to list"
+  // joins the second row rather than sit alone.
+  const heartAndRating = (
     <>
       <FavoriteButton
         subject={showSubject}
@@ -152,9 +154,21 @@ export default async function ShowPage({
         name={show.title}
         initial={favorites.has(favoriteRkey(showSubject))}
       />
-      <AddToList tmdbId={show.tmdbId} title={show.title} />
+      <RatingButton
+        subject={showSubject}
+        title={show.title}
+        subtitle={show.year}
+        initial={rating}
+        favorite={favorites.has(favoriteRkey(showSubject))}
+      />
     </>
   );
+  const addToList = <AddToList tmdbId={show.tmdbId} title={show.title} />;
+  const watchlistRow = state.listState !== null && state.listState !== "watched";
+  // The show's status, quiet, on the year line.
+  const status = state.listState === "watching" ? "Watching" : state.listState === "watched" ? "Watched" : null;
+  const yearLine = [show.year, status].filter(Boolean).join(" · ");
+
   // null (a regular, too many episodes, unknown person): the plain page.
   const personGroups = personFilter
     ? personEpisodeGroups(show, personFilter.episodes)
@@ -229,9 +243,9 @@ export default async function ShowPage({
               {/* The year, and on the same line, right-aligned, who you
                   follow on tvlog watched it (the avatar stack; its 44px tap
                   area hangs over the line without growing it). */}
-              {(show.year || (state.signedIn && WATCHED_BY_ENABLED)) && (
+              {(yearLine || (state.signedIn && WATCHED_BY_ENABLED)) && (
                 <div className="mt-1 flex min-h-6 items-center justify-between gap-3">
-                  {show.year ? <p className="text-gray-400">{show.year}</p> : <span />}
+                  {yearLine ? <p className="text-gray-400" data-year-line>{yearLine}</p> : <span />}
                   {state.signedIn && WATCHED_BY_ENABLED && (
                     <Suspense fallback={null}>
                       <WatchedBy tmdbId={show.tmdbId} what={show.title} className="-my-2.5" />
@@ -242,25 +256,18 @@ export default async function ShowPage({
               {/* Beside the poster, under the year: the watchlist control
                   and the heart on one line. */}
               {state.signedIn && (
-                <div className="mt-3">
-                  {state.listState ? (
+                <div className="mt-3 space-y-3" data-show-controls>
+                  {watchlistRow && state.listState && (
                     <WatchlistButton
                       tmdbId={show.tmdbId}
                       title={show.title}
                       initialState={state.listState}
-                      extra={heart}
+                      extra={addToList}
                     />
-                  ) : (
-                    <div className="flex items-center gap-5">{heart}</div>
                   )}
-                  <div className="mt-3 flex">
-                    <RatingButton
-                      subject={showSubject}
-                      title={show.title}
-                      subtitle={show.year}
-                      initial={rating}
-                      favorite={favorites.has(favoriteRkey(showSubject))}
-                    />
+                  <div className="flex items-center gap-5">
+                    {heartAndRating}
+                    {!watchlistRow && addToList}
                   </div>
                 </div>
               )}

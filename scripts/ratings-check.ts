@@ -404,6 +404,15 @@ console.log("History's Rating filter in the sheet");
   }
 }
 
+console.log("show page controls: two rows, status on the year line");
+{
+  const page = fs.readFileSync(new URL("../src/app/show/[tmdbId]/page.tsx", import.meta.url), "utf8");
+  const wb = fs.readFileSync(new URL("../src/components/WatchlistButton.tsx", import.meta.url), "utf8");
+  check("row 1: the watchlist control with add-to-list beside it", /<WatchlistButton[\s\S]{0,200}extra=\{addToList\}/.test(page));
+  check("row 2: heart then rating; add-to-list joins it when there is no watchlist control", /<FavoriteButton[\s\S]{0,300}<RatingButton/.test(page) && /\{heartAndRating\}\s*\{!watchlistRow && addToList\}/.test(page));
+  check("the status is on the year line, not in the watchlist control", /const yearLine = \[show\.year, status\]/.test(page) && !/>Watching</.test(wb) && !/>Watched</.test(wb));
+}
+
 setWriteListener(undefined);
 console.log(failures ? `\n${failures} FAILED` : "\nall ok");
 process.exit(failures ? 1 : 0);

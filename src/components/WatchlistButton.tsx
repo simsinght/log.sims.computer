@@ -16,7 +16,8 @@ export default function WatchlistButton({
   tmdbId: number;
   title: string;
   initialState: ShowListState;
-  // Drawn on the control's line, right after it (the show's heart).
+  // Drawn on the control's line, right after it (add to list). The show's
+  // status ("Watching" / "Watched") is the page's, on the year line.
   extra?: ReactNode;
 }) {
   const router = useRouter();
@@ -24,14 +25,10 @@ export default function WatchlistButton({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // A fully watched show isn't a watchlist candidate: say so, plainly.
+  // A fully watched show isn't a watchlist candidate: no button (the page
+  // says "Watched" on the year line), just what goes beside it.
   if (state === "watched") {
-    return (
-      <div className="flex items-center gap-5">
-        <p className="text-sm text-gray-400">Watched</p>
-        {extra}
-      </div>
-    );
+    return extra ? <div className="flex items-center gap-5">{extra}</div> : null;
   }
 
   async function add() {
@@ -95,7 +92,6 @@ export default function WatchlistButton({
         {onWatchlist ? "On Watchlist" : "Watchlist"}
       </button>
       {extra}
-      {state === "watching" && <span className="text-sm text-gray-400">Watching</span>}
       {error && <span className="text-xs text-red-300">{error}</span>}
     </div>
   );
