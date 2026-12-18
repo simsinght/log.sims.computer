@@ -7,7 +7,6 @@ import type { EpisodeWatch } from "@/lib/watchIndex";
 import { notesHref } from "@/lib/routes";
 import NotesTabs from "@/components/NotesTabs";
 import WatchedByLine from "@/components/WatchedByLine";
-import { fixtureWatchers, watchedByFixtureCount } from "@/lib/watchedByFixture";
 import { WATCHED_BY_ENABLED, friendsOnlyHere, mergeNotes, ownAsAuthor, ownNotesHere, publicNotesHere, watchedByHere } from "@/lib/notesHere";
 import { EpisodeNotes } from "@/components/DiaryNotes";
 import { getAuthedAgent } from "@/lib/atproto/agent";
@@ -138,10 +137,7 @@ export async function WatchedBy({
   try {
     const viewer = (await getSession()).did;
     if (!viewer) return null;
-    const fixture = watchedByFixtureCount();
-    const { people, total } = fixture
-      ? { people: fixtureWatchers(fixture), total: fixture }
-      : await watchedByHere(viewer, { tmdbId, season, episode });
+    const { people, total } = await watchedByHere(viewer, { tmdbId, season, episode });
     if (people.length === 0) return null;
     return <WatchedByLine people={people} total={total} what={what} className={className} />;
   } catch {

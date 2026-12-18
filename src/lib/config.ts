@@ -168,8 +168,3 @@ export function buildInfo(): { commit: string; id: string } {
     id: process.env.TVLOG_BUILD_ID || "unknown",
   };
 }
-
-/** Trial only: TVLOG_WATCHED_BY_FIXTURE=<n> (debug routes on) makes "Watched by" show n fixture people. */
-export function watchedByFixtureEnv(): string | undefined {
-  return process.env.TVLOG_WATCHED_BY_FIXTURE?.trim() || undefined;
-}
