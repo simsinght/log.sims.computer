@@ -163,7 +163,18 @@ export default async function SeasonPage({
                 </Link>
               )}
               <h1 className="mt-1 text-2xl font-bold leading-tight tracking-tight sm:text-3xl">
-                {season.name}
+                {/* With the show's line gone, the title is the way to the show. */}
+                {repeatsShow ? (
+                  <Link
+                    href={showHref(show.tmdbId)}
+                    prefetch={false}
+                    className="transition-colors hover:text-white"
+                  >
+                    {season.name}
+                  </Link>
+                ) : (
+                  season.name
+                )}
               </h1>
               <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-gray-500">
                 <span>
