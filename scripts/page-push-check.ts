@@ -32,9 +32,9 @@ check("skipped with reduced motion", /prefers-reduced-motion: reduce\)"\)\.match
 check("skipped where unsupported", /typeof el\.animate !== "function" \|\| !CSS\.supports\("overflow", "clip"\)/.test(pp));
 check("skipped off the top or under a scroll lock", /window\.scrollY > 1 \|\| document\.body\.style\.position === "fixed"/.test(pp));
 check("runs in the layout phase (before paint, after Next's scroll to top)", /useLayoutEffect\(\(\) => \{\s*if \(!PAGE_PUSH \|\| shown\.current === pathname\) return;/.test(pp));
-check("short (200-400ms), transform only", (() => {
+check("about half a second at most (200-600ms), transform only", (() => {
   const ms = Number(pp.match(/PAGE_PUSH_MS = (\d+)/)?.[1]);
-  return ms >= 200 && ms <= 400 && /translate3d\(100%, 0, 0\)/.test(pp);
+  return ms >= 200 && ms <= 600 && /translate3d\(100%, 0, 0\)/.test(pp);
 })());
 check("everything put back at the end, and when cut short", /anim\.onfinish = end;\s*anim\.oncancel = end;/.test(pp) && /el\.style\.height = "";/.test(pp) && /anim\.cancel\(\);\s*end\(\);/.test(pp));
 check("titles pulled into the header stay above it mid-push; hero pages keep the wordmark on top", /if \(!el\.querySelector\("\.hero-under-header"\)\) \{\s*el\.style\.position = "relative";\s*el\.style\.zIndex = "41";/.test(pp) && /el\.style\.zIndex = "";/.test(pp));

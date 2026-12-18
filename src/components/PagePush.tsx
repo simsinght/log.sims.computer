@@ -9,8 +9,8 @@ import { usePathname } from "next/navigation";
  */
 export const PAGE_PUSH = true;
 
-/** iOS-like: about the length of a native push, with its quick-out ease. */
-export const PAGE_PUSH_MS = 300;
+/** How long a push takes: a little slower than a native push (tried on the phone), with its quick-out ease. */
+export const PAGE_PUSH_MS = 450;
 const EASING = "cubic-bezier(0.32, 0.72, 0, 1)";
 
 /**
@@ -48,7 +48,7 @@ function samePath(a: string, b: string): boolean {
 
 /**
  * Forward navigation as a native push: the new page slides in from the
- * right over the app background, ~300ms, while the header and floating
+ * right over the app background (PAGE_PUSH_MS), while the header and floating
  * buttons (outside this wrapper, in AppChrome) stay put. Enter only: the old
  * page is already gone when the new one commits.
  *

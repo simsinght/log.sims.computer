@@ -109,7 +109,7 @@ const settle = (page) => page.waitForTimeout(700);
     await settle(page);
     const rec = await page.evaluate(() => window.__pushes);
     check("forward tap: one push", rec.length === 1, JSON.stringify(rec));
-    check("the push slides in from the right, ~300ms", rec[0]?.keyframes.includes("translate3d(100%") && rec[0]?.duration >= 200 && rec[0]?.duration <= 400);
+    check("the push slides in from the right, 200-600ms", rec[0]?.keyframes.includes("translate3d(100%") && rec[0]?.duration >= 200 && rec[0]?.duration <= 600);
     const after = await page.evaluate(() => {
       const outer = document.querySelector("[data-page-push]");
       const inner = outer.firstElementChild;
@@ -200,7 +200,7 @@ if (FRAMES_DIR) {
     const third = await pickLink(page);
     await third.el.click();
     await page.waitForFunction(() => Boolean(window.__held), null, { timeout: 30_000 });
-    for (const t of [0, 40, 80, 120, 160, 200, 240, 300]) {
+    for (const t of [0, 60, 120, 180, 240, 300, 360, 450]) {
       await page.evaluate((ms) => {
         window.__held.currentTime = ms;
       }, t);
