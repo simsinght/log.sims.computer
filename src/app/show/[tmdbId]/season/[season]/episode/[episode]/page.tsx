@@ -247,11 +247,14 @@ export default async function EpisodePage({
               </CrumbLink>
             </p>
             {/* The show and season pages' plain icon; its 44px tap target
-                is pulled back in, so the glyph's edge is on the gutter. */}
+                is pulled back in, so the glyph's edge is on the gutter. It
+                rides 18px above the breadcrumb line, so there is air between
+                it and the Log pill under it and the two tap targets don't
+                overlap. */}
             <ShareButton
               title={`${show.title} — ${label} · ${name}`}
               path={episodeHref(show.tmdbId, seasonNumber, episodeNumber)}
-              className="pointer-events-auto -m-[11px] shrink-0 p-[11px]"
+              className="pointer-events-auto -m-[11px] shrink-0 -translate-y-[18px] p-[11px]"
             />
           </div>
         </div>
