@@ -150,8 +150,9 @@ function CopyMenu({
  * The held text drawn again over the dimmed page, exactly where it is, with
  * nothing around it (no panel, border or padding): a copy of the element
  * (its own classes carry the type; its color is read from the original).
+ * Also the home's Next up card (components/NextUpMenu), drawn the same way.
  */
-function TextLift({ target, box }: { target: HTMLElement; box: DOMRect }) {
+export function TextLift({ target, box }: { target: HTMLElement; box: DOMRect }) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const host = ref.current;

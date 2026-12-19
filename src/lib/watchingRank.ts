@@ -154,7 +154,17 @@ export function nextUpCandidates<T extends { tmdbId: number }>(
 }
 
 /** Next up never shows fewer than this many cards while there are shows to fill it. */
-export const NEXT_UP_FLOOR = 3;
+export const NEXT_UP_FLOOR = 4;
+
+/**
+ * Next up's inputs without the shows the user took out of it ("Remove from
+ * Next up": the shelf item's nextUpHiddenAt, read as `nextUpHidden`). Applied
+ * before everything above, so a removed show is never a card, a watchlist
+ * bump or floor padding, and the floor pads from what is left.
+ */
+export function shownInNextUp<T extends { nextUpHidden?: boolean }>(items: T[]): T[] {
+  return items.filter((i) => !i.nextUpHidden);
+}
 
 /**
  * The floor's pool: shows started but not finished (at least one watched
