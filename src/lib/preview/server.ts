@@ -120,14 +120,27 @@ export async function cardResponse(pathname: string, headers: Headers): Promise<
     if (!data) return fallback(target.kind === "note" ? MISSING_NOTE : MISSING);
     const started = performance.now();
     try {
-      const [photo, poster, avatar] = await Promise.all([
+      const [photo, poster, avatar, ...posterImages] = await Promise.all([
         fetchCardImage(data.photo),
         fetchCardImage(data.poster),
         fetchCardImage(data.note?.avatar ?? null),
+        ...(data.posters ?? []).map((u) => fetchCardImage(u)),
       ]);
-      const bytes = await renderCard({ layout: data.layout, text: data.text, photo, poster, note: data.note, avatar });
+      // A poster that failed is left out; none left: the plain avatar card.
+      const posters = posterImages.filter((p): p is string => p !== null);
+      const layout = data.layout === "profile" && posters.length === 0 ? "avatar" : data.layout;
+      const bytes = await renderCard({ layout, text: data.text, photo, poster, note: data.note, avatar, posters });
       cache.put(key, bytes);
       count("preview.cardRenders");
+      if (target.kind === "profile") {
+        count(
+          layout === "avatar"
+            ? "preview.profilePostersNone"
+            : data.posterSource === "recent"
+              ? "preview.profilePostersRecent"
+              : "preview.profilePostersFavorites",
+        );
+      }
       return card(bytes, target, "drawn");
     } catch (err) {
       console.error("[preview] card render failed", { kind: target.kind, error: (err as Error)?.name ?? "unknown" });

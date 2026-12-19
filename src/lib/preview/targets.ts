@@ -37,6 +37,13 @@ export type ImageTarget =
 // Bump when the card design changes: it is part of the disk cache key and of
 // the og:image URL (?v=), so CDNs and crawlers fetch the new image.
 export const CARD_VERSION = 1;
+// Profile cards have their own (v2: favorites' posters under the name).
+export const PROFILE_CARD_VERSION = 2;
+
+/** The design version of a card. */
+export function cardVersion(t: ImageTarget): number {
+  return t.kind === "profile" ? PROFILE_CARD_VERSION : CARD_VERSION;
+}
 
 const ID = "([1-9]\\d{0,8})"; // TMDB ids, as the pages parse them (parseRouteInt)
 const SEASON = "(0|[1-9]\\d{0,2})"; // season 0 = specials
@@ -148,12 +155,12 @@ export function imagePath(t: ImageTarget): string {
 
 /** The og:image path, versioned so a design change reaches CDN and crawler caches. */
 export function ogImageUrl(t: ImageTarget): string {
-  return `${imagePath(t)}?v=${CARD_VERSION}`;
+  return `${imagePath(t)}?v=${cardVersion(t)}`;
 }
 
 /** The disk-cache key for a card (versioned). */
 export function imageCacheKey(t: ImageTarget): string {
-  return `v${CARD_VERSION}:${imagePath(t)}`;
+  return `v${cardVersion(t)}:${imagePath(t)}`;
 }
 
 /** A signed-out GET of a shareable page is answered with its preview shell at this internal path. */
