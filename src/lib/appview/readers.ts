@@ -989,7 +989,7 @@ export function watchingInputsFromIndex(store: Store, did: string, nowMs: number
     items: toCurrentlyWatching(items),
     lastWatched,
     recentAdds: toRecentWatchlistAdds(watchlist, watchlistAddsSinceMs(nowMs)),
-    // Next up's floor only (fewer than three cards): the same query over the
+    // Next up's floor only (fewer than four cards): the same query over the
     // whole history, run only then.
     olderLastWatched: () => lastWatchedSince(0),
   };

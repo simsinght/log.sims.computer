@@ -29,6 +29,7 @@ import {
   nextUpCandidates,
   pickNextUpCards,
   recentInProgress,
+  shownInNextUp,
   watchlistAddsSinceMs,
 } from "@/lib/watchingRank";
 import type { WatchlistAdd } from "@/lib/atproto/records";
@@ -236,9 +237,13 @@ export async function watchingFrom(
   // below). Absent: `lastWatched` serves.
   olderLastWatched?: () => Map<number, number>,
 ): Promise<WatchingResult> {
-  const recent = recentInProgress(items, lastWatched, nowMs);
+  // Shows the user removed from Next up (records.ts setNextUpHidden) are left
+  // out of everything here, the counts below included: the rest of the app
+  // (show page, profile, watchlist) still sees them as before.
+  const shown = shownInNextUp(items);
+  const recent = recentInProgress(shown, lastWatched, nowMs);
   const today = new Date(nowMs).toISOString().slice(0, 10);
-  const candidates = nextUpCandidates<CurrentlyWatchingItem>(recent, lastWatched, recentAdds, nowMs);
+  const candidates = nextUpCandidates<CurrentlyWatchingItem>(recent, lastWatched, shownInNextUp(recentAdds), nowMs);
   const toCard = async (item: CurrentlyWatchingItem, fromWatchlist: boolean) => {
     const computed = await computeNext(item, today, fromWatchlist);
     if (!computed) return null;
@@ -254,7 +259,7 @@ export async function watchingFrom(
       seasonEpisodeCounts: computed.seasonEpisodeCounts,
     } satisfies WatchingShow;
   };
-  // Fewer than three cards: topped up with shows started long ago, most
+  // Fewer than four cards (NEXT_UP_FLOOR): topped up with shows started long ago, most
   // recently watched first (./watchingRank pickNextUpCards). Their last
   // watches beyond the 180-day window come from `olderLastWatched`, asked
   // only then (the index's whole-history query; the PDS map already holds
@@ -264,11 +269,11 @@ export async function watchingFrom(
     ({ item, fromWatchlist }) => toCard(item, fromWatchlist),
     () =>
       floorPool(
-        items,
+        shown,
         olderLastWatched ? olderLastWatched() : lastWatched,
         new Set(candidates.map((c) => c.item.tmdbId)),
       ),
     (item) => toCard(item, false),
   );
-  return { shows, inProgressCount: items.length, recentCount: recent.length };
+  return { shows, inProgressCount: shown.length, recentCount: recent.length };
 }
