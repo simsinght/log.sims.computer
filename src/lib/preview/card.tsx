@@ -12,8 +12,8 @@
  *  - avatar: a profile: the avatar in a large circle, the name, "@handle".
  *    With posters (./profilePosters.ts: favorites, else recent watches) the
  *    same layout sits on a quiet backdrop: a faint gradient of the posters'
- *    colours and the posters themselves, very dim, in a loose row behind
- *    the name and handle (./scatter.ts), under a scrim that is darkest
+ *    colours and the posters themselves, dim, in a loose cluster around
+ *    and behind the name, handle and avatar (./scatter.ts), under a scrim that is darkest
  *    behind the avatar and text. No posters: the plain dark card.
  * Every card has the small tvlog mark (icon + wordmark) top-left and no
  * tagline. A missing photo just leaves the dark background.
@@ -409,7 +409,7 @@ function PosterBackdrop({ images, colors }: { images: string[]; colors: Rgb[] | 
               top: slot.y,
               borderRadius: 6,
               objectFit: "cover",
-              opacity: 0.25,
+              opacity: 0.35,
               ...(slot.rot ? { transform: `rotate(${slot.rot}deg)` } : {}),
             }}
           />

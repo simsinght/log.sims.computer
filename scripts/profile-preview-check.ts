@@ -223,10 +223,14 @@ console.log("spots");
   const box = (s: { x: number; y: number; w: number }) => ({ l: s.x, t: s.y, r: s.x + s.w, b: s.y + s.w * 1.5 });
   // Fully on the card (a few px of tilt aside).
   check("every spot on the card", SLOTS.every((s) => { const b = box(s); return b.l >= 0 && b.t >= 0 && b.r <= 1200 && b.b <= 630; }), SLOTS);
-  // Six: behind the words (each crosses the name/handle band, x 475-1150, y 250-390), left to right.
+  // Six: spread round the name, not clustered on one side: some left and
+  // some right of the name's middle, some above and some below the handle.
   const six = spreadSlots(6).map(box);
-  check("six posters sit behind the name and handle", six.every((b) => b.r > 475 && b.l < 1150 && b.t < 250 && b.b > 390), six);
-  check("... in a row from the left", six.every((b, i) => i === 0 || b.l > six[i - 1].l));
+  const cx = (b: { l: number; r: number }) => (b.l + b.r) / 2;
+  const cy = (b: { t: number; b: number }) => (b.t + b.b) / 2;
+  check("six posters spread left and right", six.some((b) => cx(b) < 600) && six.some((b) => cx(b) > 800), six);
+  check("... and up and down", six.some((b) => cy(b) < 250) && six.some((b) => cy(b) > 420), six);
+  check("the first poster sits behind the name", six[0].l < 600 && six[0].r > 600 && six[0].t < 290 && six[0].b > 330, six[0]);
   check("no spot reaches the mark", SLOTS.every((s) => { const b = box(s); return !(b.l < 200 && b.t < 100); }));
 }
 
