@@ -1,8 +1,9 @@
 /**
  * Offline checks for the profile link-preview card's backdrop posters
  * (src/lib/preview/profilePosters.ts): which posters sit behind a profile's
- * card (their Favorites row's kind and order first, topped up with Recently
- * watched, else none), that the selection is
+ * card (their Favorites row's kind and order only; Recently watched only
+ * without favorites; else none), where they go (./scatter.ts: each once,
+ * spread), that the selection is
  * stable, bounded and deduplicated, that only TMDB URLs survive, that an
  * account the index doesn't hold gets none, that recent watches need the
  * index to serve the diary, that a TMDB cache miss is just a missing
@@ -11,6 +12,7 @@
  * Run: node scripts/profile-preview-check.ts
  */
 import { backdropColors, backdropTone, tileColor, type Rgb } from "../src/lib/preview/tint.ts";
+import { SLOTS, SPREAD_ORDER, spreadSlots } from "../src/lib/preview/scatter.ts";
 import { BACKDROP_MAX, cardPosterUrl, profilePosters, rowKind, type PosterFavorite, type PosterKind, type ProfilePosterSources } from "../src/lib/preview/profilePosters.ts";
 import { CARD_VERSION, PROFILE_CARD_VERSION, imageCacheKey, ogImageUrl } from "../src/lib/preview/targets.ts";
 
@@ -96,7 +98,7 @@ const small = (f: string) => tmdb(f, "w92");
 const NONE = { backdrop: [], favorites: 0, recent: 0 };
 const ids = (n: number, from = 1) => Array.from({ length: n }, (_, i) => i + from);
 
-console.log("favorites first");
+console.log("favorites");
 {
   const shows = ids(18).map((i) => fav(i, tmdb(`p${i}`, "w500")));
   const r = await profilePosters(DID, sources({ favs: { show: shows } }));
@@ -137,7 +139,7 @@ console.log("favorites first");
   check("bounded: at most sixteen favorites read", log.includes("favorites:show:16") && !log.some((l) => l.startsWith("tmdb")), log);
 }
 
-console.log("topped up with recent watches");
+console.log("recent watches only without favorites");
 const RECENT: World = {
   recent: [
     { tmdbId: 101, season: 2 },
@@ -154,22 +156,17 @@ const RECENT: World = {
     same(r, { backdrop: [small("r1s2"), small("r2")], favorites: 0, recent: 2 }),
     r,
   );
-  const few = await profilePosters(DID, sources({ ...RECENT, favs: { show: [fav(9, tmdb("f9")), fav(8, tmdb("f8"))] } }));
-  check(
-    "a few favorites: favorites first, then recent",
-    same(few, { backdrop: [small("f9"), small("f8"), small("r1s2"), small("r2")], favorites: 2, recent: 2 }),
-    few,
-  );
-  const dup = await profilePosters(DID, sources({ ...RECENT, favs: { show: [fav(102, tmdb("r2"))] } }));
-  check("a recent show already among the favorites isn't repeated", same(dup.backdrop, [small("r2"), small("r1s2")]), dup);
   const log: string[] = [];
-  const full = await profilePosters(DID, sources({ ...RECENT, favs: { show: ids(14).map((i) => fav(i, tmdb(`p${i}`))) } }, log));
-  check("fourteen favorites: no recent read at all", full.recent === 0 && !log.some((l) => l.startsWith("recent")), { full, log });
+  const few = await profilePosters(DID, sources({ ...RECENT, favs: { show: [fav(9, tmdb("f9")), fav(8, tmdb("f8"))] } }, log));
+  check("any favorites: favorites only, never topped up", same(few, { backdrop: [small("f9"), small("f8")], favorites: 2, recent: 0 }), few);
+  check("... and recent watches aren't even read", !log.some((l) => l.startsWith("recent")), log);
+  const noPoster = await profilePosters(DID, sources({ ...RECENT, favs: { show: [fav(77, null)] } }));
+  check("favorites without any poster count as none: recently watched", noPoster.recent === 2 && noPoster.favorites === 0, noPoster);
   const many = await profilePosters(
     DID,
     sources({ favs: {}, recent: ids(20).map((i) => ({ tmdbId: i, season: 1 })), shows: Object.fromEntries(ids(20).map((i) => [i, { posterPath: `/x${i}.jpg` }])) }),
   );
-  check("at most fourteen in all", many.backdrop.length === 14, many);
+  check("at most fourteen", many.backdrop.length === 14, many);
 }
 {
   const notReady = await profilePosters(DID, sources({ ...RECENT, favs: {}, ready: false }));
@@ -177,7 +174,7 @@ const RECENT: World = {
   const space = await profilePosters(DID, sources({ ...RECENT, favs: {}, account: { routing: "space", favoritesIndexedAt: 1 } }));
   check("a diary in a space: no recent", same(space, NONE), space);
   const spaceFavs = await profilePosters(DID, sources({ ...RECENT, favs: { show: [fav(9, tmdb("f9"))] }, account: { routing: "space", favoritesIndexedAt: 1 } }));
-  check("a diary in a space with favorites: the favorites only", same(spaceFavs, { backdrop: [small("f9")], favorites: 1, recent: 0 }), spaceFavs);
+  check("a diary in a space with favorites: the favorites", same(spaceFavs, { backdrop: [small("f9")], favorites: 1, recent: 0 }), spaceFavs);
 }
 {
   const log: string[] = [];
@@ -211,6 +208,32 @@ console.log("backdrop colours");
   const c = tileColor(px, 2, 0, 2, 1);
   check("a tile's colour leans to its saturated pixels over black", c[0] > 150 && c[1] < 30, c);
   check("an empty tile is black, not NaN", same(tileColor(new Uint8Array(0), 0, 0, 0, 0), [0, 0, 0]));
+}
+
+console.log("spots");
+{
+  check("fourteen spots", SLOTS.length === 14 && BACKDROP_MAX === SLOTS.length);
+  check("the spread order takes every spot once", same([...SPREAD_ORDER].sort((x, y) => x - y), ids(14, 0)), SPREAD_ORDER);
+  for (const n of [0, 1, 3, 6, 9, 14]) {
+    const got = spreadSlots(n);
+    check(`${n} posters: ${n} distinct spots (each poster once)`, got.length === n && new Set(got).size === n);
+  }
+  check("more posters than spots: every spot once", spreadSlots(20).length === 14);
+  check("deterministic", same(spreadSlots(6), spreadSlots(6)));
+  // Six: balanced round the card, not clustered: spots above and below the
+  // middle, and left and right of centre.
+  const six = spreadSlots(6).map((s) => [s.x + s.w / 2, s.y + s.w * 0.75]);
+  const top = six.filter(([, y]) => y < 315).length;
+  const left = six.filter(([x]) => x < 600).length;
+  check("six spread: half above the middle, half left of centre (within one)", Math.abs(top - 3) <= 1 && Math.abs(left - 3) <= 1, six);
+  // Clear of the mark (top-left corner) and the avatar and name band.
+  const clear = SLOTS.every((s) => {
+    const [cx, cy] = [s.x + s.w / 2, s.y + s.w * 0.75];
+    const onMark = cx < 220 && cy < 120;
+    const onPerson = cx > 100 && cx < 1000 && cy > 160 && cy < 470;
+    return !onMark && !onPerson;
+  });
+  check("no spot sits on the mark, the avatar or the name", clear);
 }
 
 console.log("card URL and cache key");

@@ -10,7 +10,7 @@
  *    the right.
  *  - portrait: a TMDB person: their photo on the left, the name.
  *  - avatar: a profile: the avatar in a large circle, the name, "@handle".
- *    With posters (./profilePosters.ts: favorites, then recent watches) the
+ *    With posters (./profilePosters.ts: favorites, else recent watches) the
  *    same layout sits on a quiet backdrop: a faint gradient of the posters'
  *    colours and the posters themselves, small, dim and scattered, under
  *    a scrim that is darkest behind the avatar and text. No posters: the
@@ -30,6 +30,7 @@ import { ImageResponse } from "next/og";
 import { decodePng } from "./png";
 import { encodeJpeg } from "./jpeg";
 import { backdropColors, backdropTone, tileColor, type Rgb } from "./tint";
+import { spreadSlots } from "./scatter";
 import type { CardLayout } from "./data";
 import type { PreviewText } from "./meta";
 
@@ -374,51 +375,17 @@ function Layer({ children, style }: { children?: ReactNode; style?: CSSPropertie
   );
 }
 
-/** Where a small backdrop poster goes: its left, top, width (2:3) and tilt. */
-interface Slot {
-  x: number;
-  y: number;
-  w: number;
-  rot: number;
-}
-
-// A loose scatter around the edges, sizes varied, slightly tilted;
-// hand-placed (fixed, so a card is the same for the same posters) clear of
-// the mark, the avatar and the name. Favorites take the first slots.
-const SLOTS: Slot[] = [
-  { x: 250, y: 18, w: 72, rot: -6 },
-  { x: 420, y: -36, w: 96, rot: 4 },
-  { x: 600, y: 30, w: 64, rot: -3 },
-  { x: 760, y: -20, w: 88, rot: 7 },
-  { x: 930, y: 40, w: 70, rot: -5 },
-  { x: 1080, y: -10, w: 100, rot: 3 },
-  { x: 1110, y: 190, w: 76, rot: -7 },
-  { x: 1050, y: 400, w: 90, rot: 5 },
-  { x: 880, y: 470, w: 72, rot: -4 },
-  { x: 690, y: 500, w: 98, rot: 6 },
-  { x: 500, y: 460, w: 66, rot: -6 },
-  { x: 330, y: 520, w: 86, rot: 3 },
-  { x: 120, y: 500, w: 74, rot: -5 },
-  { x: -24, y: 380, w: 92, rot: 6 },
-];
-// The order slots are filled in, so a handful of posters still spreads
-// round the card (favorites first: the top right, then the bottom, ...).
-const SLOT_SPREAD = [5, 9, 1, 12, 7, 3, 11, 0, 8, 4, 13, 6, 2, 10];
-
 /**
  * The profile card's backdrop, under the unchanged avatar layout: a faint
  * gradient of the posters' colours, the posters small and dim in their
- * slots (favorites first; each once, or twice when there are only a few),
- * then a
+ * spots (./scatter.ts), then a
  * scrim darkest behind the avatar and the text.
  */
 function PosterBackdrop({ images, colors }: { images: string[]; colors: Rgb[] | null }) {
   const tones = colors?.length ? backdropColors(colors).map((c) => backdropTone(c, 0.3, 0.6)) : null;
   const stops = tones ? (tones.length === 1 ? [tones[0], BG] : tones) : null;
-  // Each poster once; only a handful (under seven) fill twice their number
-  // of slots, spread round the card, so the card doesn't look empty.
-  const n = images.length;
-  const slots = SLOT_SPREAD.slice(0, Math.min(SLOTS.length, n >= 7 ? n : n * 2)).map((i) => SLOTS[i]);
+  // Each poster once, in spots spread evenly round the card.
+  const slots = spreadSlots(images.length);
   return (
     <>
       <Layer
@@ -433,7 +400,7 @@ function PosterBackdrop({ images, colors }: { images: string[]; colors: Rgb[] | 
           // eslint-disable-next-line @next/next/no-img-element, jsx-a11y/alt-text
           <img
             key={i}
-            src={images[(i + Math.floor(i / n)) % n]}
+            src={images[i]}
             width={slot.w}
             height={Math.round(slot.w * 1.5)}
             style={{

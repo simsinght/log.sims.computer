@@ -4,16 +4,17 @@
  * nothing else (the appview index and the TMDB cache; never their PDS, never
  * a TMDB request).
  *
- * They sit dimmed behind the card's unchanged avatar, name and handle:
- *  - their Favorites row first: the kind the row shows (shows, else
- *    seasons, else episodes; favoriteRowKind), in the row's order
- *    (positioned first, then newest);
- *  - topped up to BACKDROP_MAX with their Recently watched (newest first,
- *    one per show), only when the index serves their diary (public repo,
- *    ready; the profile page's own rule, src/lib/social/person.ts fromIndex);
+ * They sit dimmed behind the card's unchanged avatar, name and handle, each
+ * drawn once:
+ *  - their Favorites row, and nothing else, when any favorite has a poster:
+ *    the kind the row shows (shows, else seasons, else episodes;
+ *    favoriteRowKind), in the row's order (positioned first, then newest);
+ *  - no favorites: their Recently watched (newest first, one per show),
+ *    only when the index serves their diary (public repo, ready; the
+ *    profile page's own rule, src/lib/social/person.ts fromIndex);
  *  - neither: none (the plain dark card).
- * Stable for a given set of favorites and recent watches, so the card's
- * caches stay valid.
+ * At most BACKDROP_MAX, the card's slot count. Stable for a given set of
+ * favorites (or recent watches), so the card's caches stay valid.
  *
  * An account the index doesn't hold gets no posters: nothing is fetched or
  * indexed for a handle a crawler asks about. Favorites and recent watches
@@ -142,11 +143,10 @@ export async function profilePosters(did: string, src: ProfilePosterSources): Pr
   const acct = src.store.getAccount(did);
   if (!acct) return none;
 
+  // Their favorites, and only those, when any has a poster.
   const favs = acct.favoritesIndexedAt != null ? (await favoritePosters(did, src)).map(backdropSize) : [];
-  // Topped up with what they watched lately (only when the index serves the diary).
-  const need = BACKDROP_MAX - Math.min(favs.length, BACKDROP_MAX);
-  const recent = need > 0 && acct.routing === "public" && src.diaryReady(did) ? await recentPosters(did, src) : [];
-  const fromFavs = favs.slice(0, BACKDROP_MAX);
-  const extra = recent.filter((u) => !fromFavs.includes(u)).slice(0, need);
-  return { backdrop: [...fromFavs, ...extra], favorites: fromFavs.length, recent: extra.length };
+  if (favs.length) return { backdrop: favs, favorites: favs.length, recent: 0 };
+  // No favorites: what they watched lately (only when the index serves the diary).
+  const recent = acct.routing === "public" && src.diaryReady(did) ? await recentPosters(did, src) : [];
+  return { backdrop: recent, favorites: 0, recent: recent.length };
 }
