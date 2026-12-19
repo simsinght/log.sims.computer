@@ -12,7 +12,7 @@
  * Run: node scripts/profile-preview-check.ts
  */
 import { backdropColors, backdropTone, tileColor, type Rgb } from "../src/lib/preview/tint.ts";
-import { SLOTS, SPREAD_ORDER, spreadSlots } from "../src/lib/preview/scatter.ts";
+import { SLOTS, SPOTS_FOR, spreadSlots } from "../src/lib/preview/scatter.ts";
 import { BACKDROP_MAX, cardPosterUrl, profilePosters, rowKind, type PosterFavorite, type PosterKind, type ProfilePosterSources } from "../src/lib/preview/profilePosters.ts";
 import { CARD_VERSION, PROFILE_CARD_VERSION, imageCacheKey, ogImageUrl } from "../src/lib/preview/targets.ts";
 
@@ -103,13 +103,13 @@ console.log("favorites");
   const shows = ids(18).map((i) => fav(i, tmdb(`p${i}`, "w500")));
   const r = await profilePosters(DID, sources({ favs: { show: shows } }));
   check(
-    "up to eight favorites (one per spot), in the row's order, at the backdrop size",
-    same(r, { backdrop: ids(8).map((i) => small(`p${i}`)), favorites: 8, recent: 0 }),
+    "up to six favorites (one per spot), in the row's order, at the backdrop size",
+    same(r, { backdrop: ids(6).map((i) => small(`p${i}`)), favorites: 6, recent: 0 }),
     r,
   );
   const again = await profilePosters(DID, sources({ favs: { show: shows } }));
   check("stable: the same favorites give the same card", same(r, again));
-  check("BACKDROP_MAX is the card's spot count (eight)", BACKDROP_MAX === SLOTS.length && BACKDROP_MAX === 8);
+  check("BACKDROP_MAX is the card's spot count (six)", BACKDROP_MAX === SLOTS.length && BACKDROP_MAX === 6);
 }
 {
   const log: string[] = [];
@@ -136,7 +136,7 @@ console.log("favorites");
 {
   const log: string[] = [];
   await profilePosters(DID, sources({ favs: { show: Array.from({ length: 40 }, (_, i) => fav(i + 1, tmdb("same"))) }, ready: false }, log));
-  check("bounded: at most twelve favorites read", log.includes("favorites:show:12") && !log.some((l) => l.startsWith("tmdb")), log);
+  check("bounded: at most eight favorites read", log.includes("favorites:show:8") && !log.some((l) => l.startsWith("tmdb")), log);
 }
 
 console.log("recent watches only without favorites");
@@ -166,7 +166,7 @@ const RECENT: World = {
     DID,
     sources({ favs: {}, recent: ids(20).map((i) => ({ tmdbId: i, season: 1 })), shows: Object.fromEntries(ids(20).map((i) => [i, { posterPath: `/x${i}.jpg` }])) }),
   );
-  check("at most eight", many.backdrop.length === 8, many);
+  check("at most six", many.backdrop.length === 6, many);
 }
 {
   const notReady = await profilePosters(DID, sources({ ...RECENT, favs: {}, ready: false }));
@@ -212,13 +212,15 @@ console.log("backdrop colours");
 
 console.log("spots");
 {
-  check("eight spots", SLOTS.length === 8 && BACKDROP_MAX === SLOTS.length);
-  check("the order takes every spot once", same([...SPREAD_ORDER].sort((x, y) => x - y), ids(8, 0)), SPREAD_ORDER);
-  for (const n of [0, 1, 3, 6, 8]) {
+  check("six spots", SLOTS.length === 6 && BACKDROP_MAX === SLOTS.length);
+  check("a spot list for every count 0..6", SPOTS_FOR.length === 7 && SPOTS_FOR.every((xs, n) => xs.length === n && new Set(xs).size === n));
+  check("six posters take the spots in order (the approved card)", same(SPOTS_FOR[6], ids(6, 0)));
+  check("the first poster is always behind the name", SPOTS_FOR.slice(1).every((xs) => xs[0] === 0));
+  for (const n of [0, 1, 2, 3, 4, 5, 6]) {
     const got = spreadSlots(n);
     check(`${n} posters: ${n} distinct spots (each poster once)`, got.length === n && new Set(got).size === n);
   }
-  check("more posters than spots: every spot once", spreadSlots(20).length === 8);
+  check("more posters than spots: every spot once", spreadSlots(20).length === 6);
   check("deterministic", same(spreadSlots(6), spreadSlots(6)));
   const box = (s: { x: number; y: number; w: number }) => ({ l: s.x, t: s.y, r: s.x + s.w, b: s.y + s.w * 1.5 });
   // Fully on the card (a few px of tilt aside).
@@ -230,6 +232,9 @@ console.log("spots");
   const cy = (b: { t: number; b: number }) => (b.t + b.b) / 2;
   check("six posters spread left and right", six.some((b) => cx(b) < 600) && six.some((b) => cx(b) > 800), six);
   check("... and up and down", six.some((b) => cy(b) < 250) && six.some((b) => cy(b) > 420), six);
+  // Two: one each side of the name's middle, not both left.
+  const two = spreadSlots(2).map(box);
+  check("two posters: one left, one right", cx(two[0]) < 700 && cx(two[1]) > 900, two);
   check("the first poster sits behind the name", six[0].l < 600 && six[0].r > 600 && six[0].t < 290 && six[0].b > 330, six[0]);
   check("no spot reaches the mark", SLOTS.every((s) => { const b = box(s); return !(b.l < 200 && b.t < 100); }));
 }

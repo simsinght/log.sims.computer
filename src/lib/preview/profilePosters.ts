@@ -33,10 +33,10 @@ export const POSTER_SIZE = "w342";
 /** The backdrop only needs colour: a small poster. */
 export const BACKDROP_SIZE = "w185";
 // One per backdrop slot (./card.tsx SLOTS), so a full set never repeats.
-export const BACKDROP_MAX = 8;
+export const BACKDROP_MAX = 6;
 // Rows read past BACKDROP_MAX, for favorites without a usable poster or
 // repeating one (episodes of one season share it).
-const READ_MAX = 12;
+const READ_MAX = 8;
 
 export type PosterKind = "show" | "season" | "episode";
 

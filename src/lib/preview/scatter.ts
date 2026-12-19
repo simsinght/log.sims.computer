@@ -1,13 +1,12 @@
 /**
  * Where a profile card's backdrop posters go (pure; ./card.tsx draws them):
- * eight spots in a loose, overlapping cluster around and behind the name,
+ * six spots in a loose, overlapping cluster around and behind the name,
  * handle and avatar, slightly tilted, fully on the card, clear of the mark.
  * The words and the avatar keep their places and are drawn on top; a scrim
- * and low opacity keep the text readable. Each poster is drawn once; with
- * fewer posters than spots, the spots are taken in farthest-point order
- * from the one behind the name, so they spread evenly and the same number
- * of posters always lands in the same places.
- * No imports, for scripts/profile-preview-check.ts.
+ * and low opacity keep the text readable. Each poster is drawn once, at
+ * most six (never busier than six). Which spots fewer posters take is fixed
+ * per count (SPOTS_FOR), chosen to balance the card; the first poster always
+ * sits behind the name. No imports, for scripts/profile-preview-check.ts.
  */
 
 /** A spot: its left, top, width (the poster is 2:3) and tilt in degrees. */
@@ -18,46 +17,28 @@ export interface Slot {
   rot: number;
 }
 
-// Index 0 (behind the name) is taken first.
+// Six posters take these in this order.
 export const SLOTS: readonly Slot[] = [
-  { x: 560, y: 150, w: 180, rot: -4 },
-  { x: 900, y: 190, w: 180, rot: 5 },
-  { x: 30, y: 300, w: 170, rot: -5 },
-  { x: 740, y: 330, w: 170, rot: 6 },
-  { x: 420, y: 330, w: 160, rot: 4 },
-  { x: 1010, y: 360, w: 160, rot: -6 },
-  { x: 300, y: 40, w: 160, rot: 5 },
-  { x: 760, y: 20, w: 160, rot: -5 },
+  { x: 560, y: 150, w: 180, rot: -4 }, // behind the name
+  { x: 30, y: 300, w: 170, rot: -5 }, // left, behind the avatar's edge
+  { x: 1010, y: 360, w: 160, rot: -6 }, // right, low
+  { x: 300, y: 40, w: 160, rot: 5 }, // top, over the avatar
+  { x: 740, y: 330, w: 170, rot: 6 }, // under the handle
+  { x: 760, y: 20, w: 160, rot: -5 }, // top right of the name
 ];
 
-function centre(s: Slot): [number, number] {
-  return [s.x + s.w / 2, s.y + (s.w * 1.5) / 2];
-}
+/** The spots (indexes into SLOTS) for 0..6 posters, in poster order. */
+export const SPOTS_FOR: readonly (readonly number[])[] = [
+  [],
+  [0],
+  [0, 2],
+  [0, 2, 1],
+  [0, 2, 1, 3],
+  [0, 2, 1, 3, 5],
+  [0, 1, 2, 3, 4, 5],
+];
 
-/**
- * The order spots are taken in: the first, then each next one the farthest
- * from those already taken (ties: the lower index).
- */
-export const SPREAD_ORDER: readonly number[] = (() => {
-  const order = [0];
-  const pts = SLOTS.map(centre);
-  while (order.length < SLOTS.length) {
-    let best = -1;
-    let bestD = -1;
-    for (let i = 0; i < SLOTS.length; i++) {
-      if (order.includes(i)) continue;
-      const d = Math.min(...order.map((j) => Math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1])));
-      if (d > bestD) {
-        bestD = d;
-        best = i;
-      }
-    }
-    order.push(best);
-  }
-  return order;
-})();
-
-/** The spots for `n` posters, one each (at most all of them), in poster order. */
+/** The spots for `n` posters, one each (at most six), in poster order. */
 export function spreadSlots(n: number): Slot[] {
-  return SPREAD_ORDER.slice(0, Math.max(0, Math.min(n, SLOTS.length))).map((i) => SLOTS[i]);
+  return SPOTS_FOR[Math.max(0, Math.min(n, SLOTS.length))].map((i) => SLOTS[i]);
 }
