@@ -94,7 +94,7 @@ check("else seasons", rowKind({ show: 0, season: 1, episode: 3 }) === "season");
 check("else episodes", rowKind({ show: 0, season: 0, episode: 2 }) === "episode");
 check("none", rowKind({ show: 0, season: 0, episode: 0 }) === null);
 
-const small = (f: string) => tmdb(f, "w92");
+const small = (f: string) => tmdb(f, "w185");
 const NONE = { backdrop: [], favorites: 0, recent: 0 };
 const ids = (n: number, from = 1) => Array.from({ length: n }, (_, i) => i + from);
 
@@ -103,13 +103,13 @@ console.log("favorites");
   const shows = ids(18).map((i) => fav(i, tmdb(`p${i}`, "w500")));
   const r = await profilePosters(DID, sources({ favs: { show: shows } }));
   check(
-    "up to fourteen favorites (one per slot), in the row's order, small",
-    same(r, { backdrop: ids(14).map((i) => small(`p${i}`)), favorites: 14, recent: 0 }),
+    "up to eight favorites (one per spot), in the row's order, at the backdrop size",
+    same(r, { backdrop: ids(8).map((i) => small(`p${i}`)), favorites: 8, recent: 0 }),
     r,
   );
   const again = await profilePosters(DID, sources({ favs: { show: shows } }));
   check("stable: the same favorites give the same card", same(r, again));
-  check("BACKDROP_MAX is fourteen (the card's slot count)", BACKDROP_MAX === 14);
+  check("BACKDROP_MAX is the card's spot count (eight)", BACKDROP_MAX === SLOTS.length && BACKDROP_MAX === 8);
 }
 {
   const log: string[] = [];
@@ -136,7 +136,7 @@ console.log("favorites");
 {
   const log: string[] = [];
   await profilePosters(DID, sources({ favs: { show: Array.from({ length: 40 }, (_, i) => fav(i + 1, tmdb("same"))) }, ready: false }, log));
-  check("bounded: at most sixteen favorites read", log.includes("favorites:show:16") && !log.some((l) => l.startsWith("tmdb")), log);
+  check("bounded: at most twelve favorites read", log.includes("favorites:show:12") && !log.some((l) => l.startsWith("tmdb")), log);
 }
 
 console.log("recent watches only without favorites");
@@ -166,7 +166,7 @@ const RECENT: World = {
     DID,
     sources({ favs: {}, recent: ids(20).map((i) => ({ tmdbId: i, season: 1 })), shows: Object.fromEntries(ids(20).map((i) => [i, { posterPath: `/x${i}.jpg` }])) }),
   );
-  check("at most fourteen", many.backdrop.length === 14, many);
+  check("at most eight", many.backdrop.length === 8, many);
 }
 {
   const notReady = await profilePosters(DID, sources({ ...RECENT, favs: {}, ready: false }));
@@ -212,13 +212,13 @@ console.log("backdrop colours");
 
 console.log("spots");
 {
-  check("fourteen spots", SLOTS.length === 14 && BACKDROP_MAX === SLOTS.length);
-  check("the spread order takes every spot once", same([...SPREAD_ORDER].sort((x, y) => x - y), ids(14, 0)), SPREAD_ORDER);
-  for (const n of [0, 1, 3, 6, 9, 14]) {
+  check("eight spots", SLOTS.length === 8 && BACKDROP_MAX === SLOTS.length);
+  check("the spread order takes every spot once", same([...SPREAD_ORDER].sort((x, y) => x - y), ids(8, 0)), SPREAD_ORDER);
+  for (const n of [0, 1, 3, 6, 8]) {
     const got = spreadSlots(n);
     check(`${n} posters: ${n} distinct spots (each poster once)`, got.length === n && new Set(got).size === n);
   }
-  check("more posters than spots: every spot once", spreadSlots(20).length === 14);
+  check("more posters than spots: every spot once", spreadSlots(20).length === 8);
   check("deterministic", same(spreadSlots(6), spreadSlots(6)));
   // Six: balanced round the card, not clustered: spots above and below the
   // middle, and left and right of centre.
