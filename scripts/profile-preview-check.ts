@@ -98,16 +98,16 @@ const ids = (n: number, from = 1) => Array.from({ length: n }, (_, i) => i + fro
 
 console.log("favorites first");
 {
-  const shows = ids(14).map((i) => fav(i, tmdb(`p${i}`, "w500")));
+  const shows = ids(18).map((i) => fav(i, tmdb(`p${i}`, "w500")));
   const r = await profilePosters(DID, sources({ favs: { show: shows } }));
   check(
-    "up to twelve favorites, in the row's order, small",
-    same(r, { backdrop: ids(12).map((i) => small(`p${i}`)), favorites: 12, recent: 0 }),
+    "up to fourteen favorites (one per slot), in the row's order, small",
+    same(r, { backdrop: ids(14).map((i) => small(`p${i}`)), favorites: 14, recent: 0 }),
     r,
   );
   const again = await profilePosters(DID, sources({ favs: { show: shows } }));
   check("stable: the same favorites give the same card", same(r, again));
-  check("BACKDROP_MAX is twelve", BACKDROP_MAX === 12);
+  check("BACKDROP_MAX is fourteen (the card's slot count)", BACKDROP_MAX === 14);
 }
 {
   const log: string[] = [];
@@ -134,7 +134,7 @@ console.log("favorites first");
 {
   const log: string[] = [];
   await profilePosters(DID, sources({ favs: { show: Array.from({ length: 40 }, (_, i) => fav(i + 1, tmdb("same"))) }, ready: false }, log));
-  check("bounded: at most twelve favorites read", log.includes("favorites:show:12") && !log.some((l) => l.startsWith("tmdb")), log);
+  check("bounded: at most sixteen favorites read", log.includes("favorites:show:16") && !log.some((l) => l.startsWith("tmdb")), log);
 }
 
 console.log("topped up with recent watches");
@@ -163,13 +163,13 @@ const RECENT: World = {
   const dup = await profilePosters(DID, sources({ ...RECENT, favs: { show: [fav(102, tmdb("r2"))] } }));
   check("a recent show already among the favorites isn't repeated", same(dup.backdrop, [small("r2"), small("r1s2")]), dup);
   const log: string[] = [];
-  const full = await profilePosters(DID, sources({ ...RECENT, favs: { show: ids(12).map((i) => fav(i, tmdb(`p${i}`))) } }, log));
-  check("twelve favorites: no recent read at all", full.recent === 0 && !log.some((l) => l.startsWith("recent")), { full, log });
+  const full = await profilePosters(DID, sources({ ...RECENT, favs: { show: ids(14).map((i) => fav(i, tmdb(`p${i}`))) } }, log));
+  check("fourteen favorites: no recent read at all", full.recent === 0 && !log.some((l) => l.startsWith("recent")), { full, log });
   const many = await profilePosters(
     DID,
-    sources({ favs: {}, recent: ids(15).map((i) => ({ tmdbId: i, season: 1 })), shows: Object.fromEntries(ids(15).map((i) => [i, { posterPath: `/x${i}.jpg` }])) }),
+    sources({ favs: {}, recent: ids(20).map((i) => ({ tmdbId: i, season: 1 })), shows: Object.fromEntries(ids(20).map((i) => [i, { posterPath: `/x${i}.jpg` }])) }),
   );
-  check("at most twelve in all", many.backdrop.length === 12, many);
+  check("at most fourteen in all", many.backdrop.length === 14, many);
 }
 {
   const notReady = await profilePosters(DID, sources({ ...RECENT, favs: {}, ready: false }));

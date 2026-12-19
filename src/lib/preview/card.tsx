@@ -408,16 +408,17 @@ const SLOT_SPREAD = [5, 9, 1, 12, 7, 3, 11, 0, 8, 4, 13, 6, 2, 10];
 /**
  * The profile card's backdrop, under the unchanged avatar layout: a faint
  * gradient of the posters' colours, the posters small and dim in their
- * slots (favorites first; with fewer posters than slots each appears twice
- * at most, in slots spread round the card), then a
+ * slots (favorites first; each once, or twice when there are only a few),
+ * then a
  * scrim darkest behind the avatar and the text.
  */
 function PosterBackdrop({ images, colors }: { images: string[]; colors: Rgb[] | null }) {
   const tones = colors?.length ? backdropColors(colors).map((c) => backdropTone(c, 0.3, 0.6)) : null;
   const stops = tones ? (tones.length === 1 ? [tones[0], BG] : tones) : null;
-  // Few posters: each shown at most twice, in slots spread round the card.
+  // Each poster once; only a handful (under seven) fill twice their number
+  // of slots, spread round the card, so the card doesn't look empty.
   const n = images.length;
-  const slots = SLOT_SPREAD.slice(0, Math.min(SLOTS.length, n * 2)).map((i) => SLOTS[i]);
+  const slots = SLOT_SPREAD.slice(0, Math.min(SLOTS.length, n >= 7 ? n : n * 2)).map((i) => SLOTS[i]);
   return (
     <>
       <Layer
