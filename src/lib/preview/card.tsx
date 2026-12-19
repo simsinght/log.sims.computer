@@ -12,9 +12,9 @@
  *  - avatar: a profile: the avatar in a large circle, the name, "@handle".
  *    With posters (./profilePosters.ts: favorites, else recent watches) the
  *    same layout sits on a quiet backdrop: a faint gradient of the posters'
- *    colours and the posters themselves, dim and scattered round the edges, under
- *    a scrim that is darkest behind the avatar and text. No posters: the
- *    plain dark card.
+ *    colours and the posters themselves, very dim, in a loose row behind
+ *    the name and handle (./scatter.ts), under a scrim that is darkest
+ *    behind the avatar and text. No posters: the plain dark card.
  * Every card has the small tvlog mark (icon + wordmark) top-left and no
  * tagline. A missing photo just leaves the dark background.
  *
@@ -382,7 +382,7 @@ function Layer({ children, style }: { children?: ReactNode; style?: CSSPropertie
  * scrim darkest behind the avatar and the text.
  */
 function PosterBackdrop({ images, colors }: { images: string[]; colors: Rgb[] | null }) {
-  const tones = colors?.length ? backdropColors(colors).map((c) => backdropTone(c, 0.4, 0.6)) : null;
+  const tones = colors?.length ? backdropColors(colors).map((c) => backdropTone(c, 0.3, 0.6)) : null;
   const stops = tones ? (tones.length === 1 ? [tones[0], BG] : tones) : null;
   // Each poster once, in spots spread evenly round the card.
   const slots = spreadSlots(images.length);
@@ -409,7 +409,7 @@ function PosterBackdrop({ images, colors }: { images: string[]; colors: Rgb[] | 
               top: slot.y,
               borderRadius: 6,
               objectFit: "cover",
-              opacity: 0.35,
+              opacity: 0.25,
               ...(slot.rot ? { transform: `rotate(${slot.rot}deg)` } : {}),
             }}
           />
@@ -418,7 +418,7 @@ function PosterBackdrop({ images, colors }: { images: string[]; colors: Rgb[] | 
       <Layer
         style={{
           backgroundImage:
-            "radial-gradient(circle at 40% 50%, rgba(10,10,10,0.76) 0%, rgba(10,10,10,0.66) 25%, rgba(10,10,10,0.49) 50%, rgba(10,10,10,0.36) 75%, rgba(10,10,10,0.32) 100%)",
+            "radial-gradient(circle at 40% 50%, rgba(10,10,10,0.8) 0%, rgba(10,10,10,0.72) 25%, rgba(10,10,10,0.55) 50%, rgba(10,10,10,0.42) 75%, rgba(10,10,10,0.38) 100%)",
         }}
       />
     </>

@@ -213,27 +213,21 @@ console.log("backdrop colours");
 console.log("spots");
 {
   check("eight spots", SLOTS.length === 8 && BACKDROP_MAX === SLOTS.length);
-  check("the spread order takes every spot once", same([...SPREAD_ORDER].sort((x, y) => x - y), ids(8, 0)), SPREAD_ORDER);
+  check("the order takes every spot once", same([...SPREAD_ORDER].sort((x, y) => x - y), ids(8, 0)), SPREAD_ORDER);
   for (const n of [0, 1, 3, 6, 8]) {
     const got = spreadSlots(n);
     check(`${n} posters: ${n} distinct spots (each poster once)`, got.length === n && new Set(got).size === n);
   }
   check("more posters than spots: every spot once", spreadSlots(20).length === 8);
   check("deterministic", same(spreadSlots(6), spreadSlots(6)));
-  // Six: balanced round the card, not clustered: spots above and below the
-  // middle, and left and right of centre.
-  const six = spreadSlots(6).map((s) => [s.x + s.w / 2, s.y + s.w * 0.75]);
-  const top = six.filter(([, y]) => y < 315).length;
-  const left = six.filter(([x]) => x < 600).length;
-  check("six spread: half above the middle, half left of centre (within one)", Math.abs(top - 3) <= 1 && Math.abs(left - 3) <= 1, six);
-  // Clear of the mark (top-left corner) and the avatar and name band.
-  const clear = SLOTS.every((s) => {
-    const [cx, cy] = [s.x + s.w / 2, s.y + s.w * 0.75];
-    const onMark = cx < 220 && cy < 120;
-    const onPerson = cx > 100 && cx < 1000 && cy > 160 && cy < 470;
-    return !onMark && !onPerson;
-  });
-  check("no spot sits on the mark, the avatar or the name", clear);
+  const box = (s: { x: number; y: number; w: number }) => ({ l: s.x, t: s.y, r: s.x + s.w, b: s.y + s.w * 1.5 });
+  // Fully on the card (a few px of tilt aside).
+  check("every spot on the card", SLOTS.every((s) => { const b = box(s); return b.l >= 0 && b.t >= 0 && b.r <= 1200 && b.b <= 630; }), SLOTS);
+  // Six: behind the words (each crosses the name/handle band, x 475-1150, y 250-390), left to right.
+  const six = spreadSlots(6).map(box);
+  check("six posters sit behind the name and handle", six.every((b) => b.r > 475 && b.l < 1150 && b.t < 250 && b.b > 390), six);
+  check("... in a row from the left", six.every((b, i) => i === 0 || b.l > six[i - 1].l));
+  check("no spot reaches the mark", SLOTS.every((s) => { const b = box(s); return !(b.l < 200 && b.t < 100); }));
 }
 
 console.log("card URL and cache key");
