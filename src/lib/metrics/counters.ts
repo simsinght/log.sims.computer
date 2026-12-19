@@ -189,9 +189,9 @@ export const COUNTERS = [
   "preview.renderMs",
   "preview.cardFallbacks", // the static default card instead (rate, queue, no data, render failure)
   "preview.lookupsRefused", // a preview's TMDB / profile lookup refused by its budget
-  "preview.profilePostersFavorites", // a profile card drawn with its favorites' posters
-  "preview.profilePostersRecent", // ... with recently watched posters (no favorites with one)
-  "preview.profilePostersNone", // ... with none (none held, not in the index, all failed)
+  "preview.profileBackdropFavorites", // a profile card drawn over its favorites' posters (topped up with recent watches)
+  "preview.profileBackdropRecent", // ... over recent watches' posters only (no favorites)
+  "preview.profileCardsPlain", // ... with no posters (not in the index, nothing public, all failed)
   "preview.noteLookups", // a public note's preview read (index + caches only)
   "preview.noteTmdbMisses", // ... drawn without its show: not in the TMDB cache
   // PDS record traffic (src/lib/atproto/write.ts, writeBudget.ts)

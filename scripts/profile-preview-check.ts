@@ -1,15 +1,17 @@
 /**
- * Offline checks for the profile link-preview card's posters
- * (src/lib/preview/profilePosters.ts): which posters a profile's card draws
- * (their Favorites row's kind and order, else Recently watched, else none),
- * that the selection is stable, bounded and deduplicated, that only
- * TMDB URLs survive (at the card's size), that an account the index doesn't
- * hold gets none, that recent watches need the index to serve the diary,
- * that a TMDB cache miss is just a missing poster, and the profile card's
- * own version in its URL and cache key. No network.
+ * Offline checks for the profile link-preview card's backdrop posters
+ * (src/lib/preview/profilePosters.ts): which posters sit behind a profile's
+ * card (their Favorites row's kind and order first, topped up with Recently
+ * watched, else none), that the selection is
+ * stable, bounded and deduplicated, that only TMDB URLs survive, that an
+ * account the index doesn't hold gets none, that recent watches need the
+ * index to serve the diary, that a TMDB cache miss is just a missing
+ * poster, the backdrop colours (src/lib/preview/tint.ts), and the profile
+ * card's own version in its URL and cache key. No network.
  * Run: node scripts/profile-preview-check.ts
  */
-import { POSTER_MAX, cardPosterUrl, profilePosters, rowKind, type PosterFavorite, type PosterKind, type ProfilePosterSources } from "../src/lib/preview/profilePosters.ts";
+import { backdropColors, backdropTone, tileColor, type Rgb } from "../src/lib/preview/tint.ts";
+import { BACKDROP_MAX, cardPosterUrl, profilePosters, rowKind, type PosterFavorite, type PosterKind, type ProfilePosterSources } from "../src/lib/preview/profilePosters.ts";
 import { CARD_VERSION, PROFILE_CARD_VERSION, imageCacheKey, ogImageUrl } from "../src/lib/preview/targets.ts";
 
 let failures = 0;
@@ -90,88 +92,131 @@ check("else seasons", rowKind({ show: 0, season: 1, episode: 3 }) === "season");
 check("else episodes", rowKind({ show: 0, season: 0, episode: 2 }) === "episode");
 check("none", rowKind({ show: 0, season: 0, episode: 0 }) === null);
 
-console.log("favorites");
+const small = (f: string) => tmdb(f, "w92");
+const NONE = { backdrop: [], favorites: 0, recent: 0 };
+const ids = (n: number, from = 1) => Array.from({ length: n }, (_, i) => i + from);
+
+console.log("favorites first");
 {
-  const shows = [1, 2, 3, 4, 5, 6, 7].map((i) => fav(i, tmdb(`p${i}`, "w500")));
+  const shows = ids(14).map((i) => fav(i, tmdb(`p${i}`, "w500")));
   const r = await profilePosters(DID, sources({ favs: { show: shows } }));
-  check("the first five favorite shows, in the row's order", same(r, { posters: [1, 2, 3, 4, 5].map((i) => tmdb(`p${i}`)), source: "favorites" }), r);
+  check(
+    "up to twelve favorites, in the row's order, small",
+    same(r, { backdrop: ids(12).map((i) => small(`p${i}`)), favorites: 12, recent: 0 }),
+    r,
+  );
   const again = await profilePosters(DID, sources({ favs: { show: shows } }));
   check("stable: the same favorites give the same card", same(r, again));
-  check("POSTER_MAX is five", POSTER_MAX === 5);
+  check("BACKDROP_MAX is twelve", BACKDROP_MAX === 12);
 }
 {
   const log: string[] = [];
   const shows = [fav(1, null), fav(2, "https://elsewhere.example/x.jpg"), fav(3, tmdb("p3")), fav(4, null)];
   const r = await profilePosters(
     DID,
-    sources({ favs: { show: shows }, shows: { 1: { posterPath: "/c1.jpg" }, 2: { posterPath: "/c2.jpg" } } }, log),
+    sources({ favs: { show: shows }, shows: { 1: { posterPath: "/c1.jpg" }, 2: { posterPath: "/c2.jpg" } }, ready: false }, log),
   );
-  check(
-    "no usable stored poster: the TMDB cache's; a cache miss is left out",
-    same(r.posters, [tmdb("c1"), tmdb("c2"), tmdb("p3")]),
-    r,
-  );
+  check("no usable stored poster: the TMDB cache's; a cache miss is left out", same(r.backdrop, [small("c1"), small("c2"), small("p3")]), r);
   check("TMDB read only for favorites without a usable poster", same(log.filter((l) => l.startsWith("tmdb")), ["tmdb:1", "tmdb:2", "tmdb:4"]), log);
 }
 {
   const eps = [fav(9, tmdb("s9"), 1, 1), fav(9, tmdb("s9"), 1, 2), fav(8, tmdb("s8"), 2, 1)];
-  const r = await profilePosters(DID, sources({ favs: { episode: eps } }));
-  check("episodes (no shows or seasons): the episode row, one poster per distinct image", same(r, { posters: [tmdb("s9"), tmdb("s8")], source: "favorites" }), r);
+  const r = await profilePosters(DID, sources({ favs: { episode: eps }, ready: false }));
+  check("episodes (no shows or seasons): the episode row, one poster per distinct image", same(r.backdrop, [small("s9"), small("s8")]), r);
 }
 {
-  const seasons = [fav(5, null, 2)];
   const r = await profilePosters(
     DID,
-    sources({ favs: { season: seasons }, shows: { 5: { posterPath: "/show5.jpg", seasons: [{ seasonNumber: 2, posterPath: "/s5s2.jpg" }] } } }),
+    sources({ favs: { season: [fav(5, null, 2)] }, shows: { 5: { posterPath: "/show5.jpg", seasons: [{ seasonNumber: 2, posterPath: "/s5s2.jpg" }] } }, ready: false }),
   );
-  check("a season favorite without a stored poster: that season's own poster", same(r.posters, [tmdb("s5s2")]), r);
+  check("a season favorite without a stored poster: that season's own poster", same(r.backdrop, [small("s5s2")]), r);
 }
 {
   const log: string[] = [];
-  const shows = Array.from({ length: 40 }, (_, i) => fav(i + 1, tmdb("same")));
-  await profilePosters(DID, sources({ favs: { show: shows } }, log));
+  await profilePosters(DID, sources({ favs: { show: Array.from({ length: 40 }, (_, i) => fav(i + 1, tmdb("same"))) }, ready: false }, log));
   check("bounded: at most twelve favorites read", log.includes("favorites:show:12") && !log.some((l) => l.startsWith("tmdb")), log);
 }
 
-console.log("fallbacks");
+console.log("topped up with recent watches");
+const RECENT: World = {
+  recent: [
+    { tmdbId: 101, season: 2 },
+    { tmdbId: 102, season: 1 },
+    { tmdbId: 101, season: 1 },
+    { tmdbId: 103, season: 1 },
+  ],
+  shows: { 101: { posterPath: "/r1.jpg", seasons: [{ seasonNumber: 2, posterPath: "/r1s2.jpg" }] }, 102: { posterPath: "/r2.jpg" } },
+};
 {
-  const w: World = {
-    favs: {},
-    recent: [
-      { tmdbId: 1, season: 2 },
-      { tmdbId: 2, season: 1 },
-      { tmdbId: 1, season: 1 },
-      { tmdbId: 3, season: 1 },
-    ],
-    shows: { 1: { posterPath: "/r1.jpg", seasons: [{ seasonNumber: 2, posterPath: "/r1s2.jpg" }] }, 2: { posterPath: "/r2.jpg" } },
-  };
-  const r = await profilePosters(DID, sources(w));
-  check("no favorites: recently watched, one per show (season poster, else show's; a cache miss left out)", same(r, { posters: [tmdb("r1s2"), tmdb("r2")], source: "recent" }), r);
-  const notReady = await profilePosters(DID, sources({ ...w, ready: false }));
-  check("recent only when the index serves their diary", same(notReady, { posters: [], source: "none" }), notReady);
-  const space = await profilePosters(DID, sources({ ...w, account: { routing: "space", favoritesIndexedAt: 1 } }));
-  check("a diary in a space: no recent posters", same(space, { posters: [], source: "none" }), space);
-  const favsNoPoster = await profilePosters(DID, sources({ ...w, favs: { show: [fav(77, null)] } }));
-  check("favorites with no poster at all: recently watched", favsNoPoster.source === "recent", favsNoPoster);
+  const r = await profilePosters(DID, sources({ ...RECENT, favs: {} }));
+  check(
+    "no favorites: recently watched, one per show (season poster, else show's; a cache miss left out)",
+    same(r, { backdrop: [small("r1s2"), small("r2")], favorites: 0, recent: 2 }),
+    r,
+  );
+  const few = await profilePosters(DID, sources({ ...RECENT, favs: { show: [fav(9, tmdb("f9")), fav(8, tmdb("f8"))] } }));
+  check(
+    "a few favorites: favorites first, then recent",
+    same(few, { backdrop: [small("f9"), small("f8"), small("r1s2"), small("r2")], favorites: 2, recent: 2 }),
+    few,
+  );
+  const dup = await profilePosters(DID, sources({ ...RECENT, favs: { show: [fav(102, tmdb("r2"))] } }));
+  check("a recent show already among the favorites isn't repeated", same(dup.backdrop, [small("r2"), small("r1s2")]), dup);
+  const log: string[] = [];
+  const full = await profilePosters(DID, sources({ ...RECENT, favs: { show: ids(12).map((i) => fav(i, tmdb(`p${i}`))) } }, log));
+  check("twelve favorites: no recent read at all", full.recent === 0 && !log.some((l) => l.startsWith("recent")), { full, log });
+  const many = await profilePosters(
+    DID,
+    sources({ favs: {}, recent: ids(15).map((i) => ({ tmdbId: i, season: 1 })), shows: Object.fromEntries(ids(15).map((i) => [i, { posterPath: `/x${i}.jpg` }])) }),
+  );
+  check("at most twelve in all", many.backdrop.length === 12, many);
+}
+{
+  const notReady = await profilePosters(DID, sources({ ...RECENT, favs: {}, ready: false }));
+  check("recent only when the index serves their diary", same(notReady, NONE), notReady);
+  const space = await profilePosters(DID, sources({ ...RECENT, favs: {}, account: { routing: "space", favoritesIndexedAt: 1 } }));
+  check("a diary in a space: no recent", same(space, NONE), space);
+  const spaceFavs = await profilePosters(DID, sources({ ...RECENT, favs: { show: [fav(9, tmdb("f9"))] }, account: { routing: "space", favoritesIndexedAt: 1 } }));
+  check("a diary in a space with favorites: the favorites only", same(spaceFavs, { backdrop: [small("f9")], favorites: 1, recent: 0 }), spaceFavs);
 }
 {
   const log: string[] = [];
-  const r = await profilePosters(DID, sources({ account: null, favs: { show: [fav(1, tmdb("p1"))] }, recent: [{ tmdbId: 1, season: 1 }] }, log));
-  check("an account the index doesn't hold: none, and nothing read", same(r, { posters: [], source: "none" }) && log.length === 0, { r, log });
+  const r = await profilePosters(DID, sources({ ...RECENT, account: null, favs: { show: [fav(1, tmdb("p1"))] } }, log));
+  check("an account the index doesn't hold: none, and nothing read", same(r, NONE) && log.length === 0, { r, log });
 }
 {
-  const r = await profilePosters(DID, sources({ account: { routing: "public", favoritesIndexedAt: null }, favs: { show: [fav(1, tmdb("p1"))] } }));
-  check("favorites not yet indexed: not used", r.source !== "favorites", r);
+  const r = await profilePosters(DID, sources({ account: { routing: "public", favoritesIndexedAt: null }, favs: { show: [fav(1, tmdb("p1"))] }, recent: [] }));
+  check("favorites not yet indexed: not used", same(r, NONE), r);
 }
 {
   const r = await profilePosters(DID, sources({ favs: {}, recent: [] }));
-  check("nothing at all: no posters", same(r, { posters: [], source: "none" }), r);
+  check("nothing at all: no backdrop (the dark card)", same(r, NONE), r);
+}
+
+console.log("backdrop colours");
+{
+  const grey: Rgb = [43, 43, 44];
+  const red: Rgb = [137, 45, 31];
+  const teal: Rgb = [44, 120, 130];
+  check("greys dropped when anything has colour, order kept", same(backdropColors([grey, red, grey, teal]), [red, teal]));
+  check("all grey: kept (a quiet grey gradient)", same(backdropColors([grey, grey]), [grey, grey]));
+  const tone = (s: string) => s.match(/\d+/g)!.map(Number);
+  const [r, g, b] = tone(backdropTone(red));
+  check("a tone keeps the hue (red stays red)", r > g && r > b, [r, g, b]);
+  check("a tone is quiet: brightest channel at half", Math.max(r, g, b) <= 128, [r, g, b]);
+  check("a tone is never garish: saturation capped", (Math.max(r, g, b) - Math.min(r, g, b)) / Math.max(r, g, b) <= 0.72, [r, g, b]); // 0.7, plus rounding
+  check("deterministic", backdropTone(teal) === backdropTone(teal));
+  // A 2x1 tile: one saturated red pixel, one black: the red wins.
+  const px = new Uint8Array([200, 20, 20, 255, 0, 0, 0, 255]);
+  const c = tileColor(px, 2, 0, 2, 1);
+  check("a tile's colour leans to its saturated pixels over black", c[0] > 150 && c[1] < 30, c);
+  check("an empty tile is black, not NaN", same(tileColor(new Uint8Array(0), 0, 0, 0, 0), [0, 0, 0]));
 }
 
 console.log("card URL and cache key");
 check("profile cards carry their own version", ogImageUrl({ kind: "profile", did: DID }) === `/og/profile/${DID}.jpg?v=${PROFILE_CARD_VERSION}`);
 check("profile cache key is versioned", imageCacheKey({ kind: "profile", did: DID }) === `v${PROFILE_CARD_VERSION}:/og/profile/${DID}.jpg`);
-check("the poster card is a new version (old cached cards not served)", PROFILE_CARD_VERSION > 1);
+check("the poster-backdrop card is a new version (old cached cards not served)", PROFILE_CARD_VERSION >= 3);
 check("other cards unchanged", ogImageUrl({ kind: "show", showId: 1 }) === `/og/show/1.jpg?v=${CARD_VERSION}`);
 
 if (failures) {

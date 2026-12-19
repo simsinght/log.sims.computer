@@ -4,14 +4,16 @@
  * nothing else (the appview index and the TMDB cache; never their PDS, never
  * a TMDB request).
  *
- *  1. Their Favorites row: the kind the row shows (shows, else seasons, else
- *     episodes; favoriteRowKind), in the row's order (positioned first, then
- *     newest), the first POSTER_MAX with a poster. Stable for a given set of
- *     favorites, so the card's caches stay valid.
- *  2. None of those: their Recently watched row (newest first, one per show),
- *     only when the index serves their diary (public repo, ready), the same
- *     rule as the profile page (src/lib/social/person.ts fromIndex).
- *  3. Neither: no posters (the card is avatar, name and handle).
+ * They sit dimmed behind the card's unchanged avatar, name and handle:
+ *  - their Favorites row first: the kind the row shows (shows, else
+ *    seasons, else episodes; favoriteRowKind), in the row's order
+ *    (positioned first, then newest);
+ *  - topped up to BACKDROP_MAX with their Recently watched (newest first,
+ *    one per show), only when the index serves their diary (public repo,
+ *    ready; the profile page's own rule, src/lib/social/person.ts fromIndex);
+ *  - neither: none (the plain dark card).
+ * Stable for a given set of favorites and recent watches, so the card's
+ * caches stay valid.
  *
  * An account the index doesn't hold gets no posters: nothing is fetched or
  * indexed for a handle a crawler asks about. Favorites and recent watches
@@ -26,9 +28,11 @@
  * scripts/profile-preview-check.ts runs it. Relative imports only, pure.
  */
 
-export const POSTER_MAX = 5;
 export const POSTER_SIZE = "w342";
-// Rows read past POSTER_MAX, for favorites without a usable poster or
+/** The backdrop only needs colour: a small poster. */
+export const BACKDROP_SIZE = "w92";
+export const BACKDROP_MAX = 12;
+// Rows read past BACKDROP_MAX, for favorites without a usable poster or
 // repeating one (episodes of one season share it).
 const READ_MAX = 12;
 
@@ -62,8 +66,11 @@ export interface ProfilePosterSources {
 }
 
 export interface ProfilePosters {
-  posters: string[];
-  source: "favorites" | "recent" | "none";
+  /** The posters behind the card (./card.tsx), favorites first, at BACKDROP_SIZE. */
+  backdrop: string[];
+  /** How many of them are favorites, and how many recent watches. */
+  favorites: number;
+  recent: number;
 }
 
 const TMDB_POSTER = /^https:\/\/image\.tmdb\.org\/t\/p\/[a-z0-9]{1,12}\/([A-Za-z0-9_-]{1,64}\.(?:jpg|png))$/;
@@ -92,42 +99,53 @@ async function cachedPoster(src: ProfilePosterSources, tmdbId: number, season: n
   }
 }
 
-/** The first POSTER_MAX distinct, non-null URLs, in order. */
-function firstDistinct(urls: (string | null)[]): string[] {
+/** The first `max` distinct, non-null URLs, in order. */
+function firstDistinct(urls: (string | null)[], max = BACKDROP_MAX): string[] {
   const out: string[] = [];
   for (const u of urls) {
     if (u && !out.includes(u)) out.push(u);
-    if (out.length >= POSTER_MAX) break;
+    if (out.length >= max) break;
   }
   return out;
 }
 
+/** A card poster URL at the backdrop's (smaller) size. */
+function backdropSize(url: string): string {
+  return url.replace(`/t/p/${POSTER_SIZE}/`, `/t/p/${BACKDROP_SIZE}/`);
+}
+
+async function favoritePosters(did: string, src: ProfilePosterSources): Promise<string[]> {
+  const kind = rowKind(src.store.favoriteCounts(did));
+  if (!kind) return [];
+  const favs = src.store.favorites(did, { kind, limit: READ_MAX });
+  const urls = await Promise.all(
+    favs.map((f) => {
+      const stored = cardPosterUrl(f.posterUrl);
+      // A season favorite's own poster; an episode's, its show's (as stored).
+      return stored ? Promise.resolve(stored) : cachedPoster(src, f.tmdbId, kind === "season" ? f.season : null);
+    }),
+  );
+  return firstDistinct(urls);
+}
+
+async function recentPosters(did: string, src: ProfilePosterSources): Promise<string[]> {
+  // One per show (the row has a card per season; a backdrop needn't).
+  const seen = new Set<number>();
+  const recent = src.recentSeasons(did, READ_MAX).filter((r) => !seen.has(r.tmdbId) && seen.add(r.tmdbId));
+  const urls = await Promise.all(recent.map((r) => cachedPoster(src, r.tmdbId, r.season)));
+  return firstDistinct(urls, BACKDROP_MAX).map(backdropSize);
+}
+
 export async function profilePosters(did: string, src: ProfilePosterSources): Promise<ProfilePosters> {
+  const none: ProfilePosters = { backdrop: [], favorites: 0, recent: 0 };
   const acct = src.store.getAccount(did);
-  if (!acct) return { posters: [], source: "none" };
+  if (!acct) return none;
 
-  if (acct.favoritesIndexedAt != null) {
-    const kind = rowKind(src.store.favoriteCounts(did));
-    if (kind) {
-      const favs = src.store.favorites(did, { kind, limit: READ_MAX });
-      const urls = await Promise.all(
-        favs.map((f) => {
-          const stored = cardPosterUrl(f.posterUrl);
-          // A season favorite's own poster; an episode's, its show's (as stored).
-          return stored ? Promise.resolve(stored) : cachedPoster(src, f.tmdbId, kind === "season" ? f.season : null);
-        }),
-      );
-      const posters = firstDistinct(urls);
-      if (posters.length) return { posters, source: "favorites" };
-    }
-  }
-
-  if (acct.routing === "public" && src.diaryReady(did)) {
-    // One poster per show (the row has a card per season; a preview needn't).
-    const seen = new Set<number>();
-    const recent = src.recentSeasons(did, READ_MAX).filter((r) => !seen.has(r.tmdbId) && seen.add(r.tmdbId));
-    const posters = firstDistinct(await Promise.all(recent.map((r) => cachedPoster(src, r.tmdbId, r.season))));
-    if (posters.length) return { posters, source: "recent" };
-  }
-  return { posters: [], source: "none" };
+  const favs = acct.favoritesIndexedAt != null ? (await favoritePosters(did, src)).map(backdropSize) : [];
+  // Topped up with what they watched lately (only when the index serves the diary).
+  const need = BACKDROP_MAX - Math.min(favs.length, BACKDROP_MAX);
+  const recent = need > 0 && acct.routing === "public" && src.diaryReady(did) ? await recentPosters(did, src) : [];
+  const fromFavs = favs.slice(0, BACKDROP_MAX);
+  const extra = recent.filter((u) => !fromFavs.includes(u)).slice(0, need);
+  return { backdrop: [...fromFavs, ...extra], favorites: fromFavs.length, recent: extra.length };
 }

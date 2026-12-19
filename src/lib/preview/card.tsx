@@ -10,9 +10,11 @@
  *    the right.
  *  - portrait: a TMDB person: their photo on the left, the name.
  *  - avatar: a profile: the avatar in a large circle, the name, "@handle".
- *  - profile: a profile with posters (./profilePosters.ts): the avatar,
- *    name and "@handle" in a row under the mark, up to five posters (their
- *    favorites, else what they watched lately) along the bottom.
+ *    With posters (./profilePosters.ts: favorites, then recent watches) the
+ *    same layout sits on a quiet backdrop: a faint gradient of the posters'
+ *    colours and the posters themselves, small, dim and scattered, under
+ *    a scrim that is darkest behind the avatar and text. No posters: the
+ *    plain dark card.
  * Every card has the small tvlog mark (icon + wordmark) top-left and no
  * tagline. A missing photo just leaves the dark background.
  *
@@ -23,9 +25,11 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import type { CSSProperties, ReactNode } from "react";
 import { ImageResponse } from "next/og";
 import { decodePng } from "./png";
 import { encodeJpeg } from "./jpeg";
+import { backdropColors, backdropTone, tileColor, type Rgb } from "./tint";
 import type { CardLayout } from "./data";
 import type { PreviewText } from "./meta";
 
@@ -137,8 +141,8 @@ export interface CardInput {
   /** data: URIs (./remoteImage.ts), or null. */
   photo: string | null;
   poster: string | null;
-  /** The "profile" layout's posters (data: URIs), in order. */
-  posters?: string[];
+  /** A profile card's backdrop posters (data: URIs, small), favorites first. */
+  backdrop?: string[];
 }
 
 function Backdrop({ input, mark }: { input: CardInput; mark: string }) {
@@ -213,10 +217,10 @@ function Portrait({ input, mark }: { input: CardInput; mark: string }) {
         display: "flex",
         alignItems: "center",
         position: "relative",
-        backgroundImage: "linear-gradient(135deg, #1a1a1a 0%, #0a0a0a 65%)",
+        ...(input.backdrop?.length ? {} : { backgroundImage: "linear-gradient(135deg, #1a1a1a 0%, #0a0a0a 65%)" }),
       }}
     >
-      <Mark src={mark} onPhoto={false} />
+      <Mark src={mark} onPhoto={Boolean(input.backdrop?.length)} />
       {round ? (
         <div style={{ display: "flex", marginLeft: 110, width: side, height: side }}>
           {photo ? (
@@ -340,144 +344,140 @@ function NoteCard({ input, mark }: { input: CardInput; mark: string }) {
   );
 }
 
-// Five posters span the card between its 56px margins.
-export const PROFILE_POSTER_W = 200;
-export const PROFILE_POSTER_H = 300;
-const PROFILE_POSTER_GAP = 22;
-const PROFILE_AVATAR = 120;
+/**
+ * Each poster's colour: the posters drawn tiny (16x24) by the same renderer
+ * and averaged, weighted toward saturated, bright pixels so a poster's
+ * colour wins over its black borders and grey type. Deterministic.
+ */
+export async function posterColors(images: string[], font: Buffer): Promise<Rgb[]> {
+  if (!images.length) return [];
+  const W = 16;
+  const H = 24;
+  const res = new ImageResponse(
+    <div style={{ display: "flex", width: W * images.length, height: H, background: "#000" }}>
+      {images.map((src, i) => (
+        // eslint-disable-next-line @next/next/no-img-element, jsx-a11y/alt-text
+        <img key={i} src={src} width={W} height={H} style={{ objectFit: "cover" }} />
+      ))}
+    </div>,
+    { width: W * images.length, height: H, fonts: [{ name: "Arimo", data: font, weight: 700, style: "normal" }] },
+  );
+  const img = decodePng(new Uint8Array(await res.arrayBuffer()));
+  return images.map((_, i) => tileColor(img.data, img.width, i * W, (i + 1) * W, H));
+}
 
-function ProfileAvatar({ photo, side, initial }: { photo: string | null; side: number; initial: string }) {
-  return photo ? (
-    // eslint-disable-next-line @next/next/no-img-element, jsx-a11y/alt-text
-    <img src={photo} width={side} height={side} style={{ borderRadius: side / 2, objectFit: "cover", border: "3px solid #262626" }} />
-  ) : (
-    <div
-      style={{
-        width: side,
-        height: side,
-        borderRadius: side / 2,
-        background: "#262626",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        fontSize: Math.round(side / 2),
-        color: "#8a8a8a",
-      }}
-    >
-      {initial}
+function Layer({ children, style }: { children?: ReactNode; style?: CSSProperties }) {
+  return (
+    <div style={{ position: "absolute", top: 0, left: 0, width: CARD_WIDTH, height: CARD_HEIGHT, display: "flex", ...style }}>
+      {children}
     </div>
   );
 }
 
-function PosterImg({ src, w, h, first, gap }: { src: string; w: number; h: number; first: boolean; gap: number }) {
-  return (
-    // eslint-disable-next-line @next/next/no-img-element, jsx-a11y/alt-text
-    <img
-      src={src}
-      width={w}
-      height={h}
-      style={{
-        marginLeft: first ? 0 : gap,
-        borderRadius: 12,
-        objectFit: "cover",
-        boxShadow: "0 12px 40px rgba(0,0,0,0.6)",
-        border: "2px solid rgba(255,255,255,0.15)",
-      }}
-    />
-  );
+/** Where a small backdrop poster goes: its left, top, width (2:3) and tilt. */
+interface Slot {
+  x: number;
+  y: number;
+  w: number;
+  rot: number;
 }
 
-// Up to three posters: side by side on the right, the person on the left
-// (one or two larger).
-function sidePoster(n: number): { w: number; h: number } {
-  return n <= 2 ? { w: 240, h: 360 } : { w: PROFILE_POSTER_W, h: PROFILE_POSTER_H };
-}
+// A loose scatter around the edges, sizes varied, slightly tilted;
+// hand-placed (fixed, so a card is the same for the same posters) clear of
+// the mark, the avatar and the name. Favorites take the first slots.
+const SLOTS: Slot[] = [
+  { x: 250, y: 18, w: 72, rot: -6 },
+  { x: 420, y: -36, w: 96, rot: 4 },
+  { x: 600, y: 30, w: 64, rot: -3 },
+  { x: 760, y: -20, w: 88, rot: 7 },
+  { x: 930, y: 40, w: 70, rot: -5 },
+  { x: 1080, y: -10, w: 100, rot: 3 },
+  { x: 1110, y: 190, w: 76, rot: -7 },
+  { x: 1050, y: 400, w: 90, rot: 5 },
+  { x: 880, y: 470, w: 72, rot: -4 },
+  { x: 690, y: 500, w: 98, rot: 6 },
+  { x: 500, y: 460, w: 66, rot: -6 },
+  { x: 330, y: 520, w: 86, rot: 3 },
+  { x: 120, y: 500, w: 74, rot: -5 },
+  { x: -24, y: 380, w: 92, rot: 6 },
+];
+// The order slots are filled in, so a handful of posters still spreads
+// round the card (favorites first: the top right, then the bottom, ...).
+const SLOT_SPREAD = [5, 9, 1, 12, 7, 3, 11, 0, 8, 4, 13, 6, 2, 10];
 
-function ProfileCard({ input, mark }: { input: CardInput; mark: string }) {
-  const { photo } = input;
-  const posters = (input.posters ?? []).slice(0, 5);
-  const name = drawable(input.text.heading, 60);
-  const sub = input.text.subheading ? drawable(input.text.subheading, 50) : "";
-  const initial = [...name][0]?.toUpperCase() ?? "";
-  const bg = {
-    width: CARD_WIDTH,
-    height: CARD_HEIGHT,
-    display: "flex",
-    position: "relative" as const,
-    backgroundImage: "linear-gradient(135deg, #1a1a1a 0%, #0a0a0a 65%)",
-  };
-  if (posters.length <= 3) {
-    const { w, h } = sidePoster(posters.length);
-    const postersWidth = posters.length * w + (posters.length - 1) * PROFILE_POSTER_GAP;
-    const colWidth = CARD_WIDTH - 56 - postersWidth - 56 - 56;
-    const size = colWidth < 450 ? (name.length <= 10 ? 60 : 46) : name.length <= 14 ? 64 : name.length <= 24 ? 56 : 48;
-    return (
-      <div style={bg}>
-        <Mark src={mark} onPhoto={false} />
-        <div style={{ position: "absolute", left: 56, top: 120, bottom: 56, width: colWidth, display: "flex", flexDirection: "column", justifyContent: "center" }}>
-          <ProfileAvatar photo={photo} side={140} initial={initial} />
-          <div style={{ fontSize: size, lineHeight: 1.06, color: "#ffffff", letterSpacing: -1, marginTop: 28, display: "block", lineClamp: 2 }}>{name}</div>
-          {sub ? (
-            // The handle is the point (their domain): smaller and on two lines rather than cut.
-            <div
-              style={{
-                fontSize: colWidth < 450 ? 30 : 34,
-                color: MUTED,
-                marginTop: 10,
-                lineHeight: 1.15,
-                wordBreak: "break-all",
-                display: "block",
-                lineClamp: 2,
-              }}
-            >
-              {sub}
-            </div>
-          ) : null}
-        </div>
-        <div style={{ position: "absolute", right: 56, top: (CARD_HEIGHT - h) / 2 + 20, display: "flex" }}>
-          {posters.map((src, i) => (
-            <PosterImg key={i} src={src} w={w} h={h} first={i === 0} gap={PROFILE_POSTER_GAP} />
-          ))}
-        </div>
-      </div>
-    );
-  }
-  const side = PROFILE_AVATAR;
-  const textWidth = CARD_WIDTH - 56 - side - 32 - 56;
+/**
+ * The profile card's backdrop, under the unchanged avatar layout: a faint
+ * gradient of the posters' colours, the posters small and dim in their
+ * slots (favorites first; with fewer posters than slots each appears twice
+ * at most, in slots spread round the card), then a
+ * scrim darkest behind the avatar and the text.
+ */
+function PosterBackdrop({ images, colors }: { images: string[]; colors: Rgb[] | null }) {
+  const tones = colors?.length ? backdropColors(colors).map((c) => backdropTone(c, 0.3, 0.6)) : null;
+  const stops = tones ? (tones.length === 1 ? [tones[0], BG] : tones) : null;
+  // Few posters: each shown at most twice, in slots spread round the card.
+  const n = images.length;
+  const slots = SLOT_SPREAD.slice(0, Math.min(SLOTS.length, n * 2)).map((i) => SLOTS[i]);
   return (
-    <div style={bg}>
-      <Mark src={mark} onPhoto={false} />
-      <div style={{ position: "absolute", top: 104, left: 56, right: 56, display: "flex", alignItems: "center" }}>
-        <ProfileAvatar photo={photo} side={side} initial={initial} />
-        <div style={{ display: "flex", flexDirection: "column", marginLeft: 32, width: textWidth }}>
-          <div style={{ fontSize: 62, lineHeight: 1.06, color: "#ffffff", letterSpacing: -1, display: "block", lineClamp: 1 }}>{name}</div>
-          {sub ? <div style={{ fontSize: 36, color: MUTED, marginTop: 8, lineHeight: 1.15, display: "block", lineClamp: 1 }}>{sub}</div> : null}
-        </div>
-      </div>
-      <div style={{ position: "absolute", left: 56, bottom: 56, display: "flex" }}>
-        {posters.map((src, i) => (
-          <PosterImg key={i} src={src} w={PROFILE_POSTER_W} h={PROFILE_POSTER_H} first={i === 0} gap={PROFILE_POSTER_GAP} />
+    <>
+      <Layer
+        style={
+          stops
+            ? { backgroundImage: `linear-gradient(120deg, ${stops.map((t, i) => `${t} ${Math.round((i / (stops.length - 1)) * 100)}%`).join(", ")})` }
+            : { background: BG }
+        }
+      />
+      <Layer>
+        {slots.map((slot, i) => (
+          // eslint-disable-next-line @next/next/no-img-element, jsx-a11y/alt-text
+          <img
+            key={i}
+            src={images[(i + Math.floor(i / n)) % n]}
+            width={slot.w}
+            height={Math.round(slot.w * 1.5)}
+            style={{
+              position: "absolute",
+              left: slot.x,
+              top: slot.y,
+              borderRadius: 6,
+              objectFit: "cover",
+              opacity: 0.45,
+              ...(slot.rot ? { transform: `rotate(${slot.rot}deg)` } : {}),
+            }}
+          />
         ))}
-      </div>
-    </div>
+      </Layer>
+      <Layer
+        style={{
+          backgroundImage:
+            "radial-gradient(circle at 40% 50%, rgba(10,10,10,0.8) 0%, rgba(10,10,10,0.72) 25%, rgba(10,10,10,0.55) 50%, rgba(10,10,10,0.42) 75%, rgba(10,10,10,0.38) 100%)",
+        }}
+      />
+    </>
   );
 }
 
 /** The card as JPEG bytes. Throws on a render failure. */
-export async function renderCard(input: CardInput): Promise<Uint8Array> {
+export async function renderCard(cardInput: CardInput): Promise<Uint8Array> {
   const { font, mark } = loadAssets();
+  // A profile's tinted backdrop; when it can't be had, the dark card.
+  const images = cardInput.layout === "avatar" ? (cardInput.backdrop ?? []) : [];
+  const colors = images.length ? await posterColors(images, font).catch(() => null) : null;
+  const backdrop = images.length ? <PosterBackdrop images={images} colors={colors} /> : null;
+  const input = backdrop ? cardInput : { ...cardInput, backdrop: [] };
   const element =
     input.layout === "backdrop" ? (
       <Backdrop input={input} mark={mark} />
     ) : input.layout === "note" && input.note ? (
       <NoteCard input={input} mark={mark} />
-    ) : input.layout === "profile" && input.posters?.length ? (
-      <ProfileCard input={input} mark={mark} />
     ) : (
       <Portrait input={input} mark={mark} />
     );
   const res = new ImageResponse(
-    <div style={{ display: "flex", fontFamily: "Arimo", width: CARD_WIDTH, height: CARD_HEIGHT }}>{element}</div>,
+    <div style={{ display: "flex", fontFamily: "Arimo", width: CARD_WIDTH, height: CARD_HEIGHT, position: "relative", background: BG }}>
+      {backdrop}
+      {element}
+    </div>,
     {
       width: CARD_WIDTH,
       height: CARD_HEIGHT,

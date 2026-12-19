@@ -37,8 +37,9 @@ export type ImageTarget =
 // Bump when the card design changes: it is part of the disk cache key and of
 // the og:image URL (?v=), so CDNs and crawlers fetch the new image.
 export const CARD_VERSION = 1;
-// Profile cards have their own (v2: favorites' posters under the name).
-export const PROFILE_CARD_VERSION = 2;
+// Profile cards have their own (v3: small dim posters, favorites then recent
+// watches, scattered behind the unchanged avatar layout).
+export const PROFILE_CARD_VERSION = 3;
 
 /** The design version of a card. */
 export function cardVersion(t: ImageTarget): number {

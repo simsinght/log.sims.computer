@@ -33,7 +33,7 @@ import { getSeasonEpisodesCachedOnly, getShowDetailCachedOnly } from "@/lib/tmdb
 import { buildNotePreview } from "./note";
 import type { ImageTarget, PreviewTarget } from "./targets";
 
-export type CardLayout = "backdrop" | "portrait" | "avatar" | "note" | "profile";
+export type CardLayout = "backdrop" | "portrait" | "avatar" | "note";
 export { noteCardVersion } from "./note";
 
 export interface PreviewData {
@@ -45,9 +45,10 @@ export interface PreviewData {
   photo: string | null;
   /** A poster beside the title (a season's own poster). */
   poster: string | null;
-  /** The "profile" layout: up to five poster URLs (./profilePosters.ts). */
-  posters?: string[];
-  posterSource?: ProfilePosters["source"];
+  /** A profile card's backdrop: small poster URLs, favorites first (./profilePosters.ts). */
+  backdrop?: string[];
+  /** ... how many of them are favorites. */
+  backdropFavorites?: number;
   /** og:url when it isn't the requested path (a profile: /profile/<handle>). */
   url?: string;
   /** The "note" layout: the note text (the card clamps it), and who wrote it. */
@@ -158,23 +159,25 @@ async function profilePreview(input: string): Promise<PreviewData | null> {
   if (!a) return null;
   const text = profileText({ name: indexedDisplayName(a.did) ?? a.displayName, handle: a.handle });
   if (!text) return null;
-  const { posters, source } = await posterRow(a.did);
+  const { backdrop, favorites } = await posterRow(a.did);
   return {
     text,
     image: { kind: "profile", did: a.did },
-    layout: posters.length ? "profile" : "avatar",
+    layout: "avatar",
     photo: a.avatar,
     poster: null,
-    posters,
-    posterSource: source,
+    backdrop,
+    backdropFavorites: favorites,
     url: profileHref(a.handle ?? a.did),
   };
 }
 
+const NO_POSTERS: ProfilePosters = { backdrop: [], favorites: 0, recent: 0 };
+
 /** The profile card's posters: the index and the TMDB cache only; none on any failure. */
 async function posterRow(did: string): Promise<ProfilePosters> {
   const st = getStore();
-  if (!st) return { posters: [], source: "none" };
+  if (!st) return NO_POSTERS;
   try {
     const r = await profilePosters(did, {
       store: st,
@@ -185,7 +188,7 @@ async function posterRow(did: string): Promise<ProfilePosters> {
     });
     return r;
   } catch {
-    return { posters: [], source: "none" };
+    return NO_POSTERS;
   }
 }
 
