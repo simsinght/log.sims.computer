@@ -5,8 +5,10 @@
  * taps links and goes back):
  *
  *  - a link tap to a new page slides it in (one transform animation on the
- *    page wrapper), and afterwards nothing is left behind (no inline styles,
- *    page at the top);
+ *    page wrapper) over a copy of the page it left, which moves off too, and
+ *    afterwards nothing is left behind (no inline styles, no copy, page at
+ *    the top);
+ *  - going back while a push runs removes the copy at once;
  *  - back (history.back, as the iOS edge swipe) and forward animate nothing,
  *    and back puts the scroll where it was;
  *  - with reduced motion a link tap animates nothing.
@@ -39,9 +41,11 @@ function check(name, cond, extra = "") {
 // Records every transform animation started on the page wrapper.
 const INIT = () => {
   window.__pushes = [];
+  window.__copies = 0;
   const animate = Element.prototype.animate;
   Element.prototype.animate = function (keyframes, options) {
     const a = animate.call(this, keyframes, options);
+    if (this.inert && this.nextElementSibling?.hasAttribute("data-page-push")) window.__copies++;
     if (this.parentElement?.hasAttribute("data-page-push")) {
       window.__pushes.push({ at: location.pathname, keyframes: JSON.stringify(keyframes), duration: options?.duration });
     }
@@ -87,6 +91,8 @@ async function pickLink(page) {
 }
 
 const pushes = (page) => page.evaluate(() => window.__pushes.length);
+// Copies of a left page still in the document.
+const copiesLeft = (page) => page.evaluate(() => [...document.body.children].filter((e) => e.inert && e.nextElementSibling?.hasAttribute("data-page-push")).length);
 const settle = (page) => page.waitForTimeout(700);
 
 {
@@ -116,6 +122,7 @@ const settle = (page) => page.waitForTimeout(700);
       return { outer: outer.getAttribute("style"), inner: inner.getAttribute("style"), y: window.scrollY, running: inner.getAnimations().length };
     });
     check("after the push nothing is left behind", !after.outer && !after.inner && after.running === 0, JSON.stringify(after));
+    check("the page left moved off with it (a copy), and the copy is gone", (await page.evaluate(() => window.__copies)) === 1 && (await copiesLeft(page)) === 0);
     check("the new page starts at the top", after.y === 0, `scrollY ${after.y}`);
 
     await page.evaluate(() => history.back());
@@ -129,6 +136,7 @@ const settle = (page) => page.waitForTimeout(700);
     await page.waitForURL((u) => u.pathname !== from, { timeout: 30_000 });
     await settle(page);
     check("forward (traverse): no push", (await pushes(page)) === 1);
+    check("forward (traverse): no copy", (await page.evaluate(() => window.__copies)) === 1 && (await copiesLeft(page)) === 0);
 
     // A second push from the new page, for good measure.
     const link2 = await pickLink(page);
@@ -146,6 +154,26 @@ const settle = (page) => page.waitForTimeout(700);
 }
 
 {
+  console.log("back while pushing");
+  const { context, page } = await signedInPage();
+  await settle(page);
+  const link = await pickLink(page);
+  if (link) {
+    const from = new URL(page.url()).pathname;
+    await link.el.click();
+    await page.waitForURL((u) => u.pathname !== from, { timeout: 30_000 });
+    await page.waitForTimeout(100);
+    const during = await copiesLeft(page);
+    await page.evaluate(() => history.back());
+    await page.waitForTimeout(60);
+    const right = await copiesLeft(page);
+    await settle(page);
+    check("mid-push: the copy is there, and back removes it at once", during === 1 && right === 0 && (await copiesLeft(page)) === 0, `during ${during}, after back ${right}`);
+  } else check("back while pushing: found a link", false);
+  await context.close();
+}
+
+{
   console.log("reduced motion");
   const { context, page } = await signedInPage({ reducedMotion: "reduce" });
   await settle(page);
@@ -155,7 +183,7 @@ const settle = (page) => page.waitForTimeout(700);
     await link.el.click();
     await page.waitForURL((u) => u.pathname !== from, { timeout: 30_000 });
     await settle(page);
-    check("reduced motion: no push", (await pushes(page)) === 0);
+    check("reduced motion: no push, no copy", (await pushes(page)) === 0 && (await page.evaluate(() => window.__copies)) === 0);
   } else check("reduced motion: found a link", false);
   await context.close();
 }
