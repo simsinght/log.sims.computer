@@ -1,13 +1,8 @@
 "use client";
 
 import { useEffect } from "react";
-import { useRouter } from "next/navigation";
+import { noteNavTap } from "@/components/NavHold";
 
-// How long a finger has to rest on a link before its page's loading skeleton
-// is fetched: long enough that a touch which turns into a scroll (it moves
-// within the first few frames) fetches nothing, short enough to start well
-// before the click of an ordinary tap (~100ms after touch-down).
-const PREFETCH_HOLD_MS = 50;
 // A pending link gives up its look after this long, whatever happened.
 const PENDING_MAX_MS = 10_000;
 
@@ -30,16 +25,14 @@ function navLink(target: EventTarget | null): HTMLAnchorElement | null {
  *   :active as soon as the touch becomes a scroll).
  * - A tapped in-app link stays "pending" (data-pending: the same dim as a
  *   press) until the address changes, so the thing tapped keeps answering
- *   while the next page is fetched.
- * - A finger resting on a link starts fetching that page's loading skeleton
- *   (router.prefetch, Next's "auto" kind: up to the page's loading.tsx), so
- *   the skeleton is in sooner after the click. Links are prefetch={false}
- *   app-wide (src/lib/routes.ts), so nothing else does this.
+ *   while the next page is fetched; the tap also starts the navigation's
+ *   hold (NavHold: the page stays until the next one is in, up to
+ *   NAV_HOLD_MS). Nothing is prefetched: links are prefetch={false}
+ *   app-wide (src/lib/routes.ts), and a skeleton fetched ahead would only
+ *   show after the hold, so the tap's one request brings the page.
  */
 export default function PressFeedback() {
-  const router = useRouter();
   useEffect(() => {
-    let hold: number | undefined;
     let pending: HTMLAnchorElement | null = null;
     let pendingFrom = "";
     let pendingAt = 0;
@@ -60,18 +53,8 @@ export default function PressFeedback() {
       frame = requestAnimationFrame(watch);
     };
 
-    const onTouchStart = (e: TouchEvent) => {
-      window.clearTimeout(hold);
-      if (e.touches.length !== 1) return;
-      const a = navLink(e.target);
-      if (!a) return;
-      const href = a.pathname + a.search;
-      hold = window.setTimeout(() => {
-        // "auto": the loading skeleton of a dynamic page, as a Link in view would.
-        router.prefetch(href, { kind: "auto" } as unknown as Parameters<typeof router.prefetch>[1]);
-      }, PREFETCH_HOLD_MS);
-    };
-    const cancelHold = () => window.clearTimeout(hold);
+    // Only for iOS to apply :active (see above); it does nothing itself.
+    const onTouchStart = () => {};
     // Two phases. Capture (before Link's own handler, which always cancels
     // the default) decides whether this is a plain in-app link click; the
     // window bubble listener then marks it, so a click that something
@@ -95,28 +78,22 @@ export default function PressFeedback() {
       pendingFrom = c.from;
       pendingAt = Date.now();
       a.setAttribute("data-pending", "");
+      noteNavTap();
       frame = requestAnimationFrame(watch);
     };
 
     document.addEventListener("touchstart", onTouchStart, { passive: true });
-    document.addEventListener("touchmove", cancelHold, { passive: true });
-    document.addEventListener("touchend", cancelHold, { passive: true });
-    document.addEventListener("touchcancel", cancelHold, { passive: true });
     // Capture: runs before Link's own handler, whatever it then does.
     document.addEventListener("click", onClick, true);
     window.addEventListener("click", onClickArrived);
     window.addEventListener("pageshow", clearPending);
     return () => {
-      window.clearTimeout(hold);
       clearPending();
       document.removeEventListener("touchstart", onTouchStart);
-      document.removeEventListener("touchmove", cancelHold);
-      document.removeEventListener("touchend", cancelHold);
-      document.removeEventListener("touchcancel", cancelHold);
       document.removeEventListener("click", onClick, true);
       window.removeEventListener("click", onClickArrived);
       window.removeEventListener("pageshow", clearPending);
     };
-  }, [router]);
+  }, []);
   return null;
 }
