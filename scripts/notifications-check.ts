@@ -254,7 +254,9 @@ console.log("the home follows the bell: stamp, refresh rules");
   check("the home reads the stamp before its rows and renders HomeFreshness with it", page.indexOf("notificationsStamp(session.did)") > 0 && page.indexOf("notificationsStamp(session.did)") < page.indexOf("friendsRowFor(session.did)") && /<HomeFreshness stamp=\{notifyStamp\} renderedAt=\{renderedAt\} \/>/.test(page));
   const hf = src("src/components/HomeFreshness.tsx");
   check("HomeFreshness: router.refresh, guarded, only on a different stamp (also for a cached home shown again)", /router\.refresh\(\)/.test(hf) && /refreshWouldDisturb\(document\)/.test(hf) && /s\.stamp === p\.stamp/.test(hf) && /lastNotifyState\(\)/.test(hf));
-  check("…and nothing independent of the bell: no visibility, pageshow, interval or retry timer", !/visibilitychange|pageshow|setInterval/.test(hf) && (hf.match(/setTimeout\(/g) ?? []).length === 1);
+  // The one other refresh (src/lib/client/homeAge.ts): on return to the
+  // foreground, only for a home past HOME_REFRESH_MS; never polling.
+  check("…no pageshow, interval or retry timer; visibility only for a home past its age", !/pageshow|setInterval/.test(hf) && (hf.match(/setTimeout\(/g) ?? []).length === 1 && /homeIsStale\(/.test(hf) && (hf.match(/visibilitychange/g) ?? []).length === 2);
   check("…only for a bell answer read after the page was rendered", /s\.at <= p\.renderedAt/.test(hf));
   const ps = openStore(":memory:");
   const plan = ps.explain(

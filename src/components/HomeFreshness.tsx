@@ -3,9 +3,15 @@
 import { useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { NOTIFY_EVENT, lastNotifyState, refreshWouldDisturb, type NotifyState } from "@/lib/client/notifyStamp";
+import { createHomeClock, earlyDocumentSavedAt, homeIsStale } from "@/lib/client/homeAge";
 
 /** The mount-time look at the bell's last answer waits this long (once), past the navigation that showed the page. */
 const MOUNT_CHECK_MS = 300;
+/** A refresh asked from a render that is still on screen after this long was dropped by the router: it may be asked again. */
+const ASK_AGAIN_MS = 10_000;
+
+// Client-side only (used in effects): when each render's data was current.
+const clock = createHomeClock();
 
 /**
  * Keeps the home's server-rendered rows (Activity and its "Follows you"
@@ -19,9 +25,17 @@ const MOUNT_CHECK_MS = 300;
  * same page, scroll and client state kept). That includes a home shown
  * again from the client router cache. An answer older than the page never
  * triggers anything. Otherwise the home may be up to staleTimes (300 s)
- * old, by choice. No timers or polling: never while a modal sheet or dialog
- * is open or the viewer is typing (refreshWouldDisturb); then it looks again
- * on the viewer's next pointerup, keyup or focusout. Renders nothing.
+ * old, by choice.
+ *
+ * Two more reasons for the same single refresh: the app comes back to the
+ * foreground with a home more than HOME_REFRESH_MS (5 min) old; or the
+ * service worker opened the home from its saved copy and its background
+ * request found a newer one (the worker's "tvlog:home-fresh", asked for
+ * with "home-hello"; "tvlog:home-reload" when the copy is no longer this
+ * visitor's home: signed out, or another account). No timers or polling:
+ * never while a modal sheet or dialog is open or the viewer is typing
+ * (refreshWouldDisturb); then it looks again on the viewer's next
+ * pointerup, keyup or focusout. Renders nothing.
  */
 export default function HomeFreshness({ stamp, renderedAt }: { stamp: string; renderedAt: number }) {
   const router = useRouter();
@@ -31,9 +45,18 @@ export default function HomeFreshness({ stamp, renderedAt }: { stamp: string; re
   // refresh the router dropped (asked right as Back restores a cached
   // home) leaves the render unchanged, so the next answer may ask again.
   const asked = useRef<{ stamp: string; from: number; at: number } | null>(null);
+  // The render the last refresh (any reason) was asked from, and when.
+  const refreshed = useRef<{ from: number; at: number } | null>(null);
+
+  // Note when this render's data was current (an early copy: when saved).
+  useEffect(() => {
+    clock.seenAt(renderedAt, earlyDocumentSavedAt());
+  }, [renderedAt]);
 
   useEffect(() => {
     let blocked = false;
+    let ageDue = false; // back in the foreground: refresh if old
+    let freshReady = false; // the worker found a newer home
     const disarm = () => {
       blocked = false;
       document.removeEventListener("pointerup", retry, true);
@@ -42,18 +65,33 @@ export default function HomeFreshness({ stamp, renderedAt }: { stamp: string; re
     };
     function retry() {
       // After the event has done its work (a sheet closing, focus moving).
-      queueMicrotask(() => onState(lastNotifyState()));
+      queueMicrotask(check);
     }
-    const onState = (s: NotifyState | null) => {
+    const bellWants = (s: NotifyState | null): boolean => {
       const p = page.current;
-      if (!s || !s.stamp || !p.stamp || s.stamp === p.stamp || s.at <= p.renderedAt) return;
+      if (!s || !s.stamp || !p.stamp || s.stamp === p.stamp || s.at <= p.renderedAt) return false;
       // Already asked for this stamp from an earlier render: that refresh
       // landed (this render is newer than the answer, or the check above
       // stopped it). Asked from THIS render and still here: the router
       // dropped it, and a LATER bell answer asks again (a dropped refresh
       // sent nothing).
       const a = asked.current;
-      if (a && a.stamp === s.stamp && (a.from !== p.renderedAt || s.at <= a.at)) return;
+      return !(a && a.stamp === s.stamp && (a.from !== p.renderedAt || s.at <= a.at));
+    };
+    function check() {
+      const p = page.current;
+      const s = lastNotifyState();
+      const bell = bellWants(s);
+      const now = Date.now();
+      const r = refreshed.current;
+      const justAsked = !!r && r.from === p.renderedAt && now - r.at < ASK_AGAIN_MS;
+      const old = ageDue && homeIsStale(clock.seenAt(p.renderedAt, earlyDocumentSavedAt()), now);
+      const other = (old || freshReady) && !justAsked;
+      if (!bell && !other) {
+        ageDue = false;
+        freshReady = false;
+        return;
+      }
       if (refreshWouldDisturb(document)) {
         if (!blocked) {
           blocked = true;
@@ -64,16 +102,42 @@ export default function HomeFreshness({ stamp, renderedAt }: { stamp: string; re
         return;
       }
       disarm();
-      asked.current = { stamp: s.stamp, from: p.renderedAt, at: s.at };
+      ageDue = false;
+      freshReady = false;
+      if (bell && s) asked.current = { stamp: s.stamp, from: p.renderedAt, at: s.at };
+      refreshed.current = { from: p.renderedAt, at: now };
       router.refresh();
+    }
+    const onEvent = () => check();
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      ageDue = true;
+      check();
     };
-    const onEvent = (e: Event) => onState((e as CustomEvent<NotifyState>).detail);
+    const sw = "serviceWorker" in navigator ? navigator.serviceWorker : null;
+    const onWorker = (e: MessageEvent) => {
+      const type = (e.data as { type?: string } | null)?.type;
+      if (type === "tvlog:home-fresh") {
+        freshReady = true;
+        check();
+      } else if (type === "tvlog:home-reload") {
+        window.location.reload();
+      }
+    };
     // The bell may have answered before this mounted (a cached home shown
     // again by Back or a link): one look once the navigation has settled.
-    const mountCheck = setTimeout(() => onState(lastNotifyState()), MOUNT_CHECK_MS);
+    const mountCheck = setTimeout(check, MOUNT_CHECK_MS);
     window.addEventListener(NOTIFY_EVENT, onEvent);
+    document.addEventListener("visibilitychange", onVisible);
+    if (sw) {
+      sw.addEventListener("message", onWorker);
+      sw.startMessages?.();
+      sw.controller?.postMessage({ type: "home-hello" });
+    }
     return () => {
       window.removeEventListener(NOTIFY_EVENT, onEvent);
+      document.removeEventListener("visibilitychange", onVisible);
+      sw?.removeEventListener("message", onWorker);
       clearTimeout(mountCheck);
       disarm();
     };
