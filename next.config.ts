@@ -62,6 +62,14 @@ const nextConfig: NextConfig = {
           { key: "Cache-Control", value: "no-cache, no-store, must-revalidate" },
         ],
       },
+      {
+        // iOS launch images (scripts/make-splash.mjs). The folder name is
+        // versioned, so a changed design is a new URL.
+        source: "/splash/:path*",
+        headers: [
+          { key: "Cache-Control", value: "public, max-age=31536000, immutable" },
+        ],
+      },
     ];
   },
   experimental: {
