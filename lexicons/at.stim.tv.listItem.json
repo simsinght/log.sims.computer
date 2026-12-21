@@ -84,6 +84,11 @@
             "type": "string",
             "format": "datetime",
             "description": "When the show was put on this list."
+          },
+          "nextUpHiddenAt": {
+            "type": "string",
+            "format": "datetime",
+            "description": "When the user took this show out of their Next up suggestions ('I don't plan to watch this'), on a shelf item. Optional: absent means the show may be suggested. It hides the show from Next up only: the shelf, watchedEpisodes and the diary are unchanged. tvlog drops it when the user logs an episode of the show (the item is rewritten) or moves the show onto the watchlist. Readers that don't suggest anything can ignore it; one that does should treat any parseable datetime as hidden. Not used on items of user-made lists."
           }
         }
       }

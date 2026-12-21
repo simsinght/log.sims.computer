@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import ShareButton from "@/components/ShareButton";
+import { profileHref } from "@/lib/routes";
 import { SettingsIcon } from "@/components/ui/icons/SettingsIcon";
 import { handleAsName } from "@/lib/displayName";
 
@@ -32,7 +33,7 @@ export default function ProfileHeader({
   handle,
   displayName,
   avatar,
-  sharePath = "/profile",
+  sharePath,
   readOnly = false,
   counts,
   action,
@@ -40,7 +41,9 @@ export default function ProfileHeader({
   handle: string;
   displayName?: string;
   avatar?: string;
-  // Someone else's profile (/profile/<handle>): what Share links to.
+  // What Share links to: the public /profile/<handle> (a DID when there is no
+  // handle), also on your own profile, since /profile is whoever is signed in.
+  // Defaults to profileHref(handle).
   sharePath?: string;
   // Someone else's profile: no Settings beside Share.
   readOnly?: boolean;
@@ -75,7 +78,7 @@ export default function ProfileHeader({
           widths, where there is no floating corner, it sits at the left. */}
       <ShareButton
         title={`${name} on tvlog`}
-        path={sharePath}
+        path={sharePath ?? profileHref(handle)}
         label="Share profile"
         className="pointer-events-auto absolute right-[35px] top-[calc(3.5rem_-_64px/3_+_34px)] z-[60] flex h-10 w-10 items-center justify-center sm:top-[34px] [&>svg]:h-[18px] [&>svg]:w-[18px] [&>svg]:rounded-full [&>svg]:bg-background [&>svg]:p-[5px] [&>svg]:box-content"
       />

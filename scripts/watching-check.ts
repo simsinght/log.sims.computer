@@ -196,7 +196,7 @@ console.log("cards: cap and lookup bound (stubbed TMDB)");
   check("big import: lookups only for recent shows", ids(cards) === "7,300,499" && calls.length === 3, calls);
 }
 
-console.log("Next up: the floor of three (shows started long ago)");
+console.log("Next up: the floor of four (shows started long ago)");
 {
   // In-progress items: watched episodes or not, last watches far past 180 d.
   type P = { tmdbId: number; watchedEpisodes: unknown[] };
@@ -211,7 +211,7 @@ console.log("Next up: the floor of three (shows started long ago)");
   const pool = floorPool(items, old, new Set());
   check("pool: started shows only, most recently watched first, undated last", ids(pool) === "102,104,101,103,105", ids(pool));
   check("pool: skips shows already considered", ids(floorPool(items, old, new Set([102, 104]))) === "101,103,105");
-  check("floor is 3", NEXT_UP_FLOOR === 3);
+  check("floor is 4", NEXT_UP_FLOOR === 4);
 
   const run = async (natural: number[], caughtUp: number[] = [], poolItems = items, taken = natural) => {
     const { calls, lookup } = stubLookup(new Set(caughtUp));
@@ -229,19 +229,23 @@ console.log("Next up: the floor of three (shows started long ago)");
   };
   {
     const r = await run([]);
-    check("0 natural: three from the pool, newest first", ids(r.cards) === "102,104,101" && r.calls.length === 3, { cards: ids(r.cards), calls: r.calls });
+    check("0 natural: four from the pool, newest first", ids(r.cards) === "102,104,101,103" && r.calls.length === 4, { cards: ids(r.cards), calls: r.calls });
   }
   {
     const r = await run([1]);
-    check("1 natural: it stays first, two from the pool", ids(r.cards) === "1,102,104" && r.calls.length === 3, ids(r.cards));
+    check("1 natural: it stays first, three from the pool", ids(r.cards) === "1,102,104,101" && r.calls.length === 4, ids(r.cards));
   }
   {
     const r = await run([1, 2]);
-    check("2 natural: one from the pool", ids(r.cards) === "1,2,102" && r.calls.length === 3, ids(r.cards));
+    check("2 natural: two from the pool", ids(r.cards) === "1,2,102,104" && r.calls.length === 4, ids(r.cards));
   }
   {
     const r = await run([1, 2, 3]);
-    check("3 natural: the pool is not even asked", ids(r.cards) === "1,2,3" && r.poolAsked === 0 && r.calls.length === 3);
+    check("3 natural: one from the pool", ids(r.cards) === "1,2,3,102" && r.calls.length === 4, ids(r.cards));
+  }
+  {
+    const r = await run([1, 2, 3, 4]);
+    check("4 natural: the pool is not even asked", ids(r.cards) === "1,2,3,4" && r.poolAsked === 0 && r.calls.length === 4);
   }
   {
     const r = await run([1, 2, 3, 4, 5, 6, 7, 8, 9]);
@@ -254,12 +258,12 @@ console.log("Next up: the floor of three (shows started long ago)");
   {
     // 102 is already a natural card: not repeated, the next one fills in.
     const r = await run([102], [], items, [102]);
-    check("a show already listed is skipped", ids(r.cards) === "102,104,101" && r.calls.filter((c) => c === 102).length === 1, ids(r.cards));
+    check("a show already listed is skipped", ids(r.cards) === "102,104,101,103" && r.calls.filter((c) => c === 102).length === 1, ids(r.cards));
   }
   {
     // Natural candidate 1 caught up (no card); pool show 102 caught up too.
     const r = await run([1, 2], [1, 102]);
-    check("caught-up shows don't count; the next pool show is tried", ids(r.cards) === "2,104,101" && r.calls.join() === "1,2,102,104,101", r.calls);
+    check("caught-up shows don't count; the next pool show is tried", ids(r.cards) === "2,104,101,103" && r.calls.join() === "1,2,102,104,101,103", r.calls);
   }
   {
     // Sixteen natural candidates all caught up: the lookup ceiling holds.

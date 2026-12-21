@@ -25,7 +25,10 @@ import { singleton } from "@/lib/singleton";
 import { ttlCache } from "@/lib/ttlCache";
 import { createPreviewBudget, type PreviewBudget } from "./budget";
 import { episodeText, personText, profileText, seasonText, showText, type PreviewText } from "./meta";
-import { getStore } from "@/lib/appview/service";
+import { getStore, indexReadiness } from "@/lib/appview/service";
+import { recentSeasonKeysFromIndex } from "@/lib/appview/readers";
+import { profileHref } from "@/lib/routes";
+import { profilePosters, type ProfilePosters } from "./profilePosters";
 import { getSeasonEpisodesCachedOnly, getShowDetailCachedOnly } from "@/lib/tmdb";
 import { buildNotePreview } from "./note";
 import type { ImageTarget, PreviewTarget } from "./targets";
@@ -42,6 +45,12 @@ export interface PreviewData {
   photo: string | null;
   /** A poster beside the title (a season's own poster). */
   poster: string | null;
+  /** A profile card's backdrop: small poster URLs, favorites first (./profilePosters.ts). */
+  backdrop?: string[];
+  /** ... how many of them are favorites. */
+  backdropFavorites?: number;
+  /** og:url when it isn't the requested path (a profile: /profile/<handle>). */
+  url?: string;
   /** The "note" layout: the note text (the card clamps it), and who wrote it. */
   note?: { text: string; authorName: string; avatar: string | null; line: string; episodeTitle: string | null };
 }
@@ -150,13 +159,37 @@ async function profilePreview(input: string): Promise<PreviewData | null> {
   if (!a) return null;
   const text = profileText({ name: indexedDisplayName(a.did) ?? a.displayName, handle: a.handle });
   if (!text) return null;
+  const { backdrop, favorites } = await posterRow(a.did);
   return {
     text,
     image: { kind: "profile", did: a.did },
     layout: "avatar",
     photo: a.avatar,
     poster: null,
+    backdrop,
+    backdropFavorites: favorites,
+    url: profileHref(a.handle ?? a.did),
   };
+}
+
+const NO_POSTERS: ProfilePosters = { backdrop: [], favorites: 0, recent: 0 };
+
+/** The profile card's posters: the index and the TMDB cache only; none on any failure. */
+async function posterRow(did: string): Promise<ProfilePosters> {
+  const st = getStore();
+  if (!st) return NO_POSTERS;
+  try {
+    const r = await profilePosters(did, {
+      store: st,
+      diaryReady: (d) => indexReadiness(d).ready,
+      recentSeasons: (d, limit) => recentSeasonKeysFromIndex(st, d, limit),
+      showDetail: (id) => getShowDetailCachedOnly(id),
+      imageUrl: tmdbImageUrl,
+    });
+    return r;
+  } catch {
+    return NO_POSTERS;
+  }
 }
 
 async function notePreview(author: string, rkey: string, wantV?: string): Promise<PreviewData | null> {

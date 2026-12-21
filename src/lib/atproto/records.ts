@@ -373,6 +373,10 @@ export async function upsertListItemWithHistory(
     episodes.push(...input.episodes);
   }
 
+  // Built afresh, so `nextUpHiddenAt` (Next up's "Remove", setNextUpHidden
+  // below) is not carried over: logging an episode of a show brings it back
+  // to Next up, whatever logged it (the log sheet, catch-up, the import's
+  // own rebuild of the item).
   const value: ListItemValue = {
     $type: LIST_ITEM_COLLECTION,
     ...display,
@@ -512,6 +516,18 @@ export interface CurrentlyWatchingItem {
   year: string | null;
   addedAt: string;
   watchedEpisodes: { seasonNumber: number; episodeNumber: number }[];
+  // Taken out of Next up by the user (the item's `nextUpHiddenAt`): never a
+  // Next up card, a watchlist bump or floor padding. Nothing else reads it.
+  nextUpHidden?: boolean;
+}
+
+/**
+ * Whether a shelf item's `nextUpHiddenAt` says the user took the show out
+ * of Next up: a parseable datetime (pure).
+ */
+export function isNextUpHidden(value: Record<string, unknown>): boolean {
+  const v = value.nextUpHiddenAt;
+  return typeof v === "string" && Number.isFinite(Date.parse(v));
 }
 
 export async function listCurrentlyWatching(
@@ -611,6 +627,7 @@ export function toRecentWatchlistAdds(
       addedAt: value.addedAt as string,
       addedMs,
       watchedEpisodes: watchedEpisodesOf(value).map((e) => ({ seasonNumber: e.seasonNumber, episodeNumber: e.episodeNumber })),
+      ...(isNextUpHidden(value) ? { nextUpHidden: true } : {}),
     });
   }
   return out;
@@ -646,6 +663,7 @@ export function toCurrentlyWatching(
       year: /^\d{4}/.test(releaseDate) ? releaseDate.slice(0, 4) : null,
       addedAt: typeof value.addedAt === "string" ? value.addedAt : "",
       watchedEpisodes,
+      ...(isNextUpHidden(value) ? { nextUpHidden: true } : {}),
     });
   }
   return out;
@@ -690,7 +708,8 @@ function watchlistItemRkey(tmdbId: number): string {
  * (same record, same rkey): only listUri / listType change, and `addedAt`
  * when given. Everything else the record holds (watchedEpisodes, the poster
  * blob, display fields, fields another client wrote) is kept as read from
- * the PDS.
+ * the PDS, except `nextUpHiddenAt` when `showInNextUp` (a show put back on
+ * the watchlist is wanted again).
  */
 async function moveListItem(
   agent: Agent,
@@ -698,10 +717,12 @@ async function moveListItem(
   existing: RepoRecord,
   listType: ListType,
   addedAt?: string,
+  showInNextUp = false,
 ): Promise<StrongRef> {
   const listUri = ensureList(did, listType);
   const record: Record<string, unknown> = { ...existing.value, listUri, listType };
   if (addedAt) record.addedAt = addedAt;
+  if (showInNextUp) delete record.nextUpHiddenAt;
   try {
     const put = await writePut(agent, PUBLIC_REPO, {
       repo: did,
@@ -761,7 +782,7 @@ export async function addToWatchlist(
   const existing = await findWorkItem(agent, did, input.tmdbId);
   if (existing) {
     if (existing.value.listType === "currently_watching_tv_shows") {
-      const ref = await moveListItem(agent, did, existing, "tv_show_watchlist", new Date().toISOString());
+      const ref = await moveListItem(agent, did, existing, "tv_show_watchlist", new Date().toISOString(), true);
       return { ref, state: "watchlist" };
     }
     return {
@@ -844,6 +865,43 @@ export async function removeFromWatchlist(
     invalidateListItems(did);
   }
   return { removed: true, state: "none" };
+}
+
+/**
+ * Next up's "Remove" (`hidden`) and its undo: sets or drops `nextUpHiddenAt`
+ * on the show's shelf item, in place (same key), every other field as read
+ * from the PDS. Never touches watchedEpisodes, the shelf or the diary.
+ * Answers whether the item exists (false: nothing written) and whether it
+ * changed (false: it already said so; nothing written).
+ */
+export async function setNextUpHidden(
+  agent: Agent,
+  did: string,
+  tmdbId: number,
+  hidden: boolean,
+  nowIso: string = new Date().toISOString(),
+): Promise<{ found: boolean; changed: boolean }> {
+  await ensureOwnLists(agent, did);
+  const existing = await findWorkItem(agent, did, tmdbId);
+  if (!existing) return { found: false, changed: false };
+  if (isNextUpHidden(existing.value) === hidden && (hidden || existing.value.nextUpHiddenAt === undefined)) {
+    return { found: true, changed: false };
+  }
+  const record: Record<string, unknown> = { ...existing.value };
+  if (hidden) record.nextUpHiddenAt = nowIso;
+  else delete record.nextUpHiddenAt;
+  try {
+    await writePut(agent, PUBLIC_REPO, {
+      repo: did,
+      collection: LIST_ITEM_COLLECTION,
+      rkey: existing.uri.split("/").pop() as string,
+      record,
+      validate: false,
+    });
+    return { found: true, changed: true };
+  } finally {
+    invalidateListItems(did);
+  }
 }
 
 export interface WatchlistShow {
