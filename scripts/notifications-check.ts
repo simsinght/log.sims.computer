@@ -245,6 +245,11 @@ console.log("the home follows the bell: stamp, refresh rules");
     ({ querySelector: () => (dialog ? ({} as Element) : null), activeElement: active }) as unknown as Pick<Document, "querySelector" | "activeElement">;
   check("refresh may run: nothing open, nothing focused", !refreshWouldDisturb(doc(false, null)) && !refreshWouldDisturb(doc(false, { tagName: "A" })));
   check("…not while a sheet or dialog is open", refreshWouldDisturb(doc(true, null)));
+  {
+    const asked: string[] = [];
+    refreshWouldDisturb({ querySelector: (q: string) => (asked.push(q), null), activeElement: null } as unknown as Pick<Document, "querySelector" | "activeElement">);
+    check("…nor while a hold menu is open (HoldMenu's [data-hold-menu])", asked.some((q) => q.includes("[data-hold-menu]")));
+  }
   check("…not while typing", ["INPUT", "TEXTAREA", "SELECT"].every((t) => refreshWouldDisturb(doc(false, { tagName: t }))) && refreshWouldDisturb(doc(false, { tagName: "DIV", isContentEditable: true })));
   check("timing: the bell asks at most every 60 s on return to the foreground", BELL_MIN_GAP_MS === 60_000);
 
