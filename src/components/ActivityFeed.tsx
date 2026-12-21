@@ -10,6 +10,7 @@ import { activityAnchor } from "@/lib/friends/feed";
 import { episodeHref, noteHref, profileHref, seasonHref, showHref } from "@/lib/routes";
 import NoteText from "@/components/NoteText";
 import ActivityGlyphs from "@/components/ActivityGlyphs";
+import { useClientRender } from "@/lib/client/useClientRender";
 import { HeartIcon } from "@/components/ui/icons/HeartIcon";
 import { Poster } from "@/components/ui/Poster";
 import type { ActivityItem, ActivityNote } from "@/lib/friends/server";
@@ -38,8 +39,12 @@ export default function ActivityFeed({
   const [cursor, setCursor] = useState(initialCursor);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
-  const [now, setNow] = useState<number | null>(null);
-  useEffect(() => setNow(Date.now()), []);
+  // The clock for relative times: after hydration on a page load (the
+  // server's render has none), at once when navigated to, so a tapped feed
+  // arrives whole rather than as a skeleton for a frame.
+  const clientRender = useClientRender();
+  const [now, setNow] = useState<number | null>(() => (clientRender ? Date.now() : null));
+  useEffect(() => setNow((n) => n ?? Date.now()), []);
   // Arriving from a home card (/activity#<entry>): that entry, in view
   // below the title, briefly highlighted (no animation with reduced
   // motion). It is always in the first page (the home row shows the newest
