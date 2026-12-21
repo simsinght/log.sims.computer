@@ -1,9 +1,9 @@
 /**
  * Offline checks for the forward page push (src/components/PagePush.tsx):
  * one switch; mounted once around the pages (header and floating buttons
- * stay outside it); push only (pushState to a new path, cleared by
- * popstate); skipped with reduced motion, where unsupported, mid-scroll or
- * under a sheet; short; everything put back when it ends; TitleSwitch waits
+ * stay outside it); push only (pushState to a new path, #hash or not,
+ * cleared by popstate); skipped with reduced motion, where unsupported,
+ * mid-scroll or under a sheet; a scroll mid-slide keeps the box sized; short; everything put back when it ends; TitleSwitch waits
  * for the end before measuring against the header. The page being left: a
  * static, inert, capped copy taken in that pushState, used only if what it
  * copied has left the document, moved left and dimmed under the new page
@@ -30,7 +30,8 @@ check("one exported switch", /export const PAGE_PUSH = (true|false);/.test(pp));
 check("switch off: the pages render bare, no listeners", /if \(!PAGE_PUSH\) return <>\{children\}<\/>;/.test(pp) && (pp.match(/if \(!PAGE_PUSH/g) ?? []).length >= 3);
 check("wraps the pages once in the root layout; AppChrome stays outside", /<PagePush>\{children\}<\/PagePush>/.test(layout) && layout.indexOf("<AppChrome") < layout.indexOf("<PagePush>"));
 check("push only: pushState patched, popstate clears", /h\.pushState = ours;/.test(pp) && /window\.addEventListener\("popstate", onPop\)/.test(pp) && /const onPop = \(\) => \{\s*pushedTo = null;[^}]*\};\s*window\.addEventListener\("popstate"/.test(pp));
-check("no animation for #hash links or same-path pushes", /!to\.hash/.test(pp) && /!samePath\(to\.pathname, window\.location\.pathname\)/.test(pp));
+check("no animation for same-path pushes (#hash within the page); a #hash on another page is a push", !/!to\.hash/.test(pp) && /to\.origin === window\.location\.origin && !samePath\(to\.pathname, window\.location\.pathname\)/.test(pp));
+check("a scroll mid-slide keeps the box at the bottom of the screen; listener removed at the end", /window\.addEventListener\("scroll", onScroll, \{ passive: true \}\)/.test(pp) && /window\.removeEventListener\("scroll", onScroll\)/.test(pp));
 check("skipped with reduced motion", /prefers-reduced-motion: reduce\)"\)\.matches\) return;/.test(pp));
 check("skipped where unsupported", /typeof el\.animate !== "function" \|\| !CSS\.supports\("overflow", "clip"\)/.test(pp));
 check("skipped off the top or under a scroll lock", /window\.scrollY > 1 \|\| document\.body\.style\.position === "fixed"/.test(pp));
@@ -47,7 +48,7 @@ check("old page copy: inert, hidden from assistive tech, no pointer events, fixe
 check("old page copy: capped, only what's on screen, no ids or body:has hooks", /COPY_MAX_ELEMENTS = \d+/.test(pp) && /if \(r\.top >= vh\) continue;/.test(pp) && /removeAttribute\("id"\)/.test(pp) && /classList\.remove\("hero-under-header"\)/.test(pp) && /removeAttribute\("data-floating-nav"\)/.test(pp));
 check("old page copy: used only if what it copied has left the document", /snap\.sources\.every\(\(n\) => !n\.isConnected\)/.test(pp));
 check("old page copy: moves left and dims, same length and ease", /translate3d\(\$\{LEAVE_SHIFT\}, 0, 0\)`, opacity: LEAVE_OPACITY/.test(pp) && /\{ duration: PAGE_PUSH_MS, easing: EASING, fill: "forwards" \}/.test(pp));
-check("old page copy: removed at the end, when cut short, on popstate, and by a failsafe", /const end = \(\) => \{[\s\S]{0,120}removeCopy\(\);/.test(pp) && /const onPop = \(\) => \{\s*pushedTo = null;\s*leaving = null;\s*dropCopy\.current\(\);/.test(pp) && /failsafe = window\.setTimeout\(end, PAGE_PUSH_MS \+ \d+\)/.test(pp));
+check("old page copy: removed at the end, when cut short, on popstate, and by a failsafe", /const end = \(\) => \{[\s\S]{0,200}removeCopy\(\);/.test(pp) && /const onPop = \(\) => \{\s*pushedTo = null;\s*leaving = null;\s*dropCopy\.current\(\);/.test(pp) && /failsafe = window\.setTimeout\(end, PAGE_PUSH_MS \+ \d+\)/.test(pp));
 check("new page: opaque with an edge shadow while it slides, put back after", /el\.style\.background = "var\(--background\)";/.test(pp) && /el\.style\.boxShadow = EDGE_SHADOW;/.test(pp) && /el\.style\.background = "";/.test(pp) && /el\.style\.boxShadow = "";/.test(pp) && /EDGE_SHADOW = "[^"]*rgb\(0 0 0 \/ [\d.]+\)"/.test(pp));
 console.log(failures === 0 ? "\nall page-push checks passed" : `\n${failures} page-push check(s) FAILED`);
 process.exit(failures === 0 ? 0 : 1);

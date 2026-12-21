@@ -30,7 +30,7 @@ const NO_PUSH = new Set(["/search"]);
 /** Dispatched on window when a push has finished (or was cut short). */
 export const PAGE_PUSH_END = "tvlog:page-push-end";
 
-// The pathname the last history.pushState went to (a new page, no #hash),
+// The pathname the last history.pushState went to (a new page, #hash or not),
 // until the page it pushed has committed. Cleared by any popstate.
 let pushedTo: string | null = null;
 let pushing = false;
@@ -186,8 +186,12 @@ function copyPage(inner: HTMLElement): PageCopy | null {
  * Back/forward (the iOS edge swipe, which brings its own animation, browser
  * back, history.back) fire popstate and never call pushState, so they never
  * animate (popstate also drops any copy); nor do router.replace, query-only
- * changes, #hash links (they scroll), reduced motion, a locked page (a
- * sheet open) or a page that isn't at the top.
+ * changes, #hash links within the page (they scroll), reduced motion, a
+ * locked page (a sheet open) or a page that isn't at the top when it
+ * commits. A #hash link to another page is a push like any other: it
+ * commits on the route's skeleton, where the anchor isn't yet, so the page
+ * starts at the top; a page that scrolls to its anchor later (mid-slide,
+ * /activity) keeps the slide's box at the bottom of the screen.
  *
  * Runs in the commit's layout phase, after Next has scrolled the new page to
  * the top and before it paints, so nothing waits on it and the old page
@@ -215,7 +219,9 @@ export default function PagePush({ children }: { children: ReactNode }) {
       if (url != null) {
         try {
           const to = new URL(url, window.location.href);
-          if (!to.hash && to.origin === window.location.origin && !samePath(to.pathname, window.location.pathname)) {
+          // A #hash on another page is still a push (the home Activity
+          // cards open /activity#<entry>); only one on this page scrolls.
+          if (to.origin === window.location.origin && !samePath(to.pathname, window.location.pathname)) {
             pushedTo = to.pathname;
             const el = inner.current;
             if (el && !NO_PUSH.has(to.pathname) && canAnimate(el)) leaving = copyPage(el);
@@ -262,6 +268,12 @@ export default function PagePush({ children }: { children: ReactNode }) {
     el.style.flex = "none";
     el.style.minHeight = "0";
     el.style.height = `${Math.max(0, window.innerHeight - top)}px`;
+    // A scroll mid-slide (a page going to its #anchor once its content is
+    // in, or a flick) moves the box up: keep its bottom the screen's.
+    const onScroll = () => {
+      el.style.height = `${Math.max(0, window.innerHeight - el.getBoundingClientRect().top)}px`;
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
     // Opaque for the height of the screen, with its edge: it covers the
     // page it pushes off even where both are black.
     el.style.background = "var(--background)";
@@ -314,6 +326,7 @@ export default function PagePush({ children }: { children: ReactNode }) {
       if (ended) return;
       ended = true;
       window.clearTimeout(failsafe);
+      window.removeEventListener("scroll", onScroll);
       removeCopy();
       dropCopy.current = () => {};
       o.style.overflowX = "";
