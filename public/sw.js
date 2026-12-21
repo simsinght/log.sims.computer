@@ -17,7 +17,9 @@
 //     HOME_MAX_AGE_MS old, from the current build, for the current account,
 //     and newer than this device's last write. Older than HOME_FRESH_MS, one
 //     background request fetches the home again (saved for next time) and the
-//     page is told to refresh itself in place.
+//     page is told to refresh itself in place. The own profile ("/profile")
+//     follows the same rules for the payload a client navigation to it
+//     fetches (the profile button), not for a refresh of the profile itself.
 //   - Never cached: /api/*, /login, non-GET, redirects, errors, cross-origin,
 //     Next prefetches.
 //
@@ -45,9 +47,18 @@ const RSC_TIMEOUT_DOWN_MS = 2500; // payloads, only while the server looks down
 const DOWN_WINDOW_MS = 30000; // "server looks down" after a failure this recent
 const MAX_PAGES = 150;
 const MAX_PAYLOADS = 300;
-const MAX_IMAGES = 300;
 const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+// Optimized images (/_next/image). TMDB file paths are content hashes, so a
+// TMDB image is never fetched again while saved; other sources (Bluesky
+// avatars: CID URLs too, but kept moderate) are re-fetched in the background
+// after IMAGE_REVALIDATE_MS. Bounded by count and bytes, least recently used
+// first out (a hit older than IMAGE_TOUCH_MS moves to the back).
+const MAX_IMAGES = 1000;
+const MAX_IMAGE_BYTES = 60 * 1024 * 1024;
 const IMAGE_REVALIDATE_MS = 7 * 24 * 60 * 60 * 1000;
+const IMAGE_TOUCH_MS = 24 * 60 * 60 * 1000;
+const IMAGE_BYTES_PASS_MS = 10 * 60 * 1000; // the byte count is summed at most this often
+const SIZE_HEADER = "x-tvlog-size";
 // The home opens from its saved copy (see the header). Younger than
 // HOME_FRESH_MS (next.config.ts staleTimes: the age a page may be reused in
 // the app anyway) it is shown as is; older, it is refreshed behind it. Past
@@ -227,7 +238,7 @@ function pruneAll() {
     if (meta.build) await pruneForBuilds(meta);
     if (meta.account) {
       await trim(pagesCache(meta.account), MAX_PAGES, MAX_AGE_MS);
-      await trim(imagesCache(meta.account), MAX_IMAGES, 0);
+      await trimImages(imagesCache(meta.account), true);
     }
   });
 }
@@ -552,7 +563,11 @@ async function earlyHome(url) {
   if (serverLooksDown()) return null;
   const meta = await loadMeta();
   if (!meta.account || !meta.build) return null;
-  const saved = await savedPage(url.href);
+  return earlyCopy(await savedPage(url.href), meta);
+}
+
+// A saved copy that may be shown before the network answers (see earlyHome).
+function earlyCopy(saved, meta) {
   if (!saved) return null;
   const sentAt = Number(saved.headers.get(SENT_AT_HEADER));
   const age = Date.now() - sentAt;
@@ -623,8 +638,90 @@ async function refreshHome(req, early) {
   return null;
 }
 
+// Pages whose navigation payload opens from its saved copy, like the home's
+// document: the signed-in user's own profile (behind the profile button).
+const EARLY_PAYLOAD_PATHS = new Set(["/profile"]);
+
+// The saved payload of a client navigation to an early page, when it may be
+// shown before the network answers. Not for a refresh of that page itself
+// (its referrer is the page): router.refresh() must reach the server.
+async function earlyPayload(req) {
+  const url = new URL(req.url);
+  if (!EARLY_PAYLOAD_PATHS.has(url.pathname)) return null;
+  if ([...url.searchParams.keys()].some((k) => k !== "_rsc")) return null;
+  let from = null;
+  try {
+    from = new URL(req.referrer).pathname;
+  } catch {
+    return null;
+  }
+  if (from === url.pathname) return null;
+  if (serverLooksDown()) return null;
+  const meta = await loadMeta();
+  if (!meta.account || !meta.build) return null;
+  const saved = await caches.match(req.url, {
+    cacheName: payloadCache(meta.account, meta.build),
+    ignoreVary: true,
+  });
+  const early = earlyCopy(saved, meta);
+  return early && { ...early, path: url.pathname };
+}
+
+function serveEarlyPayload(event, early) {
+  if (early.age > HOME_FRESH_MS) {
+    // The page asked for this itself and is listening: tell it directly.
+    event.waitUntil(
+      refreshPayload(event.request, early)
+        .then((message) => message && notify(event.clientId, message))
+        .catch(() => {}),
+    );
+  }
+  const headers = new Headers(early.saved.headers);
+  headers.set(FROM_CACHE_HEADER, "early");
+  return new Response(early.saved.body, { status: 200, statusText: "OK", headers });
+}
+
+// The one background request behind an early payload (see refreshHome).
+async function refreshPayload(req, early) {
+  const sentAt = Date.now();
+  const res = await tryNetwork(req);
+  if (!res) return { type: "tvlog:saved", savedAt: early.sentAt };
+  const rsc = (res.headers.get("content-type") || "").startsWith("text/x-component");
+  const acct = res.headers.get(ACCOUNT_HEADER);
+  if (res.status === 200 && rsc && !res.redirected && acct === early.account) {
+    await savePayload(req.url, res, sentAt);
+    return { type: "tvlog:page-fresh", path: early.path };
+  }
+  if (res.status >= 500 || res.status === 404 || res.status === 429) return null;
+  // Signed out (sent to sign-in), another account: the copy goes, and the
+  // page loads again from the network.
+  if (acct) await accountFor(res, sentAt);
+  await caches
+    .open(payloadCache(early.account, early.saved.headers.get(BUILD_HEADER)))
+    .then((c) => c.delete(req.url))
+    .catch(() => {});
+  return { type: "tvlog:page-reload" };
+}
+
+async function savePayload(key, res, sentAt) {
+  if (!savable(res)) return;
+  if (!(res.headers.get("content-type") || "").startsWith("text/x-component")) return;
+  const acct = await accountFor(res, sentAt);
+  const build = res.headers.get(BUILD_HEADER);
+  if (!acct || !build) return;
+  const name = payloadCache(acct, build);
+  const cache = await caches.open(name);
+  await cache.put(
+    key,
+    stamped(res, { [SAVED_AT_HEADER]: String(Date.now()), [SENT_AT_HEADER]: String(sentAt) }),
+  );
+  scheduleTrim(name, MAX_PAYLOADS, MAX_AGE_MS);
+}
+
 async function handlePayload(event) {
   const req = event.request;
+  const early = await earlyPayload(req).catch(() => null);
+  if (early) return serveEarlyPayload(event, early);
   const sentAt = Date.now();
   // The request goes out before the saved copy is looked up (see
   // handleNavigation): a fresh page never waits on the cache.
@@ -649,20 +746,7 @@ async function handlePayload(event) {
 
   if (first && first !== "timeout") {
     notify(event.clientId, { type: "tvlog:fresh" });
-    const copy = first.clone();
-    event.waitUntil(
-      (async () => {
-        if (!savable(copy)) return;
-        if (!(copy.headers.get("content-type") || "").startsWith("text/x-component")) return;
-        const acct = await accountFor(copy, sentAt);
-        const build = copy.headers.get(BUILD_HEADER);
-        if (!acct || !build) return;
-        const name = payloadCache(acct, build);
-        const cache = await caches.open(name);
-        await cache.put(key, stamped(copy, { [SAVED_AT_HEADER]: String(Date.now()) }));
-        scheduleTrim(name, MAX_PAYLOADS, MAX_AGE_MS);
-      })().catch(() => {}),
-    );
+    event.waitUntil(savePayload(key, first.clone(), sentAt).catch(() => {}));
     return first;
   }
 
@@ -702,8 +786,26 @@ async function handleStatic(event) {
   return res;
 }
 
-// Optimized images (posters, avatars): their URLs are content-addressed, so
-// cache-first, re-fetched in the background after a week; capped by count.
+// Optimized images (posters, stills, avatars): cache-first; see MAX_IMAGES.
+function imageIsImmutable(req) {
+  try {
+    const src = new URL(new URL(req.url).searchParams.get("url") || "");
+    return src.hostname === "image.tmdb.org";
+  } catch {
+    return false;
+  }
+}
+
+async function putImage(name, req, body, contentType, size) {
+  const headers = new Headers({
+    "content-type": contentType,
+    [SAVED_AT_HEADER]: String(Date.now()),
+    [SIZE_HEADER]: String(size),
+  });
+  const cache = await caches.open(name);
+  await cache.put(req, new Response(body, { status: 200, headers }));
+}
+
 async function handleImage(event) {
   const req = event.request;
   const meta = await loadMeta();
@@ -712,23 +814,62 @@ async function handleImage(event) {
   const hit = await caches.match(req, { cacheName: name, ignoreVary: true });
   const refresh = async () => {
     const res = await fetch(req);
-    if (savable(res) && (res.headers.get("content-type") || "").startsWith("image/")) {
-      const copy = res.clone();
+    const type = res.headers.get("content-type") || "";
+    if (savable(res) && type.startsWith("image/")) {
+      const blob = await res.clone().blob();
       const current = await loadMeta();
       if (current.account === meta.account) {
-        const cache = await caches.open(name);
-        await cache.put(req, stamped(copy, { [SAVED_AT_HEADER]: String(Date.now()) }));
-        scheduleTrim(name, MAX_IMAGES, 0);
+        await putImage(name, req, blob, type, blob.size);
+        scheduleImageTrim(name);
       }
     }
     return res;
   };
   if (hit) {
-    const at = Number(hit.headers.get(SAVED_AT_HEADER));
-    if (!at || Date.now() - at > IMAGE_REVALIDATE_MS) event.waitUntil(refresh().catch(() => {}));
+    const age = Date.now() - Number(hit.headers.get(SAVED_AT_HEADER) || 0);
+    if (!imageIsImmutable(req) && age > IMAGE_REVALIDATE_MS) {
+      event.waitUntil(refresh().catch(() => {}));
+    } else if (age > IMAGE_TOUCH_MS) {
+      // Still used: re-put (same bytes) so eviction takes it last.
+      const copy = hit.clone();
+      event.waitUntil(
+        copy
+          .blob()
+          .then((b) => putImage(name, req, b, copy.headers.get("content-type") || "image/webp", b.size))
+          .catch(() => {}),
+      );
+    }
     return hit;
   }
   return refresh();
+}
+
+// Count first (keys only), then, at most every IMAGE_BYTES_PASS_MS, bytes:
+// the newest entries are kept until MAX_IMAGE_BYTES, older ones go.
+let lastImageBytesPass = 0;
+async function trimImages(cacheName, force) {
+  await trim(cacheName, MAX_IMAGES, 0);
+  if (!force && Date.now() - lastImageBytesPass < IMAGE_BYTES_PASS_MS) return;
+  lastImageBytesPass = Date.now();
+  if (!(await caches.has(cacheName))) return;
+  const cache = await caches.open(cacheName);
+  const reqs = await cache.keys();
+  let total = 0;
+  for (let i = reqs.length - 1; i >= 0; i--) {
+    const res = await cache.match(reqs[i]);
+    total += Number((res && res.headers.get(SIZE_HEADER)) || 0);
+    if (total > MAX_IMAGE_BYTES) await cache.delete(reqs[i]);
+  }
+}
+
+const imageTrimTimers = new Set();
+function scheduleImageTrim(cacheName) {
+  if (imageTrimTimers.has(cacheName)) return;
+  imageTrimTimers.add(cacheName);
+  setTimeout(() => {
+    imageTrimTimers.delete(cacheName);
+    trimImages(cacheName, false).catch(() => {});
+  }, 3000);
 }
 
 // Icons, manifest, offline page: network-first, saved copy when unreachable.

@@ -10,6 +10,10 @@
  *    max age, from another build, from before this device's last write;
  *  - signed out or another account behind an early copy: the copy goes and
  *    the page reloads; server unreachable: the offline line.
+ *  - the own profile's navigation payload (the profile button): the same
+ *    rules, never for a refresh of the profile itself;
+ *  - optimized images: TMDB never re-fetched, avatars after a week, bounded
+ *    by count and bytes, least recently used out first.
  * And the page side (src/lib/client/homeAge.ts): the home's age clock.
  * No network, no accounts. Run: node scripts/home-cache-check.ts
  * (Node >= 22.18). Exits non-zero on any failure.
@@ -190,6 +194,16 @@ function makeWorker() {
       request: { url: ORIGIN + p, method: "POST", mode: "cors", headers: new Headers() },
       clientId: "c1",
     });
+  const payload = (p: string, from = "/", clientId = "c1") =>
+    dispatch("fetch", {
+      request: { url: ORIGIN + p, method: "GET", mode: "cors", headers: new Headers({ rsc: "1" }), referrer: ORIGIN + from },
+      clientId,
+    });
+  const image = (src: string, w = 384) =>
+    dispatch("fetch", {
+      request: { url: `${ORIGIN}/_next/image?url=${encodeURIComponent(src)}&w=${w}&q=75`, method: "GET", mode: "no-cors", headers: new Headers() },
+      clientId: "c1",
+    });
   const message = (data: unknown, clientId = "c1") => {
     const replies: unknown[] = [];
     listeners.get("message")!({
@@ -205,6 +219,8 @@ function makeWorker() {
     posted,
     settle,
     navigate,
+    payload,
+    image,
     write,
     message,
     setRespond: (r: Responder) => (respond = r),
@@ -414,6 +430,175 @@ console.log("background refresh outcomes");
   await w.navigate("/", "c8");
   await w.settle();
   check("a server error behind the copy: nothing said", w.message({ type: "home-hello" }, "c8").length === 0);
+}
+
+// --- own profile payload ---------------------------------------------------
+
+function rsc(acct: string | null, body: string, build = BUILD): Response {
+  const headers: Record<string, string> = { "content-type": "text/x-component" };
+  if (acct) {
+    headers["x-tvlog-acct"] = acct;
+    headers["x-tvlog-build"] = build;
+  }
+  return basic(new Response(body, { status: 200, headers }));
+}
+const PROFILE = "/profile?_rsc=k1";
+const fromCacheOf = (res: Response | undefined) => res?.headers.get("x-tvlog-from-cache") ?? "";
+
+async function primedProfile() {
+  const w = await primed();
+  w.setRespond((u) => (u.includes("/profile") ? rsc(ACCT_A, "profile v1") : page(ACCT_A, "home")));
+  const res = await w.payload(PROFILE);
+  await w.settle();
+  check("first profile tap goes to the network", w.fetched.length === 1 && fromCacheOf(res) === "" && (await res!.text()) === "profile v1");
+  w.reset();
+  return w;
+}
+
+console.log("own profile");
+{
+  const w = await primedProfile();
+  w.advance(2 * MIN);
+  const res = await w.payload(PROFILE);
+  await w.settle();
+  check("a 2-minute-old profile opens at once, no request", fromCacheOf(res) === "early" && w.fetched.length === 0 && (await res!.text()) === "profile v1");
+}
+{
+  const w = await primedProfile();
+  w.advance(10 * MIN);
+  w.setRespond(() => rsc(ACCT_A, "profile v2"));
+  const res = await w.payload(PROFILE, "/", "c9");
+  check("a 10-minute-old profile opens at once", fromCacheOf(res) === "early" && (await res!.text()) === "profile v1");
+  await w.settle();
+  await new Promise((r) => setTimeout(r, 0));
+  check("...one background request", w.fetched.length === 1);
+  check(
+    "...and the page is told to refresh /profile",
+    w.posted.length === 1 && w.posted[0].clientId === "c9" && JSON.stringify(w.posted[0].message) === '{"type":"tvlog:page-fresh","path":"/profile"}',
+    w.posted,
+  );
+  w.reset();
+  const again = await w.payload(PROFILE);
+  check("...the saved copy was refreshed", fromCacheOf(again) === "early" && (await again!.text()) === "profile v2" && w.fetched.length === 0);
+}
+{
+  const w = await primedProfile();
+  w.advance(MIN);
+  w.setRespond(() => rsc(ACCT_A, "profile refreshed"));
+  const res = await w.payload(PROFILE, "/profile");
+  check("a refresh of the profile itself goes to the network", fromCacheOf(res) === "" && (await res!.text()) === "profile refreshed");
+}
+{
+  const w = await primedProfile();
+  w.setRespond(() => rsc(ACCT_A, "history"));
+  await w.payload("/history?_rsc=k1");
+  await w.settle();
+  const res = await w.payload("/history?_rsc=k1");
+  check("other pages' payloads stay network-first", fromCacheOf(res) === "" && w.fetched.length === 2);
+}
+{
+  const w = await primedProfile();
+  w.advance(MIN);
+  w.setRespond(() => basic(new Response("{}", { status: 200, headers: { "content-type": "application/json" } })));
+  await w.write("/api/favorite");
+  await w.settle();
+  w.advance(1000);
+  w.setRespond(() => rsc(ACCT_A, "profile after write"));
+  const res = await w.payload(PROFILE);
+  await w.settle();
+  check("after this device's write the profile goes to the network", fromCacheOf(res) === "" && (await res!.text()) === "profile after write");
+  w.reset();
+  check("...and the copy saved after it opens early again", fromCacheOf(await w.payload(PROFILE)) === "early");
+}
+{
+  const w = await primedProfile();
+  w.advance(3 * DAY + MIN);
+  w.setRespond(() => rsc(ACCT_A, "profile new"));
+  check("a profile copy older than 3 days goes to the network", fromCacheOf(await w.payload(PROFILE)) === "");
+}
+{
+  const w = await primedProfile();
+  w.message({ type: "account", key: ACCT_B });
+  await w.settle();
+  w.setRespond(() => rsc(ACCT_B, "profile B"));
+  const res = await w.payload(PROFILE);
+  check("another account: A's profile is never served", fromCacheOf(res) === "" && (await res!.text()) === "profile B");
+}
+{
+  const w = await primedProfile();
+  w.advance(MIN);
+  w.setRespond(() => page(ACCT_A, "history b2", "b2"));
+  await w.navigate("/history");
+  await w.settle();
+  w.setRespond(() => rsc(ACCT_A, "profile b2", "b2"));
+  check("a profile copy from the previous build goes to the network", fromCacheOf(await w.payload(PROFILE)) === "");
+}
+{
+  const w = await primedProfile();
+  w.advance(10 * MIN);
+  w.setRespond(() => {
+    const r = rsc(null, "sign in");
+    Object.defineProperty(r, "redirected", { value: true });
+    return r;
+  });
+  await w.payload(PROFILE, "/", "c10");
+  await w.settle();
+  await new Promise((r) => setTimeout(r, 0));
+  check("signed out behind the copy: the page reloads", JSON.stringify(w.posted.map((p) => p.message)) === '[{"type":"tvlog:page-reload"}]', w.posted);
+  w.reset();
+  w.setRespond(() => rsc(ACCT_A, "profile again"));
+  check("...and the copy is gone", fromCacheOf(await w.payload(PROFILE)) === "");
+}
+
+// --- images ------------------------------------------------------------------
+
+const TMDB = (n: number) => `https://image.tmdb.org/t/p/w342/poster${n}.jpg`;
+const AVATAR = "https://cdn.bsky.app/img/avatar/plain/did:plc:x/bafkcid@jpeg";
+const img = (bytes = 1000) => basic(new Response(new Uint8Array(bytes), { status: 200, headers: { "content-type": "image/webp" } }));
+
+console.log("images");
+{
+  const w = await primed();
+  w.setRespond(() => img());
+  await w.image(TMDB(1));
+  await w.image(AVATAR);
+  await w.settle();
+  w.reset();
+  w.advance(8 * DAY);
+  await w.image(TMDB(1));
+  await w.image(AVATAR);
+  await w.settle();
+  check("after 8 days: the TMDB image is not fetched again, the avatar is (once)", w.fetched.length === 1 && w.fetched[0].includes("cdn.bsky.app"), w.fetched);
+  w.reset();
+  w.advance(DAY);
+  await w.image(TMDB(1));
+  await w.settle();
+  check("...a year-old TMDB image still served from the cache", w.fetched.length === 0);
+}
+{
+  const w = await primed();
+  w.setRespond(() => img(100 * 1024));
+  for (let i = 0; i < 700; i++) await w.image(TMDB(i));
+  await w.settle();
+  await new Promise((r) => setTimeout(r, 3100));
+  await w.settle();
+  const cacheName = [...w.caches.stores.keys()].find((k) => k.endsWith("-img"))!;
+  const left = await (await w.caches.open(cacheName)).keys();
+  check("bytes are bounded: 700 x 100 KB keeps the newest 60 MB", left.length === 614 && left.at(-1)!.url.includes("poster699"), left.length);
+}
+{
+  const w = await primed();
+  w.setRespond(() => img(10));
+  for (let i = 0; i < 1005; i++) await w.image(TMDB(i));
+  w.advance(2 * DAY);
+  await w.image(TMDB(10)); // a hit older than a day: touched to the back
+  await w.settle();
+  await new Promise((r) => setTimeout(r, 3100));
+  await w.settle();
+  const cacheName = [...w.caches.stores.keys()].find((k) => k.endsWith("-img"))!;
+  const urls = (await (await w.caches.open(cacheName)).keys()).map((r) => decodeURIComponent(r.url));
+  check("count is bounded at 1000", urls.length === 1000, urls.length);
+  check("...the oldest unused go first, a recently used one moves to the back", !urls.some((u) => u.includes("poster1.jpg")) && urls.at(-1)!.includes("poster10.jpg"), urls.slice(-2));
 }
 
 // --- page side -------------------------------------------------------------
