@@ -1,9 +1,11 @@
 import { Page } from "@/components/ui/Page";
+import NavHold from "@/components/NavHold";
 
 /** All notes while it loads: the title, the tabs, a few rows. */
 export default function Loading() {
   return (
     <Page pulse>
+      <NavHold />
       <div aria-hidden className="container mx-auto max-w-3xl px-4 pt-8">
         <div className="h-4 w-1/3 rounded bg-raised" />
         <div className="mt-3 h-7 w-24 rounded bg-raised" />

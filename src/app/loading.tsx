@@ -5,10 +5,12 @@ import {
   PosterRowSkeleton,
 } from "@/components/PosterRow";
 import { Page } from "@/components/ui/Page";
+import NavHold from "@/components/NavHold";
 
 export default function Loading() {
   return (
     <Page>
+      <NavHold />
       <div className="container mx-auto max-w-3xl px-4 pb-12 pt-3">
         <div aria-hidden>
           {/* Discover (PosterRow's sizes), then the Next up heading. */}
