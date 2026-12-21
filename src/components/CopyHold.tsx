@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type ElementType, type HTMLAttributes, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { HoldMenu, HoldMenuDivider, holdMenuRow, swallowNextClick } from "@/components/HoldMenu";
+import { HoldMenu, HoldMenuDivider, holdMenuRow, holdTouchGuard, swallowNextClick } from "@/components/HoldMenu";
 import { showToast } from "@/components/Toaster";
 import { copyText } from "@/lib/client/copyText";
 import { createHoldTracker, type HoldTracker } from "@/lib/discoverHold";
@@ -42,8 +42,10 @@ export function useCopyHold(items: CopyHoldItem[], label: string) {
 
   useEffect(() => () => tracker.current?.cancel(), []);
 
-  const props: HTMLAttributes<HTMLElement> & { "data-hold-copy": "" } = {
+  const props: HTMLAttributes<HTMLElement> & { "data-hold-copy": ""; ref: typeof holdTouchGuard } = {
     "data-hold-copy": "",
+    // The page stays put under a finger dragging to a row (HoldMenu).
+    ref: holdTouchGuard,
     onPointerDown: (e) => {
       if (!e.isPrimary || e.pointerType === "mouse") return;
       pressed.current = { target: e.currentTarget, point: { x: e.clientX, y: e.clientY }, at: Date.now() };

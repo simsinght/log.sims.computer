@@ -1,7 +1,8 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { useCopyHold, type CopyHoldItem } from "@/components/CopyHold";
+import { holdTouchGuard } from "@/components/HoldMenu";
 
 /**
  * A paragraph clamped to four lines, with a "more" toggle that only appears
@@ -19,7 +20,16 @@ export default function ClampedText({
   hold?: { items: CopyHoldItem[]; label: string };
 }) {
   const copy = useCopyHold(hold?.items ?? [], hold?.label ?? "");
-  const ref = useRef<HTMLParagraphElement>(null);
+  const ref = useRef<HTMLParagraphElement | null>(null);
+  // Ours for measuring, plus the hold's touch guard (copy.props.ref).
+  const holdOn = !!hold;
+  const setRef = useCallback(
+    (el: HTMLParagraphElement | null) => {
+      ref.current = el;
+      return holdOn ? holdTouchGuard(el) : undefined;
+    },
+    [holdOn],
+  );
   const [expanded, setExpanded] = useState(false);
   const [overflows, setOverflows] = useState(false);
 
@@ -36,8 +46,8 @@ export default function ClampedText({
   return (
     <div className={className}>
       <p
-        ref={ref}
         {...(hold ? copy.props : {})}
+        ref={setRef}
         className={`${hold ? "hold-copy " : ""}text-sm leading-relaxed text-gray-300 ${expanded ? "" : "line-clamp-4"}`}
       >
         {text}

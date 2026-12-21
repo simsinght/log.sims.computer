@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type HTMLAttributes } from "react";
 import { useRouter } from "next/navigation";
-import { HoldMenu, HoldMenuDivider, holdMenuRow, swallowNextClick } from "@/components/HoldMenu";
+import { HoldMenu, HoldMenuDivider, holdMenuRow, holdTouchGuard, swallowNextClick } from "@/components/HoldMenu";
 import { TextLift } from "@/components/CopyHold";
 import { createHoldTracker, isMenuKey, type HoldTracker } from "@/lib/discoverHold";
 import { haptic } from "@/lib/client/haptic";
@@ -59,7 +59,9 @@ export function useNextUpHold({
   const onLogButton = (e: { target: EventTarget }) => !!(e.target as Element | null)?.closest?.("button");
 
   // On the card's outer element (pointer events bubble from its links).
-  const cardProps: HTMLAttributes<HTMLElement> = {
+  const cardProps: HTMLAttributes<HTMLElement> & { ref: typeof holdTouchGuard } = {
+    // The page stays put under a finger dragging to a row (HoldMenu).
+    ref: holdTouchGuard,
     onPointerDown: (e) => {
       if (!e.isPrimary || onLogButton(e)) return;
       pressed.current = { target: e.currentTarget, point: { x: e.clientX, y: e.clientY }, at: Date.now() };
