@@ -6,9 +6,11 @@ import { useRef, type KeyboardEvent, type PointerEvent } from "react";
  * "Mark seasons watched": a slider over a show's aired regular seasons, on the
  * segmented control's capsule track (src/components/ui/SegmentedControl.tsx)
  * with the season numbers inside it. One continuous fill runs from the left
- * edge to the thumb (the white lens, drawn centred under the chosen season's
- * own number, which only turns black: every number keeps one position, in
- * the fill, under the lens or on the bare track, chosen or not):
+ * edge to the thumb (the white lens, at the RIGHT end of the chosen season's
+ * cell, so the last season's lens meets the track's right inset as the fill
+ * meets its left one). Each number sits where the lens would centre it (its
+ * cell's right edge less half a lens) and never moves: chosen, it only turns
+ * black; in the fill, under the lens or on the bare track, the same place:
  * the seasons already watched brighter, the ones Save would mark dimmer;
  * past the thumb, grey numbers on the bare track. Over 17 seasons the
  * numbers inside become dots with the ends and every tenth kept.
@@ -147,9 +149,12 @@ export default function SeasonSlider({
   const thumbW = dense ? "36px" : `min(44px, ${pct(1)}%)`;
   // With no choice the fill stops at what is watched.
   const shown = value ?? Math.min(watched, count);
-  // The lens: centred on its season's cell; the fill ends at its right edge.
-  const lensLeft = value === null ? "0px" : `calc(${pct(value - 0.5)}% - ${thumbW} / 2)`;
-  const end = value === null ? `${pct(shown)}%` : `calc(${pct(value - 0.5)}% + ${thumbW} / 2)`;
+  // A season's slot: a lens-wide box ending at its cell's right edge (never
+  // past the track's left inset). The lens fills the chosen one; every
+  // number is centred in its own, always.
+  const slotLeft = (stop: number) => `max(0px, calc(${pct(stop)}% - ${thumbW}))`;
+  // The fill ends at the cell's right edge (= the lens's right edge).
+  const end = value === null ? `${pct(shown)}%` : `max(${thumbW}, ${pct(value)}%)`;
   const landmark = (n: number) => n === 0 || n === count - 1 || labels[n] % 10 === 0;
 
   return (
@@ -171,7 +176,7 @@ export default function SeasonSlider({
       data-season-slider
       data-no-sheet-drag
     >
-      <div ref={rail} className="relative flex flex-1">
+      <div ref={rail} className="relative h-7 flex-1">
         {/* What Save would mark: the fill up to the thumb. */}
         {value !== null && (
           <span aria-hidden className="absolute inset-y-0 left-0 rounded-full bg-white/[0.10]" style={{ width: end }} />
@@ -184,13 +189,13 @@ export default function SeasonSlider({
             style={{ width: `max(${pct(Math.min(watched, shown))}%, 28px)` }}
           />
         )}
-        {/* The thumb: a white lens centred on the chosen season's cell, under
-            its number (no text of its own). */}
+        {/* The thumb: a white lens in the chosen season's slot, under its
+            number (no text of its own). */}
         {value !== null && (
           <span
             aria-hidden
             className="absolute inset-y-0 z-[1] rounded-full bg-white"
-            style={{ left: lensLeft, width: thumbW }}
+            style={{ left: slotLeft(value), width: thumbW }}
             data-season-slider-thumb
           />
         )}
@@ -207,12 +212,13 @@ export default function SeasonSlider({
             <span
               key={n}
               aria-hidden
-              className={`relative z-[2] flex h-7 min-w-0 flex-1 basis-0 items-center justify-center text-[13px] font-semibold tabular-nums ${tone}`}
+              className={`absolute inset-y-0 z-[2] flex items-center justify-center text-[13px] font-semibold tabular-nums ${tone}`}
+              style={{ left: slotLeft(stop), width: thumbW }}
               data-season-num={n}
             >
               {dense ? (
                 chosen || (landmark(i) && near > 2) ? (
-                  // Overflows its narrow cell centred, never pushing a neighbour.
+                  // Centred in its slot, never pushing a neighbour.
                   <span className="whitespace-nowrap text-[11px]">{n}</span>
                 ) : near > 1 ? (
                   <span className={`block h-[3px] w-[3px] rounded-full ${done ? "bg-gray-200" : marked ? "bg-gray-400" : "bg-gray-600"}`} />
