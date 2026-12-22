@@ -6,7 +6,7 @@ import Link from "next/link";
 import EpisodeArt from "@/components/EpisodeArt";
 import { smallSectionHeading } from "@/components/ui/headings";
 import { initials } from "@/lib/format";
-import { activityAnchor, activityRows, type ActivityRow } from "@/lib/friends/feed";
+import { activityAnchor, activityRows, seasonsLabel, type ActivityRow } from "@/lib/friends/feed";
 import { episodeHref, noteHref, profileHref, seasonHref, showHref } from "@/lib/routes";
 import NoteText from "@/components/NoteText";
 import ActivityGlyphs from "@/components/ActivityGlyphs";
@@ -124,7 +124,18 @@ export default function ActivityFeed({
                   }
                   if (row.fold !== null && !open.has(row.fold)) return null;
                   const it = row.type === "one" ? row.item : seasonItem(row);
-                  // A season row answers to each of its logs' anchors.
+                  const id = it.kind === "log" ? it.tmdbId : 0;
+                  const whole =
+                    row.type === "show"
+                      ? { what: "Finished", href: showHref(id), showArt: true }
+                      : row.type === "seasons"
+                        ? {
+                            what: seasonsLabel(row.from, row.to),
+                            href: row.from === row.to ? seasonHref(id, row.from) : showHref(id),
+                            showArt: false,
+                          }
+                        : undefined;
+                  // A season / show row answers to each of its logs' anchors.
                   const anchors = row.type === "one" ? [activityAnchor(it.key)] : row.logs.map((l) => activityAnchor(l.key));
                   return (
                     <li
@@ -137,7 +148,7 @@ export default function ActivityFeed({
                       ))}
                       {it.kind === "log" ? (
                         <>
-                          <LogRow it={it} ago={day.today ? ago(it.createdMs, now) : null} wholeSeason={row.type === "season"} />
+                          <LogRow it={it} ago={day.today ? ago(it.createdMs, now) : null} whole={whole} />
                           {it.notes.length > 0 && <Notes it={it} />}
                         </>
                       ) : (
@@ -252,8 +263,8 @@ function Person({ item }: { item: ActivityItem }) {
 type LogItem = Extract<ActivityItem, { kind: "log" }>;
 type EventItem = Exclude<ActivityItem, { kind: "log" }>;
 
-/** A whole-season row's item: its newest log, standing for all of them (notes and marks of every one). */
-function seasonItem(row: Extract<ActivityRow<ActivityItem>, { type: "season" }>): ActivityItem {
+/** A whole-season / whole-show row's item: its newest log, standing for all of them (notes and marks of every one). */
+function seasonItem(row: Extract<ActivityRow<ActivityItem>, { type: "seasons" | "show" }>): LogItem {
   const logs = row.logs.filter((l): l is LogItem => l.kind === "log");
   const newest = logs[0];
   return {
@@ -268,18 +279,37 @@ function seasonItem(row: Extract<ActivityRow<ActivityItem>, { type: "season" }>)
   };
 }
 
-function LogRow({ it, ago, wholeSeason = false }: { it: LogItem; ago: string | null; wholeSeason?: boolean }) {
+/**
+ * A log row. `whole`: a whole-season / whole-show row ("Season 4",
+ * "Seasons 1–3", "Finished"), its link, and whether it shows the show's art
+ * (backdrop, else poster) instead of the newest episode's still.
+ */
+function LogRow({
+  it,
+  ago,
+  whole,
+}: {
+  it: LogItem;
+  ago: string | null;
+  whole?: { what: string; href: string; showArt: boolean };
+}) {
   const run = it.episodes > 1;
-  const href = run ? seasonHref(it.tmdbId, it.season) : episodeHref(it.tmdbId, it.season, it.episode);
-  const what = wholeSeason
-    ? `Season ${it.season}`
+  const href = whole ? whole.href : run ? seasonHref(it.tmdbId, it.season) : episodeHref(it.tmdbId, it.season, it.episode);
+  const what = whole
+    ? whole.what
     : run
       ? `S${it.season} · ${it.episodes} eps`
       : `S${it.season}E${it.episode}${it.episodeTitle ? ` · ${it.episodeTitle}` : ""}`;
   return (
     <Link href={href} prefetch={false} className="flex min-h-14 items-center gap-3 py-1.5">
       <div className="w-24 shrink-0">
-        <EpisodeArt stillUrl={it.stillUrl} backdropUrl={it.backdropUrl} posterUrl={it.posterUrl} sizes="96px" className="rounded" />
+        <EpisodeArt
+          stillUrl={whole?.showArt ? null : it.stillUrl}
+          backdropUrl={it.backdropUrl}
+          posterUrl={it.posterUrl}
+          sizes="96px"
+          className="rounded"
+        />
       </div>
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium" title={it.title}>

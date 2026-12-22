@@ -25,13 +25,14 @@ import { getSeasonEpisodesShared, getShowDetailShared, type ShowDetail, type Tmd
 import { createFriends, type Friends, type RowItem, type Suggestion } from "./core";
 import {
   FRIENDS_MAX,
-  finishedSeasonEpisodes,
+  runLabel,
+  showDone,
   imageChoices,
   mergeRowCards,
-  runIsWholeSeason,
   spreadImages,
   withImage,
   type FriendsItem,
+  type ShowDone,
 } from "./feed";
 import { count } from "@/lib/metrics/counters";
 import {
@@ -245,11 +246,11 @@ export interface ItemArt {
   /** Server-side only: a run's other episodes' stills (dropped before the item leaves the server). */
   altStillUrls?: string[];
   /**
-   * The (newest) episode's season's aired episode numbers when it has
-   * finished airing (feed.ts finishedSeasonEpisodes), else null: /activity's
-   * season rows and the home card's "Season N" label.
+   * The show's finished seasons and whether it has ended (feed.ts showDone,
+   * from the show and the season listings this request already read):
+   * /activity's season / show rows and the home card's label.
    */
-  seasonAired?: number[] | null;
+  showDone?: ShowDone | null;
 }
 
 export type FriendsRowItem = RowItem & ItemArt;
@@ -296,6 +297,20 @@ function decorate<T extends FriendsItem>(items: T[], deadline: number): Promise<
   const shows = new Map(ids.map((id, i) => [id, showP[i]] as const));
   const eps = new Map(seasons.map((k, i) => [k, seasonP[i]] as const));
   const today = new Date().toISOString().slice(0, 10);
+  // Per show: its finished seasons, from the show and the listings already
+  // fetched here (no other reads; each bounded by `deadline`).
+  const done = new Map<number, Promise<ShowDone | null>>();
+  const doneFor = (id: number, d: ShowDetail) => {
+    let p = done.get(id);
+    if (!p) {
+      const mine = seasons.filter((k) => Number(k.split(":")[0]) === id);
+      p = Promise.all(mine.map((k) => eps.get(k))).then((ls) =>
+        showDone(d, new Map(mine.map((k, i) => [Number(k.split(":")[1]), ls[i] ?? null] as const)), today),
+      );
+      done.set(id, p);
+    }
+    return p;
+  };
   return items.map(async (it) => {
     const d = await shows.get(it.tmdbId);
     if (!d?.title) return null;
@@ -310,7 +325,7 @@ function decorate<T extends FriendsItem>(items: T[], deadline: number): Promise<
     return {
       ...it,
       altStillUrls,
-      seasonAired: finishedSeasonEpisodes(it.season, season, d.nextToAir, today),
+      showDone: await doneFor(it.tmdbId, d),
       title: d.title,
       episodeTitle: ep?.name?.trim() || null,
       stillUrl: imageUrl(ep?.stillPath, STILL_SIZE),
@@ -370,12 +385,12 @@ export async function friendsRowFor(viewer: string, waitMs: number = FRIENDS_WAI
         void _shows;
         return { ...rest, subject: withImage(rest.subject, chosen[i]) };
       }
-      const wholeSeason = runIsWholeSeason(c);
-      const { members: _members, altStillUrls: _alt, seasonAired: _aired, ...rest } = withImage(c, chosen[i]);
+      const label = runLabel(c);
+      const { members: _members, altStillUrls: _alt, showDone: _done, ...rest } = withImage(c, chosen[i]);
       void _members;
       void _alt;
-      void _aired;
-      return { ...rest, wholeSeason };
+      void _done;
+      return { ...rest, runLabel: label };
     });
   } catch (err) {
     console.warn("[friends] row failed; leaving it out", { error: (err as { name?: string })?.name ?? "unknown" });
@@ -447,7 +462,7 @@ async function subjectsArt(subjects: { tmdbId: number; season: number | null; ep
 
 /** A home row card: a (collapsed) log with its glyphs, or a (collapsed) favorite. */
 export type HomeRowItem =
-  | ({ kind: "log"; flags: Glyphs; /** The run is one whole finished season ("Season 2", not "8 eps"). */ wholeSeason?: boolean } & FriendsRowItem)
+  | ({ kind: "log"; flags: Glyphs; /** The run's whole-show / whole-season label ("Finished", "Season 2", "Seasons 1–3"), else null ("8 eps"). */ runLabel?: string | null } & FriendsRowItem)
   | {
       kind: "favorite";
       did: string;

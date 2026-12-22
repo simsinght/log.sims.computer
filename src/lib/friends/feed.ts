@@ -366,26 +366,26 @@ export function activityAnchor(key: string): string {
 }
 
 /**
- * "S2E3", "3 eps" for a collapsed item, or "Season 2" when the item is a
- * whole finished season (wholeSeason; the prefix before the title).
+ * "S2E3", "3 eps" for a collapsed item, or the run's whole-show / whole-season
+ * label ("Finished", "Season 2", "Seasons 1–3"; runLabel) when it has one
+ * (the prefix before the title).
  */
-export function friendsWhat(item: Pick<FriendsItem, "season" | "episode" | "episodes"> & { wholeSeason?: boolean }): string {
-  if (item.episodes > 1 && item.wholeSeason) return `Season ${item.season}`;
+export function friendsWhat(item: Pick<FriendsItem, "season" | "episode" | "episodes"> & { runLabel?: string | null }): string {
+  if (item.episodes > 1 && item.runLabel) return item.runLabel;
   return item.episodes > 1 ? `${item.episodes} eps` : `S${item.season}E${item.episode}`;
 }
 
-// --- whole seasons ------------------------------------------------------------------
+// --- whole seasons and shows ------------------------------------------------------
 
-/** Fewest aired episodes for a season to stand as one row / label. */
+/** Fewest aired episodes for one season (or a whole show) to stand as one row / label. */
 const SEASON_MIN_EPISODES = 2;
 
 /**
  * A season's aired episode numbers when it has finished airing, else null:
- * the season listing (cached TMDB, as the feed already reads it) has at
- * least two episodes, every one has an air date on or before `today`, and
- * the show's next scheduled episode (if any) is not in this season.
- * Specials (season 0) never count: they are a grab bag, not a season one
- * finishes.
+ * the season listing (cached TMDB, as the feed already reads it) has an
+ * episode, every one has an air date on or before `today`, and the show's
+ * next scheduled episode (if any) is not in this season. Specials (season 0)
+ * never count: they are a grab bag, not a season one finishes.
  */
 export function finishedSeasonEpisodes(
   season: number,
@@ -393,32 +393,135 @@ export function finishedSeasonEpisodes(
   nextToAir: { season: number } | null | undefined,
   today: string,
 ): number[] | null {
-  if (season < 1 || !episodes || episodes.length < SEASON_MIN_EPISODES) return null;
+  if (season < 1 || !episodes || episodes.length === 0) return null;
   if (nextToAir && nextToAir.season === season) return null;
   if (!episodes.every((e) => e.airDate !== null && e.airDate <= today)) return null;
   return [...new Set(episodes.map((e) => e.episodeNumber))].sort((a, b) => a - b);
 }
 
-/** Whether `logged` (episode numbers of one season) covers every aired episode of it (`aired` from finishedSeasonEpisodes). */
-export function coversSeason(aired: readonly number[] | null | undefined, logged: Iterable<number>): boolean {
-  if (!aired || aired.length < SEASON_MIN_EPISODES) return false;
-  const have = new Set(logged);
-  return aired.every((n) => have.has(n));
+/**
+ * What a show's cached TMDB data says is finished: each regular season that
+ * has finished airing as [season, episodes] (its episodes are 1..episodes),
+ * and whether the whole show has ended (status Ended / Canceled, nothing
+ * scheduled, every regular season finished). Null when nothing is.
+ */
+export interface ShowDone {
+  ended: boolean;
+  seasons: [number, number][];
+}
+
+const ENDED = new Set(["ended", "canceled", "cancelled"]);
+
+/**
+ * ShowDone from the show detail and whichever season listings the feed
+ * already read (`listings`: season → episodes). A season with a listing is
+ * judged by it (finishedSeasonEpisodes; its episodes must be numbered
+ * 1..n); one without, by the show's summary (its episode count, TMDB's last
+ * aired episode and the next scheduled one). No other reads.
+ */
+export function showDone(
+  show: {
+    status: string | null;
+    nextToAir: { season: number } | null;
+    lastAired: { season: number; episode: number } | null;
+    seasons: readonly { seasonNumber: number; episodeCount: number }[];
+  },
+  listings: ReadonlyMap<number, readonly { episodeNumber: number; airDate: string | null }[] | null>,
+  today: string,
+): ShowDone | null {
+  const regular = show.seasons.filter((s) => s.seasonNumber >= 1 && s.episodeCount >= 1);
+  const seasons: [number, number][] = [];
+  for (const s of regular) {
+    const n = s.seasonNumber;
+    const listing = listings.get(n);
+    if (listing) {
+      const aired = finishedSeasonEpisodes(n, listing, show.nextToAir, today);
+      if (aired && aired.every((e, i) => e === i + 1)) seasons.push([n, aired.length]);
+      continue;
+    }
+    const next = show.nextToAir;
+    const last = show.lastAired;
+    if (next && next.season <= n) continue;
+    if (!last || last.season < n || (last.season === n && last.episode < s.episodeCount)) continue;
+    seasons.push([n, s.episodeCount]);
+  }
+  const ended =
+    ENDED.has((show.status ?? "").toLowerCase()) && !show.nextToAir && regular.length > 0 && seasons.length === regular.length;
+  if (!ended && seasons.length === 0) return null;
+  return { ended, seasons: seasons.sort((a, b) => a[0] - b[0]) };
 }
 
 /**
- * A home card's run (its members) is one whole finished season: every
- * member in the card's season, and together they cover it.
+ * Which of `done`'s finished seasons `logs` cover completely (every episode
+ * 1..n logged; order and repeats don't matter), and whether they cover the
+ * whole ended show (every regular season, at least two episodes in all).
+ * Specials are ignored either way.
  */
-export function runIsWholeSeason(card: {
-  season: number;
+export function wholeSpans(
+  logs: readonly { season?: number; episode?: number }[],
+  done: ShowDone | null | undefined,
+): { finished: boolean; seasons: number[] } {
+  if (!done) return { finished: false, seasons: [] };
+  const have = new Map<number, Set<number>>();
+  for (const l of logs) {
+    if (l.season === undefined || l.episode === undefined || l.season < 1) continue;
+    const s = have.get(l.season) ?? new Set<number>();
+    s.add(l.episode);
+    have.set(l.season, s);
+  }
+  const seasons: number[] = [];
+  for (const [n, count] of done.seasons) {
+    const got = have.get(n);
+    let all = !!got;
+    for (let e = 1; all && e <= count; e++) all = got!.has(e);
+    if (all) seasons.push(n);
+  }
+  const total = done.seasons.reduce((a, [, c]) => a + c, 0);
+  const finished = done.ended && seasons.length === done.seasons.length && total >= SEASON_MIN_EPISODES;
+  return { finished, seasons };
+}
+
+/**
+ * Whole seasons → the spans that stand as rows / labels: consecutive season
+ * numbers merge ([1, 2, 3, 5] → [1, 3], [5, 5]); a lone season needs at
+ * least two episodes.
+ */
+export function seasonSpans(seasons: readonly number[], done: ShowDone | null | undefined): [number, number][] {
+  const count = new Map(done?.seasons ?? []);
+  const out: [number, number][] = [];
+  for (const s of [...new Set(seasons)].sort((a, b) => a - b)) {
+    const last = out[out.length - 1];
+    if (last && s === last[1] + 1) last[1] = s;
+    else out.push([s, s]);
+  }
+  return out.filter(([a, b]) => a !== b || (count.get(a) ?? 0) >= SEASON_MIN_EPISODES);
+}
+
+/** "Season 2", or "Seasons 1–3" (en dash). */
+export function seasonsLabel(from: number, to: number): string {
+  return from === to ? `Season ${from}` : `Seasons ${from}–${to}`;
+}
+
+/**
+ * A home card's label for its run (members), when it has one: "Finished"
+ * (the whole ended show), else "Season N" / "Seasons a–b" when its regular
+ * episodes are exactly one span of whole finished seasons; null otherwise
+ * ("N eps"). Specials among the members neither count nor block.
+ */
+export function runLabel(card: {
   episodes: number;
   members?: { season: number; episode: number }[];
-  seasonAired?: number[] | null;
-}): boolean {
+  showDone?: ShowDone | null;
+}): string | null {
   const members = card.members ?? [];
-  if (card.episodes < 2 || members.length === 0 || members.some((m) => m.season !== card.season)) return false;
-  return coversSeason(card.seasonAired, members.map((m) => m.episode));
+  if (card.episodes < 2 || members.length === 0) return null;
+  const w = wholeSpans(members, card.showDone);
+  if (w.finished) return "Finished";
+  const spans = seasonSpans(w.seasons, card.showDone);
+  if (spans.length !== 1) return null;
+  const [from, to] = spans[0];
+  if (members.some((m) => m.season >= 1 && (m.season < from || m.season > to))) return null;
+  return seasonsLabel(from, to);
 }
 
 // --- /activity rows -------------------------------------------------------------------
@@ -430,8 +533,8 @@ export interface FoldItem {
   tmdbId?: number;
   season?: number;
   episode?: number;
-  /** The item's season's aired episodes when it has finished airing (finishedSeasonEpisodes). */
-  seasonAired?: number[] | null;
+  /** The show's finished seasons / end (showDone), the same on every log of a show. */
+  showDone?: ShowDone | null;
   notes?: readonly unknown[];
 }
 
@@ -439,8 +542,10 @@ export interface FoldItem {
 export type ActivityRow<T> =
   /** One item as today. `fold`: the run it is folded into ("and N more"), null when shown. */
   | { type: "one"; item: T; fold: string | null }
-  /** A whole finished season logged in this run: its logs, newest first. */
-  | { type: "season"; logs: T[]; season: number; fold: string | null }
+  /** Whole finished seasons from..to logged in this run (one when from = to): their logs, in run order. */
+  | { type: "seasons"; logs: T[]; from: number; to: number; fold: string | null }
+  /** The whole ended show logged in this run ("Finished"): every log of the run, specials too. */
+  | { type: "show"; logs: T[]; fold: string | null }
   /** "and N more": `count` folded rows of run `run`. */
   | { type: "more"; run: string; count: number };
 
@@ -453,12 +558,17 @@ const hasNotes = (it: FoldItem) => (it.notes?.length ?? 0) > 0;
  * One person's consecutive /activity items (newest first) → the rows the
  * page lists. A run is consecutive logs of one show (any other item, or a
  * log of another show, ends it; favorites / Watchlist adds are always their
- * own row, never folded). Within a run, a season whose every aired episode
- * is logged in the run, and which has finished airing, becomes one season
- * row (where its newest log was). Then the run shows its first `max` rows,
- * plus any row with a note (a note is never folded away), and the rest fold
- * into one "and N more" row at the end of the run. `keep`: an item key whose
- * row must show (the entry a home card links to).
+ * own row, never folded). Within a run (as a set of episodes: order and
+ * repeats don't matter):
+ * - every aired regular episode of an ended show logged: the whole run is
+ *   one "Finished" row;
+ * - else whole finished seasons become rows, consecutive ones merged
+ *   ("Seasons 1–3"; a lone season needs two episodes), each where its
+ *   newest log was; everything else stays episode rows.
+ * Then the run shows its first `max` rows, plus any row with a note (a note
+ * is never folded away; a season / show row carries its logs' notes), and
+ * the rest fold into one "and N more" row at the end of the run. `keep`: an
+ * item key whose row must show (the entry a home card links to).
  */
 export function activityRows<T extends FoldItem>(
   items: readonly T[],
@@ -478,25 +588,23 @@ export function activityRows<T extends FoldItem>(
     while (j < items.length && items[j].kind === "log" && items[j].tmdbId === first.tmdbId) j++;
     const run = items.slice(i, j);
     i = j;
-    // Whole seasons in this run.
-    const bySeason = new Map<number, T[]>();
-    for (const l of run) {
-      const s = l.season ?? -1;
-      bySeason.set(s, [...(bySeason.get(s) ?? []), l]);
-    }
-    const whole = new Set<number>();
-    for (const [s, logs] of bySeason) {
-      const aired = logs.find((l) => l.seasonAired)?.seasonAired;
-      if (s >= 1 && coversSeason(aired, logs.map((l) => l.episode ?? -1))) whole.add(s);
-    }
+    const done = run.find((l) => l.showDone)?.showDone ?? null;
+    const whole = wholeSpans(run, done);
     const rows: Exclude<ActivityRow<T>, { type: "more" }>[] = [];
-    const placed = new Set<number>();
-    for (const l of run) {
-      const s = l.season ?? -1;
-      if (!whole.has(s)) rows.push({ type: "one", item: l, fold: null });
-      else if (!placed.has(s)) {
-        placed.add(s);
-        rows.push({ type: "season", logs: bySeason.get(s) ?? [l], season: s, fold: null });
+    if (whole.finished) {
+      rows.push({ type: "show", logs: run, fold: null });
+    } else {
+      const spans = seasonSpans(whole.seasons, done);
+      const spanOf = (s: number | undefined) => (s === undefined ? -1 : spans.findIndex(([a, b]) => s >= a && s <= b));
+      const placed = new Set<number>();
+      for (const l of run) {
+        const k = spanOf(l.season);
+        if (k < 0) rows.push({ type: "one", item: l, fold: null });
+        else if (!placed.has(k)) {
+          placed.add(k);
+          const [from, to] = spans[k];
+          rows.push({ type: "seasons", logs: run.filter((x) => spanOf(x.season) === k), from, to, fold: null });
+        }
       }
     }
     let folded = 0;
