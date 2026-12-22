@@ -1,3 +1,4 @@
+import { showFullyWatched } from "@/lib/fullyWatched";
 import { Suspense } from "react";
 import Image from "next/image";
 import Link from "next/link";
@@ -142,6 +143,12 @@ export default async function ShowPage({
     ratingFor(agent, { tmdbId, season: null, episode: null }),
   ]);
   const favorites = new Set(state.favorites);
+  // Every aired regular episode logged (src/lib/fullyWatched.ts): the sheet
+  // offers no dates, the control reads Review, and the year line says
+  // Watched even while the shelf item is still on Currently Watching (per-
+  // episode logging never moves it; see the listState line below).
+  const done = state.signedIn ? await showFullyWatched(show, state.watched, todayIso()) : false;
+  const listState = state.listState === "watching" && done ? "watched" : state.listState;
   const showSubject = { tmdbId: show.tmdbId, season: null, episode: null };
   // The controls, two rows: the watchlist control and "add to list"
   // (src/components/AddToList.tsx); then the heart and your rating ("Log"
@@ -163,13 +170,14 @@ export default async function ShowPage({
         initial={rating}
         favorite={favorites.has(favoriteRkey(showSubject))}
         marking={{ seasonLabels: airedSeasonNumbers(show), lastAirDate: show.lastAiredDate }}
+        done={done}
       />
     </>
   );
   const addToList = <AddToList tmdbId={show.tmdbId} title={show.title} />;
-  const watchlistRow = state.listState !== null && state.listState !== "watched";
+  const watchlistRow = listState !== null && listState !== "watched";
   // The show's status, quiet, on the year line.
-  const status = state.listState === "watching" ? "Watching" : state.listState === "watched" ? "Watched" : null;
+  const status = listState === "watching" ? "Watching" : listState === "watched" ? "Watched" : null;
   const yearLine = [show.year, status].filter(Boolean).join(" · ");
 
   // null (a regular, too many episodes, unknown person): the plain page.

@@ -102,6 +102,7 @@ export default function RatingSheet({
   favorite,
   remaining = 0,
   airDate = null,
+  done = false,
   draft,
   marking,
   onClose,
@@ -119,6 +120,9 @@ export default function RatingSheet({
   // Seasons: the season's last aired episode's air date (the picker's "Air
   // date"); shows take theirs from `marking`.
   airDate?: string | null;
+  // Every aired regular episode of the subject logged (src/lib/fullyWatched.ts):
+  // no date row, no marking; a stored finished date is kept as it is.
+  done?: boolean;
   // A draft brought back from a sign-in round trip.
   draft?: PendingRating["draft"];
   // Shows only: the aired regular seasons, for "Mark seasons watched".
@@ -193,8 +197,8 @@ export default function RatingSheet({
   // the season's remaining aired episodes, as the season sheet does, but
   // only a date set or changed in this session (dateTouched), never one
   // prefilled from the stored rating alone.
-  const oneSeason = showMarking && marking.seasonLabels.length === 1;
-  const multiSeason = showMarking && !oneSeason;
+  const oneSeason = showMarking && !done && marking.seasonLabels.length === 1;
+  const multiSeason = showMarking && !done && !oneSeason;
   const [dateTouched, setDateTouched] = useState(false);
   const [showRemaining, setShowRemaining] = useState(0);
   useEffect(() => {
@@ -227,7 +231,7 @@ export default function RatingSheet({
       : null
     : markPlan;
   // Logged with a season rating that has a date (see the header).
-  const willMark = isSeason && finishedSet && remaining > 0 ? remaining : 0;
+  const willMark = isSeason && !done && finishedSet && remaining > 0 ? remaining : 0;
   // The line under the date: that, or a one-season show's date set here.
   const markLine = willMark > 0 ? willMark : oneSeason && plan ? plan.episodes : 0;
   const marks = showMarking && (plan !== null || heal);
@@ -254,6 +258,12 @@ export default function RatingSheet({
   }, []);
 
   function finishedFields(): { finishedAt?: string; finishedAtPrecision?: WatchPrecision } {
+    // Fully watched: no date here; the stored one (if any) goes back as it is.
+    if (done) {
+      return initial?.finishedAt
+        ? { finishedAt: initial.finishedAt, ...(initial.finishedAtPrecision ? { finishedAtPrecision: initial.finishedAtPrecision } : {}) }
+        : {};
+    }
     // A show marked through an earlier season isn't finished: the date is
     // only the episodes'; the stored finished date (if any) is kept.
     if (plan && !plan.toEnd) {
@@ -518,6 +528,7 @@ export default function RatingSheet({
         </div>
 
         <div className="divide-y divide-white/[0.07] border-t border-white/[0.07]">
+          {!done && (
           <div>
             <button
               type="button"
@@ -587,6 +598,7 @@ export default function RatingSheet({
               </div>
             )}
           </div>
+          )}
 
           {multiSeason && marking && (
             <ShowMarking

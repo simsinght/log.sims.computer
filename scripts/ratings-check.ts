@@ -265,6 +265,12 @@ console.log("API route");
   const rd = await put({ tmdbId: 1396, season: 2, finishedAt: "2026-11-01T08:00:00.000Z", finishedAtPrecision: "month" });
   check("a date alone is a record too", rd.status === 200 && repo.get(`${RATING_COLLECTION}/1396-s2`)?.finishedAtPrecision === "month" && !("review" in repo.get(`${RATING_COLLECTION}/1396-s2`)!));
   ops.length = 0;
+  // A stored finished date sent back unchanged keeps its exact stored text.
+  repo.set(`${RATING_COLLECTION}/1396-s2`, { $type: RATING_COLLECTION, tmdbId: "1396", season: 2, finishedAt: "2026-11-01T08:00:00Z", finishedAtPrecision: "month", createdAt: "2026-12-01T00:00:00Z" });
+  await put({ tmdbId: 1396, season: 2, rating: 6, finishedAt: "2026-11-01T08:00:00Z", finishedAtPrecision: "month" });
+  const kept = repo.get(`${RATING_COLLECTION}/1396-s2`)!;
+  check("a stored finishedAt sent back as is stays byte for byte", kept.finishedAt === "2026-11-01T08:00:00Z" && kept.finishedAtPrecision === "month" && kept.rating === 6, kept);
+  ops.length = 0;
   const empty = await put({ tmdbId: 1396, season: 2 });
   const eb = (await empty.json()) as { rating: unknown };
   check("an empty save clears the record (one deleteRecord), as Clear does", empty.status === 200 && eb.rating === null && ops.join() === `delete ${RATING_COLLECTION}/1396-s2` && !repo.has(`${RATING_COLLECTION}/1396-s2`) && store.ratingOf(DID, "1396-s2") === null, { ops });
@@ -469,7 +475,7 @@ console.log("the rating sheet's rules");
 {
   const sheet = fs.readFileSync(new URL("../src/components/RatingSheet.tsx", import.meta.url), "utf8");
   check("no checkbox: remaining episodes are marked only for a season with a finished date", !/type="checkbox"/.test(sheet) &&
-    /const willMark = isSeason && finishedSet && remaining > 0 \? remaining : 0;/.test(sheet) && /if \(willMark > 0 && finished\.finishedAt\)/.test(sheet));
+    /const willMark = isSeason && !done && finishedSet && remaining > 0 \? remaining : 0;/.test(sheet) && /if \(willMark > 0 && finished\.finishedAt\)/.test(sheet));
   check("marked with the finished date and its precision, through the season scope", /watchedAt: finished\.finishedAt, \.\.\.\(finished\.finishedAtPrecision/.test(sheet) && /scope: "season"/.test(sheet));
   check("the heart is in the stars' row, not beside Save", sheet.indexOf("<FavoriteButton") < sheet.indexOf("<StarInput") && sheet.indexOf("<StarInput") < sheet.indexOf("starsLabel(rating)"));
   check("keyboard: the log sheet's handling, and Save in the header while writing", /useSheetKeyboard\(panelRef\)/.test(sheet) && /const writing = keyboardUp && reviewFocused;/.test(sheet) &&

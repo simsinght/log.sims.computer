@@ -1,3 +1,4 @@
+import { seasonFullyWatched } from "@/lib/fullyWatched";
 import { Suspense } from "react";
 import Image from "next/image";
 import Link from "next/link";
@@ -113,6 +114,10 @@ export default async function SeasonPage({
   ]);
   // The rating sheet's date picker "Air date": the season's last aired episode.
   const seasonAir = lastAiredDate(episodes, todayIso());
+  // Every aired episode of the season logged: the sheet offers no dates and
+  // the control reads Review (src/lib/fullyWatched.ts).
+  const seasonDone = seasonFullyWatched(seasonNumber, episodes, state.watched, todayIso());
+  const seasonRemaining = remainingEpisodes(episodes, state.watched, seasonNumber, todayIso());
 
   const watchedHere = new Set(
     state.watched
@@ -210,8 +215,9 @@ export default async function SeasonPage({
                     subtitle={season.name}
                     initial={rating}
                     favorite={state.favorites.includes(favoriteRkey(ratingSubject))}
-                    remaining={remainingEpisodes(episodes, state.watched, seasonNumber, todayIso())}
+                    remaining={seasonRemaining}
                     airDate={seasonAir}
+                    done={seasonDone}
                   />
                   {/* Trial: who you follow watched this season, at the row's
                       right end; nothing (and no space) without anyone. */}

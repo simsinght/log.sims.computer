@@ -144,3 +144,38 @@ export function airedSeasonNumbers(show: {
     .filter((n) => n >= 1 && n <= last)
     .sort((a, b) => a - b);
 }
+
+/**
+ * Fully watched: every aired regular episode logged (the marking's own
+ * definition: seasonCounts, so specials and unaired episodes never count).
+ * Nothing aired is never fully watched. For a show pass every aired regular
+ * season; for a season, that one. The Log sheet then offers no dates and the
+ * control reads "Review" (src/components/RatingButton.tsx).
+ */
+export function fullyWatched(seasons: SeasonEpisodes[], watched: ReadonlySet<string>, today: string): boolean {
+  const counts = seasonCounts(seasons, watched, today);
+  return counts.length > 0 && counts.every((c) => c.unwatched === 0);
+}
+
+/**
+ * A cheap first test before fetching every season of a show: false when the
+ * logged regular episodes are fewer than the show's aired ones by TMDB's
+ * summary (earlier regular seasons' episode counts plus the last aired
+ * episode's number in its season), so the page reads no season details for
+ * a show plainly not finished. True means "check the seasons".
+ */
+export function mayBeFullyWatched(
+  show: { seasons: { seasonNumber: number; episodeCount: number }[]; lastAired: { season: number; episode: number } | null },
+  watched: ReadonlySet<string>,
+): boolean {
+  const last = show.lastAired;
+  if (!last) return false;
+  const regular = [...watched].filter((k) => !k.startsWith("0-")).length;
+  if (regular === 0) return false;
+  // A special aired last: no estimate, check the seasons.
+  if (last.season < 1) return true;
+  const aired =
+    show.seasons.filter((s) => s.seasonNumber >= 1 && s.seasonNumber < last.season).reduce((n, s) => n + s.episodeCount, 0) +
+    last.episode;
+  return regular >= aired;
+}

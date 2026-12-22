@@ -115,11 +115,18 @@ export const PUT = withAuth(async (agent, request) => {
       showTitle(parsed.value, clientTitle),
       getRatingRecord(agent, agent.did, parsed.value),
     ]);
+    // The stored finished date sent back unchanged (a sheet with no date row)
+    // keeps its exact stored text, not a re-normalised copy of the instant.
+    const prevAt = previous?.value.finishedAt;
+    const keepAt =
+      typeof prevAt === "string" && finished.value.finishedAt && Date.parse(prevAt) === Date.parse(finished.value.finishedAt)
+        ? { finishedAt: prevAt }
+        : {};
     const { rkey, record } = await putRating(
       agent,
       agent.did,
       parsed.value,
-      { rating: stars, ...finished.value, review: review.value, title },
+      { rating: stars, ...finished.value, ...keepAt, review: review.value, title },
       previous?.value ?? null,
     );
     return NextResponse.json({ rating: record, key: rkey });

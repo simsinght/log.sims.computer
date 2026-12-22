@@ -14,7 +14,8 @@ import { ratingRkey, starsLabel, type RatingSubject } from "@/lib/ratings";
 
 /**
  * The rating control on a show or season page, beside the heart: "Log"
- * with a star outline until it has stars (a review or a date alone keeps
+ * ("Review" once every aired episode is logged: the sheet then has no
+ * dates) with a star outline until it has stars (a review or a date alone keeps
  * it), then your stars; a tap opens the rating
  * sheet (editing, clearing). Registers itself for "Rate season" requests
  * (src/lib/client/rateRequests.ts) and reopens a draft brought back from a
@@ -28,6 +29,7 @@ export default function RatingButton({
   favorite,
   remaining = 0,
   airDate = null,
+  done = false,
   marking,
 }: {
   subject: RatingSubject;
@@ -38,6 +40,8 @@ export default function RatingButton({
   remaining?: number;
   // Seasons: the last aired episode's air date (the date picker's Air date).
   airDate?: string | null;
+  // Every aired regular episode logged: "Review", and a sheet without dates.
+  done?: boolean;
   // Shows: "Log", and "Mark seasons watched" in the sheet (RatingSheet);
   // lastAirDate: the show's last aired episode's (the picker's Air date).
   marking?: { seasonLabels: number[]; lastAirDate?: string | null };
@@ -79,7 +83,7 @@ export default function RatingButton({
         aria-label={
           initial?.rating
             ? `Your rating of ${name}: ${starsLabel(initial.rating)} stars. Edit`
-            : `Log ${name}`
+            : `${done ? "Review" : "Log"} ${name}`
         }
         className="-m-[11px] flex shrink-0 items-center gap-1.5 p-[11px] text-sm text-gray-400 transition-colors hover:text-gray-200 active:opacity-70"
         data-rating-button
@@ -89,7 +93,7 @@ export default function RatingButton({
         ) : (
           <>
             <StarIcon size={22} className="block text-gray-500" />
-            <span>Log</span>
+            <span>{done ? "Review" : "Log"}</span>
           </>
         )}
       </button>
@@ -105,6 +109,7 @@ export default function RatingButton({
             favorite={favorite}
             remaining={remaining}
             airDate={airDate}
+            done={done}
             marking={marking}
             draft={draft}
             onClose={() => {

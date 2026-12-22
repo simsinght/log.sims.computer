@@ -306,7 +306,7 @@ console.log("the show sheet's rules (source)");
   const sheet = fs.readFileSync(new URL("../src/components/RatingSheet.tsx", import.meta.url), "utf8");
   const marking = fs.readFileSync(new URL("../src/components/ShowMarking.tsx", import.meta.url), "utf8");
   const button = fs.readFileSync(new URL("../src/components/RatingButton.tsx", import.meta.url), "utf8");
-  check("show and season pages both read Log (never Rate)", /<span>Log<\/span>/.test(button) && /`Log \$\{name\}`/.test(button) && !/"Rate"/.test(button));
+  check("show and season pages both read Log (never Rate)", /<span>\{done \? "Review" : "Log"\}<\/span>/.test(button) && /`\$\{done \? "Review" : "Log"\} \$\{name\}`/.test(button) && !/"Rate"/.test(button));
   check("the row reads Mark seasons watched", marking.includes(">Mark seasons watched<"));
   check("multi-season: Watch date; one season and seasons: Finished", /multiSeason \? "Watch date" : "Finished"/.test(sheet));
   check("one season: only a date set or changed here marks", /oneSeason\s*\?\s*finishedSet && dateTouched && showRemaining > 0/.test(sheet));
@@ -333,6 +333,37 @@ console.log("the show sheet's rules (source)");
   check("stars taken away always reach Save", /const starsRemoved = Boolean\(initial\?\.rating\) && rating === 0;/.test(sheet) && /ratingSheetSave\(\{ stars: rating, review, dateChanged, marks, willMark, starsRemoved \}\)/.test(sheet));
   check("a season chosen without a date: Save asks first (No watch date / N episodes won't be marked / Add date / Save rating only)", /multiSeason && chosenCount !== null && chosenCount > 0 && !markWhen/.test(sheet) && />\s*No watch date\s*</.test(sheet) && /won&apos;t be marked\./.test(sheet) && />\s*Add date\s*</.test(sheet) && /"Save rating only" : "Save review only"/.test(sheet) && /setClearKey\(\(k\) => k \+ 1\);\s*void save\(\{ skipPrompt: true \}\);/.test(sheet));
   check("Clear reads Clear rating only when there are stars", /initial\.rating \? "Clear rating" : "Clear"/.test(sheet));
+}
+
+console.log("fully watched (Review, no dates)");
+{
+  const fs = await import("node:fs");
+  const L2 = await import("../src/lib/showLog.ts");
+  const today = "2026-12-22";
+  const ep = (n: number, d: string | null) => ({ episodeNumber: n, airDate: d, tmdbId: null });
+  const seasons = [
+    { season: 0, episodes: [ep(1, "2010-01-01")] },
+    { season: 1, episodes: [ep(1, "2011-01-01"), ep(2, "2011-01-08")] },
+    { season: 2, episodes: [ep(1, "2012-01-01"), ep(2, "2027-01-08"), ep(3, null)] },
+  ];
+  const all = new Set(["1-1", "1-2", "2-1"]);
+  check("every aired regular episode logged: fully watched (specials and unaired don't count)", L2.fullyWatched(seasons, all, today));
+  check("one aired episode missing: not", !L2.fullyWatched(seasons, new Set(["1-1", "2-1"]), today));
+  check("nothing aired: never fully watched", !L2.fullyWatched([{ season: 1, episodes: [ep(1, "2027-01-01")] }], new Set(), today) && !L2.fullyWatched([], new Set(), today));
+  check("a season alone", L2.fullyWatched([seasons[1]], new Set(["1-1", "1-2"]), today) && !L2.fullyWatched([seasons[1]], new Set(["1-1"]), today));
+  check("specials only logged: not", !L2.fullyWatched(seasons, new Set(["0-1"]), today));
+  const show = { seasons: [{ seasonNumber: 0, episodeCount: 1 }, { seasonNumber: 1, episodeCount: 10 }, { seasonNumber: 2, episodeCount: 8 }], lastAired: { season: 2, episode: 8 } };
+  const keys = (n1: number, n2: number) => new Set([...Array.from({ length: n1 }, (_, i) => `1-${i + 1}`), ...Array.from({ length: n2 }, (_, i) => `2-${i + 1}`), "0-1"]);
+  check("cheap test: fewer logged than aired skips the season reads", !L2.mayBeFullyWatched(show, keys(10, 7)) && L2.mayBeFullyWatched(show, keys(10, 8)));
+  check("cheap test: nothing aired, or nothing logged: no", !L2.mayBeFullyWatched({ ...show, lastAired: null }, keys(10, 8)) && !L2.mayBeFullyWatched(show, new Set(["0-1"])));
+  check("cheap test: a special aired last: check the seasons", L2.mayBeFullyWatched({ ...show, lastAired: { season: 0, episode: 2 } }, keys(1, 0)));
+  const button = fs.readFileSync(new URL("../src/components/RatingButton.tsx", import.meta.url), "utf8");
+  const sheet = fs.readFileSync(new URL("../src/components/RatingSheet.tsx", import.meta.url), "utf8");
+  const showPage = fs.readFileSync(new URL("../src/app/show/[tmdbId]/page.tsx", import.meta.url), "utf8");
+  const seasonPage = fs.readFileSync(new URL("../src/app/show/[tmdbId]/season/[season]/page.tsx", import.meta.url), "utf8");
+  check("the control reads Review when fully watched (Review <name>)", /<span>\{done \? "Review" : "Log"\}<\/span>/.test(button) && /`\$\{done \? "Review" : "Log"\} \$\{name\}`/.test(button));
+  check("the sheet: no date row, no marking, stored date sent back as it is", /\{!done && \(\s*<div>\s*<button/.test(sheet) && /const multiSeason = showMarking && !done && !oneSeason;/.test(sheet) && /if \(done\) \{\s*return initial\?\.finishedAt/.test(sheet));
+  check("both pages pass it; the year line says Watched when fully watched", /done=\{done\}/.test(showPage) && /done=\{seasonDone\}/.test(seasonPage) && /const listState = state\.listState === "watching" && done \? "watched" : state\.listState;/.test(showPage));
 }
 
 console.log("the row's value: All seasons on the last cell");
@@ -366,6 +397,9 @@ console.log("Save without stars (ratingSheetSave)");
     ["stored stars taken to none beside marking: the record still changes", { starsRemoved: true, marks: true, dateChanged: true }, true, true],
     ["stored stars taken to none, review kept: the record without rating", { starsRemoved: true, review: "r" }, true, true],
     ["no stars and none stored: nothing", { starsRemoved: false }, false, false],
+    ["fully watched (no dates, no marking): stars save", { stars: 8 }, true, true],
+    ["fully watched: a review saves", { review: "r" }, true, true],
+    ["fully watched: nothing set, nothing to save", {}, false, false],
   ];
   for (const [name, over, canSave, putsRecord] of cases) {
     const got = ratingSheetSave({ ...base, ...over });
