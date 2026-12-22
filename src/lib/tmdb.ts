@@ -1,6 +1,7 @@
 import path from "node:path";
 import { dataDir } from "@/lib/durableStore";
-import { createTmdbCache, type Hot, type TmdbCache } from "@/lib/tmdbCache/cache";
+import { createTmdbCache, TmdbNotCached, type Hot, type TmdbCache } from "@/lib/tmdbCache/cache";
+import { parseWikidataId } from "@/lib/showLinks";
 import { openOrRecreateCacheStore } from "@/lib/tmdbCache/store";
 import { SLOW_DOWN_MESSAGE, takeGuestLookup } from "@/lib/tiers/server";
 import { addMsSince, count, tmdbKind } from "@/lib/metrics/counters";
@@ -320,7 +321,8 @@ export async function getTitle(
   type: MediaType,
   id: number,
 ): Promise<TmdbTitle> {
-  return cached(titleCache, `${type}:${id}`, `/${type}/${id}`, (r) => {
+  const path = type === "tv" ? showDetailPath(id) : `/movie/${id}`;
+  return cached(titleCache, `${type}:${id}`, path, (r) => {
     const normalized = normalize(r as TmdbRawResult, type);
     return {
       tmdbId: normalized.tmdbId,
@@ -388,7 +390,7 @@ export async function getWorkDetail(
   const path =
     type === "movie"
       ? `/movie/${id}?append_to_response=credits`
-      : `/tv/${id}`;
+      : showDetailPath(id);
   return cached(detailCache, `${type}:${id}`, path, (r) =>
     deriveWorkDetail(type, r as TmdbDetailRaw),
   );
@@ -477,6 +479,9 @@ export interface ShowDetail {
   genres: { id: number; name: string }[];
   originalLanguage: string | null;
   originCountry: string[];
+  // From the same response's external_ids (null when TMDB has none, or for a
+  // copy cached before it was requested): the show page's Wikipedia link.
+  wikidataId: string | null;
 }
 
 interface TmdbSeasonRaw {
@@ -499,9 +504,21 @@ interface TmdbShowRaw extends TmdbDetailRaw {
   adult?: boolean;
   original_language?: string;
   origin_country?: string[];
+  external_ids?: { wikidata_id?: unknown } | null;
 }
 
 const showDetailCache = new Map<number, Hot<ShowDetail>>();
+
+/**
+ * The show detail request, for every caller (show detail, work detail, title):
+ * one cache entry per show. `external_ids` rides along (the Wikidata id
+ * for the show page's reference links, src/lib/showLinks.ts) at no extra
+ * request. Before 2026-12 the key was the bare `/tv/<id>`; signed-out
+ * cache-only reads still fall back to such a row (getShowDetailCachedOnly).
+ */
+export function showDetailPath(id: number): string {
+  return `/tv/${id}?append_to_response=external_ids`;
+}
 
 function meanPositive(xs: number[] | undefined): number | null {
   const ok = (xs ?? []).filter((x) => typeof x === "number" && x > 0);
@@ -509,7 +526,7 @@ function meanPositive(xs: number[] | undefined): number | null {
 }
 
 export async function getShowDetail(id: number): Promise<ShowDetail> {
-  return cached(showDetailCache, id, `/tv/${id}`, (r) =>
+  return cached(showDetailCache, id, showDetailPath(id), (r) =>
     deriveShowDetail(r as TmdbShowRaw),
   );
 }
@@ -522,7 +539,7 @@ export async function getShowDetail(id: number): Promise<ShowDetail> {
  * render, and almost always cached.
  */
 export async function getShowDetailShared(id: number): Promise<ShowDetail> {
-  return tmdbCache().memo(showDetailCache, id, `/tv/${id}`, (r) => deriveShowDetail(r as TmdbShowRaw), {
+  return tmdbCache().memo(showDetailCache, id, showDetailPath(id), (r) => deriveShowDetail(r as TmdbShowRaw), {
     shared: true,
   });
 }
@@ -615,6 +632,7 @@ function deriveShowDetail(raw: TmdbShowRaw): ShowDetail {
     originCountry: Array.isArray(raw.origin_country)
       ? raw.origin_country.filter((c): c is string => typeof c === "string" && /^[A-Z]{2}$/i.test(c)).map((c) => c.toUpperCase())
       : [],
+    wikidataId: parseWikidataId(raw.external_ids?.wikidata_id),
   };
   sawShowDetail(detail);
   return detail;
@@ -1594,7 +1612,7 @@ export interface PreviewAdmit {
 }
 
 export function getShowDetailForPreview(id: number, opts: PreviewAdmit): Promise<ShowDetail> {
-  return tmdbCache().memo(showDetailCache, id, `/tv/${id}`, (r) => deriveShowDetail(r as TmdbShowRaw), {
+  return tmdbCache().memo(showDetailCache, id, showDetailPath(id), (r) => deriveShowDetail(r as TmdbShowRaw), {
     shared: true,
     admit: opts.admit,
   });
@@ -1630,12 +1648,19 @@ export function getPersonDetailForPreview(id: number, opts: PreviewAdmit): Promi
  * a background refresh; a miss throws (tmdbCache TmdbNotCached) and the
  * caller draws without it.
  */
-export function getShowDetailCachedOnly(id: number): Promise<ShowDetail> {
-  return tmdbCache().memo(showDetailCache, id, `/tv/${id}`, (r) => deriveShowDetail(r as TmdbShowRaw), {
-    shared: true,
-    cacheOnly: true,
-  });
+export async function getShowDetailCachedOnly(id: number): Promise<ShowDetail> {
+  const derive = (r: unknown) => deriveShowDetail(r as TmdbShowRaw);
+  try {
+    return await tmdbCache().memo(showDetailCache, id, showDetailPath(id), derive, { shared: true, cacheOnly: true });
+  } catch (err) {
+    if (!(err instanceof TmdbNotCached)) throw err;
+    // A row cached under the key used before external_ids rode along (kept up
+    // to 30 days): still the same show detail.
+    return tmdbCache().memo(legacyShowDetailCache, id, `/tv/${id}`, derive, { shared: true, cacheOnly: true });
+  }
 }
+
+const legacyShowDetailCache = new Map<number, Hot<ShowDetail>>();
 
 export function getSeasonEpisodesCachedOnly(showId: number, seasonNumber: number): Promise<TmdbEpisode[]> {
   return tmdbCache().memo(
