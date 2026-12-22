@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useId, useRef, useState } from "react";
+import { useCallback, useId, useMemo, useRef, useState } from "react";
 import { useSheetKeyboard } from "@/lib/client/useSheetKeyboard";
 import { useSheetDismissDrag } from "@/lib/client/useSheetDismissDrag";
 import { useRouter } from "next/navigation";
@@ -69,12 +69,15 @@ function startDate(at: string | undefined): Date {
  * header's X becomes Save and the footer steps aside (the log sheet's
  * keyboard handling, src/lib/client/useSheetKeyboard.ts).
  *
- * A show's sheet (with `marking`) adds one closed row under Finished, "Mark
- * episodes watched" (src/components/ShowMarking.tsx): opened, a season and a
- * Watch date mark every aired, unlogged episode up to that season at that
- * date (the catch-up route's "through" scope). Left closed or untouched, the
- * sheet is exactly the rating sheet above. Marking alone needs no stars;
- * Finished stays the rating's own date, independent of the marking.
+ * A show's sheet (with `marking`) calls the date row "Watch date" and adds
+ * one closed row under it, "Mark episodes watched" (src/components/
+ * ShowMarking.tsx): opened, a chosen season marks every aired, unlogged
+ * episode up to it at that one date (the catch-up route's "through" scope;
+ * no date, no marking; a prefilled date alone marks nothing). The date is
+ * also the rating's finishedAt exactly as on main, except when marking
+ * through an earlier season than the last (the stored one is kept then).
+ * Left closed or untouched, the sheet is the rating sheet above. Marking
+ * alone needs no stars and writes no rating.
  */
 export default function RatingSheet({
   subject,
@@ -150,6 +153,11 @@ export default function RatingSheet({
   const showMarking = !isSeason && marking !== undefined;
   const marks = showMarking && (markPlan !== null || heal);
   const canSave = !busy && (rating > 0 || marks);
+  // The one date row, as the marked episodes' date (a show's sheet).
+  const markWhen = useMemo(
+    () => (finishedSet ? toWatchWhen(date, precision) : null),
+    [finishedSet, date, precision],
+  );
 
   const reviewCount = graphemes(review.trim());
   const name = isSeason ? `${title} ${subtitle ?? ""}`.trim() : title;
@@ -159,6 +167,13 @@ export default function RatingSheet({
   }, []);
 
   function finishedFields(): { finishedAt?: string; finishedAtPrecision?: WatchPrecision } {
+    // A show marked through an earlier season isn't finished: the date is
+    // only the episodes'; the stored finished date (if any) is kept.
+    if (markPlan && !markPlan.toEnd) {
+      return initial?.finishedAt
+        ? { finishedAt: initial.finishedAt, ...(initial.finishedAtPrecision ? { finishedAtPrecision: initial.finishedAtPrecision } : {}) }
+        : {};
+    }
     if (!finishedSet) return {};
     const w = toWatchWhen(date, precision);
     return { finishedAt: w.watchedAt, ...(w.watchedAtPrecision ? { finishedAtPrecision: w.watchedAtPrecision } : {}) };
@@ -408,7 +423,7 @@ export default function RatingSheet({
               aria-controls={dateId}
               className="flex min-h-[44px] w-full items-center justify-between gap-3 text-left text-sm"
             >
-              <span className="text-gray-200">Finished</span>
+              <span className="text-gray-200">{showMarking ? "Watch date" : "Finished"}</span>
               <span className="flex min-w-0 items-center gap-1.5 text-gray-400">
                 <span className="truncate tabular-nums">{dateLabel}</span>
                 <ChevronDownIcon className={`h-4 w-4 shrink-0 transition-transform ${dateOpen ? "rotate-180" : ""}`} />
@@ -457,6 +472,7 @@ export default function RatingSheet({
               disabled={busy}
               stuck={stuck}
               reloadKey={reloadKey}
+              when={markWhen}
               onPlan={setMarkPlan}
             />
           )}

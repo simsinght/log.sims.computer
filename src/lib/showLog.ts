@@ -1,7 +1,8 @@
 /**
- * Logging a whole show (the show page's Log sheet, src/components/ShowLogSheet.tsx):
- * "Watched through Season N" marks every aired, unlogged episode of the
- * regular seasons up to N, all at one date. Pure helpers shared by the
+ * Marking a show's episodes watched (the show rating sheet's "Mark episodes
+ * watched", src/components/ShowMarking.tsx in RatingSheet): a chosen season N
+ * marks every aired, unlogged episode of the regular seasons up to N, all at
+ * the sheet's one Watch date. Pure helpers shared by the
  * catch-up route's "through" scope and the sheet; standalone-loadable
  * (erasable TS, no "@/" imports) for scripts/show-log-check.ts.
  *
@@ -11,11 +12,9 @@
  *  - aired episodes only (an air date on or before today; none = not aired);
  *  - an episode already on the shelf item (watchedEpisodes) is never
  *    written again;
- *  - the sheet only adds: its slider can't go below the seasons already
- *    fully watched (watchedThrough), and a stop with nothing new marks
- *    nothing;
- *  - nothing is marked without a date (the sheet's rule, as the season
- *    sheet's).
+ *  - the sheet only adds: its slider can't go below the first season not
+ *    fully watched (sliderFloor), so a choice always marks something;
+ *  - nothing is marked without a chosen season and a date.
  */
 
 export interface SeasonEpisodes {
@@ -119,7 +118,7 @@ export function markCost(episodes: number, points = { create: 3, update: 2 }): n
 
 /**
  * The aired regular seasons' numbers, from the show detail alone (the
- * page's first paint of the slider; the sheet's counts replace it): every
+ * sheet's slider before its counts arrive; the counts replace it): every
  * season from 1 up to the one TMDB's newest aired episode is in.
  */
 export function airedSeasonNumbers(show: {

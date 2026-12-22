@@ -1,5 +1,5 @@
 /**
- * Offline checks for logging a whole show (the show page's Log sheet;
+ * Offline checks for logging a whole show (the show rating sheet's "Mark episodes watched";
  * src/lib/showLog.ts, the catch-up route's "through" scope):
  *  - which episodes get marked: aired only, regular seasons only (no
  *    specials), nothing already on the shelf, in order;
