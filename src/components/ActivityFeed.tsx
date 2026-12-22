@@ -409,7 +409,8 @@ function Unit({
   const first = logs[0];
   const notes = logs.flatMap((l) => l.notes);
   const finished = unit.finished.show || unit.finished.seasons.length > 0;
-  const single = logs.length === 1 && !finished;
+  // One episode: its line names it (unitLine), so its card has no caption.
+  const single = logs.length === 1;
   const cards: PosterRowItem[] = [];
   if (finished) {
     // The poster: the latest finished season's, else the show's.
@@ -436,7 +437,7 @@ function Unit({
       <Heading
         title={first.title}
         href={showHref(first.tmdbId)}
-        line={single ? `S${first.season}E${first.episode}${first.episodeTitle ? ` · ${first.episodeTitle}` : ""}` : unit.text}
+        line={unit.text}
         marks={single ? <ActivityGlyphs flags={{ ...first.flags, note: false }} /> : undefined}
         time={ago ? ago(first.createdMs) : null}
       />

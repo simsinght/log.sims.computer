@@ -553,6 +553,8 @@ export interface FoldItem {
   /** The person's fully watched finished seasons of the show (their shelf), null = unknown. */
   personDone?: number[] | null;
   notes?: readonly unknown[];
+  /** The episode's name, when known (a single-episode unit's line). */
+  episodeTitle?: string | null;
 }
 
 /** /activity's units for one person's stretch of items. */
@@ -568,6 +570,30 @@ export type ActivityUnit<T> =
    * in order (each may already hold several subjects: collapseEvents).
    */
   | { type: "events"; key: string; kind: string; items: T[] };
+
+/**
+ * A run unit's one descriptor line. Several episodes: what it finished, then
+ * how many episodes were logged in the run (the strip's cards, not the
+ * season's total): "Finished Season 4 · 6 episodes", "Finished · 5
+ * episodes", "Finished Seasons 1–2 · 11 episodes", or just "5 episodes".
+ * One episode: the episode itself, after what it finished if anything
+ * ("Finished · S5E8 · The Original Beef", "S1E7 · Review"); its card then
+ * carries no caption, so nothing is said twice.
+ */
+export function unitLine(
+  finished: { show: boolean; seasons: readonly number[] },
+  logs: readonly { season?: number; episode?: number; episodeTitle?: string | null }[],
+  wording: "a" | "b" = "a",
+): string {
+  const what = finishedText(finished, wording);
+  if (logs.length === 1) {
+    const l = logs[0];
+    const ep = `S${l.season}E${l.episode}${l.episodeTitle ? ` \u00b7 ${l.episodeTitle}` : ""}`;
+    return what ? `${what} \u00b7 ${ep}` : ep;
+  }
+  const count = `${logs.length} episodes`;
+  return what ? `${what} \u00b7 ${count}` : count;
+}
 
 /**
  * A run's logs newest first, as a set (the order they come in doesn't
@@ -617,7 +643,7 @@ export function activityUnits<T extends FoldItem>(items: readonly T[], wording: 
       key: first.key,
       logs,
       finished,
-      text: finishedText(finished, wording) ?? `${n} episode${n === 1 ? "" : "s"}`,
+      text: unitLine(finished, logs, wording),
     });
   }
   return out;

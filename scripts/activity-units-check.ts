@@ -23,6 +23,7 @@ import {
   type FoldItem,
   type RowLogCard,
   type ShowDone,
+  unitLine,
 } from "../src/lib/friends/feed.ts";
 
 let failures = 0;
@@ -129,20 +130,37 @@ console.log("wording: said once per unit");
   check("the show: Finished (either wording)", finishedText({ show: true, seasons: [1, 2] }, "a") === "Finished" && finishedText({ show: true, seasons: [1] }, "b") === "Finished");
   check("nothing: null", finishedText({ show: false, seasons: [] }) === null);
   const u = activityUnits(logs(1, 5, 1, { showDone: done([[1, 5]], true) }))[0];
-  check("a unit's text is the only place it is said (no card text)", u.type === "run" && u.text === "Finished" && u.logs.length === 5);
+  check("a unit's text is the only place it is said (no card text)", u.type === "run" && u.text === "Finished · 5 episodes" && u.logs.length === 5);
+}
+
+console.log("the unit line");
+{
+  const none = { show: false, seasons: [] as number[] };
+  const eps = (n: number) => Array.from({ length: n }, (_, i) => ({ season: 4, episode: n - i, episodeTitle: `E${n - i}` }));
+  check("finished season: Finished Season 4 · 6 episodes", unitLine({ show: false, seasons: [4] }, eps(6)) === "Finished Season 4 · 6 episodes");
+  check("wording b: Season 4 finished · 6 episodes", unitLine({ show: false, seasons: [4] }, eps(6), "b") === "Season 4 finished · 6 episodes");
+  check("finished show: Finished · 5 episodes", unitLine({ show: true, seasons: [1] }, eps(5)) === "Finished · 5 episodes");
+  check("several seasons: Finished Seasons 1–2 · 11 episodes", unitLine({ show: false, seasons: [1, 2] }, eps(11)) === "Finished Seasons 1–2 · 11 episodes");
+  check("unfinished: 5 episodes", unitLine(none, eps(5)) === "5 episodes");
+  check("exactly 2: 2 episodes", unitLine(none, eps(2)) === "2 episodes");
+  check("a lone finale: Finished · S5E8 · title", unitLine({ show: true, seasons: [5] }, [{ season: 5, episode: 8, episodeTitle: "The Original Beef" }]) === "Finished · S5E8 · The Original Beef");
+  check("a lone season finale, wording b", unitLine({ show: false, seasons: [5] }, [{ season: 5, episode: 6, episodeTitle: null }], "b") === "Season 5 finished · S5E6");
+  check("a single episode: S1E7 · title", unitLine(none, [{ season: 1, episode: 7, episodeTitle: "Review" }]) === "S1E7 · Review");
+  check("a single episode without a title: S1E7", unitLine(none, [{ season: 1, episode: 7 }]) === "S1E7");
+  check("the count is the run's logs, not the season's total", unitLine({ show: false, seasons: [4] }, eps(2)) === "Finished Season 4 · 2 episodes");
 }
 
 console.log("units: one per run, every log its own card");
 {
-  check("a single log: 1 episode", eq(one([log(1, 4)]), ["[1 episode] S1E4"]));
-  check("a single finale ending the show: Finished, one card", eq(one([log(1, 5, { showDone: done([[1, 5]], true) })]), ["[Finished] S1E5"]));
+  check("a single log: 1 episode", eq(one([log(1, 4)]), ["[S1E4] S1E4"]));
+  check("a single finale ending the show: Finished, one card", eq(one([log(1, 5, { showDone: done([[1, 5]], true) })]), ["[Finished · S1E5] S1E5"]));
   check("2 logs", eq(one(logs(1, 2, 1)), ["[2 episodes] S1E2 S1E1"]));
   const eleven = activityUnits([...logs(2, 7, 1), ...logs(1, 9, 6)].map((l) => ({ ...l, showDone: done([[1, 9], [2, 7]]) })))[0];
-  check("11 logs with S1 and S2 finales: Finished Seasons 1–2, 11 cards", eleven.type === "run" && eleven.text === "Finished Seasons 1–2" && eleven.logs.length === 11);
+  check("11 logs with S1 and S2 finales: Finished Seasons 1–2, 11 cards", eleven.type === "run" && eleven.text === "Finished Seasons 1–2 · 11 episodes" && eleven.logs.length === 11);
   const thirty = activityUnits([...logs(2, 15, 1), ...logs(1, 15, 1)])[0];
   check("30 logs: one unit, 30 cards, newest first", thirty.type === "run" && thirty.logs.length === 30 && thirty.logs[0].episode === 15 && thirty.logs[0].season === 2);
-  check("the last 2 of a finished season", eq(one(logs(3, 10, 9, { showDone: done([[3, 10]]) })), ["[Finished Season 3] S3E10 S3E9"]));
-  check("wording b in a unit", text(logs(3, 10, 9, { showDone: done([[3, 10]]) }), "b") === "Season 3 finished");
+  check("the last 2 of a finished season", eq(one(logs(3, 10, 9, { showDone: done([[3, 10]]) })), ["[Finished Season 3 · 2 episodes] S3E10 S3E9"]));
+  check("wording b in a unit", text(logs(3, 10, 9, { showDone: done([[3, 10]]) }), "b") === "Season 3 finished · 2 episodes");
   const three = logs(1, 3, 1);
   check("the unit's key is its newest log's", activityUnits(three)[0].key === three[0].key);
   check("progress on the items counts", text(logs(2, 8, 7, { showDone: done([[2, 8]]), personDone: [] })) === "2 episodes");
@@ -153,23 +171,23 @@ console.log("order independence and duplicates");
   const t = 5_000;
   const set = [...logs(3, 4, 1), ...logs(2, 4, 1), log(1, 4)].map((l) => ({ ...l, createdMs: t, showDone: done([[1, 4], [2, 4], [3, 4], [4, 4]]) }));
   const base = one(set);
-  check("a bulk mark: later season / episode first", base[0].startsWith("[Finished Seasons 1–3] S3E4 S3E3"), base);
+  check("a bulk mark: later season / episode first", base[0].startsWith("[Finished Seasons 1–3 · 9 episodes] S3E4 S3E3"), base);
   for (const seed of [3, 11, 29]) check(`shuffled (seed ${seed}): the same unit`, eq(one(shuffled(set, seed)), base));
   check("runOrder is a sort, not the input order", eq(runOrder([...set].reverse()).map((l) => l.key), runOrder(set).map((l) => l.key)));
-  check("an episode logged twice: two cards, still finished", eq(one([log(1, 3, { showDone: done([[1, 3]]) }), log(1, 3, { showDone: done([[1, 3]]) })]), ["[Finished Season 1] S1E3 S1E3"]));
+  check("an episode logged twice: two cards, still finished", eq(one([log(1, 3, { showDone: done([[1, 3]]) }), log(1, 3, { showDone: done([[1, 3]]) })]), ["[Finished Season 1 · 2 episodes] S1E3 S1E3"]));
 }
 
 console.log("run boundaries and other items");
 {
   const split = [...logs(1, 3, 2), log(1, 1, { tmdbId: OTHER }), log(1, 1)];
-  check("another show in between: separate units", eq(one(split), ["[2 episodes] S1E3 S1E2", "[1 episode] B S1E1", "[1 episode] S1E1"]));
+  check("another show in between: separate units", eq(one(split), ["[2 episodes] S1E3 S1E2", "[S1E1] B S1E1", "[S1E1] S1E1"]));
   const fav: It = { kind: "favorite", key: "fav1", notes: [] };
   check("a favorite among the logs is its own unit and ends the run", eq(one([...logs(1, 9, 8), fav, ...logs(1, 7, 6)]), ["[2 episodes] S1E9 S1E8", "favorite x1", "[2 episodes] S1E7 S1E6"]));
   const f = (k: string, kind = "favorite"): It => ({ kind, key: k, notes: [] });
   check("3 favorites in a row: one unit", eq(one([f("a"), f("b"), f("c")]), ["favorite x3"]));
   check("2 Watchlist adds in a row: one unit", eq(one([f("w1", "watchlist"), f("w2", "watchlist")]), ["watchlist x2"]));
   check("favorites, then Watchlist adds: two units", eq(one([f("a"), f("b"), f("w1", "watchlist"), f("w2", "watchlist")]), ["favorite x2", "watchlist x2"]));
-  check("a log between favorites splits them", eq(one([f("a"), log(1, 1), f("b")]), ["favorite x1", "[1 episode] S1E1", "favorite x1"]));
+  check("a log between favorites splits them", eq(one([f("a"), log(1, 1), f("b")]), ["favorite x1", "[S1E1] S1E1", "favorite x1"]));
   check("the group's key is its first item's", (() => { const u = activityUnits([f("a"), f("b")])[0]; return u.type === "events" && u.key === "a"; })());
   const noted = logs(1, 5, 1);
   noted[1].notes = ["a"];
