@@ -6,7 +6,7 @@ import Link from "next/link";
 import EpisodeArt from "@/components/EpisodeArt";
 import { smallSectionHeading } from "@/components/ui/headings";
 import { initials } from "@/lib/format";
-import { activityAnchor } from "@/lib/friends/feed";
+import { activityAnchor, activityRows, type ActivityRow } from "@/lib/friends/feed";
 import { episodeHref, noteHref, profileHref, seasonHref, showHref } from "@/lib/routes";
 import NoteText from "@/components/NoteText";
 import ActivityGlyphs from "@/components/ActivityGlyphs";
@@ -26,7 +26,10 @@ import type { ActivityItem, ActivityNote } from "@/lib/friends/server";
  * say how long ago on the right; under a dated heading nothing is needed.
  * 30 items a page ("Load more"); the index keeps 30 days, hence the end
  * line. Items render through a kind switch (only "log" today) so other
- * events can join later.
+ * events can join later. Within a person, one show's run lists at most three
+ * rows, then a quiet "and N more" that opens the rest in place; a whole
+ * finished season logged in the run is one "Season N" row (feed.ts
+ * activityRows).
  */
 export default function ActivityFeed({
   initial,
@@ -50,19 +53,28 @@ export default function ActivityFeed({
   // motion). It is always in the first page (the home row shows the newest
   // ten items); otherwise the page just starts at the top.
   const [target, setTarget] = useState<string | null>(null);
+  // The entry a home card links to is never folded into "and N more".
+  const [keep, setKeep] = useState<{ key: string; id: string } | null>(null);
+  // Runs opened with "and N more" (by the run's first item key).
+  const [open, setOpen] = useState<Set<string>>(new Set());
   const arrived = useRef(false);
   useEffect(() => {
     if (now === null || arrived.current) return;
     arrived.current = true;
     const id = decodeURIComponent(window.location.hash.slice(1));
     if (!id) return;
-    const el = document.getElementById(id);
+    const hit = items.find((it) => activityAnchor(it.key) === id);
+    if (hit) setKeep({ key: hit.key, id });
+  }, [now, items]);
+  useEffect(() => {
+    if (!keep) return;
+    const el = document.getElementById(keep.id);
     if (!el) return;
     el.scrollIntoView({ block: "center" });
-    setTarget(id);
+    setTarget(keep.id);
     const t = setTimeout(() => setTarget(null), 1600);
     return () => clearTimeout(t);
-  }, [now]);
+  }, [keep]);
 
   async function more() {
     if (!cursor) return;
@@ -95,22 +107,45 @@ export default function ActivityFeed({
             <div key={run.key} className="mt-1">
               <Person item={run.items[0]} />
               <ul className="mt-1">
-                {run.items.map((it, i) => (
-                  <li
-                    key={`${it.key}-${i}`}
-                    id={activityAnchor(it.key)}
-                    className={`-mx-2 scroll-mt-24 rounded-md px-2 ${target === activityAnchor(it.key) ? "bg-white/10" : "bg-transparent motion-safe:transition-colors motion-safe:duration-1000"}`}
-                  >
-                    {it.kind === "log" ? (
-                      <>
-                        <LogRow it={it} ago={day.today ? ago(it.createdMs, now) : null} />
-                        {it.notes.length > 0 && <Notes it={it} />}
-                      </>
-                    ) : (
-                      <EventRow it={it} ago={day.today ? ago(it.createdMs, now) : null} />
-                    )}
-                  </li>
-                ))}
+                {activityRows(run.items, undefined, keep?.key ?? null).map((row, i) => {
+                  if (row.type === "more") {
+                    if (open.has(row.run)) return null;
+                    return (
+                      <li key={`more-${row.run}`}>
+                        <button
+                          type="button"
+                          onClick={() => setOpen((o) => new Set(o).add(row.run))}
+                          className="flex min-h-11 items-center text-xs font-medium text-gray-400 hover:text-gray-200"
+                        >
+                          and {row.count} more
+                        </button>
+                      </li>
+                    );
+                  }
+                  if (row.fold !== null && !open.has(row.fold)) return null;
+                  const it = row.type === "one" ? row.item : seasonItem(row);
+                  // A season row answers to each of its logs' anchors.
+                  const anchors = row.type === "one" ? [activityAnchor(it.key)] : row.logs.map((l) => activityAnchor(l.key));
+                  return (
+                    <li
+                      key={`${it.key}-${i}`}
+                      id={anchors[0]}
+                      className={`-mx-2 scroll-mt-24 rounded-md px-2 ${target !== null && anchors.includes(target) ? "bg-white/10" : "bg-transparent motion-safe:transition-colors motion-safe:duration-1000"}`}
+                    >
+                      {anchors.slice(1).map((a) => (
+                        <span key={a} id={a} className="block scroll-mt-24" />
+                      ))}
+                      {it.kind === "log" ? (
+                        <>
+                          <LogRow it={it} ago={day.today ? ago(it.createdMs, now) : null} wholeSeason={row.type === "season"} />
+                          {it.notes.length > 0 && <Notes it={it} />}
+                        </>
+                      ) : (
+                        <EventRow it={it} ago={day.today ? ago(it.createdMs, now) : null} />
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             </div>
           ))}
@@ -217,12 +252,30 @@ function Person({ item }: { item: ActivityItem }) {
 type LogItem = Extract<ActivityItem, { kind: "log" }>;
 type EventItem = Exclude<ActivityItem, { kind: "log" }>;
 
-function LogRow({ it, ago }: { it: LogItem; ago: string | null }) {
+/** A whole-season row's item: its newest log, standing for all of them (notes and marks of every one). */
+function seasonItem(row: Extract<ActivityRow<ActivityItem>, { type: "season" }>): ActivityItem {
+  const logs = row.logs.filter((l): l is LogItem => l.kind === "log");
+  const newest = logs[0];
+  return {
+    ...newest,
+    episodes: logs.length,
+    notes: logs.flatMap((l) => l.notes),
+    flags: {
+      note: logs.some((l) => l.flags.note),
+      rewatch: logs.some((l) => l.flags.rewatch),
+      heart: logs.some((l) => l.flags.heart),
+    },
+  };
+}
+
+function LogRow({ it, ago, wholeSeason = false }: { it: LogItem; ago: string | null; wholeSeason?: boolean }) {
   const run = it.episodes > 1;
   const href = run ? seasonHref(it.tmdbId, it.season) : episodeHref(it.tmdbId, it.season, it.episode);
-  const what = run
-    ? `S${it.season} · ${it.episodes} eps`
-    : `S${it.season}E${it.episode}${it.episodeTitle ? ` · ${it.episodeTitle}` : ""}`;
+  const what = wholeSeason
+    ? `Season ${it.season}`
+    : run
+      ? `S${it.season} · ${it.episodes} eps`
+      : `S${it.season}E${it.episode}${it.episodeTitle ? ` · ${it.episodeTitle}` : ""}`;
   return (
     <Link href={href} prefetch={false} className="flex min-h-14 items-center gap-3 py-1.5">
       <div className="w-24 shrink-0">

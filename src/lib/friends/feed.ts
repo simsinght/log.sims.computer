@@ -365,9 +365,151 @@ export function activityAnchor(key: string): string {
   return `a-${key.replace(/[^A-Za-z0-9_-]/g, "_")}`;
 }
 
-/** "S2E3", or "3 eps" for a collapsed item (the prefix before the title). */
-export function friendsWhat(item: Pick<FriendsItem, "season" | "episode" | "episodes">): string {
+/**
+ * "S2E3", "3 eps" for a collapsed item, or "Season 2" when the item is a
+ * whole finished season (wholeSeason; the prefix before the title).
+ */
+export function friendsWhat(item: Pick<FriendsItem, "season" | "episode" | "episodes"> & { wholeSeason?: boolean }): string {
+  if (item.episodes > 1 && item.wholeSeason) return `Season ${item.season}`;
   return item.episodes > 1 ? `${item.episodes} eps` : `S${item.season}E${item.episode}`;
+}
+
+// --- whole seasons ------------------------------------------------------------------
+
+/** Fewest aired episodes for a season to stand as one row / label. */
+const SEASON_MIN_EPISODES = 2;
+
+/**
+ * A season's aired episode numbers when it has finished airing, else null:
+ * the season listing (cached TMDB, as the feed already reads it) has at
+ * least two episodes, every one has an air date on or before `today`, and
+ * the show's next scheduled episode (if any) is not in this season.
+ * Specials (season 0) never count: they are a grab bag, not a season one
+ * finishes.
+ */
+export function finishedSeasonEpisodes(
+  season: number,
+  episodes: readonly { episodeNumber: number; airDate: string | null }[] | null | undefined,
+  nextToAir: { season: number } | null | undefined,
+  today: string,
+): number[] | null {
+  if (season < 1 || !episodes || episodes.length < SEASON_MIN_EPISODES) return null;
+  if (nextToAir && nextToAir.season === season) return null;
+  if (!episodes.every((e) => e.airDate !== null && e.airDate <= today)) return null;
+  return [...new Set(episodes.map((e) => e.episodeNumber))].sort((a, b) => a - b);
+}
+
+/** Whether `logged` (episode numbers of one season) covers every aired episode of it (`aired` from finishedSeasonEpisodes). */
+export function coversSeason(aired: readonly number[] | null | undefined, logged: Iterable<number>): boolean {
+  if (!aired || aired.length < SEASON_MIN_EPISODES) return false;
+  const have = new Set(logged);
+  return aired.every((n) => have.has(n));
+}
+
+/**
+ * A home card's run (its members) is one whole finished season: every
+ * member in the card's season, and together they cover it.
+ */
+export function runIsWholeSeason(card: {
+  season: number;
+  episodes: number;
+  members?: { season: number; episode: number }[];
+  seasonAired?: number[] | null;
+}): boolean {
+  const members = card.members ?? [];
+  if (card.episodes < 2 || members.length === 0 || members.some((m) => m.season !== card.season)) return false;
+  return coversSeason(card.seasonAired, members.map((m) => m.episode));
+}
+
+// --- /activity rows -------------------------------------------------------------------
+
+/** What activityRows reads off an /activity item (server.ts ActivityItem). */
+export interface FoldItem {
+  kind: string;
+  key: string;
+  tmdbId?: number;
+  season?: number;
+  episode?: number;
+  /** The item's season's aired episodes when it has finished airing (finishedSeasonEpisodes). */
+  seasonAired?: number[] | null;
+  notes?: readonly unknown[];
+}
+
+/** /activity's rows for one person's stretch of items. */
+export type ActivityRow<T> =
+  /** One item as today. `fold`: the run it is folded into ("and N more"), null when shown. */
+  | { type: "one"; item: T; fold: string | null }
+  /** A whole finished season logged in this run: its logs, newest first. */
+  | { type: "season"; logs: T[]; season: number; fold: string | null }
+  /** "and N more": `count` folded rows of run `run`. */
+  | { type: "more"; run: string; count: number };
+
+/** Rows of one show's run shown before "and N more". */
+export const RUN_ROWS_SHOWN = 3;
+
+const hasNotes = (it: FoldItem) => (it.notes?.length ?? 0) > 0;
+
+/**
+ * One person's consecutive /activity items (newest first) → the rows the
+ * page lists. A run is consecutive logs of one show (any other item, or a
+ * log of another show, ends it; favorites / Watchlist adds are always their
+ * own row, never folded). Within a run, a season whose every aired episode
+ * is logged in the run, and which has finished airing, becomes one season
+ * row (where its newest log was). Then the run shows its first `max` rows,
+ * plus any row with a note (a note is never folded away), and the rest fold
+ * into one "and N more" row at the end of the run. `keep`: an item key whose
+ * row must show (the entry a home card links to).
+ */
+export function activityRows<T extends FoldItem>(
+  items: readonly T[],
+  max: number = RUN_ROWS_SHOWN,
+  keep: string | null = null,
+): ActivityRow<T>[] {
+  const out: ActivityRow<T>[] = [];
+  let i = 0;
+  while (i < items.length) {
+    const first = items[i];
+    if (first.kind !== "log") {
+      out.push({ type: "one", item: first, fold: null });
+      i++;
+      continue;
+    }
+    let j = i + 1;
+    while (j < items.length && items[j].kind === "log" && items[j].tmdbId === first.tmdbId) j++;
+    const run = items.slice(i, j);
+    i = j;
+    // Whole seasons in this run.
+    const bySeason = new Map<number, T[]>();
+    for (const l of run) {
+      const s = l.season ?? -1;
+      bySeason.set(s, [...(bySeason.get(s) ?? []), l]);
+    }
+    const whole = new Set<number>();
+    for (const [s, logs] of bySeason) {
+      const aired = logs.find((l) => l.seasonAired)?.seasonAired;
+      if (s >= 1 && coversSeason(aired, logs.map((l) => l.episode ?? -1))) whole.add(s);
+    }
+    const rows: Exclude<ActivityRow<T>, { type: "more" }>[] = [];
+    const placed = new Set<number>();
+    for (const l of run) {
+      const s = l.season ?? -1;
+      if (!whole.has(s)) rows.push({ type: "one", item: l, fold: null });
+      else if (!placed.has(s)) {
+        placed.add(s);
+        rows.push({ type: "season", logs: bySeason.get(s) ?? [l], season: s, fold: null });
+      }
+    }
+    let folded = 0;
+    rows.forEach((r, n) => {
+      const its = r.type === "one" ? [r.item] : r.logs;
+      if (n < max || its.some(hasNotes) || (keep !== null && its.some((x) => x.key === keep))) return;
+      r.fold = first.key;
+      folded++;
+    });
+    out.push(...rows);
+    if (folded > 0) out.push({ type: "more", run: first.key, count: folded });
+  }
+  return out;
 }
 
 // --- profiles -------------------------------------------------------------------
