@@ -309,6 +309,9 @@ export interface UpsertWorkInput {
   // Extra episodes to merge into watchedEpisodes in the same putRecord, on top
   // of the season/episode pair above. Used by catch-up backfill.
   episodes?: WatchedEpisode[];
+  // Per-episode logging (the currently-watching shelf) without a target
+  // episode of its own: a backfill's first put, before its logs land.
+  perEpisode?: boolean;
 }
 
 export async function upsertListItem(
@@ -329,7 +332,7 @@ export async function upsertListItemWithHistory(
   input: UpsertWorkInput,
 ): Promise<{ subject: StrongRef; alreadyWatched: boolean }> {
   await ensureOwnLists(agent, did);
-  const isPerEpisode = input.season !== undefined || input.episode !== undefined;
+  const isPerEpisode = input.perEpisode === true || input.season !== undefined || input.episode !== undefined;
   const listType = targetListType(isPerEpisode);
   const listUri = ensureList(did, listType);
 
@@ -500,13 +503,32 @@ export async function createWatches(
       });
     } catch (err) {
       const detail = err instanceof Error ? err.message : "unknown error";
-      throw new Error(
+      throw new PartialWriteError(
         `Writing watch records failed after ${written} of ${writes.length}: ${detail}`,
+        written,
+        writes.length,
+        err,
       );
     }
     written += batch.length;
   }
   return written;
+}
+
+/**
+ * createWatches stopped partway: `written` of `total` logs landed (the
+ * first `written` inputs, in order: batches are all-or-nothing). `cause` is
+ * the refusal (a RateLimitedError when the PDS limited the account).
+ */
+export class PartialWriteError extends Error {
+  written: number;
+  total: number;
+  constructor(message: string, written: number, total: number, cause: unknown) {
+    super(message, { cause });
+    this.name = "PartialWriteError";
+    this.written = written;
+    this.total = total;
+  }
 }
 
 export interface CurrentlyWatchingItem {

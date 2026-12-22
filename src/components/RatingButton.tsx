@@ -13,8 +13,9 @@ import { onRateRequest } from "@/lib/client/rateRequests";
 import { ratingRkey, starsLabel, type RatingSubject } from "@/lib/ratings";
 
 /**
- * The rating control on a show or season page, beside the heart: "Rate"
- * (a star outline) until rated, then your stars; a tap opens the rating
+ * The rating control on a show or season page, beside the heart: "Log"
+ * with a star outline until it has stars (a review or a date alone keeps
+ * it), then your stars; a tap opens the rating
  * sheet (editing, clearing). Registers itself for "Rate season" requests
  * (src/lib/client/rateRequests.ts) and reopens a draft brought back from a
  * sign-in round trip. A 44px tap target, pulled back in like the heart's.
@@ -26,6 +27,8 @@ export default function RatingButton({
   initial,
   favorite,
   remaining = 0,
+  airDate = null,
+  marking,
 }: {
   subject: RatingSubject;
   title: string;
@@ -33,6 +36,11 @@ export default function RatingButton({
   initial: RatingValue | null;
   favorite: boolean;
   remaining?: number;
+  // Seasons: the last aired episode's air date (the date picker's Air date).
+  airDate?: string | null;
+  // Shows: "Log", and "Mark seasons watched" in the sheet (RatingSheet);
+  // lastAirDate: the show's last aired episode's (the picker's Air date).
+  marking?: { seasonLabels: number[]; lastAirDate?: string | null };
 }) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<PendingRating["draft"] | undefined>(
@@ -69,19 +77,19 @@ export default function RatingButton({
         type="button"
         onClick={() => setOpen(true)}
         aria-label={
-          initial
+          initial?.rating
             ? `Your rating of ${name}: ${starsLabel(initial.rating)} stars. Edit`
-            : `Rate ${name}`
+            : `Log ${name}`
         }
         className="-m-[11px] flex shrink-0 items-center gap-1.5 p-[11px] text-sm text-gray-400 transition-colors hover:text-gray-200 active:opacity-70"
         data-rating-button
       >
-        {initial ? (
+        {initial?.rating ? (
           <StarRow value={initial.rating} size={16} gap={1} />
         ) : (
           <>
             <StarIcon size={22} className="block text-gray-500" />
-            <span>Rate</span>
+            <span>Log</span>
           </>
         )}
       </button>
@@ -96,6 +104,8 @@ export default function RatingButton({
             initial={initial}
             favorite={favorite}
             remaining={remaining}
+            airDate={airDate}
+            marking={marking}
             draft={draft}
             onClose={() => {
               setOpen(false);

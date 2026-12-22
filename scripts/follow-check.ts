@@ -201,7 +201,7 @@ console.log("migration v7 -> v8");
   check("set up: a v7 file with a reconciled account and a Bluesky follow", (raw.prepare("SELECT last_reconcile_at AS t FROM accounts").get() as { t: number }).t === 99);
   raw.close();
   const m = openStore(file);
-  check("opens at v18 (the ladder end)", m.schemaVersion() === 18);
+  check("opens at v19 (the ladder end)", m.schemaVersion() === 19);
   check("v8 made existing follow rows Bluesky follows; v11 deleted them (nobody had opted in)", !m.isFollowed(B) && m.followList(A) === null);
   check("every account re-reads (last_reconcile_at cleared) and has no follows read yet", m.getAccount(A)?.lastReconcileAt === null && m.getAccount(A)?.followsIndexedAt === null);
   check("tv_follows usable", m.tvFollowTotal() === 0);

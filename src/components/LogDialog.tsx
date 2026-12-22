@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { showToast } from "@/components/Toaster";
 import FavoriteButton from "@/components/FavoriteButton";
 import WheelDatePicker, { type PickPrecision } from "@/components/WheelDatePicker";
+import DatePickerActions from "@/components/DatePickerActions";
 import {
   NoteGrantLine,
   needsGrant,
@@ -687,17 +688,6 @@ export default function LogDialog({
   }, []);
 
   const airDate = useMemo(() => airDateNoon(target.airDate), [target.airDate]);
-  const airDateLabel = useMemo(
-    () =>
-      airDate
-        ? new Intl.DateTimeFormat("en-US", {
-            month: "short",
-            day: "numeric",
-            year: "numeric",
-          }).format(airDate)
-        : null,
-    [airDate],
-  );
 
   // The Sheet locks page scroll (touches may scroll inside this panel).
   const panelRef = useRef<HTMLDivElement>(null);
@@ -1704,8 +1694,10 @@ export default function LogDialog({
     "flex min-h-[44px] items-center justify-center px-3 text-sm text-gray-400 transition-colors hover:text-gray-200 active:text-gray-200 disabled:opacity-50";
 
   // The Date row: the value that will be written, in grey; a tap opens the
-  // picker under it (precisions, wheels, the "Unknown" year row, and the
-  // Now / air-date shortcuts) and another tap folds it away again.
+  // picker under it (precisions, wheels, the "Unknown" year row, and its
+  // actions, src/components/DatePickerActions.tsx: Now and Air date move the
+  // wheels, Use this date folds the picker away) and another tap folds it
+  // away again; the wheels' value is the value either way.
   function dateSection(opts: {
     value: DateRowValue;
     picker: React.ReactNode;
@@ -1739,30 +1731,13 @@ export default function LogDialog({
         {dateOpen && (
           <div id={dateId} className="pb-1 pt-1">
             {opts.picker}
-            {(opts.onNow || opts.onAirDate) && (
-              <div className={`-mb-1 flex ${opts.onNow && opts.onAirDate ? "justify-between" : "justify-center"}`}>
-                {opts.onNow && (
-                  <button
-                    type="button"
-                    onClick={opts.onNow}
-                    aria-label="Use now"
-                    className={`${textButtonClass} ${opts.onAirDate ? "-ml-3" : ""}`}
-                  >
-                    Now
-                  </button>
-                )}
-                {opts.onAirDate && (
-                  <button
-                    type="button"
-                    onClick={opts.onAirDate}
-                    aria-label="Use air date"
-                    className={`${textButtonClass} ${opts.onNow ? "-mr-3" : ""}`}
-                  >
-                    Aired {airDateLabel} · use this date
-                  </button>
-                )}
-              </div>
-            )}
+            <DatePickerActions
+              secondary={[
+                opts.onNow && { label: "Now", ariaLabel: "Use now", onClick: opts.onNow },
+                opts.onAirDate && { label: "Air date", ariaLabel: "Move to the air date", onClick: opts.onAirDate },
+              ]}
+              onUse={() => setDateOpen(false)}
+            />
           </div>
         )}
       </div>

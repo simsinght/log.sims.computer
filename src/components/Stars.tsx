@@ -38,8 +38,12 @@ export function StarRow({ value, size, gap = 2 }: { value: number; size: number;
  * The rating input: five stars with halves. A tap on a star's left half sets
  * that half star, on its right half the whole star; a drag along the row
  * follows the finger (pointer capture, so it keeps tracking past the row's
- * ends, clamped to half a star .. five). Keyboard: arrows move half a star,
- * Home/End go to the ends. A slider for assistive tech (0.5 - 5 stars).
+ * ends, up to five). No stars (0) is reachable on the stars themselves: a
+ * drag left past the first star, or a tap on the value already lit (the
+ * half that is lit: the other half of that star is a different value).
+ * Keyboard: arrows move half a star (Left from half a star is none),
+ * Home / End go to none / five, Backspace / Delete clear. A slider for
+ * assistive tech (0 - 5 stars).
  */
 export function StarInput({
   value,
@@ -55,10 +59,14 @@ export function StarInput({
 }) {
   const row = useRef<HTMLDivElement | null>(null);
   const dragging = useRef<number | null>(null);
+  // A press that began on the lit value: a tap clears it, unless it moves.
+  const clearOnUp = useRef(false);
 
   function at(clientX: number): number {
     const r = row.current?.getBoundingClientRect();
     if (!r || r.width <= 0) return value;
+    // Left of the first star: none.
+    if (clientX < r.left) return 0;
     // Each star owns its own width plus the gap after it; its left half is
     // the half star.
     const pitch = r.width / 5;
@@ -71,25 +79,41 @@ export function StarInput({
   function onPointerDown(e: PointerEvent<HTMLDivElement>) {
     if (e.button !== 0) return;
     dragging.current = e.pointerId;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    onChange(at(e.clientX));
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // the pointer is gone already
+    }
+    const next = at(e.clientX);
+    clearOnUp.current = value > 0 && next === value;
+    if (next !== value) onChange(next);
   }
   function onPointerMove(e: PointerEvent<HTMLDivElement>) {
     if (dragging.current !== e.pointerId) return;
     const next = at(e.clientX);
-    if (next !== value) onChange(next);
+    if (next !== value) {
+      clearOnUp.current = false;
+      onChange(next);
+    }
   }
   function onPointerEnd(e: PointerEvent<HTMLDivElement>) {
-    if (dragging.current === e.pointerId) dragging.current = null;
+    if (dragging.current !== e.pointerId) return;
+    dragging.current = null;
+    if (clearOnUp.current && e.type === "pointerup") onChange(0);
+    clearOnUp.current = false;
   }
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     const step = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key];
     if (step !== undefined) {
       e.preventDefault();
-      onChange(Math.max(MIN_RATING, Math.min(MAX_RATING, (value || 0) + step)));
+      const next = (value || 0) + step;
+      onChange(next < MIN_RATING ? 0 : Math.min(MAX_RATING, next));
     } else if (e.key === "Home" || e.key === "End") {
       e.preventDefault();
-      onChange(e.key === "Home" ? MIN_RATING : MAX_RATING);
+      onChange(e.key === "Home" ? 0 : MAX_RATING);
+    } else if ((e.key === "Backspace" || e.key === "Delete") && value) {
+      e.preventDefault();
+      onChange(0);
     }
   }
 
@@ -99,9 +123,9 @@ export function StarInput({
       role="slider"
       tabIndex={0}
       aria-label={label}
-      aria-valuemin={0.5}
+      aria-valuemin={0}
       aria-valuemax={5}
-      aria-valuenow={value ? value / 2 : undefined}
+      aria-valuenow={value / 2}
       aria-valuetext={value ? `${starsLabel(value)} stars` : "Not rated"}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}

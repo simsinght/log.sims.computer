@@ -266,7 +266,7 @@ console.log("appview: migration v13 (positions and kinds from stored JSON)");
   raw.prepare("INSERT INTO list_items (did, collection, rkey, kind, list_type, list_uri, creative_work_type, tmdb_id, added_at, added_ms, episode_count) VALUES (?, 'at.stim.tv.listItem', '3l-7', 'list', '', 'u', 'tv_show', '7', 'x', 0, 0)").run(D);
   raw.close();
   const m = openStore(file);
-  check(`migrates v12 -> v13 -> v${SCHEMA_VERSION} (18)`, m.schemaVersion() === 18 && SCHEMA_VERSION === 18);
+  check(`migrates v12 -> v13 -> v${SCHEMA_VERSION} (19)`, m.schemaVersion() === 19 && SCHEMA_VERSION === 19);
   // The social tables (v14) arrive empty and usable on top of the v13 data.
   check("v14 tables usable after the v12 data migrated", m.likesFor([{ author: D, rkey: "x" }]).get(`${D}/x`)?.length === 0 && !m.hasUnreadNotifications(D) && m.notificationCounts().notifications === 0);
   const rows = m.favorites(D);
