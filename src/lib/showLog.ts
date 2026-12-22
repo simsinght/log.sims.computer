@@ -93,12 +93,15 @@ export function watchedThrough(seasons: SeasonCount[]): number {
   return n;
 }
 
-/** The slider's lowest stop (1-based): what is already watched, at least the first season. */
+/**
+ * The slider's lowest stop (1-based): the first season not fully watched
+ * (a target always marks something); the last season when all are watched.
+ */
 export function sliderFloor(seasons: SeasonCount[]): number {
-  return Math.max(1, watchedThrough(seasons));
+  return Math.min(seasons.length, watchedThrough(seasons) + 1);
 }
 
-/** A stop clamped to the slider's range: never below what is watched. */
+/** A stop clamped to the slider's range: never below the floor (the sheet only adds). */
 export function clampStop(stop: number, seasons: SeasonCount[]): number {
   if (seasons.length === 0) return 0;
   return Math.min(seasons.length, Math.max(sliderFloor(seasons), Math.round(stop)));

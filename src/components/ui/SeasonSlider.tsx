@@ -12,8 +12,9 @@ import { useRef, type KeyboardEvent, type PointerEvent } from "react";
  * numbers inside become dots with the ends and every tenth kept.
  *
  * Stops are 1-based positions in `labels` (the season numbers, in order).
- * The thumb never goes below `floor` (the seasons already watched: the sheet
- * only adds). A tap on the track picks the season under it, and a sideways
+ * The thumb never goes below `floor` (the first season not yet fully
+ * watched: the sheet only adds). With `value` null nothing is chosen: the
+ * watched seasons are filled and there is no lens until a tap or a drag. A tap on the track picks the season under it, and a sideways
  * drag follows the finger; a touch that moves vertically first is left to
  * scroll and changes nothing. The track owns horizontal moves (touch-action:
  * pan-y, as the star row) and never starts the sheet's swipe-to-close
@@ -35,7 +36,9 @@ export default function SeasonSlider({
   disabled = false,
 }: {
   labels: number[];
-  value: number;
+  // The chosen season's stop, or null: none chosen yet (no lens, no fill
+  // past what is watched).
+  value: number | null;
   floor: number;
   // Stops already fully watched from the first one (the brighter fill).
   watched: number;
@@ -52,12 +55,14 @@ export default function SeasonSlider({
 
   function at(clientX: number): number {
     const r = rail.current?.getBoundingClientRect();
-    if (!r || r.width <= 0) return value;
+    if (!r || r.width <= 0) return value ?? floor;
     return clamp(Math.ceil(((clientX - r.left) / r.width) * count));
   }
   function set(next: number) {
     if (next !== value) onChange(next);
   }
+  // Keys from no choice yet: the first season not watched (the floor).
+  const from = value ?? floor - 1;
   // A finger moves the thumb only once its move is sideways (or on a tap,
   // at lift-off), so a vertical swipe that starts on the track scrolls the
   // sheet and leaves the value alone. A mouse press jumps at once.
@@ -100,8 +105,8 @@ export default function SeasonSlider({
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     if (disabled) return;
     let next: number | null = null;
-    if (e.key === "ArrowRight" || e.key === "ArrowUp") next = value + 1;
-    else if (e.key === "ArrowLeft" || e.key === "ArrowDown") next = value - 1;
+    if (e.key === "ArrowRight" || e.key === "ArrowUp") next = from + 1;
+    else if (e.key === "ArrowLeft" || e.key === "ArrowDown") next = value === null ? floor : from - 1;
     else if (e.key === "Home") next = floor;
     else if (e.key === "End") next = count;
     if (next === null) return;
@@ -116,7 +121,9 @@ export default function SeasonSlider({
   // segmented control's compact lens), at most 44px; at least 36px where
   // cells are too narrow for a number.
   const thumbW = dense ? "36px" : `min(44px, ${pct(1)}%)`;
-  const end = `${pct(value)}%`;
+  // With no choice the fill stops at what is watched.
+  const shown = value ?? Math.min(watched, count);
+  const end = `${pct(shown)}%`;
   const landmark = (n: number) => n === 0 || n === count - 1 || labels[n] % 10 === 0;
 
   return (
@@ -126,8 +133,8 @@ export default function SeasonSlider({
       aria-label={label}
       aria-valuemin={floor}
       aria-valuemax={count}
-      aria-valuenow={value}
-      aria-valuetext={`Season ${labels[value - 1]}`}
+      aria-valuenow={value ?? undefined}
+      aria-valuetext={value === null ? "None chosen" : `Season ${labels[value - 1]}`}
       aria-disabled={disabled || undefined}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
@@ -140,21 +147,23 @@ export default function SeasonSlider({
     >
       <div ref={rail} className="relative flex flex-1">
         {/* What Save would mark: the fill up to the thumb. */}
-        <span aria-hidden className="absolute inset-y-0 left-0 rounded-full bg-white/[0.10]" style={{ width: end }} />
+        {value !== null && (
+          <span aria-hidden className="absolute inset-y-0 left-0 rounded-full bg-white/[0.10]" style={{ width: end }} />
+        )}
         {/* Already watched: brighter. */}
         {watched > 0 && (
           <span
             aria-hidden
             className="absolute inset-y-0 left-0 rounded-full bg-white/[0.22]"
-            style={{ width: `max(${pct(Math.min(watched, value))}%, 28px)` }}
+            style={{ width: `max(${pct(Math.min(watched, shown))}%, 28px)` }}
           />
         )}
         {labels.map((n, i) => {
           const stop = i + 1;
           const done = stop <= watched;
-          const marked = stop > watched && stop <= value;
+          const marked = value !== null && stop > watched && stop <= value;
           const tone = done ? "text-gray-100" : marked ? "text-gray-300" : "text-gray-500";
-          const near = Math.abs(stop - value);
+          const near = value === null ? Infinity : Math.abs(stop - value);
           return (
             <span
               key={n}
@@ -174,14 +183,16 @@ export default function SeasonSlider({
           );
         })}
         {/* The thumb: its right edge at the fill's end. */}
-        <span
-          aria-hidden
-          className="absolute inset-y-0 z-[2] flex items-center justify-center rounded-full bg-white text-[13px] font-semibold tabular-nums text-black"
-          style={{ left: `calc(${end} - ${thumbW})`, width: thumbW }}
-          data-season-slider-thumb
-        >
-          {labels[value - 1]}
-        </span>
+        {value !== null && (
+          <span
+            aria-hidden
+            className="absolute inset-y-0 z-[2] flex items-center justify-center rounded-full bg-white text-[13px] font-semibold tabular-nums text-black"
+            style={{ left: `calc(${end} - ${thumbW})`, width: thumbW }}
+            data-season-slider-thumb
+          >
+            {labels[value - 1]}
+          </span>
+        )}
       </div>
     </div>
   );

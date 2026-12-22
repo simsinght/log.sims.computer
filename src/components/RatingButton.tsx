@@ -26,6 +26,7 @@ export default function RatingButton({
   initial,
   favorite,
   remaining = 0,
+  marking,
 }: {
   subject: RatingSubject;
   title: string;
@@ -33,6 +34,8 @@ export default function RatingButton({
   initial: RatingValue | null;
   favorite: boolean;
   remaining?: number;
+  // Shows: "Mark episodes watched" in the sheet (RatingSheet).
+  marking?: { seasonLabels: number[] };
 }) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<PendingRating["draft"] | undefined>(
@@ -96,6 +99,7 @@ export default function RatingButton({
             initial={initial}
             favorite={favorite}
             remaining={remaining}
+            marking={marking}
             draft={draft}
             onClose={() => {
               setOpen(false);

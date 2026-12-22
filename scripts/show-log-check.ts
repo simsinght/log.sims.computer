@@ -52,11 +52,11 @@ console.log("which episodes, and the slider's numbers");
     { season: 1, aired: 3, unwatched: 0 }, { season: 2, aired: 2, unwatched: 1 }, { season: 3, aired: 2, unwatched: 2 },
   ]), counts);
   check("watched through: the fully watched seasons from the first", L.watchedThrough(counts) === 1);
-  check("floor: what is watched, at least the first season", L.sliderFloor(counts) === 1 && L.sliderFloor([{ season: 1, aired: 1, unwatched: 1 }]) === 1);
+  check("floor: the first season not fully watched", L.sliderFloor(counts) === 2 && L.sliderFloor([{ season: 1, aired: 1, unwatched: 1 }]) === 1);
   const allWatched = counts.map((c) => ({ ...c, unwatched: 0 }));
   check("all watched: the floor is the last season", L.sliderFloor(allWatched) === 3 && L.clampStop(1, allWatched) === 3);
   const twoWatched = [{ season: 1, aired: 3, unwatched: 0 }, { season: 2, aired: 2, unwatched: 0 }, { season: 3, aired: 2, unwatched: 2 }];
-  check("can't go below what is watched (the sheet only adds)", L.clampStop(1, twoWatched) === 2 && L.clampStop(0, twoWatched) === 2);
+  check("can't go below what is watched (the sheet only adds)", L.clampStop(1, twoWatched) === 3 && L.clampStop(0, twoWatched) === 3);
   check("can't go past the last season", L.clampStop(9, counts) === 3);
   check("no seasons: stop 0", L.clampStop(3, []) === 0);
   check("marks: up to the stop", L.toMark(counts, 1) === 0 && L.toMark(counts, 2) === 1 && L.toMark(counts, 3) === 3);

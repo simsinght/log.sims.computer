@@ -50,7 +50,7 @@ import { requireAgent } from "@/lib/requireAuth";
 import { Page } from "@/components/ui/Page";
 import { sectionHeading } from "@/components/ui/headings";
 import PosterLightbox from "@/components/PosterLightbox";
-import ShowLogButton from "@/components/ShowLogButton";
+import RatingButton from "@/components/RatingButton";
 import { airedSeasonNumbers } from "@/lib/showLog";
 import { ratingFor } from "@/lib/ratingState";
 
@@ -143,8 +143,8 @@ export default async function ShowPage({
   const favorites = new Set(state.favorites);
   const showSubject = { tmdbId: show.tmdbId, season: null, episode: null };
   // The controls, two rows: the watchlist control and "add to list"
-  // (src/components/AddToList.tsx); then the heart and the Log control ("Log"
-  // until rated, then your stars; ShowLogButton), heart first, as on the season page and in the
+  // (src/components/AddToList.tsx); then the heart and your rating ("Rate"
+  // until there is one), heart first, as on the season page and in the
   // rating sheet. A watched show has no watchlist control: "add to list"
   // joins the second row rather than sit alone.
   const heartAndRating = (
@@ -155,14 +155,13 @@ export default async function ShowPage({
         name={show.title}
         initial={favorites.has(favoriteRkey(showSubject))}
       />
-      <ShowLogButton
-        tmdbId={show.tmdbId}
+      <RatingButton
+        subject={showSubject}
         title={show.title}
-        year={show.year}
-        ended={show.status === "Ended" || show.status === "Canceled"}
-        seasonLabels={airedSeasonNumbers(show)}
+        subtitle={show.year}
         initial={rating}
         favorite={favorites.has(favoriteRkey(showSubject))}
+        marking={{ seasonLabels: airedSeasonNumbers(show) }}
       />
     </>
   );

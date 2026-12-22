@@ -15,6 +15,7 @@ import { apiFetch, readJson } from "@/lib/client/apiFetch";
 import { dateRowLabel } from "@/lib/dateRowLabel";
 import { MAX_REVIEW_GRAPHEMES, ratingRkey, starsLabel, type RatingSubject } from "@/lib/ratings";
 import { toWatchWhen, type WatchPrecision } from "@/lib/watchDate";
+import ShowMarking, { type MarkPlan } from "@/components/ShowMarking";
 
 /** A rating as the pages hand it to the sheet (plain, serialisable). */
 export interface RatingValue {
@@ -67,6 +68,13 @@ function startDate(at: string | undefined): Date {
  * deletes it. While the review is written on the on-screen keyboard the
  * header's X becomes Save and the footer steps aside (the log sheet's
  * keyboard handling, src/lib/client/useSheetKeyboard.ts).
+ *
+ * A show's sheet (with `marking`) adds one closed row under Finished, "Mark
+ * episodes watched" (src/components/ShowMarking.tsx): opened, a season and a
+ * Watch date mark every aired, unlogged episode up to that season at that
+ * date (the catch-up route's "through" scope). Left closed or untouched, the
+ * sheet is exactly the rating sheet above. Marking alone needs no stars;
+ * Finished stays the rating's own date, independent of the marking.
  */
 export default function RatingSheet({
   subject,
@@ -76,6 +84,7 @@ export default function RatingSheet({
   favorite,
   remaining = 0,
   draft,
+  marking,
   onClose,
 }: {
   subject: RatingSubject;
@@ -90,6 +99,8 @@ export default function RatingSheet({
   remaining?: number;
   // A draft brought back from a sign-in round trip.
   draft?: PendingRating["draft"];
+  // Shows only: the aired regular seasons, for "Mark episodes watched".
+  marking?: { seasonLabels: number[] };
   onClose: () => void;
 }) {
   const router = useRouter();
@@ -126,7 +137,19 @@ export default function RatingSheet({
   // Logged with a season rating that has a date (see the header).
   const willMark = isSeason && finishedSet && remaining > 0 ? remaining : 0;
   const [busy, setBusy] = useState(false);
+  const [busyLabel, setBusyLabel] = useState("Saving…");
   const [error, setError] = useState<string | null>(null);
+  // Show marking: the plan from ShowMarking (null: nothing to mark); after
+  // a save whose logs landed but whose shelf update failed, heal (Save again
+  // updates the shelf, nothing is logged twice) or stuck (it can't tell:
+  // marking is off for this sheet); reloadKey reads the counts again.
+  const [markPlan, setMarkPlan] = useState<MarkPlan | null>(null);
+  const [heal, setHeal] = useState(false);
+  const [stuck, setStuck] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+  const showMarking = !isSeason && marking !== undefined;
+  const marks = showMarking && (markPlan !== null || heal);
+  const canSave = !busy && (rating > 0 || marks);
 
   const reviewCount = graphemes(review.trim());
   const name = isSeason ? `${title} ${subtitle ?? ""}`.trim() : title;
@@ -155,15 +178,66 @@ export default function RatingSheet({
     window.location.href = `/api/auth/login?handle=${encodeURIComponent(did)}&next=${encodeURIComponent(back)}`;
   }
 
+  // Marks the show's episodes (the plan, or a shelf repair); the count
+  // written, or throws saying what landed.
+  async function markThrough(): Promise<number> {
+    const plan = markPlan;
+    const res = await apiFetch("/api/log/catch-up", {
+      method: "POST",
+      json: {
+        tmdbId: subject.tmdbId,
+        title,
+        season: plan ? plan.season : (marking?.seasonLabels[marking.seasonLabels.length - 1] ?? 1),
+        scope: "through",
+        ...(plan ? { watchedAt: plan.watchedAt } : {}),
+        ...(plan?.watchedAtPrecision ? { watchedAtPrecision: plan.watchedAtPrecision } : {}),
+      },
+    });
+    const body = await readJson<{ added: number; total: number; shelfBehind: boolean; retrySafe: boolean }>(res);
+    if (res.ok) return typeof body.added === "number" ? body.added : 0;
+    const added = typeof body.added === "number" ? body.added : 0;
+    const total = typeof body.total === "number" ? body.total : null;
+    const why = body.error ?? "Couldn't log the episodes";
+    if (body.shelfBehind) {
+      setHeal(body.retrySafe === true);
+      setStuck(body.retrySafe !== true);
+      throw new Error(
+        `Logged ${plural(added, "episode")}, but the show's progress didn't update. ` +
+          (body.retrySafe ? "Save again to update it." : "Saving again would log them twice."),
+      );
+    }
+    throw new Error(added > 0 && total ? `Logged ${added} of ${total}. ${why}` : why);
+  }
+
   async function save() {
-    if (!rating || busy) return;
+    if (!canSave) return;
     if (reviewCount > MAX_REVIEW_GRAPHEMES) {
       setError(`Reviews can be up to ${MAX_REVIEW_GRAPHEMES} characters.`);
       return;
     }
     setBusy(true);
+    setBusyLabel("Saving…");
     setError(null);
     const finished = finishedFields();
+    // Marking only (no stars): the rating is left as it is.
+    if (!rating) {
+      let marked = 0;
+      try {
+        setBusyLabel(markPlan ? `Saving ${plural(markPlan.episodes, "episode")}…` : "Saving…");
+        marked = await markThrough();
+        setHeal(false);
+        showToast(marked > 0 ? `Logged ${plural(marked, "episode")} of ${name}.` : `Updated ${name}.`);
+        router.refresh();
+        onClose();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Couldn't log the episodes");
+        router.refresh();
+        setReloadKey((k) => k + 1);
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     try {
       const res = await apiFetch("/api/rating", {
         method: "PUT",
@@ -191,6 +265,19 @@ export default function RatingSheet({
           added = typeof b.added === "number" ? b.added : 0;
         } catch (err) {
           warning = err instanceof Error ? err.message : "Couldn't log the episodes";
+        }
+      }
+      if (marks && !warning) {
+        try {
+          setBusyLabel(markPlan ? `Saving ${plural(markPlan.episodes, "episode")}…` : "Saving…");
+          added = await markThrough();
+          setHeal(false);
+        } catch (err) {
+          // Rated; the marking says what landed, in the sheet.
+          setError(`Rated ${name}. ${err instanceof Error ? err.message : "Couldn't log the episodes"}`);
+          router.refresh();
+          setReloadKey((k) => k + 1);
+          return;
         }
       }
       if (warning) showToast(`Rated ${name}, but logging the episodes failed: ${warning}`, "warning");
@@ -270,7 +357,7 @@ export default function RatingSheet({
               onPointerDown={(e) => e.preventDefault()}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => void save()}
-              disabled={busy || !rating}
+              disabled={!canSave}
               className="group -mr-2 -mt-2 flex h-11 shrink-0 items-center px-2 disabled:cursor-default"
             >
               <span className="block rounded-xl bg-white px-3.5 py-1.5 text-sm font-semibold text-black transition-colors group-hover:bg-gray-200 group-active:bg-gray-200 group-disabled:opacity-50">
@@ -362,6 +449,18 @@ export default function RatingSheet({
             )}
           </div>
 
+          {showMarking && marking && (
+            <ShowMarking
+              tmdbId={subject.tmdbId}
+              title={title}
+              seasonLabels={marking.seasonLabels}
+              disabled={busy}
+              stuck={stuck}
+              reloadKey={reloadKey}
+              onPlan={setMarkPlan}
+            />
+          )}
+
           <div>
             <label htmlFor={reviewId} className="sr-only">
               Review
@@ -399,8 +498,8 @@ export default function RatingSheet({
       {/* With the review being written, the footer steps aside (Save is in
           the header). */}
       <div className={writing ? "hidden" : keyboardUp ? "px-5 pb-2 pt-2" : "sheet-pad-bottom px-5 pt-2"}>
-        <button type="button" onClick={() => void save()} disabled={busy || !rating} className={primaryClass}>
-          {busy ? "Saving…" : "Save"}
+        <button type="button" onClick={() => void save()} disabled={!canSave} className={primaryClass} data-rating-save>
+          {busy ? busyLabel : "Save"}
         </button>
         {initial && (
           <button type="button" onClick={() => void clear()} disabled={busy} className={`${textButtonClass} -mb-2 mt-1 w-full`}>
