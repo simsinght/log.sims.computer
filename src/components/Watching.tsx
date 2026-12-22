@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import LogDialog, { LogTarget } from "@/components/LogDialog";
@@ -19,14 +19,26 @@ import type { WatchingShow } from "@/lib/watching";
 import { CheckIcon } from "@/components/ui/icons/CheckIcon";
 import { Page } from "@/components/ui/Page";
 import { sectionHeading } from "@/components/ui/headings";
+import { useNextUpHold } from "@/components/NextUpMenu";
+import { showToast } from "@/components/Toaster";
+import { apiJson } from "@/lib/client/apiFetch";
 
 function WatchingCard({
   show,
   onLog,
+  onRemove,
 }: {
   show: WatchingShow;
   onLog: (target: LogTarget) => void;
+  onRemove: () => void;
 }) {
+  // Press and hold (components/NextUpMenu): Go to show / season, Remove.
+  const hold = useNextUpHold({
+    tmdbId: show.tmdbId,
+    seasonNumber: show.next.seasonNumber,
+    title: show.title,
+    onRemove,
+  });
   const label = `S${show.next.seasonNumber}E${show.next.episodeNumber}`;
   const episodeName =
     show.next.name.trim() || `Episode ${show.next.episodeNumber}`;
@@ -38,13 +50,18 @@ function WatchingCard({
     show.next.episodeNumber,
   );
   return (
-    <div className="press-card flex flex-col overflow-hidden rounded-lg border border-gray-800 bg-surface">
+    <div
+      {...hold.cardProps}
+      data-next-up-card
+      className="press-card flex select-none flex-col overflow-hidden rounded-lg border border-gray-800 bg-surface [-webkit-touch-callout:none] [-webkit-user-select:none]"
+    >
       <div className="relative">
         <Link
           href={href}
           prefetch={false}
+          draggable={false}
           aria-label={`${show.title} ${label}`}
-          className="block"
+          className="block [-webkit-user-drag:none]"
         >
           <EpisodeArt
             stillUrl={show.stillUrl}
@@ -79,16 +96,32 @@ function WatchingCard({
       <Link
         href={href}
         prefetch={false}
-        className="group flex flex-1 flex-col gap-0.5 p-3"
+        draggable={false}
+        className="group flex flex-1 flex-col gap-0.5 p-3 [-webkit-user-drag:none]"
       >
-        <p className="truncate text-sm">
-          <span className="font-medium transition-colors group-hover:text-white">
+        {/* The title gives way (ellipsis) so S#E# always shows in full. */}
+        <p className="flex min-w-0 text-sm">
+          <span className="truncate font-medium transition-colors group-hover:text-white">
             {show.title}
           </span>
-          <span className="text-gray-500"> · {label}</span>
+          <span className="shrink-0 whitespace-pre text-gray-500">
+            {" · "}
+            {label}
+          </span>
         </p>
         <p className="truncate text-xs text-gray-300">{episodeName}</p>
       </Link>
+      {/* For screen readers (swipe or browse to it); not a tab stop. */}
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-haspopup="menu"
+        onClick={(e) => hold.openFromButton(e.currentTarget)}
+        className="sr-only"
+      >
+        {`More for ${show.title}`}
+      </button>
+      {hold.menu}
     </div>
   );
 }
@@ -143,6 +176,51 @@ export default function Watching({
   const [logTarget, setLogTarget] = useState<LogTarget | null>(null);
   const headed = !!discover || !!friends;
 
+  // Shows removed here, hidden at once while the write and the refresh run.
+  // One the server no longer sends is forgotten, so a show that comes back
+  // (a log, Undo, another device) is shown again.
+  const [removed, setRemoved] = useState<ReadonlySet<number>>(new Set());
+  useEffect(() => {
+    setRemoved((prev) => {
+      const next = new Set([...prev].filter((id) => shows.some((s) => s.tmdbId === id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [shows]);
+  const without = (id: number) => (prev: ReadonlySet<number>) => {
+    const next = new Set(prev);
+    next.delete(id);
+    return next;
+  };
+
+  // "Remove from Next up" (/api/next-up/hidden: the shelf item's
+  // nextUpHiddenAt), then a refresh so the floor pads from what is left;
+  // the toast's Undo puts it back.
+  async function remove(show: WatchingShow) {
+    setRemoved((prev) => new Set(prev).add(show.tmdbId));
+    try {
+      await apiJson("/api/next-up/hidden", { method: "POST", json: { tmdbId: show.tmdbId } }, "Couldn't remove it");
+    } catch (err) {
+      setRemoved(without(show.tmdbId));
+      showToast(err instanceof Error && err.message ? err.message : "Couldn't remove it", "warning");
+      return;
+    }
+    showToast("Removed from Next up", "success", { label: "Undo", run: () => void undo(show) });
+    router.refresh();
+  }
+
+  async function undo(show: WatchingShow) {
+    try {
+      await apiJson(`/api/next-up/hidden?tmdbId=${show.tmdbId}`, { method: "DELETE" }, "Couldn't undo");
+    } catch (err) {
+      showToast(err instanceof Error && err.message ? err.message : "Couldn't undo", "warning");
+      return;
+    }
+    setRemoved(without(show.tmdbId));
+    router.refresh();
+  }
+
+  const visible = shows.filter((s) => !removed.has(s.tmdbId));
+
   return (
     <Page>
       {/* Phones: room at the bottom so the last cards scroll clear of the
@@ -161,7 +239,7 @@ export default function Watching({
               Next up
             </h2>
           )}
-          {shows.length === 0 ? (
+          {visible.length === 0 ? (
             <EmptyState
               parts={emptyLine({
                 kind: emptyKind(inProgressCount, recentCount),
@@ -171,11 +249,12 @@ export default function Watching({
             />
           ) : (
             <div className={WATCHING_GRID_CLASS}>
-              {shows.map((show) => (
+              {visible.map((show) => (
                 <WatchingCard
                   key={show.tmdbId}
                   show={show}
                   onLog={setLogTarget}
+                  onRemove={() => void remove(show)}
                 />
               ))}
             </div>
@@ -188,6 +267,9 @@ export default function Watching({
           target={logTarget}
           onClose={() => setLogTarget(null)}
           onLogged={() => router.refresh()}
+          // From home a log is nearly always "just watched this": the
+          // picker opens on Time.
+          initialPrecision="exact"
         />
       )}
     </Page>

@@ -37,6 +37,8 @@ import {
   FOLLOW_SCOPE_COLLECTION,
   LIKE_SCOPE_COLLECTION,
   REPLY_SCOPE_COLLECTION,
+  RATING_SCOPE_COLLECTION,
+  scopeCanRate,
   ReauthRequiredError,
   SPACES_OAUTH_SCOPE,
   clientScopes,
@@ -289,31 +291,37 @@ console.log("client metadata and authorize");
     // note's heart asks for a sign-in; nothing else needs it), and the
     // previous string is tried last, after the explicit scope that carries it.
     const undeclared = prev.split(" ").some((t) => !cur.split(" ").includes(t));
-    // The same holds for the reply collection (December 2026): the previous
-    // string (what production asked for with likes) is the current one minus
-    // the reply grant, handled at the composer (a sign-in prompt there).
+    // The same held for the reply collection, and holds for the rating
+    // collection (December 2026): the previous string (what production asks
+    // for with replies) is the current one minus the rating grant, handled
+    // at the rating sheet (a sign-in prompt there).
     const onlyNewMissing =
       !undeclared &&
       cur
         .split(" ")
         .filter((t) => !prev.split(" ").includes(t) && !t.startsWith("include:"))
-        .join(" ") === `repo:${REPLY_SCOPE_COLLECTION}`;
+        .join(" ") === `repo:${RATING_SCOPE_COLLECTION}`;
     check(
-      `previous ${label} scope is undeclared by the new metadata, or lacks only the reply grant`,
+      `previous ${label} scope is undeclared by the new metadata, or lacks only the rating grant`,
       undeclared || onlyNewMissing,
     );
     check(`previous ${label} scope has no transition:*`, !prev.includes("transition:"));
   }
   check(
-    "previous strings = what production requests today (main 8e8f920: nine collections, likes included)",
-    PREVIOUS_OAUTH_SCOPE === "atproto repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:at.stim.tv.list repo:at.stim.tv.listItem repo:at.stim.tv.follow repo:at.stim.tv.favoriteSeason repo:at.stim.tv.favoriteEpisode repo:at.stim.tv.like" &&
-      PREVIOUS_SPACES_OAUTH_SCOPE === "atproto include:at.stim.tv.permissions repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:at.stim.tv.list repo:at.stim.tv.listItem repo:at.stim.tv.follow repo:at.stim.tv.favoriteSeason repo:at.stim.tv.favoriteEpisode repo:at.stim.tv.like",
+    "previous strings = what production requests today (main 9c1e3e5: ten collections, replies included)",
+    PREVIOUS_OAUTH_SCOPE === "atproto repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:at.stim.tv.list repo:at.stim.tv.listItem repo:at.stim.tv.follow repo:at.stim.tv.favoriteSeason repo:at.stim.tv.favoriteEpisode repo:at.stim.tv.like repo:at.stim.tv.reply" &&
+      PREVIOUS_SPACES_OAUTH_SCOPE === "atproto include:at.stim.tv.permissions repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:at.stim.tv.list repo:at.stim.tv.listItem repo:at.stim.tv.follow repo:at.stim.tv.favoriteSeason repo:at.stim.tv.favoriteEpisode repo:at.stim.tv.like repo:at.stim.tv.reply",
   );
   check(
-    "previous strings = the current ones minus the reply grant",
-    PREVIOUS_OAUTH_SCOPE === OAUTH_SCOPE.replace(` repo:${REPLY_SCOPE_COLLECTION}`, "") &&
-      PREVIOUS_SPACES_OAUTH_SCOPE === SPACES_OAUTH_SCOPE.replace(` repo:${REPLY_SCOPE_COLLECTION}`, ""),
+    "previous strings = the current ones minus the rating grant",
+    PREVIOUS_OAUTH_SCOPE === OAUTH_SCOPE.replace(` repo:${RATING_SCOPE_COLLECTION}`, "") &&
+      PREVIOUS_SPACES_OAUTH_SCOPE === SPACES_OAUTH_SCOPE.replace(` repo:${RATING_SCOPE_COLLECTION}`, ""),
   );
+  check("a new token may rate; the release before may not; transition:generic may",
+    scopeCanRate(OAUTH_SCOPE) && scopeCanRate(SPACES_OAUTH_SCOPE) && !scopeCanRate(PREVIOUS_OAUTH_SCOPE) &&
+      !scopeCanRate(PREVIOUS_SPACES_OAUTH_SCOPE) && scopeCanRate("atproto transition:generic") &&
+      !scopeCanRate(`atproto repo:${RATING_SCOPE_COLLECTION}?action=create&action=update`));
+  check("the rating collection joins the public-repo grants (REPLY stays)", OAUTH_SCOPE.includes(`repo:${REPLY_SCOPE_COLLECTION}`));
   for (const tag of ["default", "spaces"] as const) {
     const off = clientScopes(tag, false);
     const on = clientScopes(tag, true);

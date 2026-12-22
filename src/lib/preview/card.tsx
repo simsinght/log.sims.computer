@@ -10,6 +10,11 @@
  *    the right.
  *  - portrait: a TMDB person: their photo on the left, the name.
  *  - avatar: a profile: the avatar in a large circle, the name, "@handle".
+ *    With posters (./profilePosters.ts: favorites, else recent watches) the
+ *    same layout sits on a quiet backdrop: a faint gradient of the posters'
+ *    colours and the posters themselves, dim, in a loose cluster around
+ *    and behind the name, handle and avatar (./scatter.ts), under a scrim that is darkest
+ *    behind the avatar and text. No posters: the plain dark card.
  * Every card has the small tvlog mark (icon + wordmark) top-left and no
  * tagline. A missing photo just leaves the dark background.
  *
@@ -20,9 +25,12 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import type { CSSProperties, ReactNode } from "react";
 import { ImageResponse } from "next/og";
 import { decodePng } from "./png";
 import { encodeJpeg } from "./jpeg";
+import { backdropColors, backdropTone, tileColor, type Rgb } from "./tint";
+import { spreadSlots } from "./scatter";
 import type { CardLayout } from "./data";
 import type { PreviewText } from "./meta";
 
@@ -134,6 +142,8 @@ export interface CardInput {
   /** data: URIs (./remoteImage.ts), or null. */
   photo: string | null;
   poster: string | null;
+  /** A profile card's backdrop posters (data: URIs, small), favorites first. */
+  backdrop?: string[];
 }
 
 function Backdrop({ input, mark }: { input: CardInput; mark: string }) {
@@ -208,10 +218,10 @@ function Portrait({ input, mark }: { input: CardInput; mark: string }) {
         display: "flex",
         alignItems: "center",
         position: "relative",
-        backgroundImage: "linear-gradient(135deg, #1a1a1a 0%, #0a0a0a 65%)",
+        ...(input.backdrop?.length ? {} : { backgroundImage: "linear-gradient(135deg, #1a1a1a 0%, #0a0a0a 65%)" }),
       }}
     >
-      <Mark src={mark} onPhoto={false} />
+      <Mark src={mark} onPhoto={Boolean(input.backdrop?.length)} />
       {round ? (
         <div style={{ display: "flex", marginLeft: 110, width: side, height: side }}>
           {photo ? (
@@ -335,9 +345,94 @@ function NoteCard({ input, mark }: { input: CardInput; mark: string }) {
   );
 }
 
+/**
+ * Each poster's colour: the posters drawn tiny (16x24) by the same renderer
+ * and averaged, weighted toward saturated, bright pixels so a poster's
+ * colour wins over its black borders and grey type. Deterministic.
+ */
+export async function posterColors(images: string[], font: Buffer): Promise<Rgb[]> {
+  if (!images.length) return [];
+  const W = 16;
+  const H = 24;
+  const res = new ImageResponse(
+    <div style={{ display: "flex", width: W * images.length, height: H, background: "#000" }}>
+      {images.map((src, i) => (
+        // eslint-disable-next-line @next/next/no-img-element, jsx-a11y/alt-text
+        <img key={i} src={src} width={W} height={H} style={{ objectFit: "cover" }} />
+      ))}
+    </div>,
+    { width: W * images.length, height: H, fonts: [{ name: "Arimo", data: font, weight: 700, style: "normal" }] },
+  );
+  const img = decodePng(new Uint8Array(await res.arrayBuffer()));
+  return images.map((_, i) => tileColor(img.data, img.width, i * W, (i + 1) * W, H));
+}
+
+function Layer({ children, style }: { children?: ReactNode; style?: CSSProperties }) {
+  return (
+    <div style={{ position: "absolute", top: 0, left: 0, width: CARD_WIDTH, height: CARD_HEIGHT, display: "flex", ...style }}>
+      {children}
+    </div>
+  );
+}
+
+/**
+ * The profile card's backdrop, under the unchanged avatar layout: a faint
+ * gradient of the posters' colours, the posters small and dim in their
+ * spots (./scatter.ts), then a
+ * scrim darkest behind the avatar and the text.
+ */
+function PosterBackdrop({ images, colors }: { images: string[]; colors: Rgb[] | null }) {
+  const tones = colors?.length ? backdropColors(colors).map((c) => backdropTone(c, 0.3, 0.6)) : null;
+  const stops = tones ? (tones.length === 1 ? [tones[0], BG] : tones) : null;
+  // Each poster once, in spots spread evenly round the card.
+  const slots = spreadSlots(images.length);
+  return (
+    <>
+      <Layer
+        style={
+          stops
+            ? { backgroundImage: `linear-gradient(120deg, ${stops.map((t, i) => `${t} ${Math.round((i / (stops.length - 1)) * 100)}%`).join(", ")})` }
+            : { background: BG }
+        }
+      />
+      <Layer>
+        {slots.map((slot, i) => (
+          // eslint-disable-next-line @next/next/no-img-element, jsx-a11y/alt-text
+          <img
+            key={i}
+            src={images[i]}
+            width={slot.w}
+            height={Math.round(slot.w * 1.5)}
+            style={{
+              position: "absolute",
+              left: slot.x,
+              top: slot.y,
+              borderRadius: 6,
+              objectFit: "cover",
+              opacity: 0.35,
+              ...(slot.rot ? { transform: `rotate(${slot.rot}deg)` } : {}),
+            }}
+          />
+        ))}
+      </Layer>
+      <Layer
+        style={{
+          backgroundImage:
+            "radial-gradient(circle at 40% 50%, rgba(10,10,10,0.8) 0%, rgba(10,10,10,0.72) 25%, rgba(10,10,10,0.55) 50%, rgba(10,10,10,0.42) 75%, rgba(10,10,10,0.38) 100%)",
+        }}
+      />
+    </>
+  );
+}
+
 /** The card as JPEG bytes. Throws on a render failure. */
-export async function renderCard(input: CardInput): Promise<Uint8Array> {
+export async function renderCard(cardInput: CardInput): Promise<Uint8Array> {
   const { font, mark } = loadAssets();
+  // A profile's tinted backdrop; when it can't be had, the dark card.
+  const images = cardInput.layout === "avatar" ? (cardInput.backdrop ?? []) : [];
+  const colors = images.length ? await posterColors(images, font).catch(() => null) : null;
+  const backdrop = images.length ? <PosterBackdrop images={images} colors={colors} /> : null;
+  const input = backdrop ? cardInput : { ...cardInput, backdrop: [] };
   const element =
     input.layout === "backdrop" ? (
       <Backdrop input={input} mark={mark} />
@@ -347,7 +442,10 @@ export async function renderCard(input: CardInput): Promise<Uint8Array> {
       <Portrait input={input} mark={mark} />
     );
   const res = new ImageResponse(
-    <div style={{ display: "flex", fontFamily: "Arimo", width: CARD_WIDTH, height: CARD_HEIGHT }}>{element}</div>,
+    <div style={{ display: "flex", fontFamily: "Arimo", width: CARD_WIDTH, height: CARD_HEIGHT, position: "relative", background: BG }}>
+      {backdrop}
+      {element}
+    </div>,
     {
       width: CARD_WIDTH,
       height: CARD_HEIGHT,

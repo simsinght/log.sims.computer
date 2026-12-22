@@ -6,6 +6,8 @@ import { getSession } from "@/lib/session";
 import ServiceWorkerRegister from "@/components/ServiceWorkerRegister";
 import RouterSettle from "@/components/RouterSettle";
 import PressFeedback from "@/components/PressFeedback";
+import PagePush from "@/components/PagePush";
+import { NavHoldRoot } from "@/components/NavHold";
 import RememberAccount from "@/components/RememberAccount";
 import ReauthPrompt from "@/components/ReauthPrompt";
 import LogDraftReopener from "@/components/LogDraftReopener";
@@ -14,6 +16,7 @@ import OfflineIndicator from "@/components/OfflineIndicator";
 import { accountKey } from "@/lib/offlineHeaders";
 import { requestOrigin } from "@/lib/requestOrigin";
 import { DEFAULT_CARD as CARD, DESCRIPTION } from "@/lib/siteCopy";
+import splashDevices from "@/lib/splash-devices.json";
 
 // The generic link-preview card. Signed-in pages and the landing use it;
 // a signed-out request for a show, season, episode, person or profile gets
@@ -63,6 +66,10 @@ const metadata: Metadata = {
     capable: true,
     title: "tvlog",
     statusBarStyle: "default",
+    // iOS launch images for the installed app: the background with the
+    // wordmark where the header draws it. One exact-size PNG per iPhone
+    // screen, chosen by media query; built by scripts/make-splash.mjs.
+    startupImage: splashDevices.map(({ url, media }) => ({ url, media })),
   },
   // Legacy meta that older iOS versions still read for standalone launch;
   // Next only emits the modern `mobile-web-app-capable` from appleWebApp.
@@ -93,7 +100,10 @@ export default async function RootLayout({
         <Suspense fallback={null}>
           <AppChrome signedIn={Boolean(session.did)} />
         </Suspense>
-        {children}
+        <PagePush>{children}</PagePush>
+        <Suspense fallback={null}>
+          <NavHoldRoot />
+        </Suspense>
         <ServiceWorkerRegister accountKey={offlineKey} />
         <RouterSettle />
         <PressFeedback />

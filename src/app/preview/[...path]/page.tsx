@@ -68,7 +68,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       siteName: "tvlog",
       title,
       description: description || undefined,
-      url: pathname,
+      // A profile: its canonical /profile/<handle>, however it was asked for.
+      url: data.url ?? pathname,
       images: [{ url: image, width: 1200, height: 630, alt, type: "image/jpeg" }],
     },
     twitter: {

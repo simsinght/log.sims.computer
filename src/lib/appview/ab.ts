@@ -297,7 +297,7 @@ export async function abLists(agent: Caller, routing: RecordRouting, store: Stor
   // The index ranks by each show's last dated watch over the whole history;
   // the PDS path only sees WATCHING_PDS_PAGES diary pages, so the grids can
   // legitimately differ when an older-written watch is the latest one.
-  const [gi, gp] = [await watchingFrom(idx.items, idx.lastWatched, Date.now(), idx.recentAdds), await getWatching(agent, did, routing.diary)];
+  const [gi, gp] = [await watchingFrom(idx.items, idx.lastWatched, Date.now(), idx.recentAdds, idx.olderLastWatched), await getWatching(agent, did, routing.diary)];
   const gridKey = (r: Awaited<ReturnType<typeof getWatching>>) => [
     `count ${r.inProgressCount} recent ${r.recentCount}`,
     ...r.shows.map((s) => `${s.tmdbId} next ${s.next.seasonNumber}x${s.next.episodeNumber}`),

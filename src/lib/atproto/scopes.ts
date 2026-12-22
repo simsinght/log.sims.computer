@@ -42,6 +42,7 @@ import { includeEnabled } from "../config.ts";
 //                        friends-only note goes to the friends space instead)
 //   at.stim.tv.reply     replies on public notes (December 2026; likewise, a
 //                        reply on a friends-only note goes to the friends space)
+//   at.stim.tv.rating    ratings of shows and seasons (December 2026)
 // putRecord needs create AND update on its collection, delete removes logs
 // and items, so each gets every action (a bare repo:<nsid>).
 export const PUBLIC_REPO_COLLECTIONS = [
@@ -55,6 +56,7 @@ export const PUBLIC_REPO_COLLECTIONS = [
   "at.stim.tv.favoriteEpisode",
   "at.stim.tv.like",
   "at.stim.tv.reply",
+  "at.stim.tv.rating",
 ] as const;
 
 // Season and episode favorites (src/lib/favorites.ts), split out of
@@ -82,6 +84,12 @@ export const LIKE_SCOPE_COLLECTION = "at.stim.tv.like";
 // a reply (/api/replies answers 403 { reauth } without the global header).
 // A reply on a friends-only note is a space write (scopeCanReplyInFriends).
 export const REPLY_SCOPE_COLLECTION = "at.stim.tv.reply";
+
+// Ratings of shows and seasons (src/lib/ratings.ts). Added after replies, the
+// same way: sessions granted before it are asked to sign in again only when
+// they save a rating (/api/rating answers 403 { reauth } without the global
+// header).
+export const RATING_SCOPE_COLLECTION = "at.stim.tv.rating";
 
 // The collections a session must be able to write before tvlog touches its
 // lists (src/lib/atproto/listGate.ts). A session from before the move was
@@ -125,20 +133,21 @@ export const INCLUDE_OAUTH_SCOPE = ["atproto", APP_INCLUDE_SCOPE].join(" ");
 export const INCLUDE_SPACES_OAUTH_SCOPE = ["atproto", PERMISSION_SET_SCOPE, APP_INCLUDE_SCOPE].join(" ");
 
 // What each client's metadata declared in the release before this one (the
-// nine collections production asked for with likes, before
-// at.stim.tv.reply). Only used to retry an authorization the server refused
+// ten collections production asked for with replies, before
+// at.stim.tv.rating). Only used to retry an authorization the server refused
 // with invalid_scope (oauth.ts authorizeWithFallback): an authorization
 // server caches client metadata (the reference provider for 10 minutes), so
 // right after a deploy it may still hold the old metadata and refuse a token
 // it doesn't declare. The old metadata declared exactly these strings, so the
 // retry succeeds there, and the new metadata declares neither, so the retry
-// can't succeed anywhere else. A token from that retry lacks the reply grant;
-// that user is asked to sign in again only if they send a reply. Update them
-// to the live strings whenever a scope changes; nothing else uses them.
+// can't succeed anywhere else. A token from that retry lacks the rating
+// grant; that user is asked to sign in again only if they save a rating.
+// Update them to the live strings whenever a scope changes; nothing else
+// uses them.
 export const PREVIOUS_OAUTH_SCOPE =
-  "atproto repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:at.stim.tv.list repo:at.stim.tv.listItem repo:at.stim.tv.follow repo:at.stim.tv.favoriteSeason repo:at.stim.tv.favoriteEpisode repo:at.stim.tv.like";
+  "atproto repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:at.stim.tv.list repo:at.stim.tv.listItem repo:at.stim.tv.follow repo:at.stim.tv.favoriteSeason repo:at.stim.tv.favoriteEpisode repo:at.stim.tv.like repo:at.stim.tv.reply";
 export const PREVIOUS_SPACES_OAUTH_SCOPE =
-  "atproto include:at.stim.tv.permissions repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:at.stim.tv.list repo:at.stim.tv.listItem repo:at.stim.tv.follow repo:at.stim.tv.favoriteSeason repo:at.stim.tv.favoriteEpisode repo:at.stim.tv.like";
+  "atproto include:at.stim.tv.permissions repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:at.stim.tv.list repo:at.stim.tv.listItem repo:at.stim.tv.follow repo:at.stim.tv.favoriteSeason repo:at.stim.tv.favoriteEpisode repo:at.stim.tv.like repo:at.stim.tv.reply";
 
 export type ClientTag = "default" | "spaces";
 
@@ -428,6 +437,15 @@ export function scopeCanLikeInFriends(scope: string | undefined | null, did: str
  */
 export function scopeCanReply(scope: string | undefined | null): boolean {
   return (["create", "delete"] as const).every((a) => scopeAllowsRepo(scope, REPLY_SCOPE_COLLECTION, a));
+}
+
+/**
+ * Whether a granted scope lets tvlog keep ratings: create, update (putRecord)
+ * and delete in at.stim.tv.rating. False for every token issued before
+ * ratings existed; true for transition:generic.
+ */
+export function scopeCanRate(scope: string | undefined | null): boolean {
+  return (["create", "update", "delete"] as const).every((a) => scopeAllowsRepo(scope, RATING_SCOPE_COLLECTION, a));
 }
 
 /**

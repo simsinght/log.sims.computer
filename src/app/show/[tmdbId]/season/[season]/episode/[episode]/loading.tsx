@@ -1,8 +1,10 @@
 import { Page } from "@/components/ui/Page";
+import NavHold from "@/components/NavHold";
 
 export default function Loading() {
   return (
     <Page pulse>
+      <NavHold />
       <div className="container mx-auto max-w-3xl pb-16 sm:px-4 sm:pt-6">
         <div className="hero-under-header aspect-video w-full bg-surface sm:rounded-lg" />
         <div className="px-4 sm:px-0">

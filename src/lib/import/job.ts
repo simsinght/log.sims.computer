@@ -33,7 +33,8 @@
  */
 import type { Agent } from "@atproto/api";
 import type { ImportCounts, ImportPlan, ImportProgress, ImportResult, ImportScope } from "./importer.ts";
-import { ImportStoppedError, executeImport, planPoints, writeFailureKind, type ImportPace } from "./importer.ts";
+import { ImportStoppedError, emptyRatingCounts, executeImport, planPoints, replanRatings, writeFailureKind, type ImportPace } from "./importer.ts";
+import { sessionCanRate } from "@/lib/atproto/ratings";
 import { toStoredExport } from "./storedExport.ts";
 import { planImport } from "./planServer.ts";
 import { CHECKPOINT_MS, LEASE_MS, leaseOwner, withStore } from "./durable.ts";
@@ -84,7 +85,8 @@ export interface ImportJobState {
   error: string | null;
   startedAt: number;
   finishedAt: number | null;
-  // What the confirmed import writes ("all", or only the custom lists).
+  // What the confirmed import writes ("all", or only the custom lists or
+  // only the ratings).
   scope: ImportScope;
   // Phase "ready" only: the plan to run on confirmation, and the tier decided
   // at upload.
@@ -167,6 +169,9 @@ export function summaryFields(c: ImportCounts, estimate: string | null, scope: I
     moviesSkipped: c.moviesSkipped,
     // The export's custom lists (src/lib/import/importer.ts ListCounts).
     lists: c.lists,
+    // The export's show and season ratings (importer.ts RatingCounts); a
+    // job stored by a build from before ratings has none.
+    ratings: c.ratings ?? emptyRatingCounts(),
     scope,
     estimate,
   };
@@ -250,6 +255,27 @@ export function prepareJob(
   job.estimate = estimateFor(agent, did, plan);
   job.pending = { plan, tier, readyAt: Date.now() };
   job.phase = "ready";
+}
+
+/**
+ * A preview whose ratings were left out for want of the rating grant
+ * (needSignIn), on a request whose sign-in now has it (the account signed
+ * in again from the preview's "Sign in again"): plans its ratings again, so
+ * the waiting preview shows them and one tap imports them. The parsed
+ * export is the one already held; nothing is uploaded again. A no-op
+ * otherwise.
+ */
+export async function refreshPreparedRatings(agent: Agent, did: string): Promise<void> {
+  const job = getJob(did);
+  const pending = job?.phase === "ready" ? job.pending : null;
+  if (!job || !pending || !(pending.plan.counts.ratings?.needSignIn > 0)) return;
+  if (!(await sessionCanRate(agent))) return;
+  const plan = await replanRatings(agent, did, pending.plan);
+  // Started or dropped meanwhile: leave it.
+  if (job.pending !== pending) return;
+  job.pending = { ...pending, plan };
+  job.summary = plan.counts;
+  job.estimate = estimateFor(agent, did, plan);
 }
 
 /**
@@ -377,6 +403,8 @@ export function checkpointOf(p: ImportProgress) {
     watchlistTotal: p.watchlistTotal,
     listsWritten: p.listsWritten,
     listsTotal: p.listsTotal,
+    ratingsWritten: p.ratingsWritten,
+    ratingsTotal: p.ratingsTotal,
   };
 }
 
@@ -424,36 +452,46 @@ async function runJob(
   resume: ResumeInfo | undefined,
 ): Promise<void> {
   if (isShuttingDown()) return;
-  const listsOnly = scope === "lists";
+  // Plays, shelf items and the watchlist are scope "all" only.
+  const history = scope === "all";
+  const withLists = scope !== "ratings";
+  const withRatings = scope !== "lists";
   // Totals stay the first plan's. A later plan (a resumed job, a retry pass)
   // holds only what is left: what the first plan had on top of it is done.
+  // (Counts stored by a build from before ratings have no `ratings`.)
   const first = resume?.original ?? plan.counts;
+  const ratingsToCreate = (c: ImportCounts) => c.ratings?.toCreate ?? 0;
   const doneBefore = (c: ImportCounts) => ({
     watches: Math.max(0, first.watchesToWrite - c.watchesToWrite),
     watchlist: Math.max(0, first.watchlistToCreate - c.watchlistToCreate),
     lists: Math.max(0, first.lists.showsToAdd - c.lists.showsToAdd),
+    ratings: Math.max(0, ratingsToCreate(first) - ratingsToCreate(c)),
   });
   let done = doneBefore(plan.counts);
   const shown = (p: ImportProgress): ImportProgress => ({
     ...p,
     watchesWritten: done.watches + p.watchesWritten,
-    watchesTotal: listsOnly ? 0 : first.watchesToWrite,
+    watchesTotal: history ? first.watchesToWrite : 0,
     watchlistWritten: done.watchlist + p.watchlistWritten,
-    watchlistTotal: listsOnly ? 0 : first.watchlistToCreate,
+    watchlistTotal: history ? first.watchlistToCreate : 0,
     listsWritten: done.lists + p.listsWritten,
-    listsTotal: first.lists.showsToAdd,
+    listsTotal: withLists ? first.lists.showsToAdd : 0,
+    ratingsWritten: done.ratings + p.ratingsWritten,
+    ratingsTotal: withRatings ? ratingsToCreate(first) : 0,
   });
   job.phase = "importing";
   job.progress = shown({
-    phase: listsOnly ? "lists" : "listItems",
+    phase: history ? "listItems" : withLists ? "lists" : "ratings",
     listItemsDone: 0,
-    listItemsTotal: listsOnly ? 0 : plan.parsed.works.length,
+    listItemsTotal: history ? plan.parsed.works.length : 0,
     watchesWritten: 0,
     watchesTotal: 0,
     watchlistWritten: 0,
     watchlistTotal: 0,
     listsWritten: 0,
     listsTotal: 0,
+    ratingsWritten: 0,
+    ratingsTotal: 0,
     rateLimitedUntil: null,
     pausedReason: null,
   });
@@ -476,6 +514,7 @@ async function runJob(
   // Across passes: lists created, and records written (for the metrics).
   let listsCreated = 0;
   let records = 0;
+  let ratingsWritten = 0;
   try {
     for (let pass = 0; ; pass++) {
       const result = await executeImport(agent, did, current, {
@@ -489,7 +528,8 @@ async function runJob(
         },
       });
       listsCreated += result.listsCreated;
-      records += result.watchesWritten + result.watchlistWritten + result.listItemsProcessed + result.listsCreated + result.listShowsWritten;
+      records += result.watchesWritten + result.watchlistWritten + result.listItemsProcessed + result.listsCreated + result.listShowsWritten + result.ratingsWritten;
+      ratingsWritten += result.ratingsWritten;
       // Shows added to a Friends / Private list went to its space: the
       // owner's in-memory copy of those homes is read again.
       if (current.listPlans.some((p) => p.dest && p.toAdd.length > 0)) forgetOwnLists(did);
@@ -528,6 +568,7 @@ async function runJob(
         watchesWritten: done.watches + result.watchesWritten,
         watchlistWritten: done.watchlist + result.watchlistWritten,
         listShowsWritten: done.lists + result.listShowsWritten,
+        ratingsWritten: done.ratings + result.ratingsWritten,
         listsCreated,
         watchesSkipped: first.watchesSkipped,
       };
@@ -536,6 +577,8 @@ async function runJob(
       withStore((s) => s.remove(did), undefined);
       count("import.finished");
       count("import.recordsWritten", records);
+      count("import.ratingsWritten", ratingsWritten);
+      if (result.ratingsNeedSignIn > 0) count("import.ratingsNeedSignIn", result.ratingsNeedSignIn);
       return;
     }
   } catch (err) {

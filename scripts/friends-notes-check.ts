@@ -503,7 +503,7 @@ console.log("wiring (source)");
   check("the read re-checks mutuality after fetching", (reader.match(/isMutual\(r\.did\)/g) ?? []).length >= 1 && /tvMutual\(opts\.viewer, did\)/.test(reader));
   check("a viewer without access sees none (needsGrant), no author-session read", /if \(opts\.access !== "ok"\) return \{ \.\.\.EMPTY, needsGrant: opts\.access === "reauth" \}/.test(reader));
   const pages = ["src/app/show/[tmdbId]/page.tsx", "src/app/show/[tmdbId]/season/[season]/page.tsx", "src/app/show/[tmdbId]/season/[season]/episode/[episode]/page.tsx"];
-  check("show/season/episode pages render FriendNotes in their own null-fallback Suspense", pages.every((p) => /<Suspense fallback=\{null\}>\s*<FriendNotes /.test(src(p))));
+  check("show/season/episode pages render their Notes section (friends' notes inside, a hard budget) in its own null-fallback Suspense", pages.every((p) => /<Suspense fallback=\{null\}>\s*<NotesHere /.test(src(p))));
   const svc = src("src/lib/appview/service.ts");
   check("follow changes (stream + write-through) reach the member sync", (svc.match(/followChanged\(/g) ?? []).length >= 4);
   check("POST /api/log ensures the friends space before writing", /ensureFriendsSpaceFor\(agent, did\)/.test(src("src/app/api/log/route.ts")));

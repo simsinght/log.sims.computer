@@ -35,7 +35,29 @@
             "type": "string",
             "format": "datetime",
             "description": "When the list was created."
+          },
+          "importedFrom": {
+            "type": "ref",
+            "ref": "#importSource",
+            "description": "Optional. Where the list was imported from (set by an importer): lets a later import of the same source find this list whatever it has been renamed to. Kept when the list is renamed."
           }
+        }
+      }
+    },
+    "importSource": {
+      "type": "object",
+      "required": ["service", "id"],
+      "properties": {
+        "service": {
+          "type": "string",
+          "maxLength": 50,
+          "knownValues": ["trakt"],
+          "description": "The service the list came from."
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "The service's own id for the list (Trakt: its numeric list id)."
         }
       }
     }

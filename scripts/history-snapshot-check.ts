@@ -43,7 +43,7 @@ console.log("store");
   check("another URL doesn't", store.restorable("/history?q=x", "did:a") === null);
 
   // A search typed rewrites the URL in place: the snapshot follows it.
-  store.patch("/history?q=the", { filter: { q: "the", tags: [], binge: null } });
+  store.patch("/history?q=the", { filter: { q: "the", tags: [], binge: null, genres: [], rating: null, liked: false } });
   check("follows the URL", store.restorable("/history?q=the", "did:a") !== null && store.restorable("/history", "did:a") === null);
 
   check("the view on screen needs its rows", (() => {

@@ -1,8 +1,10 @@
 import { Page, PageTitle } from "@/components/ui/Page";
+import NavHold from "@/components/NavHold";
 
 export default function Loading() {
   return (
     <Page>
+      <NavHold />
       <div className="container mx-auto max-w-2xl px-4 pb-12 pt-8">
         <PageTitle>Settings</PageTitle>
         <div className="mt-8 animate-pulse space-y-6">

@@ -2,12 +2,14 @@
 
 import { showToast } from "@/components/Toaster";
 import { ShareIcon } from "@/components/ui/icons/ShareIcon";
+import { sharePayload } from "@/lib/sharePayload";
 
 /**
  * The plain Share icon (a line "box with an arrow out of it", gray, no
  * frame): the episode, season and show pages' title blocks and the profile
- * header. Opens the system share sheet with this page's link (Web Share API),
- * or copies the link where there is no share sheet. The links are tvlog's own
+ * header. Opens the system share sheet with this page's link (Web Share API;
+ * the link alone, see sharePayload), or copies the bare link where there is
+ * no share sheet. The links are tvlog's own
  * URLs, which are behind sign-in: a recipient signs in and sees the page with
  * their own watch state.
  *
@@ -17,14 +19,11 @@ import { ShareIcon } from "@/components/ui/icons/ShareIcon";
 export default function ShareButton({
   title,
   path,
-  text,
   label = "Share",
   className = "",
 }: {
   title: string;
   path: string;
-  // The share sheet's message; the title when absent.
-  text?: string;
   label?: string;
   className?: string;
 }) {
@@ -32,7 +31,7 @@ export default function ShareButton({
     const url = new URL(path, window.location.origin).href;
     if (typeof navigator.share === "function") {
       try {
-        await navigator.share({ title, text: text ?? title, url });
+        await navigator.share(sharePayload(title, url));
       } catch (err) {
         // Dismissing the sheet rejects with AbortError: nothing to report.
         if ((err as Error)?.name !== "AbortError") {

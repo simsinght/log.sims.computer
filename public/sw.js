@@ -12,6 +12,14 @@
 //     (x-tvlog-build); only stamped responses are saved, into caches named
 //     after the account. Sign-out (seen as POST /api/auth/logout, or told by
 //     the page) or a different account wipes every per-account cache.
+//   - The one exception to network-first is the home ("/", the PWA's start
+//     URL): a saved copy of it opens at once when it is at most
+//     HOME_MAX_AGE_MS old, from the current build, for the current account,
+//     and newer than this device's last write. Older than HOME_FRESH_MS, one
+//     background request fetches the home again (saved for next time) and the
+//     page is told to refresh itself in place. The own profile ("/profile")
+//     follows the same rules for the payload a client navigation to it
+//     fetches (the profile button), not for a refresh of the profile itself.
 //   - Never cached: /api/*, /login, non-GET, redirects, errors, cross-origin,
 //     Next prefetches.
 //
@@ -29,6 +37,7 @@ const SAVED_LIST_PATH = "/__tvlog/saved-pages";
 const ACCOUNT_HEADER = "x-tvlog-acct";
 const BUILD_HEADER = "x-tvlog-build";
 const SAVED_AT_HEADER = "x-tvlog-saved-at";
+const SENT_AT_HEADER = "x-tvlog-sent-at"; // documents: when their request was sent
 const TAG_HEADER = "x-tvlog-tag"; // build tag on static entries
 const FROM_CACHE_HEADER = "x-tvlog-from-cache";
 const ACCOUNT_RE = /^[0-9a-f]{16}$/;
@@ -38,9 +47,25 @@ const RSC_TIMEOUT_DOWN_MS = 2500; // payloads, only while the server looks down
 const DOWN_WINDOW_MS = 30000; // "server looks down" after a failure this recent
 const MAX_PAGES = 150;
 const MAX_PAYLOADS = 300;
-const MAX_IMAGES = 300;
 const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+// Optimized images (/_next/image). TMDB file paths are content hashes, so a
+// TMDB image is never fetched again while saved; other sources (Bluesky
+// avatars: CID URLs too, but kept moderate) are re-fetched in the background
+// after IMAGE_REVALIDATE_MS. Bounded by count and bytes, least recently used
+// first out (a hit older than IMAGE_TOUCH_MS moves to the back).
+const MAX_IMAGES = 1000;
+const MAX_IMAGE_BYTES = 60 * 1024 * 1024;
 const IMAGE_REVALIDATE_MS = 7 * 24 * 60 * 60 * 1000;
+const IMAGE_TOUCH_MS = 24 * 60 * 60 * 1000;
+const IMAGE_BYTES_PASS_MS = 10 * 60 * 1000; // the byte count is summed at most this often
+const SIZE_HEADER = "x-tvlog-size";
+// The home opens from its saved copy (see the header). Younger than
+// HOME_FRESH_MS (next.config.ts staleTimes: the age a page may be reused in
+// the app anyway) it is shown as is; older, it is refreshed behind it. Past
+// HOME_MAX_AGE_MS the copy is too far off to show even briefly (episodes
+// air, shows finish) and the home loads from the network as before.
+const HOME_FRESH_MS = 5 * 60 * 1000;
+const HOME_MAX_AGE_MS = 3 * 24 * 60 * 60 * 1000;
 // Statuses meaning "the server isn't there" (Cloudflare 52x/530 when the NAS
 // is down or unreachable, a proxy's 502/504) — not app errors. tvlog's own
 // routes never answer 502/504 (src/lib/apiErrors.ts), so these are always
@@ -54,7 +79,9 @@ const GATEWAY_STATUSES = new Set([502, 504, 520, 521, 522, 523, 524, 525, 526, 5
 let metaPromise = null;
 let lastFailureAt = 0;
 let signedOutAt = 0; // responses to requests sent before this are never saved
+let lastWriteAt = 0; // this device's last write (also kept in meta)
 const savedDocsByClient = new Map(); // resultingClientId -> savedAt
+const homeByClient = new Map(); // resultingClientId -> early home refresh state
 
 function loadMeta() {
   if (!metaPromise) {
@@ -63,7 +90,7 @@ function loadMeta() {
       .then((c) => c.match(META_KEY))
       .then((r) => (r ? r.json() : null))
       .catch(() => null)
-      .then((m) => ({ account: null, build: null, prevBuild: null, ...(m || {}) }));
+      .then((m) => ({ account: null, build: null, prevBuild: null, lastWriteAt: 0, ...(m || {}) }));
   }
   return metaPromise;
 }
@@ -105,6 +132,18 @@ function setAccount(account) {
     metaPromise = Promise.resolve(next);
     await wipeUserCaches();
     await saveMeta(next);
+  });
+}
+
+// A write (any non-GET) from this device: a saved home whose request was sent
+// before it may not show it, so it is never opened early (see earlyHome).
+function noteWrite() {
+  const at = Date.now();
+  lastWriteAt = Math.max(lastWriteAt, at);
+  return enqueue(async () => {
+    const meta = await loadMeta();
+    if ((meta.lastWriteAt || 0) >= at) return;
+    await saveMeta({ ...meta, lastWriteAt: at });
   });
 }
 
@@ -199,7 +238,7 @@ function pruneAll() {
     if (meta.build) await pruneForBuilds(meta);
     if (meta.account) {
       await trim(pagesCache(meta.account), MAX_PAGES, MAX_AGE_MS);
-      await trim(imagesCache(meta.account), MAX_IMAGES, 0);
+      await trimImages(imagesCache(meta.account), true);
     }
   });
 }
@@ -231,6 +270,17 @@ self.addEventListener("message", (event) => {
   } else if (data.type === "hello" && event.source) {
     const savedAt = savedDocsByClient.get(event.source.id);
     if (savedAt) event.source.postMessage({ type: "tvlog:saved", savedAt });
+  } else if (data.type === "home-hello" && event.source) {
+    // The home is listening: hand over its background refresh's outcome, or
+    // send it when it comes (exactly once either way).
+    const state = homeByClient.get(event.source.id);
+    if (!state) return;
+    if (state.done) {
+      homeByClient.delete(event.source.id);
+      if (state.message) event.source.postMessage(state.message);
+    } else {
+      state.listening = true;
+    }
   }
 });
 
@@ -350,6 +400,7 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
 
   if (req.method !== "GET") {
+    if (url.pathname !== "/api/auth/logout") event.waitUntil(noteWrite());
     // File uploads go straight to the network, untouched: re-sending a
     // multipart body from a service worker (fetch(event.request)) loses or
     // mangles it on iOS Safari, and the server then fails with "Failed to
@@ -424,13 +475,19 @@ async function handleWrite(event) {
   // src/lib/apiErrors.ts) and their message must reach the page. Only a
   // request that could not be sent at all is "offline".
   try {
-    return await fetch(req);
+    const res = await fetch(req);
+    // Again once it has landed: a home requested while it was in flight may
+    // not show it either.
+    event.waitUntil(noteWrite());
+    return res;
   } catch {
     return offline();
   }
 }
 
 async function handleNavigation(event, url) {
+  const early = await earlyHome(url).catch(() => null);
+  if (early) return serveEarlyHome(event, early);
   const req = event.request;
   const saveable = url.pathname !== "/login";
   const sentAt = Date.now();
@@ -441,14 +498,7 @@ async function handleNavigation(event, url) {
   const saved = saveable ? await savedPage(req.url) : undefined;
 
   const saveFrom = async (res) => {
-    if (!saveable || !savable(res)) return;
-    if (!(res.headers.get("content-type") || "").includes("text/html")) return;
-    const acct = await accountFor(res, sentAt);
-    if (!acct) return;
-    const name = pagesCache(acct);
-    const cache = await caches.open(name);
-    await cache.put(pageKey(req.url), stamped(res, { [SAVED_AT_HEADER]: String(Date.now()) }));
-    scheduleTrim(name, MAX_PAGES, MAX_AGE_MS);
+    if (saveable) await saveDocument(req, res, sentAt);
   };
 
   const first = saved ? await Promise.race([network, timeout(NAV_TIMEOUT_MS)]) : await network;
@@ -486,8 +536,192 @@ async function handleNavigation(event, url) {
   return offline || Response.error();
 }
 
+async function saveDocument(req, res, sentAt) {
+  if (!savable(res)) return;
+  if (!(res.headers.get("content-type") || "").includes("text/html")) return;
+  const acct = await accountFor(res, sentAt);
+  if (!acct) return;
+  const name = pagesCache(acct);
+  const cache = await caches.open(name);
+  await cache.put(
+    pageKey(req.url),
+    stamped(res, { [SAVED_AT_HEADER]: String(Date.now()), [SENT_AT_HEADER]: String(sentAt) }),
+  );
+  scheduleTrim(name, MAX_PAGES, MAX_AGE_MS);
+}
+
+// ---------------------------------------------------------------------------
+// The home opens from its saved copy (stale-while-revalidate)
+
+// The saved home, when it may be shown before the network answers: the
+// current account's, from the current build (its scripts are the ones the
+// payloads will match), requested after this device's last write, and at
+// most HOME_MAX_AGE_MS old. Not while the server looks down: the offline
+// path above serves the copy then, marked as such.
+async function earlyHome(url) {
+  if (url.pathname !== "/" || url.search !== "") return null;
+  if (serverLooksDown()) return null;
+  const meta = await loadMeta();
+  if (!meta.account || !meta.build) return null;
+  return earlyCopy(await savedPage(url.href), meta);
+}
+
+// A saved copy that may be shown before the network answers (see earlyHome).
+function earlyCopy(saved, meta) {
+  if (!saved) return null;
+  const sentAt = Number(saved.headers.get(SENT_AT_HEADER));
+  const age = Date.now() - sentAt;
+  if (!sentAt || age < 0 || age > HOME_MAX_AGE_MS) return null;
+  if (sentAt <= Math.max(lastWriteAt, meta.lastWriteAt || 0)) return null;
+  if (saved.headers.get(ACCOUNT_HEADER) !== meta.account) return null;
+  if (saved.headers.get(BUILD_HEADER) !== meta.build) return null;
+  return { saved, sentAt, age, account: meta.account };
+}
+
+function serveEarlyHome(event, early) {
+  const req = event.request;
+  const clientId = event.resultingClientId;
+  if (early.age > HOME_FRESH_MS) {
+    const state = { done: false, listening: false, message: null };
+    if (clientId) {
+      homeByClient.set(clientId, state);
+      if (homeByClient.size > 50) homeByClient.delete(homeByClient.keys().next().value);
+    }
+    event.waitUntil(
+      refreshHome(req, early)
+        .catch(() => null)
+        .then((message) => {
+          state.done = true;
+          state.message = message;
+          if (clientId && state.listening) {
+            homeByClient.delete(clientId);
+            if (message) notify(clientId, message);
+          }
+        }),
+    );
+  }
+  const headers = new Headers(early.saved.headers);
+  headers.set(FROM_CACHE_HEADER, "early");
+  headers.set("server-timing", `tvlog-early;desc="${early.sentAt}"`);
+  return new Response(early.saved.body, { status: 200, statusText: "OK", headers });
+}
+
+// The one background request behind an early home. Resolves to what the page
+// should be told: refresh in place, reload (the copy is no longer this
+// visitor's home), the server is unreachable (the offline line), or nothing
+// (a server error: the page's own return check tries again later).
+async function refreshHome(req, early) {
+  const sentAt = Date.now();
+  const res = await tryNetwork(req);
+  if (!res) return { type: "tvlog:saved", savedAt: early.sentAt };
+  const html = (res.headers.get("content-type") || "").includes("text/html");
+  const acct = res.headers.get(ACCOUNT_HEADER);
+  if (res.status === 200 && html && acct === early.account) {
+    await saveDocument(req, res, sentAt);
+    return { type: "tvlog:home-fresh" };
+  }
+  const redirect = res.type === "opaqueredirect";
+  if (redirect || (res.status === 200 && html)) {
+    // Signed out (an unstamped home is the sign-in screen), another account,
+    // or sent elsewhere: drop the copy so the reload goes to the network.
+    if (!redirect && !acct) await setAccount(null);
+    else if (!redirect) await saveDocument(req, res, sentAt);
+    const meta = await loadMeta();
+    if (meta.account === early.account) {
+      await caches
+        .open(pagesCache(early.account))
+        .then((c) => c.delete(pageKey(req.url)))
+        .catch(() => {});
+    }
+    return { type: "tvlog:home-reload" };
+  }
+  return null;
+}
+
+// Pages whose navigation payload opens from its saved copy, like the home's
+// document: the signed-in user's own profile (behind the profile button).
+const EARLY_PAYLOAD_PATHS = new Set(["/profile"]);
+
+// The saved payload of a client navigation to an early page, when it may be
+// shown before the network answers. Not for a refresh of that page itself
+// (its referrer is the page): router.refresh() must reach the server.
+async function earlyPayload(req) {
+  const url = new URL(req.url);
+  if (!EARLY_PAYLOAD_PATHS.has(url.pathname)) return null;
+  if ([...url.searchParams.keys()].some((k) => k !== "_rsc")) return null;
+  let from = null;
+  try {
+    from = new URL(req.referrer).pathname;
+  } catch {
+    return null;
+  }
+  if (from === url.pathname) return null;
+  if (serverLooksDown()) return null;
+  const meta = await loadMeta();
+  if (!meta.account || !meta.build) return null;
+  const saved = await caches.match(req.url, {
+    cacheName: payloadCache(meta.account, meta.build),
+    ignoreVary: true,
+  });
+  const early = earlyCopy(saved, meta);
+  return early && { ...early, path: url.pathname };
+}
+
+function serveEarlyPayload(event, early) {
+  if (early.age > HOME_FRESH_MS) {
+    // The page asked for this itself and is listening: tell it directly.
+    event.waitUntil(
+      refreshPayload(event.request, early)
+        .then((message) => message && notify(event.clientId, message))
+        .catch(() => {}),
+    );
+  }
+  const headers = new Headers(early.saved.headers);
+  headers.set(FROM_CACHE_HEADER, "early");
+  return new Response(early.saved.body, { status: 200, statusText: "OK", headers });
+}
+
+// The one background request behind an early payload (see refreshHome).
+async function refreshPayload(req, early) {
+  const sentAt = Date.now();
+  const res = await tryNetwork(req);
+  if (!res) return { type: "tvlog:saved", savedAt: early.sentAt };
+  const rsc = (res.headers.get("content-type") || "").startsWith("text/x-component");
+  const acct = res.headers.get(ACCOUNT_HEADER);
+  if (res.status === 200 && rsc && !res.redirected && acct === early.account) {
+    await savePayload(req.url, res, sentAt);
+    return { type: "tvlog:page-fresh", path: early.path };
+  }
+  if (res.status >= 500 || res.status === 404 || res.status === 429) return null;
+  // Signed out (sent to sign-in), another account: the copy goes, and the
+  // page loads again from the network.
+  if (acct) await accountFor(res, sentAt);
+  await caches
+    .open(payloadCache(early.account, early.saved.headers.get(BUILD_HEADER)))
+    .then((c) => c.delete(req.url))
+    .catch(() => {});
+  return { type: "tvlog:page-reload" };
+}
+
+async function savePayload(key, res, sentAt) {
+  if (!savable(res)) return;
+  if (!(res.headers.get("content-type") || "").startsWith("text/x-component")) return;
+  const acct = await accountFor(res, sentAt);
+  const build = res.headers.get(BUILD_HEADER);
+  if (!acct || !build) return;
+  const name = payloadCache(acct, build);
+  const cache = await caches.open(name);
+  await cache.put(
+    key,
+    stamped(res, { [SAVED_AT_HEADER]: String(Date.now()), [SENT_AT_HEADER]: String(sentAt) }),
+  );
+  scheduleTrim(name, MAX_PAYLOADS, MAX_AGE_MS);
+}
+
 async function handlePayload(event) {
   const req = event.request;
+  const early = await earlyPayload(req).catch(() => null);
+  if (early) return serveEarlyPayload(event, early);
   const sentAt = Date.now();
   // The request goes out before the saved copy is looked up (see
   // handleNavigation): a fresh page never waits on the cache.
@@ -512,20 +746,7 @@ async function handlePayload(event) {
 
   if (first && first !== "timeout") {
     notify(event.clientId, { type: "tvlog:fresh" });
-    const copy = first.clone();
-    event.waitUntil(
-      (async () => {
-        if (!savable(copy)) return;
-        if (!(copy.headers.get("content-type") || "").startsWith("text/x-component")) return;
-        const acct = await accountFor(copy, sentAt);
-        const build = copy.headers.get(BUILD_HEADER);
-        if (!acct || !build) return;
-        const name = payloadCache(acct, build);
-        const cache = await caches.open(name);
-        await cache.put(key, stamped(copy, { [SAVED_AT_HEADER]: String(Date.now()) }));
-        scheduleTrim(name, MAX_PAYLOADS, MAX_AGE_MS);
-      })().catch(() => {}),
-    );
+    event.waitUntil(savePayload(key, first.clone(), sentAt).catch(() => {}));
     return first;
   }
 
@@ -565,8 +786,26 @@ async function handleStatic(event) {
   return res;
 }
 
-// Optimized images (posters, avatars): their URLs are content-addressed, so
-// cache-first, re-fetched in the background after a week; capped by count.
+// Optimized images (posters, stills, avatars): cache-first; see MAX_IMAGES.
+function imageIsImmutable(req) {
+  try {
+    const src = new URL(new URL(req.url).searchParams.get("url") || "");
+    return src.hostname === "image.tmdb.org";
+  } catch {
+    return false;
+  }
+}
+
+async function putImage(name, req, body, contentType, size) {
+  const headers = new Headers({
+    "content-type": contentType,
+    [SAVED_AT_HEADER]: String(Date.now()),
+    [SIZE_HEADER]: String(size),
+  });
+  const cache = await caches.open(name);
+  await cache.put(req, new Response(body, { status: 200, headers }));
+}
+
 async function handleImage(event) {
   const req = event.request;
   const meta = await loadMeta();
@@ -575,23 +814,62 @@ async function handleImage(event) {
   const hit = await caches.match(req, { cacheName: name, ignoreVary: true });
   const refresh = async () => {
     const res = await fetch(req);
-    if (savable(res) && (res.headers.get("content-type") || "").startsWith("image/")) {
-      const copy = res.clone();
+    const type = res.headers.get("content-type") || "";
+    if (savable(res) && type.startsWith("image/")) {
+      const blob = await res.clone().blob();
       const current = await loadMeta();
       if (current.account === meta.account) {
-        const cache = await caches.open(name);
-        await cache.put(req, stamped(copy, { [SAVED_AT_HEADER]: String(Date.now()) }));
-        scheduleTrim(name, MAX_IMAGES, 0);
+        await putImage(name, req, blob, type, blob.size);
+        scheduleImageTrim(name);
       }
     }
     return res;
   };
   if (hit) {
-    const at = Number(hit.headers.get(SAVED_AT_HEADER));
-    if (!at || Date.now() - at > IMAGE_REVALIDATE_MS) event.waitUntil(refresh().catch(() => {}));
+    const age = Date.now() - Number(hit.headers.get(SAVED_AT_HEADER) || 0);
+    if (!imageIsImmutable(req) && age > IMAGE_REVALIDATE_MS) {
+      event.waitUntil(refresh().catch(() => {}));
+    } else if (age > IMAGE_TOUCH_MS) {
+      // Still used: re-put (same bytes) so eviction takes it last.
+      const copy = hit.clone();
+      event.waitUntil(
+        copy
+          .blob()
+          .then((b) => putImage(name, req, b, copy.headers.get("content-type") || "image/webp", b.size))
+          .catch(() => {}),
+      );
+    }
     return hit;
   }
   return refresh();
+}
+
+// Count first (keys only), then, at most every IMAGE_BYTES_PASS_MS, bytes:
+// the newest entries are kept until MAX_IMAGE_BYTES, older ones go.
+let lastImageBytesPass = 0;
+async function trimImages(cacheName, force) {
+  await trim(cacheName, MAX_IMAGES, 0);
+  if (!force && Date.now() - lastImageBytesPass < IMAGE_BYTES_PASS_MS) return;
+  lastImageBytesPass = Date.now();
+  if (!(await caches.has(cacheName))) return;
+  const cache = await caches.open(cacheName);
+  const reqs = await cache.keys();
+  let total = 0;
+  for (let i = reqs.length - 1; i >= 0; i--) {
+    const res = await cache.match(reqs[i]);
+    total += Number((res && res.headers.get(SIZE_HEADER)) || 0);
+    if (total > MAX_IMAGE_BYTES) await cache.delete(reqs[i]);
+  }
+}
+
+const imageTrimTimers = new Set();
+function scheduleImageTrim(cacheName) {
+  if (imageTrimTimers.has(cacheName)) return;
+  imageTrimTimers.add(cacheName);
+  setTimeout(() => {
+    imageTrimTimers.delete(cacheName);
+    trimImages(cacheName, false).catch(() => {});
+  }, 3000);
 }
 
 // Icons, manifest, offline page: network-first, saved copy when unreachable.

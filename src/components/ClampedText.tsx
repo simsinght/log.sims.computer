@@ -1,19 +1,35 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCopyHold, type CopyHoldItem } from "@/components/CopyHold";
+import { holdTouchGuard } from "@/components/HoldMenu";
 
 /**
  * A paragraph clamped to four lines, with a "more" toggle that only appears
- * when the text actually overflows the clamp.
+ * when the text actually overflows the clamp. With `hold`, holding the
+ * paragraph opens the copy menu (components/CopyHold); the toggle is apart
+ * from it, so a tap on "more" still expands.
  */
 export default function ClampedText({
   text,
   className = "",
+  hold,
 }: {
   text: string;
   className?: string;
+  hold?: { items: CopyHoldItem[]; label: string };
 }) {
-  const ref = useRef<HTMLParagraphElement>(null);
+  const copy = useCopyHold(hold?.items ?? [], hold?.label ?? "");
+  const ref = useRef<HTMLParagraphElement | null>(null);
+  // Ours for measuring, plus the hold's touch guard (copy.props.ref).
+  const holdOn = !!hold;
+  const setRef = useCallback(
+    (el: HTMLParagraphElement | null) => {
+      ref.current = el;
+      return holdOn ? holdTouchGuard(el) : undefined;
+    },
+    [holdOn],
+  );
   const [expanded, setExpanded] = useState(false);
   const [overflows, setOverflows] = useState(false);
 
@@ -30,11 +46,13 @@ export default function ClampedText({
   return (
     <div className={className}>
       <p
-        ref={ref}
-        className={`text-sm leading-relaxed text-gray-300 ${expanded ? "" : "line-clamp-4"}`}
+        {...(hold ? copy.props : {})}
+        ref={setRef}
+        className={`${hold ? "hold-copy " : ""}text-sm leading-relaxed text-gray-300 ${expanded ? "" : "line-clamp-4"}`}
       >
         {text}
       </p>
+      {copy.menu}
       {(overflows || expanded) && (
         <button
           type="button"

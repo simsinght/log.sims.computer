@@ -1,0 +1,39 @@
+/**
+ * The page side of ratings: the signed-in account's rating of a show or a
+ * season as the rating control takes it (plain, serialisable), read beside
+ * the page's other state. Never throws: a failed read renders the page
+ * unrated (logged by error name only, never a DID or a title).
+ */
+import type { Agent } from "@atproto/api";
+import { ownRating } from "@/lib/appview/readers";
+import { errName } from "@/lib/errors";
+import type { RatingValue } from "@/components/RatingSheet";
+import type { RatingSubject } from "@/lib/ratings";
+
+export async function ratingFor(agent: Agent & { did: string }, subject: RatingSubject): Promise<RatingValue | null> {
+  try {
+    const r = await ownRating(agent, subject);
+    if (!r) return null;
+    return {
+      rating: r.rating,
+      finishedAt: r.finishedAt,
+      ...(r.finishedAtPrecision ? { finishedAtPrecision: r.finishedAtPrecision } : {}),
+      review: r.review,
+    };
+  } catch (err) {
+    console.error("[rating] read failed; rendering unrated", { error: errName(err) });
+    return null;
+  }
+}
+
+/** Aired episodes of a season not yet watched (what "Mark remaining" would log). */
+export function remainingEpisodes(
+  episodes: readonly { episodeNumber: number; airDate: string | null }[] | null,
+  watched: readonly { seasonNumber: number; episodeNumber: number }[],
+  season: number,
+  today: string,
+): number {
+  if (!episodes) return 0;
+  const seen = new Set(watched.filter((w) => w.seasonNumber === season).map((w) => w.episodeNumber));
+  return episodes.filter((e) => e.airDate !== null && e.airDate <= today && !seen.has(e.episodeNumber)).length;
+}

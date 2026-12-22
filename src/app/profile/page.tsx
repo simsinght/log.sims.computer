@@ -30,6 +30,7 @@ import FollowCounts from "@/components/FollowCounts";
 import { followersOf, ownFollowing } from "@/lib/social/follow";
 import { Page } from "@/components/ui/Page";
 import { sectionHeading } from "@/components/ui/headings";
+import { HeldFallback } from "@/components/NavHold";
 
 export const dynamic = "force-dynamic";
 
@@ -68,23 +69,23 @@ async function Watchlist({ agent, session }: { agent: Agent & { did: string }; s
   return <WatchlistRow shows={shows.slice(0, ROW_LIMIT)} />;
 }
 
-// Favorites, right under Recently watched (FavoritesSection: favorite shows
-// in the user's order, "See all" always: the favorites page has seasons,
-// episodes and Edit). Nothing while it loads: a placeholder would only flash.
+// Favorites, right under Recently watched (FavoritesSection: the kind the
+// favorites page opens on, shows in the user's order, else seasons, else
+// episodes; "See all" always: the page has every kind and Edit). Nothing
+// while it loads: a placeholder would only flash.
 async function Favorites({ agent }: { agent: Agent & { did: string } }) {
   let items: Favorite[] = [];
-  let hasAny = false;
   try {
-    const s = await favoriteSections(agent, { show: FAVORITES_ROW_LIMIT + 1 });
-    items = s.show.items;
-    hasAny = s.show.total + s.season.total + s.episode.total > 0;
+    const n = FAVORITES_ROW_LIMIT + 1;
+    const s = await favoriteSections(agent, { show: n, season: n, episode: n });
+    items = [...s.show.items, ...s.season.items, ...s.episode.items];
   } catch (err) {
     console.error("[profile] favorites failed; rendering none", {
       did: agent.did,
       ...errFields(err),
     });
   }
-  return <FavoritesSection favorites={items} hasAny={hasAny} own seeAllHref="/profile/favorites" />;
+  return <FavoritesSection favorites={items} own seeAllHref="/profile/favorites" />;
 }
 
 // The Lists row: each custom list as a small poster stack with its name and
@@ -199,7 +200,7 @@ export default async function ProfilePage() {
             </h2>
             <SeeAll href="/history" />
           </div>
-          <Suspense fallback={<RowSkeleton kind="recent" />}>
+          <Suspense fallback={<HeldFallback><RowSkeleton kind="recent" /></HeldFallback>}>
             <Recent agent={agent} session={session} />
           </Suspense>
         </section>
@@ -215,7 +216,7 @@ export default async function ProfilePage() {
             </h2>
             <SeeAll href="/watchlist" />
           </div>
-          <Suspense fallback={<RowSkeleton kind="watchlist" />}>
+          <Suspense fallback={<HeldFallback><RowSkeleton kind="watchlist" /></HeldFallback>}>
             <Watchlist agent={agent} session={session} />
           </Suspense>
         </section>

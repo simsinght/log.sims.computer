@@ -121,8 +121,10 @@ export function SignupSheet({
 
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5">
         <p className="text-sm text-gray-400">
-          Your account lives with a provider you choose, and works with all
-          apps on the atproto network.
+          tvlog doesn&apos;t hold your account. Your logs, notes and lists
+          are stored with the provider you choose, and they stay yours if you
+          ever leave tvlog. The same account also signs you in to Bluesky and
+          other apps.
         </p>
 
         <ul role="radiogroup" aria-label="Account provider" className="mt-3 divide-y divide-white/[0.06]">

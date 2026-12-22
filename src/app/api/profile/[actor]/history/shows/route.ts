@@ -6,6 +6,8 @@ import { publicShowsPage, publicHistoryStore } from "@/lib/appview/readers";
 import { NO_STORE, personDidFor } from "@/lib/social/personRoute";
 import { parseHistoryFilter } from "@/lib/historyFilter";
 
+import { withShowRatings } from "@/lib/historyRatings";
+
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
@@ -23,7 +25,7 @@ export const GET = withAuth<{ params: Promise<{ actor: string }> }>(async (_agen
   const store = publicHistoryStore(did, cursor !== undefined);
   if (!store) return errorJson("Not available", 404);
   try {
-    return NextResponse.json(await publicShowsPage(store, did, cursor, filter), NO_STORE);
+    return NextResponse.json(withShowRatings(did, await publicShowsPage(store, did, cursor, filter)), NO_STORE);
   } catch (err) {
     console.error("[person] shows page failed", errFields(err));
     return errorJson("Unavailable", 502);

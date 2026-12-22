@@ -798,7 +798,10 @@ console.log("press and hold for the menu: the gesture and the row's source");
   h.up();
   check("menu keys: ContextMenu and Shift+F10 only", isMenuKey({ key: "ContextMenu", shiftKey: false }) && isMenuKey({ key: "F10", shiftKey: true }) && !isMenuKey({ key: "F10", shiftKey: false }) && !isMenuKey({ key: "Enter", shiftKey: false }));
 
-  const row = fs.readFileSync(new URL("../src/components/DiscoverRow.tsx", import.meta.url), "utf8");
+  // The row and the shared hold menu it opens (src/components/HoldMenu.tsx).
+  const row =
+    fs.readFileSync(new URL("../src/components/DiscoverRow.tsx", import.meta.url), "utf8") +
+    fs.readFileSync(new URL("../src/components/HoldMenu.tsx", import.meta.url), "utf8");
   const code = row.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
   check("no control on the posters: no always-visible x (the close icon is only in the menu)", (code.match(/<CloseIcon/g) ?? []).length === 1 && /function PosterMenu[\s\S]*<CloseIcon/.test(code));
   check("the menu: watchlist toggle first, 'Not interested' last", /Add to watchlist/.test(code) && /On watchlist/.test(code) && code.indexOf("Add to watchlist") < code.indexOf("Not interested"));

@@ -192,7 +192,7 @@ console.log("who reads which reply");
 
 console.log("the index: no friends reply text in SQLite, caps, cascade");
 {
-  check("schema v15", SCHEMA_VERSION === 15);
+  check("schema v15 or later (replies)", SCHEMA_VERSION >= 15);
   const s = openStore(":memory:");
   check(
     "replyUpsert drops a friends reply's text whatever the caller passed",
@@ -348,11 +348,14 @@ console.log("the network socket: public replies, hostile input");
 
 console.log("scopes and permissions");
 {
+  // The release before replies (main 8e8f920: likes, no replies).
   const MAIN_DEFAULT =
     "atproto repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:at.stim.tv.list repo:at.stim.tv.listItem repo:at.stim.tv.follow repo:at.stim.tv.favoriteSeason repo:at.stim.tv.favoriteEpisode repo:at.stim.tv.like";
   const MAIN_SPACES =
     "atproto include:at.stim.tv.permissions repo:at.stim.tv.log repo:at.stim.tv.settings repo:at.stim.tv.favorite repo:at.stim.tv.list repo:at.stim.tv.listItem repo:at.stim.tv.follow repo:at.stim.tv.favoriteSeason repo:at.stim.tv.favoriteEpisode repo:at.stim.tv.like";
-  check("PREVIOUS_* = what production requests today (main 8e8f920)", PREVIOUS_OAUTH_SCOPE === MAIN_DEFAULT && PREVIOUS_SPACES_OAUTH_SCOPE === MAIN_SPACES);
+  // PREVIOUS_* moved on with ratings (scripts/oauth-scope-check.ts): now main
+  // with replies, i.e. the release before plus the reply grant.
+  check("PREVIOUS_* = main 8e8f920's strings plus the reply grant", PREVIOUS_OAUTH_SCOPE === `${MAIN_DEFAULT} repo:${REPLY_SCOPE_COLLECTION}` && PREVIOUS_SPACES_OAUTH_SCOPE === `${MAIN_SPACES} repo:${REPLY_SCOPE_COLLECTION}`);
   // When the commit is in this clone, compare with its file too (CI clones may be shallow).
   let mainSrc: string | null = null;
   try {
@@ -366,7 +369,8 @@ console.log("scopes and permissions");
   } else console.log("  skip main 8e8f920 not in this clone");
   check("the reply collection is granted (both clients)", (PUBLIC_REPO_COLLECTIONS as readonly string[]).includes(REPLY_SCOPE_COLLECTION) && REPLY_SCOPE_COLLECTION === REPLY_COLLECTION);
   check("new sessions may reply", scopeCanReply(OAUTH_SCOPE) && scopeCanReply(SPACES_OAUTH_SCOPE));
-  check("today's production sessions may not (asked at the composer only)", !scopeCanReply(PREVIOUS_OAUTH_SCOPE) && !scopeCanReply(PREVIOUS_SPACES_OAUTH_SCOPE));
+  check("sessions from before replies may not (asked at the composer only)", !scopeCanReply(MAIN_DEFAULT) && !scopeCanReply(MAIN_SPACES));
+  check("today's production sessions may", scopeCanReply(PREVIOUS_OAUTH_SCOPE) && scopeCanReply(PREVIOUS_SPACES_OAUTH_SCOPE));
   check("transition:generic may", scopeCanReply("atproto transition:generic") && scopeCanReplyInFriends("atproto transition:generic", R));
   const perms = JSON.parse(src("lexicons/at.stim.tv.permissions.json"));
   const friends = perms.defs.main.permissions.find((p: { spaceType: string }) => p.spaceType === "at.stim.tv.friends");
@@ -481,7 +485,7 @@ console.log("wiring (source)");
   check("own notes: no end line, no History link under the list (History keeps its own)", /endLine=\{false\}/.test(own) && !/Search notes in History|href="\/history"/.test(own) && /endLine = true/.test(src("src/components/HistoryPaging.tsx")));
   const { tagLine } = await import("../src/lib/tags.ts");
   check("tags: one quiet line, the import marker left out, nothing when none", tagLine(["sydney", "trakt-import", "anh"]) === "sydney · anh" && tagLine(["trakt-import"]) === null && tagLine(undefined) === null);
-  check("tags on your own note rows (show/season/episode Notes, your notes), and on every note page (the log's tags)", /tags=\{w\.tags\}/.test(src("src/components/DiaryNotes.tsx")) && /tags=\{item\.tags\}/.test(src("src/components/DiaryNotes.tsx")) && /tagLine\(entry\.tags\)/.test(src("src/components/OwnNotesList.tsx")) && /<NoteTags\s+tags=\{note\.tags\}/.test(src("src/components/NotePage.tsx")) && /\.filter\(isOwnTag\)/.test(src("src/components/NotePage.tsx")) && /\.\.\.\(resolved\.tags \?/.test(src("src/lib/notePage.ts")));
+  check("tags on your own note rows (show/season/episode Notes, your notes), and on every note page (the log's tags)", /tags=\{w\.tags\}/.test(src("src/components/DiaryNotes.tsx")) && /tags=\{it\.tags\}/.test(src("src/components/NotesTabs.tsx")) && /w\.tags && w\.tags\.length > 0 \? \{ tags: w\.tags \}/.test(src("src/lib/notesHere.ts")) && !/tags:/.test(src("src/lib/notesHere.ts").slice(src("src/lib/notesHere.ts").indexOf("export async function publicNotesHere"), src("src/lib/notesHere.ts").indexOf("export async function ownAsAuthor"))) && /tagLine\(entry\.tags\)/.test(src("src/components/OwnNotesList.tsx")) && /<NoteTags\s+tags=\{note\.tags\}/.test(src("src/components/NotePage.tsx")) && /\.filter\(isOwnTag\)/.test(src("src/components/NotePage.tsx")) && /\.\.\.\(resolved\.tags \?/.test(src("src/lib/notePage.ts")));
   check("someone else's tags: never in Friends' notes or Activity; their note page reads them from their public log record only", !/tags/.test(src("src/components/ActivityFeed.tsx")) && !/tags/.test(src("src/lib/friends/server.ts").slice(src("src/lib/friends/server.ts").indexOf("export interface ActivityNote"), src("src/lib/friends/server.ts").indexOf("export type ActivityItem"))) && !/tags/.test(src("src/components/ShowNotes.tsx").slice(src("src/components/ShowNotes.tsx").indexOf("export async function FriendNotes"))) && (src("src/lib/notePageCore.ts").slice(src("src/lib/notePageCore.ts").indexOf("const logP")).match(/tags/g) ?? []).length === 3 && /const tags = log \? publicLogTags\(log\) : \[\];/.test(src("src/lib/notePageCore.ts")));
   {
     const v = src("src/components/NotePage.tsx");
@@ -512,7 +516,7 @@ console.log("wiring (source)");
     check("log sheet opened on one log: loads it, Back closes, a save sends only what changed, an emptied note says it will be removed", /const one = watches\.find\(\(w\) => w\.rkey === editRkey\)/.test(sheet) && /if \(editRkey\) \{\s*onClose\(\);/.test(sheet) && /function editChanges\(watch: ExistingWatch\)/.test(sheet) && /tagEditBetween\(watch\.tags, tags\)/.test(sheet) && /Saving removes the note\. The log stays\./.test(sheet) && /noteRemoved: changes\.note === ""/.test(sheet));
   }
   check("the note page says where its note is kept, once", /const home = note\.audience === "friends" \? "Friends" : note\.audience === "private" \? "Private" : null/.test(src("src/components/NotePage.tsx")));
-  check("note rows link to the note's page (show/season/episode notes, friends' notes, your notes, Activity)", /href=\{noteHref\(author, w\.rkey\)\}/.test(src("src/components/DiaryNotes.tsx")) && /href=\{noteHref\(author, item\.rkey\)\}/.test(src("src/components/DiaryNotes.tsx")) && /noteHref: noteHref\(it\.did, it\.rkey\)/.test(src("src/components/ShowNotes.tsx")) && /href=\{noteHref\(entry\.author, entry\.rkey\)\}/.test(src("src/components/OwnNotesList.tsx")) && /href=\{noteHref\(author, note\.rkey\)\}/.test(src("src/components/ActivityFeed.tsx")));
+  check("note rows link to the note's page (show/season/episode notes, friends' notes, your notes, Activity)", /href=\{noteHref\(author, w\.rkey\)\}/.test(src("src/components/DiaryNotes.tsx")) && /href=\{noteHref\(it\.author, it\.rkey\)\}/.test(src("src/components/NotesTabs.tsx")) && /href=\{noteHref\(entry\.author, entry\.rkey\)\}/.test(src("src/components/OwnNotesList.tsx")) && /href=\{noteHref\(author, note\.rkey\)\}/.test(src("src/components/ActivityFeed.tsx")));
   const feed = src("src/components/ActivityFeed.tsx");
   check("Activity: every note shows inline, no spoiler gating (no \"Note\" placeholder, no watched lookup)", !/note\.watched|data-note-row=\{?"hidden"|>\s*Note\s*</.test(feed) && !/hasWatchedEpisode/.test(src("src/lib/friends/server.ts")));
   // Lists come back fresh after a note is edited or deleted on its page.

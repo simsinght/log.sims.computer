@@ -18,7 +18,8 @@ const ROW_IMAGE_SIZE = "w300";
 // `hasNote`: the log has a note of the owner's (public, friends-only or
 // private; a flag only, never the text): the public one from the record
 // here, the other two added by src/lib/historyNotes.ts.
-export type HistoryEntry = RecentWatch & { hasNote?: boolean };
+// `favorite`: the episode is one of the owner's favorites (src/lib/historyRatings.ts).
+export type HistoryEntry = RecentWatch & { hasNote?: boolean; favorite?: boolean };
 
 export interface HistoryPage {
   entries: HistoryEntry[];

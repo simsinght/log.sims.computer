@@ -19,6 +19,42 @@ body {
 }
 
 /*
+ * No browser long-press on the app's own links and images: in iOS Safari /
+ * the installed app, holding a link opens the system preview and menu
+ * (Open, Open in New Tab, Add to Reading List, Copy Link, Share…), and
+ * holding an image offers Save to Photos / Copy; both read as a web page,
+ * not an app (and a held Discover poster opens tvlog's own menu instead).
+ * Links that leave tvlog (target="_blank": Letterboxd, the sign-up
+ * providers) keep the system menu, and anything can opt back in with
+ * data-allow-callout. Selection is left alone (note text, inputs and
+ * textareas keep select / copy / paste); only links and images lose the
+ * drag-out ghost (-webkit-user-drag) as well. Checked by
+ * scripts/no-link-callout-check.ts.
+ */
+a:not([target="_blank"]):not([data-allow-callout]),
+img:not([data-allow-callout]) {
+  -webkit-touch-callout: none;
+  -webkit-user-drag: none;
+}
+a[target="_blank"] img,
+[data-allow-callout] img {
+  -webkit-touch-callout: default;
+}
+
+/*
+ * A page's title and synopsis (src/components/CopyHold.tsx): held, they
+ * open tvlog's own menu (Copy title…), so on touch screens the browser's
+ * selection handles and Copy / Look Up bar are off. A mouse keeps selecting.
+ */
+@media (pointer: coarse) {
+  .hold-copy {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+}
+
+/*
  * iOS Safari zooms the page in when a focused form control's font-size is
  * below 16px (and leaves it zoomed). On phones / touch screens, floor every
  * text-entry control at 16px so focusing one never triggers that zoom; the
@@ -488,6 +524,11 @@ body:has(.hero-under-header) .top-edge-strip {
   -webkit-line-clamp: 6;
   line-clamp: 6;
   overflow: hidden;
+}
+/* The Notes section's preview rows (show / season / episode pages): three. */
+.note-clamp.note-clamp-3 {
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
 }
 /* A sheet that may grow to near full height (the log sheet's writing
    detent): never past the status bar, with a small gap like iOS's large

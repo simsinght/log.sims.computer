@@ -34,6 +34,7 @@ import {
   bingeMatches,
   normalizeText,
   queryTokens,
+  ratingMatches,
   type HistoryFilter,
 } from "@/lib/historyFilter";
 import { singleton } from "@/lib/singleton";
@@ -256,6 +257,15 @@ export async function loadTitles(
 export interface MatchContext {
   titles?: Titles;
   binge?: BingeLevels;
+  // The account's shows carrying every chosen genre (the appview's
+  // show_genres; src/lib/showGenres.ts). Needed for a genre filter.
+  genreShows?: ReadonlySet<string>;
+  // The account's ratings by record key ("<tmdbId>", "<tmdbId>-s<season>";
+  // the appview's ratings). Needed for a rating filter.
+  ratings?: ReadonlyMap<string, number>;
+  // The account's favorites by record key (show / season / episode). Needed
+  // for the Liked filter.
+  favorites?: ReadonlySet<string>;
 }
 
 /**
@@ -286,6 +296,24 @@ export function matchWatches(
       !(w.tags ?? []).some((t) => tags.has(t.trim().toLowerCase()))
     )
       return false;
+    if (filter.genres.length > 0 && !ctx.genreShows?.has(w.tmdbId)) return false;
+    if (filter.liked) {
+      // Only what is a favorite itself, on its own view.
+      const key =
+        view === "shows" ? w.tmdbId : view === "seasons" ? `${w.tmdbId}-s${w.season}` : `${w.tmdbId}-s${w.season}e${w.episode}`;
+      if (!ctx.favorites?.has(key)) return false;
+    }
+    if (filter.rating !== null) {
+      // Only what is rated itself: the season's own rating on Seasons, the
+      // show's own on Shows; episodes have no ratings, so nothing on Episodes.
+      const r =
+        view === "shows"
+          ? ctx.ratings?.get(w.tmdbId)
+          : view === "seasons"
+            ? ctx.ratings?.get(`${w.tmdbId}-s${w.season}`)
+            : undefined;
+      if (!ratingMatches(r, filter.rating)) return false;
+    }
     if (filter.binge !== null) {
       const level =
         view === "shows"

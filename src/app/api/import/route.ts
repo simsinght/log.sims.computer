@@ -25,7 +25,7 @@ export const runtime = "nodejs";
 // Upload + preview: the export is parsed and planned against the account
 // (nothing written) and parked for confirmation (job phase "ready"); the
 // client shows the summary, including everything that isn't TV, and starts
-// it with POST /api/import/start { scope: "all" | "lists" }.
+// it with POST /api/import/start { scope: "all" | "lists" | "ratings" }.
 //
 // The read-side plan (listing existing records for idempotency) can run a while
 // on a large account; the import itself continues in the background after we

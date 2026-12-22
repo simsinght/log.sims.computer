@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import EpisodeArt from "@/components/EpisodeArt";
 import HistoryNoteGlyph from "@/components/HistoryNoteGlyph";
+import { FavoriteMark } from "@/components/FavoriteMark";
 import type { HistoryEntry, HistoryPage } from "@/lib/history";
 import { episodeHref, noteHref } from "@/lib/routes";
 import { rkeyOfUri } from "@/lib/historyNotesCore";
@@ -53,6 +54,7 @@ export function RowBody({ entry, time }: { entry: HistoryEntry; time: string }) 
             {subtitle}
           </span>
           {entry.hasNote && <HistoryNoteGlyph />}
+          {entry.favorite && <FavoriteMark />}
         </p>
       </div>
       <span className="shrink-0 self-start pt-0.5 text-xs tabular-nums text-gray-500">
@@ -101,7 +103,7 @@ export default function HistoryList({
   initial: HistoryPage;
   initialQuery?: string;
 }) {
-  const { query, view, api, noteAuthor } = useHistoryView();
+  const { query, view, api, noteAuthor, filter } = useHistoryView();
   // Back on /history: the rows (and pages) as they were left.
   const restored = useRestoredList<HistoryEntry>("episodes");
   const [entries, setEntries] = useState(restored?.rows ?? initial.entries);
@@ -155,7 +157,12 @@ export default function HistoryList({
   if (entries.length === 0 && !cursor) {
     return (
       <PagedEmpty status={status} stale={stale}>
-        {shownQuery ? "No episodes match." : "Nothing watched yet."}
+        {/* Episodes have no ratings: the rating filter matches seasons and shows. */}
+        {shownQuery && filter.rating !== null
+          ? "Episodes aren’t rated. Ratings are on seasons and shows."
+          : shownQuery
+            ? "No episodes match."
+            : "Nothing watched yet."}
       </PagedEmpty>
     );
   }

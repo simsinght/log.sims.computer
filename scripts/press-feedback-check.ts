@@ -4,10 +4,9 @@
  * touchstart listener; the tap highlight replaced; images in links dim on
  * press and while the tapped link's page is pending; a card dims its photo
  * for its links, never for its button; the card's quick log button grows
- * (transform only; no scale with reduced motion); text rows lift; the
- * loading skeleton is prefetched for a finger resting on a link ("auto",
- * after a short hold, cancelled by a scroll); the service worker sends a
- * request before it looks in its cache.
+ * (transform only; no scale with reduced motion); text rows lift; nothing
+ * is prefetched (a tap starts the navigation hold instead, NavHold); the
+ * service worker sends a request before it looks in its cache.
  * Run: node scripts/press-feedback-check.ts
  */
 import fs from "node:fs";
@@ -26,8 +25,8 @@ const css = src("src/app/globals.css");
 const sw = src("public/sw.js");
 check("mounted once in the root layout", /<PressFeedback \/>/.test(src("src/app/layout.tsx")));
 check(":active on iOS: a passive touchstart listener on the document", /document\.addEventListener\("touchstart", onTouchStart, \{ passive: true \}\)/.test(pf));
-check("touchmove / touchend / touchcancel cancel the hold (a scroll prefetches nothing), all passive", ["touchmove", "touchend", "touchcancel"].every((t) => new RegExp(`document\\.addEventListener\\("${t}", cancelHold, \\{ passive: true \\}\\)`).test(pf)));
-check("the prefetch is the loading skeleton only (auto), after a short hold", /PREFETCH_HOLD_MS = 50/.test(pf) && /router\.prefetch\(href, \{ kind: "auto" \}/.test(pf));
+check("nothing prefetched on touch (the tap's own request brings the page)", !/router\.prefetch/.test(pf) && !/PREFETCH_HOLD_MS/.test(pf));
+check("a tap starts the navigation hold", /a\.setAttribute\("data-pending", ""\);\s*noteNavTap\(\);/.test(pf));
 check("a tapped in-app link is pending until the address changes (capture click; never blocks it)", /document\.addEventListener\("click", onClick, true\)/.test(pf) && /a\.setAttribute\("data-pending", ""\)/.test(pf) && /location\.href !== pendingFrom/.test(pf) && !/preventDefault/.test(pf));
 check("a click stopped on its way (the Discover hold's swallowed click) leaves nothing pending: marked from a window bubble listener", /window\.addEventListener\("click", onClickArrived\)/.test(pf) && /c\.e !== e/.test(pf));
 check("the tap highlight is replaced", /html \{\s*-webkit-tap-highlight-color: transparent;/.test(css));

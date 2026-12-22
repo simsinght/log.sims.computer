@@ -14,13 +14,16 @@ import {
 import SlowDown from "@/components/SlowDown";
 import { errFields } from "@/lib/errors";
 import EpisodeArt from "@/components/EpisodeArt";
+import ShareButton from "@/components/ShareButton";
 import EpisodeTitleRow, {
   type SharePlacement,
 } from "@/components/EpisodeTitleRow";
 import { favoriteRkey } from "@/lib/favorites";
 import PeopleRow from "@/components/PeopleRow";
 import ClampedText from "@/components/ClampedText";
-import { EpisodeNote, FriendNotes } from "@/components/ShowNotes";
+import CopyHold from "@/components/CopyHold";
+import { EpisodeNote, NotesHere, WatchedBy } from "@/components/ShowNotes";
+import { WATCHED_BY_ENABLED } from "@/lib/notesHere";
 import { getShowWatchState } from "@/lib/showState";
 import { adjacentEpisodes } from "@/lib/episodeNav";
 import {
@@ -35,6 +38,8 @@ import type { EpisodeRef } from "@/lib/nextEpisode";
 import { requireAgent } from "@/lib/requireAuth";
 import { LOG_PILL_WIDTH, iconsFootprint } from "@/components/WatchedMarkers";
 import { Page } from "@/components/ui/Page";
+import { episodeTitlePrefix, showAndSeason } from "@/lib/seasonTitle";
+import { CrumbLink } from "@/components/ui/CrumbLink";
 
 export const dynamic = "force-dynamic";
 
@@ -42,23 +47,20 @@ export const dynamic = "force-dynamic";
 // and a full-width phone at 3x, without pulling a 4K original upstream.
 const HEADER_IMAGE_SIZE = "w1280";
 
-// The server's guess at the Share icon's placement (see EpisodeTitleRow), so
+// The server's guess at the heart's placement (see EpisodeTitleRow), so
 // a full page load usually paints the right one before EpisodeTitleRow
 // measures it. Tuned for a 402px phone (the owner's iPhone): the bold 20px
 // title runs ~9.6px a character in a 370px column; the log control is the
-// pill (LOG_PILL_WIDTH; "✓ Watched" sits above it, so no wider), the icons
-// (the heart and Share, 22px each 16px apart; Share alone signed out) plus
-// a 12px gap. Inline when the title fits on one line beside the
+// pill (LOG_PILL_WIDTH), the icons
+// (the heart, 22px; nothing signed out) plus a 12px gap. Inline when the title fits on one line beside the
 // icon, or wraps to the same number of lines either way. Signed out there is
 // no pill.
 function guessSharePlacement(title: string, signedIn: boolean): SharePlacement {
   const column = 370;
   const control = signedIn ? LOG_PILL_WIDTH : 0;
-  // "✓ Watched" (~73px) can be the column's widest line when stacked.
-  const label = signedIn ? 73 : 0;
   const icons = iconsFootprint(signedIn);
-  const inlineWidth = column - Math.max(label, control + 12 + icons) - 8;
-  const stackedWidth = column - Math.max(label, control, icons) - 8;
+  const inlineWidth = column - (control + 12 + icons) - 8;
+  const stackedWidth = column - Math.max(control, icons) - 8;
   const width = title.length * 9.6;
   if (width <= inlineWidth) return "inline";
   return Math.ceil(width / inlineWidth) <= Math.ceil(width / stackedWidth)
@@ -188,6 +190,9 @@ export default async function EpisodePage({
 
   const name = episode.name.trim() || `Episode ${episodeNumber}`;
   const label = `S${seasonNumber}E${episodeNumber}`;
+  const crumb = showAndSeason(show.title, season.name);
+  // The title's own prefix: "E1" under a "Season 1" breadcrumb.
+  const prefix = episodeTitlePrefix(season.name, seasonNumber, episodeNumber);
   const today = todayIso();
   const meta = [airDateLabel(episode.airDate, today), formatRuntime(episode.runtime)]
     .filter(Boolean)
@@ -208,25 +213,78 @@ export default async function EpisodePage({
   return (
     <Page>
       <div className="container mx-auto max-w-3xl pb-16 sm:px-4 sm:pt-6">
-        <EpisodeArt
-          stillUrl={tmdbImageUrl(episode.stillPath, HEADER_IMAGE_SIZE)}
-          backdropUrl={tmdbImageUrl(show.backdropPath, HEADER_IMAGE_SIZE)}
-          posterUrl={show.posterUrl}
-          sizes="(min-width: 768px) 768px, 100vw"
-          priority
-          className="hero-under-header sm:rounded-lg"
-        />
+        {/* The still's bottom fades into the page (the show and season
+            heroes' gradient, over the bottom 30% only, darker through its
+            lower half so the text on it reads over a bright still), and the
+            breadcrumb and Share sit on that fade as one row: Show › Season ›
+            on the left, Share (plain icon) at the right gutter. The row hangs
+            8px below the image's edge so it sits ~5px over the title, as the
+            season page's show line does. */}
+        <div className="relative">
+          <EpisodeArt
+            stillUrl={tmdbImageUrl(episode.stillPath, HEADER_IMAGE_SIZE)}
+            backdropUrl={tmdbImageUrl(show.backdropPath, HEADER_IMAGE_SIZE)}
+            posterUrl={show.posterUrl}
+            sizes="(min-width: 768px) 768px, 100vw"
+            priority
+            className="hero-under-header sm:rounded-lg"
+          />
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[30%] bg-gradient-to-t from-background via-background/70 to-transparent sm:rounded-b-lg" />
+          <div className="pointer-events-none absolute inset-x-0 -bottom-2 flex items-center gap-3 px-4 sm:px-3">
+            {/* Show › Season ›; a season named after the show ("Show 2")
+                stands alone. A long show title is what truncates. */}
+            <p className="pointer-events-auto flex min-w-0 flex-1 text-sm text-gray-400">
+              {crumb.show && (
+                <CrumbLink href={showHref(show.tmdbId)} className="mr-1.5">
+                  {crumb.show}
+                </CrumbLink>
+              )}
+              <CrumbLink
+                href={seasonHref(show.tmdbId, seasonNumber)}
+                className={crumb.show ? "max-w-[70%] shrink-0" : ""}
+              >
+                {season.name}
+              </CrumbLink>
+            </p>
+            {/* The show and season pages' plain icon; its 44px tap target
+                is pulled back in, so the glyph's edge is on the gutter. It
+                rides 18px above the breadcrumb line, so there is air between
+                it and the Log pill under it and the two tap targets don't
+                overlap. */}
+            <ShareButton
+              title={`${show.title} — ${label} · ${name}`}
+              path={episodeHref(show.tmdbId, seasonNumber, episodeNumber)}
+              className="pointer-events-auto -m-[11px] shrink-0 -translate-y-[18px] p-[11px]"
+            />
+          </div>
+        </div>
 
         <div className="px-4 sm:px-0">
-          {/* Breadcrumb, title and date/runtime as one block, with the Log
+          {/* Title and date/runtime as one block, with the Log
               control centred against it on the right rather than on a row of
-              its own, and the Share button beside it (or under it when the
-              title takes two lines). */}
+              its own, and the heart beside it (or under it when the title
+              takes two lines). */}
           <EpisodeTitleRow
-            shareTitle={`${show.title} — ${label} · ${name}`}
-            sharePath={episodeHref(show.tmdbId, seasonNumber, episodeNumber)}
+            meta={
+              <>
+                {meta && <p className="text-sm text-gray-500">{meta}</p>}
+                {/* Who you follow on tvlog watched it (the avatar stack; its
+                    44px tap area hangs over the line without growing it). */}
+                {state.signedIn && WATCHED_BY_ENABLED && (
+                  <Suspense fallback={null}>
+                    <WatchedBy
+                      tmdbId={show.tmdbId}
+                      season={seasonNumber}
+                      episode={episodeNumber}
+                      what={`${show.title} · S${seasonNumber}E${episodeNumber}`}
+                      className="-my-3"
+                    />
+                  </Suspense>
+                )}
+              </>
+            }
             initialPlacement={guessSharePlacement(
-              `${label} · ${name}`,
+              `${prefix} · ${name}`,
               state.signedIn,
             )}
             favorite={
@@ -257,56 +315,51 @@ export default async function EpisodePage({
                 : null
             }
           >
-            {/* Narrower beside the Log control, so a long show title is
-                what truncates; the season name always stays readable. */}
-            <p className="flex min-w-0 text-sm text-gray-400">
-              <Link
-                href={showHref(show.tmdbId)}
-                prefetch={false}
-                className="truncate transition-colors hover:text-white"
-              >
-                {show.title}
-              </Link>
-              <span className="shrink-0 whitespace-pre text-gray-600"> · </span>
-              <Link
-                href={seasonHref(show.tmdbId, seasonNumber)}
-                prefetch={false}
-                className="max-w-[70%] shrink-0 truncate transition-colors hover:text-white"
-              >
-                {season.name}
-              </Link>
-            </p>
-            <h1 className="relative mt-1 break-words text-xl font-bold leading-tight tracking-tight sm:text-2xl">
-              <span className="text-gray-500">{label} · </span>
+            <CopyHold
+              as="h1"
+              label={name}
+              items={[
+                { label: "Copy title", copy: name },
+                { label: "Copy show and episode", copy: `${show.title} ${label} · ${name}` },
+              ]}
+              className="relative mt-1 break-words text-xl font-bold leading-tight tracking-tight sm:text-2xl"
+            >
+              <span className="text-gray-500">{prefix} · </span>
               {name}
               {/* The title on one line, unseen: EpisodeTitleRow measures it to
-                  decide whether the Share button fits beside the Log control. */}
+                  decide whether the heart fits beside the Log control. */}
               <span
                 aria-hidden="true"
                 className="pointer-events-none invisible absolute inset-0 select-none overflow-hidden"
               >
                 <span data-title-probe className="whitespace-nowrap">
-                  {label} · {name}
+                  {prefix} · {name}
                 </span>
               </span>
-            </h1>
-            {meta && <p className="mt-1 text-sm text-gray-500">{meta}</p>}
+            </CopyHold>
           </EpisodeTitleRow>
 
           {/* Straight under the title/Log control: below the people lists it
               sat a long scroll down on a phone. */}
           {episode.overview && (
-            <ClampedText text={episode.overview} className="mt-4" />
+            <ClampedText
+              text={episode.overview}
+              className="mt-4"
+              hold={{ label: `${name}, synopsis`, items: [{ label: "Copy synopsis", copy: episode.overview }] }}
+            />
           )}
 
           {detail ? (
             <PeopleRow
               idPrefix="episode-people"
+              // The same order as the show and season pages; an episode
+              // opens on its Support (TMDB guest_stars) when it has any.
               groups={[
-                { id: "guests", label: "Guest stars", people: detail.guestStars },
                 { id: "cast", label: "Cast", people: detail.cast },
+                { id: "support", label: "Support", people: detail.guestStars },
                 { id: "crew", label: "Crew", people: detail.crew },
               ]}
+              initialId="support"
             />
           ) : (
             <p className="mt-8 text-sm text-gray-500">
@@ -324,10 +377,10 @@ export default async function EpisodePage({
               />
             </Suspense>
           )}
-          {/* Friends' notes on this episode: their own boundary, a hard time budget, nothing on failure. */}
+          {/* Notes on this episode: Friends | You (friends' notes have a hard time budget). */}
           {state.signedIn && (
             <Suspense fallback={null}>
-              <FriendNotes tmdbId={show.tmdbId} season={seasonNumber} episode={episodeNumber} />
+              <NotesHere tmdbId={show.tmdbId} season={seasonNumber} episode={episodeNumber} />
             </Suspense>
           )}
 

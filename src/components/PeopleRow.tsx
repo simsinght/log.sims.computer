@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { personHref } from "@/lib/routes";
 import { initials } from "@/lib/format";
-import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
+import SegmentedControl from "@/components/ui/SegmentedControl";
 import type { TmdbPerson } from "@/lib/tmdb";
 import { sectionHeading } from "@/components/ui/headings";
 import { Poster } from "@/components/ui/Poster";
@@ -55,7 +56,7 @@ function PersonCard({
 }
 
 /**
- * People (cast, guest stars, crew) as one horizontally scrolling row of
+ * People (cast, support (TMDB guest stars), crew) as one horizontally scrolling row of
  * cards, each a link to that person's page. With more than one non-empty group, a segmented control (a tablist)
  * switches which group the row shows; with one it is just a heading; with
  * none the section isn't rendered. Every group arrives as props, so
@@ -69,16 +70,21 @@ export default function PeopleRow({
   groups,
   idPrefix,
   label = "Cast & crew",
+  initialId,
 }: {
-  // In display order; the first non-empty group is selected on load.
+  // In display order (Cast | Support | Crew on every page).
   groups: PeopleGroup[];
   idPrefix: string;
   label?: string;
+  // The group selected on load when it has people; else the first
+  // non-empty group.
+  initialId?: string;
 }) {
   const visible = groups.filter((g) => g.people.length > 0);
-  const [selectedId, setSelectedId] = useState(visible[0]?.id ?? "");
+  const [selectedId, setSelectedId] = useState(
+    (visible.find((g) => g.id === initialId) ?? visible[0])?.id ?? "",
+  );
   const rowRef = useRef<HTMLUListElement>(null);
-  const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   // A new group starts at its first card.
   useLayoutEffect(() => {
@@ -92,18 +98,6 @@ export default function PeopleRow({
   const panelId = `${idPrefix}-panel`;
   const headingId = `${idPrefix}-heading`;
 
-  const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
-    let next: number | null = null;
-    if (e.key === "ArrowRight") next = (index + 1) % visible.length;
-    else if (e.key === "ArrowLeft")
-      next = (index - 1 + visible.length) % visible.length;
-    else if (e.key === "Home") next = 0;
-    else if (e.key === "End") next = visible.length - 1;
-    if (next === null) return;
-    e.preventDefault();
-    setSelectedId(visible[next].id);
-    tabRefs.current[next]?.focus();
-  };
 
   const showEpisodes = selected.people.some((p) => p.episodeCount);
 
@@ -111,48 +105,22 @@ export default function PeopleRow({
     <section aria-labelledby={headingId} className="mt-8">
       {tabbed ? (
         <>
-          <h2 id={headingId} className="sr-only">
-            {label}
-          </h2>
-          {/* The log sheet's Now/Earlier control, with three segments: a
-              fill-only track and the selected segment in solid white, no
-              outlines. */}
-          <div
-            role="tablist"
-            aria-label={label}
-            className="mb-3 flex gap-1 rounded-xl bg-white/[0.06] p-1"
-          >
-            {visible.map((g, i) => {
-              const active = g.id === selected.id;
-              return (
-                <button
-                  key={g.id}
-                  ref={(el) => {
-                    tabRefs.current[i] = el;
-                  }}
-                  type="button"
-                  role="tab"
-                  id={tabId(g)}
-                  aria-selected={active}
-                  aria-controls={panelId}
-                  tabIndex={active ? 0 : -1}
-                  onClick={() => setSelectedId(g.id)}
-                  onKeyDown={(e) => onKeyDown(e, i)}
-                  className={`flex min-w-0 flex-1 basis-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[9px] px-2 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${
-                    active
-                      ? "bg-white text-black"
-                      : "text-gray-400 hover:text-gray-200"
-                  }`}
-                >
-                  {g.label}
-                  <span
-                    className={`text-xs tabular-nums ${active ? "text-black/45" : "text-gray-600"}`}
-                  >
-                    {g.people.length}
-                  </span>
-                </button>
-              );
-            })}
+          {/* A header row like the Notes section's: "People" on the left,
+              the shared compact control at the right (the same size as
+              Notes'), each segment with its count, the selection sliding. */}
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <h2 id={headingId} className={`shrink-0 ${sectionHeading}`}>
+              People
+            </h2>
+            <SegmentedControl
+              label={label}
+              segments={visible.map((g) => ({ value: g.id, label: g.label, count: g.people.length, id: tabId(g) }))}
+              value={selected.id}
+              onChange={setSelectedId}
+              panelId={panelId}
+              size="compact"
+              dense={visible.length > 2}
+            />
           </div>
         </>
       ) : (

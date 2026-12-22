@@ -6,6 +6,7 @@ import { errFields } from "@/lib/errors";
 import { isValidSeasonsCursor } from "@/lib/historySeasons";
 import { historySeasonsPage } from "@/lib/appview/readers";
 import { withSeasonNoteFlags } from "@/lib/historyNotes";
+import { withSeasonRatings } from "@/lib/historyRatings";
 import { upstreamError } from "@/lib/apiErrors";
 import { parseHistoryFilter } from "@/lib/historyFilter";
 
@@ -31,7 +32,7 @@ export const GET = withAuth(async (agent, request) => {
 
   try {
     const routing = await resolveRouting(agent, await getSession());
-    const page = await withSeasonNoteFlags(agent, routing, await historySeasonsPage(agent, routing, cursor, filter));
+    const page = withSeasonRatings(agent.did, await withSeasonNoteFlags(agent, routing, await historySeasonsPage(agent, routing, cursor, filter)));
     return NextResponse.json(page, {
       headers: { "Cache-Control": "private, no-store" },
     });

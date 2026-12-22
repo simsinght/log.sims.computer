@@ -17,13 +17,15 @@ import PeopleRow from "@/components/PeopleRow";
 import SlowDown from "@/components/SlowDown";
 import { SLOW_DOWN_MESSAGE } from "@/lib/tiers/messages";
 import ClampedText from "@/components/ClampedText";
+import CopyHold from "@/components/CopyHold";
 import ShareButton from "@/components/ShareButton";
 import { errFields } from "@/lib/errors";
 import EpisodeList from "@/components/EpisodeList";
 import FavoriteButton from "@/components/FavoriteButton";
 import { favoriteEpisodes, favoriteRkey } from "@/lib/favorites";
 import { SeasonProgress } from "@/components/WatchedMarkers";
-import { FriendNotes, ShowNotes } from "@/components/ShowNotes";
+import { NotesHere, WatchedBy } from "@/components/ShowNotes";
+import { WATCHED_BY_ENABLED } from "@/lib/notesHere";
 import { getShowWatchState } from "@/lib/showState";
 import { getShowDiaryWatches } from "@/lib/showNotes";
 import { firstWatchedAt } from "@/lib/watchIndex";
@@ -37,6 +39,10 @@ import {
 import { requireAgent } from "@/lib/requireAuth";
 import { Page } from "@/components/ui/Page";
 import PosterLightbox from "@/components/PosterLightbox";
+import { showSeasonText } from "@/lib/seasonTitle";
+import { CrumbLink } from "@/components/ui/CrumbLink";
+import RatingButton from "@/components/RatingButton";
+import { ratingFor, remainingEpisodes } from "@/lib/ratingState";
 
 export const dynamic = "force-dynamic";
 
@@ -47,7 +53,7 @@ export default async function SeasonPage({
 }) {
   // Signed-in only (middleware redirects first; this also catches a cookie
   // whose OAuth session was wiped by a restart).
-  await requireAgent();
+  const agent = await requireAgent();
   const { tmdbId: rawId, season: rawSeason } = await params;
   const tmdbId = parseRouteInt(rawId, 1);
   const seasonNumber = parseRouteInt(rawSeason, 0);
@@ -88,7 +94,8 @@ export default async function SeasonPage({
   });
 
   let slowedDown = false;
-  const [state, episodes] = await Promise.all([
+  const ratingSubject = { tmdbId, season: seasonNumber, episode: null };
+  const [state, episodes, rating] = await Promise.all([
     getShowWatchState(tmdbId, "season"),
     getSeasonEpisodes(tmdbId, seasonNumber).catch((err) => {
       if (isSlowDown(err)) {
@@ -102,6 +109,7 @@ export default async function SeasonPage({
       });
       return null;
     }),
+    ratingFor(agent, ratingSubject),
   ]);
 
   const watchedHere = new Set(
@@ -146,20 +154,26 @@ export default async function SeasonPage({
               <PosterLightbox
                 url={posterUrl}
                 largeUrl={tmdbImageUrl(season.posterPath, "w780") ?? tmdbImageUrl(show.posterPath, "w780")}
-                alt={`${show.title} ${season.name}`}
+                alt={showSeasonText(show.title, season.name, " ")}
               />
             )}
-            <div className="min-w-0">
-              <Link
-                href={showHref(show.tmdbId)}
-                prefetch={false}
-                className="text-sm text-gray-400 transition-colors hover:text-white"
-              >
+            <div className="min-w-0 flex-1">
+              {/* Always the show's line, also when the season's name repeats
+                  it: the way back to the show. */}
+              <CrumbLink href={showHref(show.tmdbId)} className="w-fit max-w-full text-sm">
                 {show.title}
-              </Link>
-              <h1 className="mt-1 text-2xl font-bold leading-tight tracking-tight sm:text-3xl">
+              </CrumbLink>
+              <CopyHold
+                as="h1"
+                label={season.name}
+                items={[
+                  { label: "Copy title", copy: season.name },
+                  { label: "Copy show and season", copy: showSeasonText(show.title, season.name, " ") },
+                ]}
+                className="mt-1 text-2xl font-bold leading-tight tracking-tight sm:text-3xl"
+              >
                 {season.name}
-              </h1>
+              </CopyHold>
               <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-gray-500">
                 <span>
                   {[
@@ -178,7 +192,8 @@ export default async function SeasonPage({
                 />
               </div>
               {state.signedIn && (
-                <div className="mt-3 flex">
+                // The heart, then your rating ("Rate" until there is one).
+                <div className="mt-3 flex items-center gap-5">
                   <FavoriteButton
                     subject={{ tmdbId: show.tmdbId, season: seasonNumber, episode: null }}
                     title={show.title}
@@ -187,20 +202,41 @@ export default async function SeasonPage({
                       favoriteRkey({ tmdbId: show.tmdbId, season: seasonNumber, episode: null }),
                     )}
                   />
+                  <RatingButton
+                    subject={ratingSubject}
+                    title={show.title}
+                    subtitle={season.name}
+                    initial={rating}
+                    favorite={state.favorites.includes(favoriteRkey(ratingSubject))}
+                    remaining={remainingEpisodes(episodes, state.watched, seasonNumber, todayIso())}
+                  />
+                  {/* Trial: who you follow watched this season, at the row's
+                      right end; nothing (and no space) without anyone. */}
+                  {WATCHED_BY_ENABLED && (
+                    <div className="-my-2.5 ml-auto flex">
+                      <Suspense fallback={null}>
+                        <WatchedBy tmdbId={show.tmdbId} season={seasonNumber} what={`${show.title} ${season.name}`} />
+                      </Suspense>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
             {/* Level with the season's title (under the show's name), at the
                 column's right edge; the 44px tap target is pulled back in. */}
             <ShareButton
-              title={`${show.title} — ${season.name}`}
+              title={showSeasonText(show.title, season.name)}
               path={seasonHref(show.tmdbId, seasonNumber)}
               className="-mx-[11px] -mb-[11px] ml-auto mt-[17px] shrink-0 self-start p-[11px]"
             />
           </div>
 
           {season.overview && (
-            <ClampedText text={season.overview} className="mt-4" />
+            <ClampedText
+              text={season.overview}
+              className="mt-4"
+              hold={{ label: `${season.name}, synopsis`, items: [{ label: "Copy synopsis", copy: season.overview }] }}
+            />
           )}
         </div>
 
@@ -238,15 +274,7 @@ export default async function SeasonPage({
         {/* After the episodes, above the season links that close the page;
             streams in (the first read builds the diary index). */}
         <Suspense fallback={null}>
-          <ShowNotes
-            tmdbId={show.tmdbId}
-            season={seasonNumber}
-            diary={diary}
-          />
-        </Suspense>
-        {/* Friends' notes: their own boundary, a hard time budget, nothing on failure. */}
-        <Suspense fallback={null}>
-          <FriendNotes tmdbId={show.tmdbId} season={seasonNumber} />
+          <NotesHere tmdbId={show.tmdbId} season={seasonNumber} diary={diary} />
         </Suspense>
 
         {(prevSeason || nextSeason) && (
@@ -292,8 +320,8 @@ async function SeasonPeople({
       idPrefix="season-people"
       groups={[
         { id: "cast", label: "Cast", people: cast },
+        { id: "support", label: "Support", people: guests(cast) },
         { id: "crew", label: "Crew", people: crew },
-        { id: "guests", label: "Guests", people: guests(cast) },
       ]}
     />
   );

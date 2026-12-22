@@ -1,0 +1,69 @@
+{
+  "lexicon": 1,
+  "id": "at.stim.tv.rating",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "any",
+      "description": "The user's rating of a TV show or one of its seasons (an episode form is reserved: the fields and the key take one, but tvlog writes none yet). Exactly one record per subject: the record key is derived from it, '<tmdbId>' for a show, '<tmdbId>-s<season>' for a season (season 0 is specials), '<tmdbId>-s<season>e<episode>' for an episode, so rating again overwrites the record (putRecord) and clearing a rating deletes it. Readers should ignore a record whose key doesn't match its fields. A favorite (the heart) is a separate record (at.stim.tv.favorite, .favoriteSeason).",
+      "record": {
+        "type": "object",
+        "required": ["tmdbId", "rating", "createdAt"],
+        "properties": {
+          "tmdbId": {
+            "type": "string",
+            "description": "TMDB id of the TV show (the same identifier at.stim.tv.log uses), also for a season or an episode."
+          },
+          "season": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Season number, for a season (or episode) rating. Absent: the rating is of the whole show. 0 is specials."
+          },
+          "episode": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Episode number within the season, for an episode rating. Never set without season."
+          },
+          "rating": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10,
+            "description": "The rating on a 10-point scale; shown as five stars with halves (7 = 3.5 stars). Trakt's and social.popfeed.feed.review's scale."
+          },
+          "finishedAt": {
+            "type": "string",
+            "format": "datetime",
+            "description": "Optional. When the user finished watching the subject. Same conventions as at.stim.tv.log#watchedAt: see finishedAtPrecision for a date known only to the day, month or year."
+          },
+          "finishedAtPrecision": {
+            "type": "string",
+            "knownValues": ["year", "month", "day"],
+            "description": "Optional. How precisely finishedAt is known. Absent means finishedAt is exact. When present, finishedAt is the START of that period in the user's local time and only the stated part is meaningful. Never set without finishedAt. Readers should treat a value they don't know as exact."
+          },
+          "review": {
+            "type": "string",
+            "maxLength": 30000,
+            "maxGraphemes": 3000,
+            "description": "Optional review text, plain text (line breaks kept). Public, like the rest of the record."
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 3000,
+            "maxGraphemes": 300,
+            "description": "Display title of the show, denormalized so a rating can be shown without a TMDB lookup."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "datetime",
+            "description": "When the subject was first rated (kept when the rating changes)."
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "datetime",
+            "description": "Optional. When the rating, date or review last changed."
+          }
+        }
+      }
+    }
+  }
+}

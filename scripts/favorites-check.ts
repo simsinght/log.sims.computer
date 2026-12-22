@@ -289,7 +289,7 @@ console.log("appview: collection, backfill plan, indexed marker");
     did: "did:plc:x", handle: null, pds: "https://pds.example", diarySpace: null, watchlistSpace: null, addedAt: 0,
     backfillState: "complete" as const, backfillStartedAt: null, backfillCompletedAt: null, backfillError: null,
     backfillPages: null, backfillMs: null, lastReconcileAt: null, favoritesIndexedAt: null, followsIndexedAt: null,
-    settingsIndexedAt: null,
+    settingsIndexedAt: null, ratingsIndexedAt: null,
   };
   for (const routing of ["public", "space"] as const) {
     const plan = planFor({ ...base, routing, diarySpace: routing === "space" ? "at:space/did:plc:x/at.stim.tv.diary/diary" : null });
@@ -402,6 +402,19 @@ console.log("Activity events from the new collections");
   check("an episode in the season collection is invalid", !v(FAVORITE_SEASON_COLLECTION, "5-s2e5", { tmdbId: "5", season: 2, episode: 5, createdAt: "2026-12-07T23:00:00Z" }).ok);
   check("a season in the episode collection is invalid", !v(FAVORITE_EPISODE_COLLECTION, "5-s2", { tmdbId: "5", season: 2, createdAt: "2026-12-07T23:00:00Z" }).ok);
   check("the network socket takes all three", feed.FAVORITE_COLLECTION_NSIDS.every((c) => feed.EVENT_COLLECTION_NSIDS.includes(c)));
+}
+
+console.log("the profile's Favorites row");
+{
+  const f = (rkey: string) => fav.toFavorite(rkey, { tmdbId: rkey.split("-")[0], ...(rkey.includes("-s") ? { season: Number(/-s(\d+)/.exec(rkey)![1]) } : {}), ...(rkey.includes("e") ? { episode: Number(/e(\d+)$/.exec(rkey)![1]) } : {}), createdAt: "x" }, rkey.includes("e") ? FAVORITE_EPISODE_COLLECTION : rkey.includes("-s") ? FAVORITE_SEASON_COLLECTION : FAVORITE_COLLECTION)!;
+  check("shows first", fav.favoriteRowKind([f("9-s1"), f("7"), f("5-s1e2")]) === "show");
+  check("only a season favorite (Arcane S1): the row shows seasons", fav.favoriteRowKind([f("94605-s1")]) === "season");
+  check("then episodes", fav.favoriteRowKind([f("5-s1e2")]) === "episode");
+  check("none: no kind", fav.favoriteRowKind([]) === null);
+  const rows = fs.readFileSync(new URL("../src/components/ProfileRows.tsx", import.meta.url), "utf8");
+  check("the section renders nothing for an empty row", /const row = kind \? favorites\.filter\(\(f\) => favoriteKind\(f\) === kind\) : \[\];\s*if \(row\.length === 0\) return null;/.test(rows));
+  const own = fs.readFileSync(new URL("../src/app/profile/page.tsx", import.meta.url), "utf8");
+  check("your profile reads all three kinds for the row", /favoriteSections\(agent, \{ show: n, season: n, episode: n \}\)/.test(own));
 }
 
 setWriteListener(undefined);

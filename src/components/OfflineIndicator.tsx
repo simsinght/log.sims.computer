@@ -3,11 +3,16 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { showToast } from "@/components/Toaster";
+import { refreshWouldDisturb } from "@/lib/client/notifyStamp";
 
 // The service worker answers from a saved copy only when the server can't be
 // reached (docs/architecture.md "Offline"). This slim line says so, with the
 // time the copy was saved, and clears once a page comes from the server again.
-// It also turns the worker's "write couldn't be sent" signal into a toast.
+// It also turns the worker's "write couldn't be sent" signal into a toast,
+// and acts on its word about a page it opened from a saved copy (the own
+// profile, public/sw.js EARLY_PAYLOAD_PATHS): a newer one is ready (one
+// router.refresh, once nothing is open or being typed), or the copy is no
+// longer this visitor's (reload).
 
 const PROBE_MS = 15_000;
 
@@ -43,9 +48,35 @@ export default function OfflineIndicator() {
     setSavedAt(documentSavedAt());
     if (!("serviceWorker" in navigator)) return;
     const sw = navigator.serviceWorker;
+    let waiting: (() => void) | null = null;
+    const stopWaiting = () => {
+      if (!waiting) return;
+      document.removeEventListener("pointerup", waiting, true);
+      document.removeEventListener("keyup", waiting, true);
+      document.removeEventListener("focusout", waiting, true);
+      waiting = null;
+    };
+    const refreshPage = (path: string) => {
+      stopWaiting();
+      if (location.pathname !== path) return;
+      if (refreshWouldDisturb(document)) {
+        waiting = () => queueMicrotask(() => refreshPage(path));
+        document.addEventListener("pointerup", waiting, true);
+        document.addEventListener("keyup", waiting, true);
+        document.addEventListener("focusout", waiting, true);
+        return;
+      }
+      router.refresh();
+    };
     const onMessage = (e: MessageEvent) => {
-      const data = e.data as { type?: string; savedAt?: number } | null;
+      const data = e.data as { type?: string; savedAt?: number; path?: string } | null;
       switch (data?.type) {
+        case "tvlog:page-fresh":
+          if (data.path) refreshPage(data.path);
+          break;
+        case "tvlog:page-reload":
+          window.location.reload();
+          break;
         case "tvlog:saved":
           if (data.savedAt) setSavedAt(data.savedAt);
           break;
@@ -64,7 +95,10 @@ export default function OfflineIndicator() {
     // Messages sent before this listener existed are queued until start().
     sw.startMessages?.();
     sw.controller?.postMessage({ type: "hello" });
-    return () => sw.removeEventListener("message", onMessage);
+    return () => {
+      sw.removeEventListener("message", onMessage);
+      stopWaiting();
+    };
   }, [router]);
 
   // While showing a saved copy, check for the server now and then (and when

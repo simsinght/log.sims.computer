@@ -7,6 +7,9 @@ import type { HistorySeasonsPage } from "@/lib/historySeasons";
 import { bingeStage, countLabel, paceLabel, type ShowStats } from "@/lib/showStats";
 import BingeBadge, { AsAiredBadge, drawsOutside } from "@/components/BingeBadge";
 import HistoryNoteGlyph from "@/components/HistoryNoteGlyph";
+import { FavoriteMark } from "@/components/FavoriteMark";
+import { StarIcon } from "@/components/ui/icons/StarIcon";
+import { starsLabel } from "@/lib/ratings";
 import { seasonHref, showHref } from "@/lib/routes";
 import { UNDATED_LABEL, groupByTimeBucket } from "@/lib/timeBuckets";
 import { watchRangeLines } from "@/lib/watchRange";
@@ -14,6 +17,7 @@ import type { WatchPrecision } from "@/lib/watchDate";
 import { useHistoryView } from "@/components/HistoryView";
 import { FilterStatus, PagedEmpty, PagedRows, listTop, useKeptPages, usePagedLoad } from "@/components/HistoryPaging";
 import { useRestoredList } from "@/lib/useHistorySnapshot";
+import { seasonRepeatsShow } from "@/lib/seasonTitle";
 import { smallSectionHeading } from "@/components/ui/headings";
 import { Poster, THUMB_POSTER_BOX } from "@/components/ui/Poster";
 
@@ -40,6 +44,10 @@ interface RollupRow {
   stats: ShowStats;
   // One of your logs in it has a note (what its page's Notes section lists).
   hasNote?: boolean;
+  // Your rating of it (1-10): the season's own on Seasons, the show's on Shows.
+  rating?: number;
+  // One of your favorites itself.
+  favorite?: boolean;
 }
 
 function RollupItem({
@@ -79,6 +87,15 @@ function RollupItem({
             {/* A note of yours in here (the Episodes rows' glyph, after the
                 same second line); the page the row opens lists it. */}
             {row.hasNote && <HistoryNoteGlyph />}
+            {row.favorite && <FavoriteMark />}
+            {/* Your rating, compact: one small neutral star and the value. */}
+            {row.rating !== undefined && (
+              <span className="flex shrink-0 items-center gap-0.5 tabular-nums text-gray-400" data-row-rating>
+                <StarIcon filled size={10} className="block" />
+                <span className="sr-only">Rated </span>
+                {starsLabel(row.rating)}
+              </span>
+            )}
           </p>
           {s.paceMs !== null && (
             // The binge drawing leaves its line, so that line can't clip; it is
@@ -143,6 +160,8 @@ const KINDS = {
           lastWatchedPrecision: x.lastWatchedPrecision,
           stats: x.stats,
           ...(x.hasNote ? { hasNote: true } : {}),
+          ...(x.rating ? { rating: x.rating } : {}),
+          ...(x.favorite ? { favorite: true } : {}),
         })),
         cursor: p.cursor,
       };
@@ -157,14 +176,20 @@ const KINDS = {
         rows: p.seasons.map((x) => ({
           key: `${x.tmdbId}:${x.season}`,
           href: seasonHref(x.tmdbId, x.season),
-          title: x.title,
+          // A season named after the show ("Show 2") stands alone.
+          title: seasonRepeatsShow(x.title, x.seasonName) ? x.seasonName : x.title,
           // A specials row's count already says "3 specials".
-          season: x.season === 0 ? undefined : x.seasonName,
+          season:
+            x.season === 0 || seasonRepeatsShow(x.title, x.seasonName)
+              ? undefined
+              : x.seasonName,
           posterUrl: x.posterUrl,
           lastWatchedAt: x.lastWatchedAt,
           lastWatchedPrecision: x.lastWatchedPrecision,
           stats: x.stats,
           ...(x.hasNote ? { hasNote: true } : {}),
+          ...(x.rating ? { rating: x.rating } : {}),
+          ...(x.favorite ? { favorite: true } : {}),
         })),
         cursor: p.cursor,
       };

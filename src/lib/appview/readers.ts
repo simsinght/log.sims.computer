@@ -74,6 +74,8 @@ import { ownFriendsNotesFor } from "@/lib/friendsNotes/server";
 import { privateNotesFor } from "@/lib/privateNotesIndex";
 import type { RawRecord, Store } from "./store";
 import { listFavorites } from "@/lib/atproto/favorites";
+import { getRatingRecord } from "@/lib/atproto/ratings";
+import { ratingRkey, type Rating, type RatingSubject } from "@/lib/ratings";
 import { ownListView, pdsPublicRecords, type OwnListView } from "@/lib/atproto/lists";
 import {
   LIST_COLLECTION,
@@ -103,6 +105,7 @@ import {
   type FilterView,
 } from "@/lib/historySearch";
 import { readerLog } from "@/lib/config";
+import { ensureShowMeta } from "@/lib/showMetaFill";
 import { flagGroups, notedGroups } from "@/lib/historyNotesCore";
 import { byCount, byRecency, type TagUse } from "@/lib/tags";
 
@@ -434,11 +437,105 @@ async function matchFiltered(
   filter: HistoryFilter,
   view: FilterView,
 ): Promise<{ all: EpisodeWatch[]; matched: EpisodeWatch[] }> {
-  const [titles, binge] = await Promise.all([
+  const [titles, binge, genreShows] = await Promise.all([
     filter.q ? loadTitles(watches) : undefined,
     filter.binge ? bingeLevelsFor(did, key, watches) : undefined,
+    filter.genres.length > 0 ? genreShowsFor(did, filter.genres) : undefined,
   ]);
-  return { all: watches, matched: matchWatches(watches, filter, { titles, binge }, view) };
+  const ratings = filter.rating !== null ? ratingValuesFor(did) : undefined;
+  const favorites = filter.liked ? favoriteKeysFor(did) : undefined;
+  return { all: watches, matched: matchWatches(watches, filter, { titles, binge, genreShows, ratings, favorites }, view) };
+}
+
+/**
+ * `did`'s favorites as record keys ("<id>", "<id>-s<n>", "<id>-s<n>e<m>"):
+ * History's Liked filter and row hearts. The appview's favorites table, once
+ * it holds the account's favorites (favoritesIndexedAt); none otherwise. No
+ * PDS read.
+ */
+export function favoriteKeysFor(did: string): Set<string> {
+  const store = getStore();
+  try {
+    if (!store || store.getAccount(did)?.favoritesIndexedAt == null) return new Set();
+    return new Set(store.favorites(did).map((f) => f.rkey));
+  } catch (err) {
+    noteIndexReadFailure(err);
+    return new Set();
+  }
+}
+
+/** Whether the index holds `did`'s favorites (the sheet offers Liked only then). */
+export function favoritesIndexed(did: string): boolean {
+  try {
+    return getStore()?.getAccount(did)?.favoritesIndexedAt != null;
+  } catch (err) {
+    noteIndexReadFailure(err);
+    return false;
+  }
+}
+
+/**
+ * `did`'s ratings (key -> 1-10) for History's rating filter: one range of
+ * the appview's ratings table, once it holds the account's ratings
+ * (ratingsIndexedAt). No PDS read: without the index, none (nothing passes
+ * the filter; the sheet only offers it when ratingsIndexed says yes).
+ */
+export function ratingValuesFor(did: string): Map<string, number> {
+  const store = getStore();
+  try {
+    if (!store || store.getAccount(did)?.ratingsIndexedAt == null) return new Map();
+    return store.ratingValues(did);
+  } catch (err) {
+    noteIndexReadFailure(err);
+    return new Map();
+  }
+}
+
+/** Whether the index holds `did`'s ratings (History's sheet offers the Rating filter only then). */
+export function ratingsIndexed(did: string): boolean {
+  try {
+    return getStore()?.getAccount(did)?.ratingsIndexedAt != null;
+  } catch (err) {
+    noteIndexReadFailure(err);
+    return false;
+  }
+}
+
+/**
+ * The account's shows carrying every genre in `genres` (AND): one query of
+ * the appview's show_genres, after making sure its shows have metadata
+ * (ensureShowMeta: bounded, on demand). No appview: none.
+ */
+async function genreShowsFor(did: string, genres: readonly string[]): Promise<Set<string>> {
+  const store = getStore();
+  if (!store) return new Set();
+  try {
+    await ensureShowMeta(store, did);
+    return store.showsWithGenres(did, genres);
+  } catch (err) {
+    noteIndexReadFailure(err);
+    return new Set();
+  }
+}
+
+/**
+ * `did`'s genres for the filter (most of their shows first), with counts of
+ * their shows: the same index, own history or someone else's (the caller
+ * decides whose may be asked). Null without an appview.
+ */
+export async function historyGenres(
+  did: string,
+): Promise<{ genres: { genre: string; name: string; shows: number }[]; names: Record<string, string> } | null> {
+  const store = getStore();
+  if (!store) return null;
+  try {
+    await ensureShowMeta(store, did);
+    // `names`: every genre the index can name, for a chosen one (a URL's) with no shows here.
+    return { genres: store.genreCounts(did), names: store.genreNames() };
+  } catch (err) {
+    noteIndexReadFailure(err);
+    return null;
+  }
 }
 
 /** The caller's logs that pass `filter` on `view` (see matchWatches). */
@@ -658,6 +755,36 @@ export async function favorites(agent: Caller): Promise<Favorite[]> {
   );
 }
 
+/**
+ * The account's own rating of one subject (a show or a season), or null.
+ * Index: the ratings table, once a re-read that included at.stim.tv.rating
+ * has completed for the account (ratingsIndexedAt). PDS: one getRecord at
+ * the subject's key (the key is the subject). Public repo under either
+ * routing, like favorites.
+ */
+export async function ownRating(agent: Caller, subject: RatingSubject): Promise<Rating | null> {
+  const did = agent.did;
+  const store = ratingsStore(did);
+  return indexOrPds(
+    "rating",
+    store,
+    (store) => store.ratingOf(did, ratingRkey(subject)),
+    async () => (await getRatingRecord(agent, did, subject))?.rating ?? null,
+  );
+}
+
+/** The store when it holds `did`'s ratings (ratingsIndexedAt), else null. */
+function ratingsStore(did: string): Store | null {
+  const store = readyStore(did);
+  try {
+    if (store && store.getAccount(did)?.ratingsIndexedAt == null) return null;
+  } catch (err) {
+    noteIndexReadFailure(err);
+    return null;
+  }
+  return store;
+}
+
 /** The store when it holds `did`'s favorites (favoritesIndexedAt), else null. */
 function favoritesStore(did: string): Store | null {
   const store = readyStore(did);
@@ -828,24 +955,28 @@ export async function watching(agent: Caller, routing: RecordRouting): Promise<W
     store,
     (store) => {
       const now = Date.now();
-      const { items, lastWatched, recentAdds } = watchingInputsFromIndex(store, did, now);
+      const { items, lastWatched, recentAdds, olderLastWatched } = watchingInputsFromIndex(store, did, now);
       const knownTmdbIds = store
         .knownTvIds(did)
         .map(Number)
         .filter((id) => Number.isInteger(id) && id > 0);
       const flags = store.homeFlags(did);
-      return watchingFrom(items, lastWatched, now, recentAdds).then((r) => ({ ...r, knownTmdbIds, ...flags }));
+      return watchingFrom(items, lastWatched, now, recentAdds, olderLastWatched).then((r) => ({ ...r, knownTmdbIds, ...flags }));
     },
     () => getWatching(agent, did, routing.diary),
   );
 }
 
 export function watchingInputsFromIndex(store: Store, did: string, nowMs: number = Date.now()) {
-  const lastWatched = new Map<number, number>();
-  for (const r of store.lastDatedTvWatchesSince(did, watchingCutoffMs(nowMs))) {
-    const id = Number(r.tmdbId);
-    if (Number.isInteger(id) && id > 0) lastWatched.set(id, r.lastMs);
-  }
+  const lastWatchedSince = (sinceMs: number) => {
+    const out = new Map<number, number>();
+    for (const r of store.lastDatedTvWatchesSince(did, sinceMs)) {
+      const id = Number(r.tmdbId);
+      if (Number.isInteger(id) && id > 0) out.set(id, r.lastMs);
+    }
+    return out;
+  };
+  const lastWatched = lastWatchedSince(watchingCutoffMs(nowMs));
   // Currently Watching plus the watchlist (a watchlisted show with watched
   // episodes is in progress too: toCurrentlyWatching picks), merged back
   // into listRecords order (newest rkey first) as the PDS scan meets them.
@@ -854,7 +985,14 @@ export function watchingInputsFromIndex(store: Store, did: string, nowMs: number
     a.rkey < b.rkey ? 1 : a.rkey > b.rkey ? -1 : 0,
   );
   // Recent watchlist adds come from the same rows: no extra query.
-  return { items: toCurrentlyWatching(items), lastWatched, recentAdds: toRecentWatchlistAdds(watchlist, watchlistAddsSinceMs(nowMs)) };
+  return {
+    items: toCurrentlyWatching(items),
+    lastWatched,
+    recentAdds: toRecentWatchlistAdds(watchlist, watchlistAddsSinceMs(nowMs)),
+    // Next up's floor only (fewer than four cards): the same query over the
+    // whole history, run only then.
+    olderLastWatched: () => lastWatchedSince(0),
+  };
 }
 
 /**

@@ -80,6 +80,11 @@ export const COUNTERS = [
   "friendsNotes.membersRemoved",
   "friendsNotes.reconcileMs",
   "friendsNotes.renders",
+  // The Notes section / "Watched by" of show, season and episode pages (src/lib/notesHere.ts).
+  "notesHere.publicRows",
+  "notesHere.publicReadFailures",
+  "notesHere.watchers",
+  "notesHere.watchersReadFailures",
   "friendsNotes.renderTimeouts",
   "friendsNotes.renderMs",
   "friendsNotes.shown",
@@ -157,8 +162,14 @@ export const COUNTERS = [
   "discover.trendingOnly",
   "discover.dismissed",
   "discover.ms",
+  // The home's Next up: shows taken out ("Remove from Next up") and put
+  // back (its Undo), as counts (src/app/api/next-up/hidden).
+  "nextUp.removed",
+  "nextUp.restored",
   // Appview store (src/lib/appview/store.ts, service.ts)
   "appview.writeTx",
+  "showMeta.fillRuns",
+  "showMeta.filled",
   "appview.writeTxMs",
   "appview.writeTxFailed",
   "appview.writeThrough",
@@ -182,6 +193,9 @@ export const COUNTERS = [
   "preview.renderMs",
   "preview.cardFallbacks", // the static default card instead (rate, queue, no data, render failure)
   "preview.lookupsRefused", // a preview's TMDB / profile lookup refused by its budget
+  "preview.profileBackdropFavorites", // a profile card drawn over its favorites' posters
+  "preview.profileBackdropRecent", // ... over recent watches' posters only (no favorites)
+  "preview.profileCardsPlain", // ... with no posters (not in the index, nothing public, all failed)
   "preview.noteLookups", // a public note's preview read (index + caches only)
   "preview.noteTmdbMisses", // ... drawn without its show: not in the TMDB cache
   // Signed-out pages (src/lib/signedOut.ts, src/app/preview): full renders
@@ -214,6 +228,10 @@ export const COUNTERS = [
   "import.stopped",
   // Retry passes of imports that ended a pass with transient write failures.
   "import.retryPasses",
+  // Ratings the import created, and ratings it left out because the
+  // account's sign-in can't write ratings yet (counts only).
+  "import.ratingsWritten",
+  "import.ratingsNeedSignIn",
   // Sign-in sessions (src/lib/atproto/agent.ts, /api/auth/expired): every
   // failed restore of an OAuth session by class, every cookie cleared
   // because of one, and every "try again" page shown instead of signing

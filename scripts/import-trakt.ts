@@ -10,6 +10,9 @@
  *   - each custom Trakt list that holds a show as a tvlog custom list (a
  *     social.popfeed.feed.list + one listItem per show; src/lib/lists.ts).
  *     --lists-only writes just those.
+ *   - one at.stim.tv.rating per show or season rating the account doesn't
+ *     have yet (key <tmdbId> or <tmdbId>-s<season>; an existing rating is
+ *     never overwritten). --ratings-only writes just those.
  *
  * TV only, like the web importer: movie plays and movie watchlist entries are
  * always left out (and counted).
@@ -58,16 +61,18 @@ interface Args {
   dryRun: boolean;
   yes: boolean;
   listsOnly: boolean;
+  ratingsOnly: boolean;
 }
 
 function parseArgs(argv: string[]): Args {
-  const args: Args = { input: "", dryRun: false, yes: false, listsOnly: false };
+  const args: Args = { input: "", dryRun: false, yes: false, listsOnly: false, ratingsOnly: false };
   const positional: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--dry-run") args.dryRun = true;
     else if (a === "--yes" || a === "-y") args.yes = true;
     else if (a === "--lists-only") args.listsOnly = true;
+    else if (a === "--ratings-only") args.ratingsOnly = true;
     else if (a === "--handle") args.handle = argv[++i];
     else if (a === "--password") args.password = argv[++i];
     else if (a === "--limit") args.limit = Number(argv[++i]);
@@ -76,6 +81,7 @@ function parseArgs(argv: string[]): Args {
     else positional.push(a);
   }
   args.input = positional[0] ?? "";
+  if (args.listsOnly && args.ratingsOnly) throw new Error("--lists-only and --ratings-only can't be combined");
   return args;
 }
 
@@ -147,6 +153,13 @@ function printPlan(counts: ImportCounts): void {
   if (l.private > 0) console.log(`  private on Trakt:              ${l.private} (tvlog lists are public)`);
   if (l.overLimit + l.showsOverLimit > 0)
     console.log(`  over the limits:               ${l.overLimit} lists, ${l.showsOverLimit} shows`);
+  const r = counts.ratings;
+  console.log(`  ratings:                       ${r.shows} shows, ${r.seasons} seasons`);
+  console.log(`  ratings to create:             ${r.toCreate} (+${r.existing} already rated)`);
+  if (r.needSignIn > 0) console.log(`  ratings left out:              ${r.needSignIn} (this sign-in can't write ratings)`);
+  console.log(
+    `  ratings left out of the export: ${r.episodesSkipped} episode, ${r.moviesSkipped} movie, ${r.noTmdb} without a TMDB id, ${r.invalid} not 1-10`,
+  );
   console.log(`  TMDB detail calls:             ${counts.tmdbCallsNeeded}`);
 }
 
@@ -159,7 +172,7 @@ async function run(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   if (!args.input) {
     throw new Error(
-      "Usage: node scripts/import-trakt.ts <zip-or-dir> --handle <h> --password <p> [--limit N] [--since ISO] [--lists-only] [--dry-run] [--yes]",
+      "Usage: node scripts/import-trakt.ts <zip-or-dir> --handle <h> --password <p> [--limit N] [--since ISO] [--lists-only | --ratings-only] [--dry-run] [--yes]",
     );
   }
   const handle = args.handle ?? process.env.ATP_TEST_HANDLE;
@@ -208,8 +221,8 @@ async function run(): Promise<void> {
   }
 
   const plan = await computePlan(agent, did, parsed, {
-    // --lists-only never looks the history's shows up.
-    prefetch: !args.listsOnly,
+    // --lists-only and --ratings-only never look the history's shows up.
+    prefetch: !args.listsOnly && !args.ratingsOnly,
     log: (m) => console.log(m),
   });
   printPlan(plan.counts);
@@ -230,7 +243,7 @@ async function run(): Promise<void> {
   }
 
   const result = await executeImport(agent, did, plan, {
-    scope: args.listsOnly ? "lists" : "all",
+    scope: args.listsOnly ? "lists" : args.ratingsOnly ? "ratings" : "all",
     log: (m) => console.log(m),
   });
 
@@ -240,6 +253,7 @@ async function run(): Promise<void> {
   console.log(`  watch records written: ${result.watchesWritten}`);
   console.log(`  watchlist items written: ${result.watchlistWritten}`);
   console.log(`  custom lists created: ${result.listsCreated}; shows added to lists: ${result.listShowsWritten}`);
+  console.log(`  ratings written: ${result.ratingsWritten}`);
   console.log(
     `  watch records skipped (already present): ${result.watchesSkipped}`,
   );

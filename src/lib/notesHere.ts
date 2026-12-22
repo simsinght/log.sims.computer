@@ -1,0 +1,286 @@
+/**
+ * The Notes section and "Watched by" line of show, season and episode pages
+ * (src/components/NotesHere.tsx), and the full notes page
+ * (/show/<id>/notes). Server only.
+ *
+ * All: public notes by everyone the index knows (peopleHereStore.
+ *   publicNotesHere: the public diary of accounts indexed here, else the
+ *   recent public logs of followed accounts in network_logs).
+ * Following: the people the viewer follows on tvlog (the Activity row's
+ *   `follows`, as Watched by): their public notes, plus friends-only notes
+ *   of those who are mutuals, the existing path (friendNotesForPage:
+ *   metadata from friend_notes, text fetched with the viewer's own
+ *   credential, mutuality checked again after the fetch, never stored in
+ *   SQLite). The page renders the public rows first; the friends-only ones
+ *   join when they arrive (NotesTabs).
+ * You: the viewer's own notes (getShowDiaryWatches, as before).
+ * Watched by: the people the viewer follows on tvlog (the Activity row's
+ * audience, one-way) who logged it publicly; index only, no PDS call.
+ *
+ * Every failure degrades to nothing. Metrics carry counts only.
+ */
+import type { Agent } from "@atproto/api";
+import { getStore } from "@/lib/appview/service";
+import { friendNotesForPage, accountHandle } from "@/lib/friendsNotes/server";
+import { profilesFor } from "@/lib/friends/server";
+import { friendName } from "@/lib/friends/feed";
+import { handleAsName } from "@/lib/displayName";
+import { count } from "@/lib/metrics/counters";
+import { getShowDiaryWatches } from "@/lib/showNotes";
+import { getSeasonEpisodes } from "@/lib/tmdb";
+import type { EpisodeWatch } from "@/lib/watchIndex";
+import type { HereNote } from "@/lib/notesHereCore";
+import { ratingRkey } from "@/lib/ratings";
+import { favoriteKind } from "@/lib/favorites";
+export { PREVIEW_ROWS, mergeNotes, previewRows, type HereNote } from "@/lib/notesHereCore";
+
+
+export interface Where {
+  tmdbId: number;
+  season?: number;
+  episode?: number;
+}
+
+
+// How many rows each source reads for the preview (enough to pick three
+// people when one wrote a lot).
+const PREVIEW_READ = 12;
+// The full page's slice, and how far it reads.
+export const PAGE_ROWS = 30;
+const FULL_LIMIT = 300;
+
+function store() {
+  try {
+    return getStore();
+  } catch {
+    return null;
+  }
+}
+
+// "S2 · E4 — Title" (just "S2 · E4" when TMDB has no title for it).
+function episodeLabel(season: number, episode: number, name?: string): string {
+  const base = `S${season} · E${episode}`;
+  const trimmed = name?.trim();
+  return trimmed ? `${base} — ${trimmed}` : base;
+}
+
+async function episodeNames(tmdbId: number, seasons: number[]): Promise<Map<string, string>> {
+  const names = new Map<string, string>();
+  await Promise.all(
+    [...new Set(seasons)].map(async (s) => {
+      const eps = await getSeasonEpisodes(tmdbId, s).catch(() => []);
+      for (const e of eps) names.set(`${s}-${e.episodeNumber}`, e.name);
+    }),
+  );
+  return names;
+}
+
+type Store = NonNullable<ReturnType<typeof store>>;
+
+async function withNames(
+  st: Store,
+  where: Where,
+  rows: { did: string; rkey: string; season: number; episode: number; note: string; watchedMs: number }[],
+): Promise<HereNote[]> {
+  if (rows.length === 0) return [];
+  const onEpisode = where.episode !== undefined;
+  const [profiles, names] = await Promise.all([
+    profilesFor([...new Set(rows.map((r) => r.did))], 800).catch(() => new Map()),
+    onEpisode ? Promise.resolve(new Map<string, string>()) : episodeNames(where.tmdbId, rows.map((r) => r.season)),
+  ]);
+  return rows.map((r) => {
+    const p = profiles.get(r.did) ?? null;
+    const handle = p?.handle ?? accountHandle(st, r.did);
+    return {
+      key: `${r.did}/${r.rkey}`,
+      author: r.did,
+      rkey: r.rkey,
+      text: r.note,
+      at: new Date(r.watchedMs).toISOString(),
+      name: friendName(p) ?? handleAsName(handle) ?? "Someone",
+      avatar: p?.avatar ?? null,
+      home: "public" as const,
+      ...(!onEpisode ? { label: episodeLabel(r.season, r.episode, names.get(`${r.season}-${r.episode}`)) } : {}),
+    };
+  });
+}
+
+/**
+ * Public notes here, newest first: by everyone the index knows ("all") or
+ * by the people the viewer follows on tvlog ("following"). One SQLite read
+ * per source along an index with a LIMIT, then cached profiles. Never
+ * rejects.
+ */
+export async function publicNotesHere(
+  viewer: string | null,
+  where: Where,
+  audience: "all" | "following",
+  full = false,
+): Promise<HereNote[]> {
+  const st = store();
+  if (!st || (audience === "following" && !viewer)) return [];
+  try {
+    const rows = st.publicNotesHere(viewer, where, full ? FULL_LIMIT : PREVIEW_READ, audience);
+    const items = await withNames(st, where, rows);
+    count("notesHere.publicRows", items.length);
+    return items;
+  } catch {
+    count("notesHere.publicReadFailures");
+    return [];
+  }
+}
+
+/**
+ * Friends-only notes here (the Following tab's other half): by the
+ * viewer's current mutuals, read with the viewer's own credential
+ * (friendNotesForPage: its own time budget; mutuality rechecked after the
+ * fetch; text never stored). Never rejects.
+ */
+export async function friendsOnlyHere(opts: {
+  agent: Agent;
+  viewer: string;
+  access: "ok" | "reauth" | "unavailable" | undefined;
+  where: Where;
+  guest?: () => Promise<boolean>;
+  full?: boolean;
+}): Promise<{ items: HereNote[]; needsGrant: boolean; more: boolean }> {
+  try {
+    const onEpisode = opts.where.episode !== undefined;
+    const r = await friendNotesForPage({
+      agent: opts.agent,
+      viewer: opts.viewer,
+      access: opts.access,
+      where: opts.where,
+      guest: opts.guest,
+      ...(opts.full ? { perPage: 40 } : {}),
+    });
+    const names = onEpisode
+      ? new Map<string, string>()
+      : await episodeNames(opts.where.tmdbId, r.items.flatMap((it) => (it.season === null ? [] : [it.season])));
+    const items: HereNote[] = r.items.map((it) => ({
+      key: `${it.did}/${it.rkey}`,
+      author: it.did,
+      rkey: it.rkey,
+      text: it.text,
+      at: new Date(it.updatedMs || Date.now()).toISOString(),
+      name: it.name,
+      avatar: it.avatar,
+      home: "friends" as const,
+      ...(!onEpisode && it.season !== null && it.episode !== null
+        ? { label: episodeLabel(it.season, it.episode, names.get(`${it.season}-${it.episode}`)) }
+        : {}),
+    }));
+    return { items, needsGrant: r.needsGrant, more: r.more };
+  } catch {
+    return { items: [], needsGrant: false, more: false };
+  }
+}
+
+/**
+ * The viewer's own notes as rows among other people's (the All tab): all of
+ * them, public, friends-only and private (only the viewer sees this page's
+ * All with them), headed by the viewer's name and avatar like everyone's,
+ * and marked `own` so a non-public one says where it is kept.
+ */
+export async function ownAsAuthor(viewer: string, mine: readonly HereNote[]): Promise<HereNote[]> {
+  if (mine.length === 0) return [];
+  const st = store();
+  const p = (await profilesFor([viewer], 800).catch(() => new Map())).get(viewer) ?? null;
+  const handle = p?.handle ?? (st ? accountHandle(st, viewer) : null);
+  const name = friendName(p) ?? handleAsName(handle) ?? "You";
+  return mine.map((m) => ({ ...m, name, avatar: p?.avatar ?? null, own: true }));
+}
+
+/** The viewer's own notes here, newest watch first. */
+export async function ownNotesHere(
+  author: string,
+  where: Where,
+  diary?: Promise<EpisodeWatch[]>,
+): Promise<HereNote[]> {
+  const watches = (await (diary ?? getShowDiaryWatches(where.tmdbId, "notes"))).filter(
+    (w) =>
+      w.note &&
+      (where.season === undefined || w.season === where.season) &&
+      (where.episode === undefined || w.episode === where.episode),
+  );
+  if (watches.length === 0) return [];
+  const names = where.episode !== undefined ? new Map<string, string>() : await episodeNames(where.tmdbId, watches.map((w) => w.season));
+  return watches
+    .map((w) => ({
+      key: w.rkey,
+      author,
+      rkey: w.rkey,
+      text: w.note as string,
+      at: w.watchedAt,
+      ...(w.watchedAtPrecision ? { atPrecision: w.watchedAtPrecision } : {}),
+      home: (w.notePrivate ? "private" : w.noteFriends ? "friends" : "public") as HereNote["home"],
+      ...(where.episode === undefined ? { label: episodeLabel(w.season, w.episode, names.get(`${w.season}-${w.episode}`)) } : {}),
+      ...(w.tags && w.tags.length > 0 ? { tags: w.tags } : {}),
+    }))
+    .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+}
+
+/**
+ * "Watched by" (the avatar stack beside the title on show and episode
+ * pages) is held back for now: off, nothing renders and its query never
+ * runs. One line to bring it back.
+ */
+export const WATCHED_BY_ENABLED = true;
+
+export interface Watcher {
+  did: string;
+  name: string;
+  handle: string | null;
+  avatar: string | null;
+  lastAt: string;
+  // Their note on it (an episode page), when they wrote a public one.
+  noteRkey: string | null;
+  // Their own rating of this very subject (1-10; no inheritance), when the
+  // index holds one, and whether it is one of their favorites.
+  rating?: number;
+  favorite?: boolean;
+}
+
+/**
+ * "Watched by": the people the viewer follows on tvlog who logged this
+ * publicly (a show: any episode of it), newest first, at most 50, and how
+ * many in all. Index only; names from the cached profiles.
+ */
+export async function watchedByHere(viewer: string, where: Where): Promise<{ people: Watcher[]; total: number }> {
+  const st = store();
+  if (!st) return { people: [], total: 0 };
+  try {
+    const { rows, total } = st.watchersHere(viewer, where, 50);
+    if (rows.length === 0) return { people: [], total: 0 };
+    const profiles = await profilesFor(rows.map((r) => r.did), 800).catch(() => new Map());
+    const people = rows.map((r) => {
+      const p = profiles.get(r.did) ?? null;
+      const handle = p?.handle ?? accountHandle(st, r.did);
+      return {
+        did: r.did,
+        name: friendName(p) ?? handleAsName(handle) ?? "Someone",
+        handle,
+        avatar: p?.avatar ?? null,
+        lastAt: new Date(r.lastMs).toISOString(),
+        noteRkey: r.noteRkey,
+      };
+    });
+    // Their rating and heart of this subject: two index queries for the
+    // whole list (the ratings and favorites tables; no PDS read).
+    const subject = { tmdbId: where.tmdbId, season: where.season ?? null, episode: where.season === undefined ? null : (where.episode ?? null) };
+    const key = ratingRkey(subject);
+    const dids = people.map((p) => p.did);
+    const ratings = st.ratingsOfSubject(dids, key);
+    const hearts = st.favoritedBy(dids, key, favoriteKind(subject));
+    const marked = people.map((p) => ({
+      ...p,
+      ...(ratings.has(p.did) ? { rating: ratings.get(p.did) } : {}),
+      ...(hearts.has(p.did) ? { favorite: true } : {}),
+    }));
+    count("notesHere.watchers", total);
+    return { people: marked, total };
+  } catch {
+    count("notesHere.watchersReadFailures");
+    return { people: [], total: 0 };
+  }
+}

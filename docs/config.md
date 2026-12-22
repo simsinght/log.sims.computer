@@ -74,7 +74,7 @@ file. It also fails when the code reads a name this table doesn't list. Producti
 | `NEXT_PHASE` | `phase-production-build` during `next build` (the session-secret rule doesn't apply there) | `src/lib/sessionOptions.ts` |
 | `NEXT_RUNTIME` | `nodejs` or `edge`; instrumentation starts the server subsystems on `nodejs` only | `src/instrumentation.ts` |
 | `TVLOG_BUILD_ID` | Generated per `next build` in `next.config.ts` and inlined; can be preset to pin it | `next.config.ts`, `src/lib/offlineHeaders.ts`, `config.ts` `buildInfo()` |
-| `TVLOG_COMMIT` | The commit a build was made from (short SHA), set in `next.config.ts` from `GIT_SHA` or `git rev-parse` and inlined; shown in Settings and `/api/healthz` (`build`) | `next.config.ts`, `config.ts` `buildInfo()` |
+| `TVLOG_COMMIT` | The commit a build was made from (short SHA), set in `next.config.ts` from `GIT_SHA` or `git rev-parse` and inlined; reported by `/api/healthz` (`build`) | `next.config.ts`, `config.ts` `buildInfo()` |
 | `GIT_SHA` | Build arg / env at `next build`: the commit being built, for builds without `.git` (the Docker image: `--build-arg GIT_SHA=$(git rev-parse --short HEAD)`); "unknown" if unset there | `next.config.ts`, `infra/Dockerfile` |
 
 The preview script (`.aviator/scripts/preview-setup.sh`) also exports `NEXT_PUBLIC_BASE_URL`, which nothing in `src/` reads.

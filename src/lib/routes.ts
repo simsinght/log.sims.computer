@@ -96,3 +96,20 @@ export function noteHref(author: string, rkey: string): string {
 export function tagHistoryHref(tag: string): string {
   return `/history?${new URLSearchParams({ tag: tag.toLowerCase() })}`;
 }
+
+/**
+ * Every note on a show, one season or one episode (the Notes section's
+ * "All notes"): `who` picks the tab: everyone's, the people you follow, or
+ * your own.
+ */
+export function notesHref(
+  tmdbId: number,
+  opts: { season?: number; episode?: number; who?: "all" | "following" | "you" } = {},
+): string {
+  const p = new URLSearchParams();
+  if (opts.season !== undefined) p.set("season", String(opts.season));
+  if (opts.season !== undefined && opts.episode !== undefined) p.set("episode", String(opts.episode));
+  if (opts.who) p.set("who", opts.who);
+  const qs = p.toString();
+  return `/show/${tmdbId}/notes${qs ? `?${qs}` : ""}`;
+}

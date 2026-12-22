@@ -20,6 +20,7 @@ import {
   type Favorite,
 } from "../favorites.ts";
 import { FOLLOW_COLLECTION, toFollow, type Follow } from "../follows.ts";
+import { RATING_COLLECTION, toRating, type Rating } from "../ratings.ts";
 import { cleanDisplayName } from "../displayName.ts";
 
 // The collections the appview indexes. Strings duplicated from
@@ -40,6 +41,8 @@ export const FOLLOW = FOLLOW_COLLECTION;
 // indexed for its displayName only (the members directory's tvlog name).
 // Same string as src/lib/atproto/diaryMode.ts SETTINGS_COLLECTION.
 export const SETTINGS = "at.stim.tv.settings";
+// Ratings of shows and seasons: public-repo records too (src/lib/ratings.ts).
+export const RATING = RATING_COLLECTION;
 export const SETTINGS_KEY = "self";
 
 export const INDEXED_COLLECTIONS = [
@@ -52,12 +55,13 @@ export const INDEXED_COLLECTIONS = [
   FAVORITE_EPISODE,
   FOLLOW,
   SETTINGS,
+  RATING,
 ] as const;
 export type IndexedCollection = (typeof INDEXED_COLLECTIONS)[number];
 
 // Collections that can appear on the public firehose (Jetstream). The shared
 // watchlist only ever lives in a space.
-export const PUBLIC_COLLECTIONS = [WATCH, LIST_ITEM, LIST, FAVORITE, FAVORITE_SEASON, FAVORITE_EPISODE, FOLLOW, SETTINGS] as const;
+export const PUBLIC_COLLECTIONS = [WATCH, LIST_ITEM, LIST, FAVORITE, FAVORITE_SEASON, FAVORITE_EPISODE, FOLLOW, SETTINGS, RATING] as const;
 
 export function isIndexedCollection(c: string): c is IndexedCollection {
   return (INDEXED_COLLECTIONS as readonly string[]).includes(c);
@@ -284,4 +288,14 @@ export function deriveSettingsName(rkey: string, value: unknown): string | null 
   if (rkey !== SETTINGS_KEY) return undefined;
   if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
   return cleanDisplayName((value as Record<string, unknown>).displayName);
+}
+
+/**
+ * A at.stim.tv.rating record (src/lib/ratings.ts toRating): null for one the
+ * app can't use (bad subject, a rating outside 1-10, a key that isn't the
+ * subject's).
+ */
+export function deriveRating(rkey: string, value: unknown): Rating | null {
+  if (!rkey) return null;
+  return toRating(rkey, value);
 }

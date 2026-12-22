@@ -1,11 +1,14 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/route";
-import { getJob, interruptedImport, queuePosition, summaryFields } from "@/lib/import/job";
+import { getJob, interruptedImport, queuePosition, refreshPreparedRatings, summaryFields } from "@/lib/import/job";
 import { resumeOnVisit, storedImportStatus } from "@/lib/import/resume";
 
 export const runtime = "nodejs";
 
 export const GET = withAuth(async (agent) => {
+  // A waiting preview that left its ratings out for want of the rating
+  // grant: planned again now that this sign-in may have it.
+  await refreshPreparedRatings(agent, agent.did).catch(() => {});
   const job = getJob(agent.did);
   if (!job) {
     // A stored import not running here (src/lib/import/resume.ts): about to
@@ -44,6 +47,8 @@ export const GET = withAuth(async (agent) => {
           watchlistTotal: n(p.watchlistTotal),
           listsWritten: n(p.listsWritten),
           listsTotal: n(p.listsTotal),
+          ratingsWritten: n(p.ratingsWritten),
+          ratingsTotal: n(p.ratingsTotal),
           rateLimitedUntil: null,
           pausedReason: null,
         },
@@ -83,6 +88,8 @@ export const GET = withAuth(async (agent) => {
           watchlistTotal: job.progress.watchlistTotal,
           listsWritten: job.progress.listsWritten,
           listsTotal: job.progress.listsTotal,
+          ratingsWritten: job.progress.ratingsWritten,
+          ratingsTotal: job.progress.ratingsTotal,
           rateLimitedUntil: job.progress.rateLimitedUntil,
           pausedReason: job.progress.pausedReason,
         }
@@ -94,6 +101,10 @@ export const GET = withAuth(async (agent) => {
           watchesSkipped: job.result.watchesSkipped,
           listsCreated: job.result.listsCreated,
           listShowsWritten: job.result.listShowsWritten,
+          // Ratings created, and ratings left out because the sign-in
+          // can't write ratings (a token from before ratings existed).
+          ratingsWritten: job.result.ratingsWritten,
+          ratingsNeedSignIn: job.result.ratingsNeedSignIn,
           failures: job.result.failures,
           // Not written, as counts: refused by the server (permanent), still
           // failing after the retries (transient), and plays left out

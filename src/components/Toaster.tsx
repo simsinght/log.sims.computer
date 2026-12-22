@@ -50,7 +50,8 @@ export default function Toaster() {
       setVisible(false);
       // Next frame so the enter transition runs.
       timers.current.push(window.setTimeout(() => setVisible(true), 20));
-      const ms = DURATION_MS[detail.tone];
+      // A toast with something to tap stays as long as a warning does.
+      const ms = detail.action ? DURATION_MS.warning : DURATION_MS[detail.tone];
       timers.current.push(window.setTimeout(() => setVisible(false), ms));
       timers.current.push(window.setTimeout(() => setToast(null), ms + 300));
     };

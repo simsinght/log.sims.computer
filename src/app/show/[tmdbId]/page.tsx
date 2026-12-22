@@ -22,13 +22,15 @@ import FavoriteButton from "@/components/FavoriteButton";
 import AddToList from "@/components/AddToList";
 import { favoriteEpisodes, favoriteRkey } from "@/lib/favorites";
 import ShareButton from "@/components/ShareButton";
+import CopyHold from "@/components/CopyHold";
 import SeasonList from "@/components/SeasonList";
 import EpisodeList from "@/components/EpisodeList";
 import PeopleRow from "@/components/PeopleRow";
 import PersonEpisodes, {
   personEpisodeGroups,
 } from "@/components/PersonEpisodes";
-import { FriendNotes, ShowNotes } from "@/components/ShowNotes";
+import { NotesHere, WatchedBy } from "@/components/ShowNotes";
+import { WATCHED_BY_ENABLED } from "@/lib/notesHere";
 import { getShowWatchState } from "@/lib/showState";
 import { getShowDiaryWatches } from "@/lib/showNotes";
 import { firstWatchedAt } from "@/lib/watchIndex";
@@ -48,6 +50,8 @@ import { requireAgent } from "@/lib/requireAuth";
 import { Page } from "@/components/ui/Page";
 import { sectionHeading } from "@/components/ui/headings";
 import PosterLightbox from "@/components/PosterLightbox";
+import RatingButton from "@/components/RatingButton";
+import { ratingFor } from "@/lib/ratingState";
 
 export const dynamic = "force-dynamic";
 
@@ -62,7 +66,7 @@ export default async function ShowPage({
 }) {
   // Signed-in only (middleware redirects first; this also catches a cookie
   // whose OAuth session was wiped by a restart).
-  await requireAgent();
+  const agent = await requireAgent();
   const { tmdbId: raw } = await params;
   const tmdbId = parseRouteInt(raw, 1);
   if (tmdbId === null || !isConfigured()) notFound();
@@ -100,7 +104,7 @@ export default async function ShowPage({
 
   // The account state, the cast and (for a one-season show) the episodes are
   // independent; none of them may take the page down.
-  const [state, credits, inlineEpisodes, personFilter] = await Promise.all([
+  const [state, credits, inlineEpisodes, personFilter, rating] = await Promise.all([
     getShowWatchState(tmdbId, "show"),
     getShowCredits(tmdbId, show.creators).catch((err): ShowCredits => {
       console.error("[show] credits failed; rendering without them", {
@@ -133,12 +137,16 @@ export default async function ShowPage({
             return null;
           },
         ),
+    ratingFor(agent, { tmdbId, season: null, episode: null }),
   ]);
   const favorites = new Set(state.favorites);
   const showSubject = { tmdbId: show.tmdbId, season: null, episode: null };
-  // The heart, then "add to list" (src/components/AddToList.tsx), on the
-  // watchlist control's line.
-  const heart = (
+  // The controls, two rows: the watchlist control and "add to list"
+  // (src/components/AddToList.tsx); then the heart and your rating ("Rate"
+  // until there is one), heart first, as on the season page and in the
+  // rating sheet. A watched show has no watchlist control: "add to list"
+  // joins the second row rather than sit alone.
+  const heartAndRating = (
     <>
       <FavoriteButton
         subject={showSubject}
@@ -146,9 +154,21 @@ export default async function ShowPage({
         name={show.title}
         initial={favorites.has(favoriteRkey(showSubject))}
       />
-      <AddToList tmdbId={show.tmdbId} title={show.title} />
+      <RatingButton
+        subject={showSubject}
+        title={show.title}
+        subtitle={show.year}
+        initial={rating}
+        favorite={favorites.has(favoriteRkey(showSubject))}
+      />
     </>
   );
+  const addToList = <AddToList tmdbId={show.tmdbId} title={show.title} />;
+  const watchlistRow = state.listState !== null && state.listState !== "watched";
+  // The show's status, quiet, on the year line.
+  const status = state.listState === "watching" ? "Watching" : state.listState === "watched" ? "Watched" : null;
+  const yearLine = [show.year, status].filter(Boolean).join(" · ");
+
   // null (a regular, too many episodes, unknown person): the plain page.
   const personGroups = personFilter
     ? personEpisodeGroups(show, personFilter.episodes)
@@ -167,18 +187,18 @@ export default async function ShowPage({
       idPrefix="show-people"
       groups={[
         { id: "cast", label: "Cast", people: credits.cast },
-        { id: "crew", label: "Crew", people: credits.crew },
-        // Unfurled, the season page is out of the way, so its Guests group
+        // Unfurled, the season page is out of the way, so its Support group
         // lives here too (from the season response fetched above; no request).
         ...(unfurled && onlySeason
           ? [
               {
-                id: "guests",
-                label: "Guests",
+                id: "support",
+                label: "Support",
                 people: seasonGuestRow(tmdbId, onlySeason.seasonNumber, credits.cast),
               },
             ]
           : []),
+        { id: "crew", label: "Crew", people: credits.crew },
       ]}
     />
   );
@@ -205,29 +225,57 @@ export default async function ShowPage({
             {show.posterUrl && (
               <PosterLightbox url={show.posterUrl} largeUrl={tmdbImageUrl(show.posterPath, "w780")} alt={show.title} />
             )}
-            <div className="min-w-0">
-              <h1 className="text-2xl font-bold leading-tight tracking-tight sm:text-3xl">
+            {/* The title column takes the width up to Share, so the Watched by
+                stack sits at its right edge whatever the title's length. */}
+            <div className="min-w-0 flex-1">
+              <CopyHold
+                as="h1"
+                label={show.title}
+                items={[
+                  { label: "Copy title", copy: show.title },
+                  ...(show.year ? [{ label: "Copy title and year", copy: `${show.title} (${show.year})` }] : []),
+                  { label: "Search", href: `/search?q=${encodeURIComponent(show.title)}` },
+                ]}
+                className="text-2xl font-bold leading-tight tracking-tight sm:text-3xl"
+              >
                 {show.title}
-              </h1>
-              {show.year && (
-                <p className="mt-1 text-gray-400">{show.year}</p>
+              </CopyHold>
+              {/* The year, and on the same line, right-aligned, who you
+                  follow on tvlog watched it (the avatar stack; its 44px tap
+                  area hangs over the line without growing it). */}
+              {yearLine && (
+                <p className="mt-1 text-gray-400" data-year-line>
+                  {yearLine}
+                </p>
               )}
               {/* Beside the poster, under the year: the watchlist control
                   and the heart on one line. */}
               {state.signedIn && (
-                <div className="mt-3">
-                  {state.listState ? (
+                <div className="mt-3 space-y-3" data-show-controls>
+                  {watchlistRow && state.listState && (
                     <WatchlistButton
                       tmdbId={show.tmdbId}
                       title={show.title}
                       initialState={state.listState}
-                      extra={heart}
+                      extra={addToList}
                     />
-                  ) : (
-                    <div className="flex items-center gap-5">{heart}</div>
                   )}
+                  <div className="flex items-center gap-5">
+                    {heartAndRating}
+                    {!watchlistRow && addToList}
+                    {/* Trial: who you follow watched it, at the row's right
+                        end; nothing (and no space) without anyone. */}
+                    {WATCHED_BY_ENABLED && (
+                      <div className="-my-2.5 ml-auto flex">
+                        <Suspense fallback={null}>
+                          <WatchedBy tmdbId={show.tmdbId} what={show.title} />
+                        </Suspense>
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
+
             </div>
             {/* Level with the title's first line, at the column's right
                 edge; the 44px tap target is pulled back in. */}
@@ -241,9 +289,13 @@ export default async function ShowPage({
           {/* Filtered to a person, the episodes are the point: the overview
               is left out so they start above the fold. */}
           {show.overview && !personGroups && (
-            <p className="mt-4 text-sm leading-relaxed text-gray-300">
+            <CopyHold
+              label={`${show.title}, synopsis`}
+              items={[{ label: "Copy synopsis", copy: show.overview }]}
+              className="mt-4 text-sm leading-relaxed text-gray-300"
+            >
               {show.overview}
-            </p>
+            </CopyHold>
           )}
         </div>
 
@@ -306,13 +358,10 @@ export default async function ShowPage({
 
         {!unfurled && people}
 
-        {/* Streams in after the page: the first read builds the diary index. */}
+        {/* Notes: Friends | You. Streams in after the page (the first read
+            builds the diary index; friends' notes have a hard time budget). */}
         <Suspense fallback={null}>
-          <ShowNotes tmdbId={show.tmdbId} diary={diary} />
-        </Suspense>
-        {/* Friends' notes: their own boundary, a hard time budget, nothing on failure. */}
-        <Suspense fallback={null}>
-          <FriendNotes tmdbId={show.tmdbId} />
+          <NotesHere tmdbId={show.tmdbId} diary={diary} />
         </Suspense>
       </div>
     </Page>

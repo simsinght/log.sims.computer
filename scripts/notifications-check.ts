@@ -191,7 +191,7 @@ console.log("wiring (source)");
   check("a deleted follow retracts", /else retractFollow\(store, did, subject\)/.test(svc));
   check("backfill never notifies (commitStage is not hooked)", !/commitStage[\s\S]{0,200}notify/.test(svc));
   const store = src("src/lib/appview/store.ts");
-  check("v14 adds the tables (v15: replies)", /SOCIAL_MIGRATION,[\s\S]{0,200}REPLIES_MIGRATION,\s*\];/.test(store));
+  check("v14 adds the tables (v15: replies; later steps after)", /SOCIAL_MIGRATION,[\s\S]{0,200}REPLIES_MIGRATION,/.test(store) && /SHOW_META_MIGRATION,[\s\S]{0,200}RATINGS_MIGRATION,\s*\];/.test(store));
   const sql = src("src/lib/appview/socialStore.ts");
   check("notifications hold no text (DIDs, kind, the log rkey, times)", /CREATE TABLE notifications \(\s*recipient TEXT NOT NULL,\s*kind TEXT NOT NULL,\s*actor TEXT NOT NULL,\s*subject TEXT NOT NULL DEFAULT '',\s*created_ms INTEGER NOT NULL,\s*retracted_ms INTEGER,/.test(sql));
   const page = src("src/app/notifications/page.tsx");
@@ -245,6 +245,11 @@ console.log("the home follows the bell: stamp, refresh rules");
     ({ querySelector: () => (dialog ? ({} as Element) : null), activeElement: active }) as unknown as Pick<Document, "querySelector" | "activeElement">;
   check("refresh may run: nothing open, nothing focused", !refreshWouldDisturb(doc(false, null)) && !refreshWouldDisturb(doc(false, { tagName: "A" })));
   check("…not while a sheet or dialog is open", refreshWouldDisturb(doc(true, null)));
+  {
+    const asked: string[] = [];
+    refreshWouldDisturb({ querySelector: (q: string) => (asked.push(q), null), activeElement: null } as unknown as Pick<Document, "querySelector" | "activeElement">);
+    check("…nor while a hold menu is open (HoldMenu's [data-hold-menu])", asked.some((q) => q.includes("[data-hold-menu]")));
+  }
   check("…not while typing", ["INPUT", "TEXTAREA", "SELECT"].every((t) => refreshWouldDisturb(doc(false, { tagName: t }))) && refreshWouldDisturb(doc(false, { tagName: "DIV", isContentEditable: true })));
   check("timing: the bell asks at most every 60 s on return to the foreground", BELL_MIN_GAP_MS === 60_000);
 
@@ -254,7 +259,9 @@ console.log("the home follows the bell: stamp, refresh rules");
   check("the home reads the stamp before its rows and renders HomeFreshness with it", page.indexOf("notificationsStamp(session.did)") > 0 && page.indexOf("notificationsStamp(session.did)") < page.indexOf("friendsRowFor(session.did)") && /<HomeFreshness stamp=\{notifyStamp\} renderedAt=\{renderedAt\} \/>/.test(page));
   const hf = src("src/components/HomeFreshness.tsx");
   check("HomeFreshness: router.refresh, guarded, only on a different stamp (also for a cached home shown again)", /router\.refresh\(\)/.test(hf) && /refreshWouldDisturb\(document\)/.test(hf) && /s\.stamp === p\.stamp/.test(hf) && /lastNotifyState\(\)/.test(hf));
-  check("…and nothing independent of the bell: no visibility, pageshow, interval or retry timer", !/visibilitychange|pageshow|setInterval/.test(hf) && (hf.match(/setTimeout\(/g) ?? []).length === 1);
+  // The one other refresh (src/lib/client/homeAge.ts): on return to the
+  // foreground, only for a home past HOME_REFRESH_MS; never polling.
+  check("…no pageshow, interval or retry timer; visibility only for a home past its age", !/pageshow|setInterval/.test(hf) && (hf.match(/setTimeout\(/g) ?? []).length === 1 && /homeIsStale\(/.test(hf) && (hf.match(/visibilitychange/g) ?? []).length === 2);
   check("…only for a bell answer read after the page was rendered", /s\.at <= p\.renderedAt/.test(hf));
   const ps = openStore(":memory:");
   const plan = ps.explain(

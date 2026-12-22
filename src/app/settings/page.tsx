@@ -39,7 +39,7 @@ export default async function SettingsPage({
 }) {
   // Signed-in only. requireAgent() never throws (a failed restore is treated
   // as signed out → /login), so the old cold-hit crash can't come back; the
-  // handle and DID shown below still come straight from the cookie.
+  // handle shown below still comes straight from the cookie.
   const agent = await requireAgent();
   const session = await getSession();
   if (!session.did) return null;

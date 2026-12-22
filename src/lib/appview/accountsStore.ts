@@ -35,6 +35,9 @@ export interface AccountRow {
   // When a backfill that read at.stim.tv.settings last completed (schema
   // v10); null: the tvlog name isn't from the index yet.
   settingsIndexedAt: number | null;
+  // When a backfill that read at.stim.tv.rating last completed (schema
+  // v18); null: the account's ratings are read from the PDS until then.
+  ratingsIndexedAt: number | null;
 }
 
 export function accountsStore(q: Q) {
@@ -149,5 +152,6 @@ function toAccount(r: Row): AccountRow {
     favoritesIndexedAt: (r.favorites_indexed_at as number | null) ?? null,
     followsIndexedAt: (r.follows_indexed_at as number | null) ?? null,
     settingsIndexedAt: (r.settings_indexed_at as number | null) ?? null,
+    ratingsIndexedAt: (r.ratings_indexed_at as number | null) ?? null,
   };
 }

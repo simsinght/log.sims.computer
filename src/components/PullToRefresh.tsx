@@ -90,6 +90,12 @@ export default function PullToRefresh({ children }: { children: ReactNode }) {
     };
     const onMove = (e: TouchEvent) => {
       if (mode === "none" || !start) return;
+      // Already taken by something under the finger: a hold menu's drag to
+      // a row (components/HoldMenu) cancels every move once it opens.
+      if (e.defaultPrevented && mode === "undecided") {
+        mode = "none";
+        return;
+      }
       const dx = e.touches[0].clientX - start.x;
       const dy = e.touches[0].clientY - start.y;
       if (mode === "undecided") {

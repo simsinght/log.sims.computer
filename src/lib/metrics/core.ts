@@ -54,6 +54,7 @@ export const GAUGE_KEYS = [
   "rows.lists",
   "rows.privateNotes",
   "rows.favorites",
+  "rows.ratings",
   // accounts (counts only)
   "accounts.sessions",
   "accounts.friendsCached",
@@ -246,7 +247,7 @@ export interface Digest {
     bulkPausedMin: number;
   };
   http: Record<string, { requests: number; errors: number; avgMs: number | null }>;
-  imports: { started: number; finished: number; failed: number; recordsWritten: number; resumed: number; stopped: number; retryPasses: number };
+  imports: { started: number; finished: number; failed: number; recordsWritten: number; resumed: number; stopped: number; retryPasses: number; ratingsWritten: number; ratingsNeedSignIn: number };
   /** Failed OAuth session restores and cleared cookies, by class; "try again" pages shown. */
   auth: { restoreFailed: Record<string, number>; cookieCleared: Record<string, number>; retryShown: number };
   db: {
@@ -394,6 +395,8 @@ export function summarize(samples: Sample[]): Digest {
       resumed: get("import.resumed"),
       stopped: get("import.stopped"),
       retryPasses: get("import.retryPasses"),
+      ratingsWritten: get("import.ratingsWritten"),
+      ratingsNeedSignIn: get("import.ratingsNeedSignIn"),
     },
     db: {
       mb: typeof lastG.dbMb === "number" ? lastG.dbMb : null,

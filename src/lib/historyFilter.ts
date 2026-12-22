@@ -3,7 +3,8 @@
  * them: `?q=` (text), `?tag=` (repeatable: any of them), `?binge=` (a set
  * of binge levels 1-4, comma-separated: "2,3"; "any" is all four; the older
  * single stage names, smoldering / flickering / kindling / fire, still name
- * their level, so old links pick the same drawing). Pure, no I/O: the page, the API routes and
+ * their level, so old links pick the same drawing), `?genre=`, `?rating=`
+ * (your rating at least this, 1-10, or "rated": any rating). Pure, no I/O: the page, the API routes and
  * the client share it, and scripts/history-filters-check.ts tests it. The
  * matching itself is src/lib/historySearch.ts (server only).
  *
@@ -11,6 +12,7 @@
  * under Node's native TS strip-types.
  */
 import { BINGE_STAGES, type BingeLevel } from "./showStats.ts";
+import { parseGenres } from "./showGenres.ts";
 
 /**
  * The binge levels a log's season (or show) must be at: distinct, ascending,
@@ -26,9 +28,45 @@ export interface HistoryFilter {
   // Lowercase, distinct, in the order given; [] = no tag filter.
   tags: string[];
   binge: BingeFilter | null;
+  // Genre keys (./showGenres.ts: TMDB ids, "anime"), each one narrowing
+  // (AND); [] = no genre filter. `?genre=16,anime`.
+  genres: string[];
+  // Your rating (src/lib/ratings.ts): at least this on the 1-10 scale, or
+  // "rated" (any rating); null = no rating filter. Only what is rated
+  // itself matches, no inheritance: a season by its own rating (Seasons
+  // view), a show by its own (Shows view); Episodes never (episodes have no
+  // ratings yet). `?rating=8` / `?rating=rated`.
+  rating: RatingFilter | null;
+  // Only what is one of your favorites itself (the heart), no inheritance:
+  // a show on Shows, a season on Seasons, an episode on Episodes. `?liked=1`.
+  liked: boolean;
 }
 
-export const NO_FILTER: HistoryFilter = { q: "", tags: [], binge: null };
+export type RatingFilter = number | "rated";
+
+export const NO_FILTER: HistoryFilter = { q: "", tags: [], binge: null, genres: [], rating: null, liked: false };
+
+/** `?rating=`: an integer 1-10 or "rated"; anything else is no filter. */
+export function parseRatingFilter(raw: string | null): RatingFilter | null {
+  const v = (raw ?? "").trim().toLowerCase();
+  if (v === "rated") return "rated";
+  if (!/^(10|[1-9])$/.test(v)) return null;
+  return Number(v);
+}
+
+/** Whether a rating (1-10, undefined when none) passes the rating filter. */
+export function ratingMatches(rating: number | undefined, f: RatingFilter | null): boolean {
+  if (f === null) return true;
+  if (rating === undefined) return false;
+  return f === "rated" || rating >= f;
+}
+
+/** "Rated", "4 stars and up", "3.5 stars and up": the filter in words. */
+export function ratingFilterLabel(f: RatingFilter): string {
+  if (f === "rated") return "Rated";
+  const s = f / 2;
+  return `${Number.isInteger(s) ? s : s.toFixed(1)} ${s === 1 ? "star" : "stars"} and up`;
+}
 
 // Bounds on what a URL may ask for (anything longer is cut, not refused).
 export const Q_MAX = 100;
@@ -92,7 +130,10 @@ export function parseHistoryFilter(params: ParamsLike): HistoryFilter {
     if (tags.length >= TAGS_MAX) break;
   }
   const binge = parseBinge(params.getAll("binge"));
-  return { q, tags, binge };
+  const genres = parseGenres(params.getAll("genre"));
+  const rating = parseRatingFilter(params.get("rating"));
+  const liked = params.get("liked") === "1";
+  return { q, tags, binge, genres, rating, liked };
 }
 
 /** Next's page `searchParams` object as a ParamsLike. */
@@ -112,11 +153,14 @@ export function filterQuery(f: HistoryFilter): string {
   if (f.q) p.set("q", f.q);
   for (const t of f.tags) p.append("tag", t);
   if (f.binge) p.set("binge", bingeParam(f.binge));
+  if (f.genres.length > 0) p.set("genre", f.genres.join(","));
+  if (f.liked) p.set("liked", "1");
+  if (f.rating !== null) p.set("rating", String(f.rating));
   return p.toString();
 }
 
 export function isFilterActive(f: HistoryFilter): boolean {
-  return f.q !== "" || f.tags.length > 0 || f.binge !== null;
+  return f.q !== "" || f.tags.length > 0 || f.binge !== null || f.genres.length > 0 || f.rating !== null || f.liked;
 }
 
 /** For matching: lowercase, accents dropped, whitespace collapsed. */

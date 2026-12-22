@@ -676,7 +676,7 @@ async function fetchAuthor(viewerAgent: Agent, viewer: string, author: string): 
   }
 }
 
-function accountHandle(st: NonNullable<ReturnType<typeof store>>, did: string): string | null {
+export function accountHandle(st: NonNullable<ReturnType<typeof store>>, did: string): string | null {
   try {
     const h = st.getAccount(did)?.handle;
     return h && h !== did ? h : null;
@@ -719,6 +719,8 @@ export async function friendNotesForPage(opts: {
   where: { tmdbId: number; season?: number; episode?: number };
   guest?: () => Promise<boolean>;
   budgetMs?: number;
+  // More rows than a page section shows (the full notes page).
+  perPage?: number;
 }): Promise<FriendNotesResult> {
   const started = Date.now();
   count("friendsNotes.renders");
@@ -729,7 +731,7 @@ export async function friendNotesForPage(opts: {
     const rows = st.friendNotesForViewer(
       opts.viewer,
       { tmdbId: String(opts.where.tmdbId), season: opts.where.season, episode: opts.where.episode },
-      LIMITS.candidates,
+      Math.max(LIMITS.candidates, (opts.perPage ?? 0) * 2),
     );
     if (rows.length === 0) return EMPTY;
     if (opts.access !== "ok") return { ...EMPTY, needsGrant: opts.access === "reauth" };
@@ -738,6 +740,7 @@ export async function friendNotesForPage(opts: {
       viewer: opts.viewer,
       isMutual,
       cached: (did) => cachedText(opts.viewer, did) !== null,
+      ...(opts.perPage ? { perPage: opts.perPage } : {}),
     });
     // Names and avatars in parallel with the fetches (cached Bluesky profiles).
     const authors = [...new Set(pick.rows.map((r) => r.did))];

@@ -115,6 +115,7 @@ export function PublicProfileView({ profile, path }: { profile: PublicProfile; p
       {profile.recent.length === 0 && profile.favorites.length === 0 && profile.lists.length === 0 ? (
         <p className="mt-10 text-center text-sm text-gray-500">Nothing logged yet.</p>
       ) : null}
+      {/* No "See all" to their history here: that page is for signed-in visitors. */}
       {profile.recent.length > 0 && (
         <section aria-labelledby="recent-heading" className="mt-6 sm:mt-8">
           <h2 id="recent-heading" className={`mb-3 ${sectionHeading}`}>
