@@ -96,10 +96,10 @@ function cancelEarly(): void {
  * not when the page arrives. The page being left is swapped for its copy
  * (copyPage, the real one hidden under it until the navigation commits),
  * which moves off, and an empty panel in the page colour, with the new
- * page's edge, slides in where the new page will be. The navigation hold
- * (NavHold) keeps React from committing a skeleton meanwhile; when the new
- * page commits, the layout effect puts it in the panel's place and carries
- * on the same slide from where the panel is. Not for what wouldn't push
+ * page's edge, slides in over the whole screen (under the header). The
+ * navigation hold (NavHold) keeps React from committing a skeleton
+ * meanwhile; when the new page commits, the layout effect puts it in the
+ * panel's place and carries on the same slide from where the panel is. Not for what wouldn't push
  * anyway (the same path, /search, reduced motion, a locked page).
  */
 export function pushOnTap(href: string): void {
@@ -114,9 +114,6 @@ export function pushOnTap(href: string): void {
   const { o, el } = mountedWrapper;
   if (!canAnimate(el)) return;
   cancelEarly();
-  // Where the new page will be: the wrapper's top with the page at the top
-  // (the new page starts there), to the bottom of the screen.
-  const top = Math.max(0, el.getBoundingClientRect().top + window.scrollY);
   let copy: PageCopy | null = null;
   try {
     copy = copyPage(el);
@@ -137,7 +134,12 @@ export function pushOnTap(href: string): void {
   }
   const panel = document.createElement("div");
   panel.setAttribute("aria-hidden", "true");
-  panel.style.cssText = `position:fixed;left:0;right:0;top:${top}px;height:${Math.max(0, window.innerHeight - top)}px;background:var(--background);box-shadow:${EDGE_SHADOW};z-index:1;pointer-events:none;`;
+  // The whole screen, header band included: the header stays on top (z-40),
+  // but on a page whose picture runs up under it the header is see-through
+  // (it goes by the old page, still in the document until the commit), and
+  // a panel that started below it would leave the moved-off copy's picture
+  // showing there, cut at the copy's edge, for as long as the page takes.
+  panel.style.cssText = `position:fixed;inset:0;background:var(--background);box-shadow:${EDGE_SHADOW};z-index:1;pointer-events:none;`;
   parent.insertBefore(panel, o);
   const slide = panel.animate(SLIDE_IN, { duration: PAGE_PUSH_MS, easing: EASING, fill: "forwards" });
   pushing = true;
