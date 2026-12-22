@@ -12,9 +12,6 @@ import { testLoginCredentials } from "@/lib/debugRoutes";
 
 export const dynamic = "force-dynamic";
 
-/** TMDB's attribution sentence, word for word (also in the README). */
-const TMDB_ATTRIBUTION = "This product uses the TMDB API but is not endorsed or certified by TMDB.";
-
 // The Notes row: shown for a public-repo diary whose PDS supports spaces, or
 // might ("unknown": the row still offers Private, and the consent plus the
 // authenticated probe decide), and always while notes are private (so
@@ -84,11 +81,6 @@ export default async function SettingsPage({
           displayName={displayName}
           blueskyName={session.displayName?.trim() || null}
         />
-        {/* TMDB's required attribution (its API terms), quiet, at the very
-            end. Text only for now; the terms also ask for TMDB's logo. */}
-        <p className="mt-10 text-xs text-gray-500" data-tmdb-attribution>
-          {TMDB_ATTRIBUTION}
-        </p>
       </div>
     </Page>
   );

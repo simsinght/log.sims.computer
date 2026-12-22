@@ -43,7 +43,6 @@ import { showSeasonText } from "@/lib/seasonTitle";
 import { CrumbLink } from "@/components/ui/CrumbLink";
 import RatingButton from "@/components/RatingButton";
 import { ratingFor, remainingEpisodes } from "@/lib/ratingState";
-import { seasonScoreLine } from "@/lib/tmdbScore";
 
 export const dynamic = "force-dynamic";
 
@@ -129,10 +128,6 @@ export default async function SeasonPage({
   // poster beside the title block, as the show page does with the show's.
   const posterUrl = tmdbImageUrl(season.posterPath, "w342") ?? show.posterUrl;
   // A season with a real title ("Book One: Water") still says which season.
-  const scoreLine = seasonScoreLine(
-    season.voteAverage,
-    episodes?.map((e) => e.voteCount),
-  );
   const titled =
     seasonNumber >= 1 && !/^season\s+\d+$/i.test(season.name.trim());
 
@@ -196,13 +191,6 @@ export default async function SeasonPage({
                   episodeCount={season.episodeCount}
                 />
               </div>
-              {/* TMDB's season score, quiet (none unless an episode reaches
-                  the vote floor: a season average comes without a count). */}
-              {scoreLine && (
-                <p className="mt-0.5 text-sm text-gray-500" data-tmdb-score>
-                  {scoreLine}
-                </p>
-              )}
               {state.signedIn && (
                 // The heart, then your rating ("Rate" until there is one).
                 <div className="mt-3 flex items-center gap-5">
