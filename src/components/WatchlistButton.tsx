@@ -3,8 +3,7 @@
 import { useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import type { ShowListState } from "@/lib/atproto/records";
-import { CheckIcon } from "@/components/ui/icons/CheckIcon";
-import { PlusIcon } from "@/components/ui/icons/PlusIcon";
+import { BookmarkIcon } from "@/components/ui/icons/BookmarkIcon";
 import { apiJson } from "@/lib/client/apiFetch";
 
 export default function WatchlistButton({
@@ -84,11 +83,7 @@ export default function WatchlistButton({
             : "inline-flex items-center gap-1.5 rounded-full border border-gray-700 px-4 py-1.5 text-sm font-semibold text-gray-200 transition-colors hover:border-gray-500 hover:text-white disabled:opacity-50"
         }
       >
-        {onWatchlist ? (
-          <CheckIcon strokeWidth={2.2} className="h-3.5 w-3.5" />
-        ) : (
-          <PlusIcon className="h-3.5 w-3.5" />
-        )}
+        <BookmarkIcon filled={onWatchlist} className="h-3.5 w-3.5" />
         {onWatchlist ? "On Watchlist" : "Watchlist"}
       </button>
       {extra}

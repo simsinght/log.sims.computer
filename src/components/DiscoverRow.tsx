@@ -3,9 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import { PosterRowSection, type PosterRowItem } from "@/components/PosterRow";
-import { CheckIcon } from "@/components/ui/icons/CheckIcon";
+import { BookmarkIcon } from "@/components/ui/icons/BookmarkIcon";
 import { CloseIcon } from "@/components/ui/icons/CloseIcon";
-import { PlusIcon } from "@/components/ui/icons/PlusIcon";
 import { HoldMenu, HoldMenuDivider, holdMenuRow, holdTouchGuard, swallowNextClick } from "@/components/HoldMenu";
 import { showToast } from "@/components/Toaster";
 import type { DiscoverItem, DiscoverPerson } from "@/lib/discover";
@@ -237,7 +236,7 @@ function PosterMenu({
       )}
     >
       <button type="button" role="menuitem" disabled={watch === "busy"} onClick={onWatchlist} className={`${holdMenuRow} text-gray-100`}>
-        {on ? <CheckIcon className="h-[18px] w-[18px] text-gray-400" /> : <PlusIcon className="h-[18px] w-[18px] text-gray-400" />}
+        <BookmarkIcon filled={on} className="h-[18px] w-[18px] text-gray-400" />
         {on ? "On watchlist" : "Add to watchlist"}
       </button>
       <HoldMenuDivider />
