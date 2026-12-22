@@ -1,9 +1,9 @@
 /**
- * The show page's reference links (Wikipedia, IMDb): the pure parts.
+ * The show page's Wikipedia link: the pure parts.
  *
  * TMDB's show detail is fetched with `append_to_response=external_ids`
- * (src/lib/tmdb.ts), which gives the show's IMDb id and Wikidata id at no
- * extra request. IMDb needs nothing more. Wikipedia needs one Wikidata lookup
+ * (src/lib/tmdb.ts), which gives the show's Wikidata id at no extra
+ * request. The article needs one Wikidata lookup
  * (the item's enwiki sitelink), done server-side by ./showLinksServer.ts and
  * cached on disk for weeks, a "no article" answer included.
  *
@@ -34,17 +34,6 @@ export type LinkEntry =
 /** A Wikidata item id ("Q1079"), else null. */
 export function parseWikidataId(v: unknown): string | null {
   return typeof v === "string" && /^Q[1-9]\d{0,11}$/.test(v) ? v : null;
-}
-
-/** An IMDb title id ("tt0903747"), else null. */
-export function parseImdbId(v: unknown): string | null {
-  return typeof v === "string" && /^tt\d{7,10}$/.test(v) ? v : null;
-}
-
-/** The IMDb title page for an id from parseImdbId, else null. */
-export function imdbTitleUrl(id: string | null | undefined): string | null {
-  const ok = parseImdbId(id);
-  return ok ? `https://www.imdb.com/title/${ok}/` : null;
 }
 
 /** The one Wikidata request: the item's English Wikipedia sitelink, nothing else. */

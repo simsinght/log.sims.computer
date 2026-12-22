@@ -1,6 +1,6 @@
 /**
  * Offline checks for the show page's reference links (src/lib/showLinks.ts):
- * reading TMDB's external ids, turning a Wikidata sitelinks answer into an
+ * reading the Wikidata id from TMDB's external ids, turning a Wikidata sitelinks answer into an
  * English Wikipedia article URL (and refusing anything else), the cache key
  * and TTLs, and the show-detail request shape the TMDB cache keeps. Plus a
  * look at the component and server module for the rules that matter (new tab,
@@ -25,11 +25,6 @@ console.log("ids from TMDB's external_ids");
 check("wikidata id", L.parseWikidataId("Q1079") === "Q1079");
 for (const bad of ["", "q1079", "Q", "Q0", "Q01", "P31", "Q1079 ", "Q1079/x", "Q1234567890123", 1079, null, undefined])
   check(`wikidata id refused: ${JSON.stringify(bad)}`, L.parseWikidataId(bad) === null);
-check("imdb id", L.parseImdbId("tt0903747") === "tt0903747" && L.parseImdbId("tt10234724") === "tt10234724");
-for (const bad of ["", "0903747", "tt123", "nm0000123", "tt0903747/", "TT0903747", null])
-  check(`imdb id refused: ${JSON.stringify(bad)}`, L.parseImdbId(bad) === null);
-check("imdb url", L.imdbTitleUrl("tt0903747") === "https://www.imdb.com/title/tt0903747/");
-check("imdb url: none without an id", L.imdbTitleUrl(null) === null && L.imdbTitleUrl("x") === null);
 
 console.log("the Wikidata request");
 const lookup = new URL(L.wikidataLookupUrl("Q1079"));

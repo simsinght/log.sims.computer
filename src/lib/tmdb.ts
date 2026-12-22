@@ -1,7 +1,7 @@
 import path from "node:path";
 import { dataDir } from "@/lib/durableStore";
 import { createTmdbCache, TmdbNotCached, type Hot, type TmdbCache } from "@/lib/tmdbCache/cache";
-import { parseImdbId, parseWikidataId } from "@/lib/showLinks";
+import { parseWikidataId } from "@/lib/showLinks";
 import { openOrRecreateCacheStore } from "@/lib/tmdbCache/store";
 import { SLOW_DOWN_MESSAGE, takeGuestLookup } from "@/lib/tiers/server";
 import { addMsSince, count, tmdbKind } from "@/lib/metrics/counters";
@@ -480,8 +480,7 @@ export interface ShowDetail {
   originalLanguage: string | null;
   originCountry: string[];
   // From the same response's external_ids (null when TMDB has none, or for a
-  // copy cached before it was requested): the show page's reference links.
-  imdbId: string | null;
+  // copy cached before it was requested): the show page's Wikipedia link.
   wikidataId: string | null;
 }
 
@@ -505,14 +504,14 @@ interface TmdbShowRaw extends TmdbDetailRaw {
   adult?: boolean;
   original_language?: string;
   origin_country?: string[];
-  external_ids?: { imdb_id?: unknown; wikidata_id?: unknown } | null;
+  external_ids?: { wikidata_id?: unknown } | null;
 }
 
 const showDetailCache = new Map<number, Hot<ShowDetail>>();
 
 /**
  * The show detail request, for every caller (show detail, work detail, title):
- * one cache entry per show. `external_ids` rides along (IMDb and Wikidata ids
+ * one cache entry per show. `external_ids` rides along (the Wikidata id
  * for the show page's reference links, src/lib/showLinks.ts) at no extra
  * request. Before 2026-12 the key was the bare `/tv/<id>`; signed-out
  * cache-only reads still fall back to such a row (getShowDetailCachedOnly).
@@ -633,7 +632,6 @@ function deriveShowDetail(raw: TmdbShowRaw): ShowDetail {
     originCountry: Array.isArray(raw.origin_country)
       ? raw.origin_country.filter((c): c is string => typeof c === "string" && /^[A-Z]{2}$/i.test(c)).map((c) => c.toUpperCase())
       : [],
-    imdbId: parseImdbId(raw.external_ids?.imdb_id),
     wikidataId: parseWikidataId(raw.external_ids?.wikidata_id),
   };
   sawShowDetail(detail);

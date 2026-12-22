@@ -304,7 +304,6 @@ export default async function ShowPage({
           {!personGroups && (
             <ShowReferenceLinks
               wikidataId={show.wikidataId}
-              imdbId={show.imdbId}
               mayLookUp={state.signedIn}
             />
           )}
