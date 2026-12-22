@@ -62,6 +62,7 @@ function wrappedHeight(probe: HTMLElement, width: number): number {
 export default function EpisodeTitleRow({
   children,
   meta = null,
+  scoreLine = null,
   log,
   initialPlacement,
   favorite = null,
@@ -71,6 +72,9 @@ export default function EpisodeTitleRow({
   // The date line's own items (air date and runtime, who watched it); the
   // line also gets "✓ Watched" when watched, and is left out when empty.
   meta?: ReactNode;
+  // TMDB's score for the episode (src/lib/tmdbScore.ts), its own quiet line
+  // under the date line; null for none.
+  scoreLine?: string | null;
   // The episode's heart, beside the pill; null (signed out) leaves it out.
   favorite?: EpisodeFavoriteProps | null;
   // null when signed out: no log control (and no right column at all).
@@ -131,6 +135,11 @@ export default function EpisodeTitleRow({
                 </span>
               )}
             </div>
+          )}
+          {scoreLine && (
+            <p className="text-sm text-gray-500" data-tmdb-score>
+              {scoreLine}
+            </p>
           )}
         </div>
         {(log || favorite) && (

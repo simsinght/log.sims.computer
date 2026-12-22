@@ -2,6 +2,7 @@ import path from "node:path";
 import { dataDir } from "@/lib/durableStore";
 import { createTmdbCache, TmdbNotCached, type Hot, type TmdbCache } from "@/lib/tmdbCache/cache";
 import { parseImdbId, parseWikidataId } from "@/lib/showLinks";
+import { voteAverage, voteCount } from "@/lib/tmdbScore";
 import { openOrRecreateCacheStore } from "@/lib/tmdbCache/store";
 import { SLOW_DOWN_MESSAGE, takeGuestLookup } from "@/lib/tiers/server";
 import { addMsSince, count, tmdbKind } from "@/lib/metrics/counters";
@@ -444,6 +445,8 @@ export interface TmdbSeasonSummary {
   airDate: string | null;
   // TMDB's season overview ("" when it has none).
   overview: string;
+  // TMDB's season vote_average (no count comes with it); null when 0/absent.
+  voteAverage: number | null;
 }
 
 export interface ShowDetail {
@@ -483,6 +486,9 @@ export interface ShowDetail {
   // copy cached before it was requested): the show page's reference links.
   imdbId: string | null;
   wikidataId: string | null;
+  // TMDB's audience score (src/lib/tmdbScore.ts); null when absent or 0.
+  voteAverage: number | null;
+  voteCount: number | null;
 }
 
 interface TmdbSeasonRaw {
@@ -492,6 +498,7 @@ interface TmdbSeasonRaw {
   poster_path?: string | null;
   air_date?: string | null;
   overview?: string;
+  vote_average?: number;
 }
 
 interface TmdbShowRaw extends TmdbDetailRaw {
@@ -506,6 +513,8 @@ interface TmdbShowRaw extends TmdbDetailRaw {
   original_language?: string;
   origin_country?: string[];
   external_ids?: { imdb_id?: unknown; wikidata_id?: unknown } | null;
+  vote_average?: number;
+  vote_count?: number;
 }
 
 const showDetailCache = new Map<number, Hot<ShowDetail>>();
@@ -575,6 +584,7 @@ function deriveShowDetail(raw: TmdbShowRaw): ShowDetail {
       airYear: yearFromDate(s.air_date ?? undefined),
       airDate: isoDay(s.air_date),
       overview: s.overview?.trim() ?? "",
+      voteAverage: voteAverage(s.vote_average),
     }))
     // Specials (season 0) sort to the end; real seasons ascending.
     .sort((a, b) => {
@@ -635,6 +645,8 @@ function deriveShowDetail(raw: TmdbShowRaw): ShowDetail {
       : [],
     imdbId: parseImdbId(raw.external_ids?.imdb_id),
     wikidataId: parseWikidataId(raw.external_ids?.wikidata_id),
+    voteAverage: voteAverage(raw.vote_average),
+    voteCount: voteCount(raw.vote_count),
   };
   sawShowDetail(detail);
   return detail;
@@ -650,6 +662,9 @@ export interface TmdbEpisode {
   // for unaired or very new episodes.
   stillPath: string | null;
   runtime: number | null;
+  // TMDB's audience score (src/lib/tmdbScore.ts); null when absent or 0.
+  voteAverage: number | null;
+  voteCount: number | null;
 }
 
 interface TmdbEpisodeRaw {
@@ -661,6 +676,8 @@ interface TmdbEpisodeRaw {
   still_path?: string | null;
   runtime?: number | null;
   guest_stars?: TmdbCastRaw[];
+  vote_average?: number;
+  vote_count?: number;
 }
 
 function normalizeEpisode(e: TmdbEpisodeRaw): TmdbEpisode {
@@ -672,6 +689,8 @@ function normalizeEpisode(e: TmdbEpisodeRaw): TmdbEpisode {
     tmdbId: typeof e.id === "number" ? String(e.id) : null,
     stillPath: e.still_path ?? null,
     runtime: typeof e.runtime === "number" && e.runtime > 0 ? e.runtime : null,
+    voteAverage: voteAverage(e.vote_average),
+    voteCount: voteCount(e.vote_count),
   };
 }
 

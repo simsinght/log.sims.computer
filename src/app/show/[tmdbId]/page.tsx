@@ -53,6 +53,7 @@ import { sectionHeading } from "@/components/ui/headings";
 import PosterLightbox from "@/components/PosterLightbox";
 import RatingButton from "@/components/RatingButton";
 import { ratingFor } from "@/lib/ratingState";
+import { tmdbScoreLine } from "@/lib/tmdbScore";
 
 export const dynamic = "force-dynamic";
 
@@ -169,6 +170,7 @@ export default async function ShowPage({
   // The show's status, quiet, on the year line.
   const status = state.listState === "watching" ? "Watching" : state.listState === "watched" ? "Watched" : null;
   const yearLine = [show.year, status].filter(Boolean).join(" · ");
+  const scoreLine = tmdbScoreLine(show.voteAverage, show.voteCount);
 
   // null (a regular, too many episodes, unknown person): the plain page.
   const personGroups = personFilter
@@ -247,6 +249,13 @@ export default async function ShowPage({
               {yearLine && (
                 <p className="mt-1 text-gray-400" data-year-line>
                   {yearLine}
+                </p>
+              )}
+              {/* TMDB's audience score, quiet, under the year (none under
+                  the vote floor). */}
+              {scoreLine && (
+                <p className="mt-0.5 text-sm text-gray-500" data-tmdb-score>
+                  {scoreLine}
                 </p>
               )}
               {/* Beside the poster, under the year: the watchlist control

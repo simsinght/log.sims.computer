@@ -40,6 +40,7 @@ import { LOG_PILL_WIDTH, iconsFootprint } from "@/components/WatchedMarkers";
 import { Page } from "@/components/ui/Page";
 import { episodeTitlePrefix, showAndSeason } from "@/lib/seasonTitle";
 import { CrumbLink } from "@/components/ui/CrumbLink";
+import { tmdbScoreLine } from "@/lib/tmdbScore";
 
 export const dynamic = "force-dynamic";
 
@@ -197,6 +198,7 @@ export default async function EpisodePage({
   const meta = [airDateLabel(episode.airDate, today), formatRuntime(episode.runtime)]
     .filter(Boolean)
     .join(" · ");
+  const scoreLine = tmdbScoreLine(episode.voteAverage, episode.voteCount);
 
   const { prev, next } = adjacentEpisodes(
     show.seasons,
@@ -283,6 +285,8 @@ export default async function EpisodePage({
                 )}
               </>
             }
+            // TMDB's score for this episode (none under the vote floor).
+            scoreLine={scoreLine}
             initialPlacement={guessSharePlacement(
               `${prefix} · ${name}`,
               state.signedIn,
