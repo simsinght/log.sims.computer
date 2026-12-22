@@ -11,6 +11,7 @@ import {
   checkReview,
   isRatingValue,
   parseRatingSubject,
+  ratingHasContent,
   ratingRkey,
   type RatingSubject,
 } from "@/lib/ratings";
@@ -20,8 +21,10 @@ export const runtime = "nodejs";
 /**
  * Ratings of a show or a season (src/lib/ratings.ts):
  *   GET    ?tmdbId=&season=       -> { rating: Rating | null, key }
- *   PUT    { tmdbId, season?, rating (1-10), finishedAt?, finishedAtPrecision?, review?, title? }
- *                                 -> { rating, key }  (sets or overwrites the one record)
+ *   PUT    { tmdbId, season?, rating? (1-10), finishedAt?, finishedAtPrecision?, review?, title? }
+ *                                 -> { rating, key }  (sets or overwrites the one record;
+ *                                    at least one of rating, review, finishedAt; with
+ *                                    none, the record is cleared: { rating: null, key })
  *   DELETE ?tmdbId=&season=       -> { rating: null, key }  (clears it)
  * Idempotent: the record key is the subject. Always the signed-in account's
  * PUBLIC repo, whatever its diary mode (as favorites). Episodes answer 400
@@ -81,12 +84,29 @@ export const PUT = withAuth(async (agent, request) => {
   if (body instanceof Response) return body;
   const parsed = parseRatingSubject(body);
   if (!parsed.ok) return errorJson(parsed.error);
-  if (!isRatingValue(body.rating)) return errorJson("Rating must be a whole number from 1 to 10");
+  // Stars are optional: a review or a finished date alone is a record too.
+  let stars: number | null = null;
+  if (body.rating !== undefined && body.rating !== null && body.rating !== 0) {
+    if (!isRatingValue(body.rating)) return errorJson("Rating must be a whole number from 1 to 10");
+    stars = body.rating;
+  }
   const finished = checkFinished(body.finishedAt, body.finishedAtPrecision);
   if (!finished.ok) return errorJson(finished.error);
   const review = checkReview(body.review);
   if (!review.ok) return errorJson(review.error);
   const clientTitle = typeof body.title === "string" && body.title.trim() ? body.title.trim() : null;
+
+  // Nothing to keep (no stars, no review, no date): clear the record, as
+  // "Clear rating" does (a no-op when there is none).
+  if (!ratingHasContent({ rating: stars, review: review.value, finishedAt: finished.value.finishedAt })) {
+    try {
+      assertWriteBudget(agent.did, POINTS.delete);
+      const { rkey } = await deleteRating(agent, agent.did, parsed.value);
+      return NextResponse.json({ rating: null, key: rkey });
+    } catch (err) {
+      return ratingError(err, agent.did);
+    }
+  }
 
   try {
     // Known to be refused right now: say so before reading or writing (429).
@@ -99,7 +119,7 @@ export const PUT = withAuth(async (agent, request) => {
       agent,
       agent.did,
       parsed.value,
-      { rating: body.rating, ...finished.value, review: review.value, title },
+      { rating: stars, ...finished.value, review: review.value, title },
       previous?.value ?? null,
     );
     return NextResponse.json({ rating: record, key: rkey });

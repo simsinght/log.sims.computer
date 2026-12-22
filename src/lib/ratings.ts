@@ -13,7 +13,9 @@
  * serves both and an episode rating later is no breaking change.
  *
  * The record: `rating` 1-10 (the UI's 5 stars with halves: 7 = 3.5 stars;
- * Trakt's and Popfeed's scale too), an optional finished date written with
+ * Trakt's and Popfeed's scale too; optional since December 2026: a review
+ * or a finished date can be saved without stars, and a record carries at
+ * least one of the three), an optional finished date written with
  * the diary's watchedAt conventions (finishedAt + finishedAtPrecision,
  * src/lib/watchDate.ts: a coarse date is the period's local start), an
  * optional review, a display copy of the show's title, createdAt (the first
@@ -63,8 +65,9 @@ export const WRITABLE_RATING_KINDS: readonly RatingKind[] = ["show", "season"];
 
 export interface Rating extends RatingSubject {
   rkey: string;
-  // 1-10.
-  rating: number;
+  // 1-10; null: no stars (a review or a finished date alone). Readers that
+  // show or average stars skip these.
+  rating: number | null;
   // "" when none.
   finishedAt: string;
   finishedAtPrecision?: WatchPrecision;
@@ -201,7 +204,8 @@ export function checkFinished(
 }
 
 export interface RatingInput {
-  rating: number;
+  // Absent / null: no stars.
+  rating?: number | null;
   finishedAt?: string;
   finishedAtPrecision?: WatchPrecision;
   review?: string;
@@ -227,7 +231,7 @@ export function buildRatingRecord(
     tmdbId: String(s.tmdbId),
     ...(s.season !== null ? { season: s.season } : {}),
     ...(s.episode !== null ? { episode: s.episode } : {}),
-    rating: input.rating,
+    ...(input.rating ? { rating: input.rating } : {}),
     ...(input.finishedAt ? { finishedAt: input.finishedAt } : {}),
     ...(input.finishedAt && input.finishedAtPrecision ? { finishedAtPrecision: input.finishedAtPrecision } : {}),
     ...(review && reviewHome() === "public" ? { review } : {}),
@@ -238,10 +242,42 @@ export function buildRatingRecord(
 }
 
 /**
+ * Whether a record built from this input would say anything: stars, a
+ * review or a finished date. One with none is not written (the route
+ * clears the subject's record instead).
+ */
+export function ratingHasContent(input: { rating?: number | null; review?: string; finishedAt?: string }): boolean {
+  return Boolean(input.rating) || Boolean(input.review?.trim()) || Boolean(input.finishedAt);
+}
+
+/**
+ * The rating sheet's Save (src/components/RatingSheet.tsx): enabled when
+ * anything is set (stars, a review, a date set or changed here, episodes
+ * to mark), never needing stars; the rating record is written only when it
+ * has something of its own: stars, a review, or a changed date that isn't
+ * only the marked episodes' date (`marks`: the show's marking; `willMark`:
+ * a season's remaining episodes at its finished date).
+ */
+export function ratingSheetSave(s: {
+  stars: number;
+  review: string;
+  dateChanged: boolean;
+  marks: boolean;
+  willMark: number;
+}): { canSave: boolean; putsRecord: boolean } {
+  const own = s.stars > 0 || s.review.trim() !== "";
+  return {
+    canSave: own || s.dateChanged || s.marks,
+    putsRecord: own || (s.dateChanged && !s.marks && s.willMark === 0),
+  };
+}
+
+/**
  * A stored record as a Rating, or null when it isn't a usable one: not an
- * object, no valid tmdbId, a rating outside 1-10, an episode without a
- * season, or a key that doesn't match its fields (the app finds a rating by
- * key, so a mismatched one could never be changed or cleared here).
+ * object, no valid tmdbId, a rating present but outside 1-10, none of
+ * rating / review / finishedAt, an episode without a season, or a key that
+ * doesn't match its fields (the app finds a rating by key, so a mismatched
+ * one could never be changed or cleared here).
  */
 export function toRating(rkey: string, value: unknown): Rating | null {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
@@ -254,19 +290,22 @@ export function toRating(rkey: string, value: unknown): Rating | null {
   );
   if (!parsed.ok) return null;
   if (ratingRkey(parsed.value) !== rkey) return null;
-  if (!isRatingValue(v.rating)) return null;
+  if (v.rating !== undefined && v.rating !== null && !isRatingValue(v.rating)) return null;
+  const rating = isRatingValue(v.rating) ? v.rating : null;
   const finishedAt = typeof v.finishedAt === "string" && !Number.isNaN(Date.parse(v.finishedAt)) ? v.finishedAt : "";
   const precision = finishedAt && isWatchPrecision(v.finishedAtPrecision) ? v.finishedAtPrecision : undefined;
+  const review = typeof v.review === "string" && v.review.trim() ? v.review : null;
+  if (rating === null && !review && !finishedAt) return null;
   const createdAt = typeof v.createdAt === "string" ? v.createdAt : "";
   const updatedAt = typeof v.updatedAt === "string" ? v.updatedAt : createdAt;
   const t = Date.parse(updatedAt);
   return {
     ...parsed.value,
     rkey,
-    rating: v.rating,
+    rating,
     finishedAt,
     ...(precision ? { finishedAtPrecision: precision } : {}),
-    review: typeof v.review === "string" && v.review.trim() ? v.review : null,
+    review,
     title: typeof v.title === "string" && v.title.trim() ? v.title : null,
     createdAt,
     updatedAt,

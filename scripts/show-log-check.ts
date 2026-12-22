@@ -312,6 +312,36 @@ console.log("the show sheet's rules (source)");
   check("one season: no Mark seasons watched row", /\{multiSeason && marking && \(\s*<ShowMarking/.test(sheet));
   check("marking through an earlier season keeps the stored finished date", /if \(plan && !plan\.toEnd\)/.test(sheet));
   check("a plan needs a chosen season and a date", /stop === null \|\| !when/.test(marking));
+  check("the control shows stars only when the record has them (a review alone stays Log)", /\{initial\?\.rating \? \(/.test(button) && !/\{initial \? \(/.test(button));
+  check("one season: the date row's line counts the season's remaining episodes", /const markLine = willMark > 0 \? willMark : oneSeason && plan \? plan\.episodes : 0;/.test(sheet));
+  check("Save and the record follow ratingSheetSave (stars never needed)", /ratingSheetSave\(\{ stars: rating, review, dateChanged, marks, willMark \}\)/.test(sheet) && /if \(!putsRecord\) \{/.test(sheet));
+  check("a date counts as changed only when set or changed here", /const dateChanged = dateTouched && finishedKey !== initialFinishedKey;/.test(sheet));
+  check("stars are sent only when there are some", /\.\.\.\(rating \? \{ rating \} : \{\}\)/.test(sheet));
+  check("Clear reads Clear rating only when there are stars", /initial\.rating \? "Clear rating" : "Clear"/.test(sheet));
+}
+
+console.log("Save without stars (ratingSheetSave)");
+{
+  const { ratingSheetSave } = await import("../src/lib/ratings.ts");
+  const base = { stars: 0, review: "", dateChanged: false, marks: false, willMark: 0 };
+  const cases: [string, Partial<typeof base>, boolean, boolean][] = [
+    ["nothing set", {}, false, false],
+    ["stars only", { stars: 7 }, true, true],
+    ["review only, no stars", { review: "Loved it" }, true, true],
+    ["a blank review is nothing", { review: "   " }, false, false],
+    ["a changed date alone (nothing marked)", { dateChanged: true }, true, true],
+    ["seasons marked (season + date), no stars: logs only", { dateChanged: true, marks: true }, true, false],
+    ["one season, Finished set, no stars: marks only", { dateChanged: true, marks: true }, true, false],
+    ["a season page's date marks its remaining, no stars: logs only", { dateChanged: true, willMark: 3 }, true, false],
+    ["a prefilled date with remaining episodes alone: nothing", { willMark: 3 }, false, false],
+    ["marking and a review: both", { marks: true, dateChanged: true, review: "r" }, true, true],
+    ["marking and stars: both", { marks: true, dateChanged: true, stars: 8 }, true, true],
+    ["a shelf repair (heal) alone", { marks: true }, true, false],
+  ];
+  for (const [name, over, canSave, putsRecord] of cases) {
+    const got = ratingSheetSave({ ...base, ...over });
+    check(`${name}: Save ${canSave ? "on" : "off"}, record ${putsRecord ? "written" : "not written"}`, got.canSave === canSave && got.putsRecord === putsRecord, got);
+  }
 }
 
 if (failures > 0) {

@@ -13,13 +13,14 @@ import { Sheet, SheetClose, SheetHandle } from "@/components/ui/Sheet";
 import { ChevronDownIcon } from "@/components/ui/icons/ChevronDownIcon";
 import { apiFetch, readJson } from "@/lib/client/apiFetch";
 import { dateRowLabel } from "@/lib/dateRowLabel";
-import { MAX_REVIEW_GRAPHEMES, ratingRkey, starsLabel, type RatingSubject } from "@/lib/ratings";
+import { MAX_REVIEW_GRAPHEMES, ratingRkey, ratingSheetSave, starsLabel, type RatingSubject } from "@/lib/ratings";
 import { toWatchWhen, type WatchPrecision } from "@/lib/watchDate";
 import ShowMarking, { type MarkPlan } from "@/components/ShowMarking";
 
 /** A rating as the pages hand it to the sheet (plain, serialisable). */
 export interface RatingValue {
-  rating: number;
+  // 1-10; null: no stars (a review or a finished date alone).
+  rating: number | null;
   // "" when none.
   finishedAt: string;
   finishedAtPrecision?: WatchPrecision;
@@ -65,7 +66,10 @@ function startDate(at: string | undefined): Date {
  * date; without a date nothing is logged, and a show rating logs nothing.
  * The heart, the stars and their value share one row (heart left, as
  * elsewhere). Save (full width) puts the one rating record; "Clear rating"
- * deletes it. While the review is written on the on-screen keyboard the
+ * ("Clear" for a record without stars) deletes it. Stars are optional: a
+ * review, or a date changed here, is saved without them (the record then
+ * has no `rating`); marking episodes with no stars and no review writes no
+ * rating record at all (the date is only the episodes'). While the review is written on the on-screen keyboard the
  * header's X becomes Save and the footer steps aside (the log sheet's
  * keyboard handling, src/lib/client/useSheetKeyboard.ts).
  *
@@ -195,7 +199,15 @@ export default function RatingSheet({
   // The line under the date: that, or a one-season show's date set here.
   const markLine = willMark > 0 ? willMark : oneSeason && plan ? plan.episodes : 0;
   const marks = showMarking && (plan !== null || heal);
-  const canSave = !busy && (rating > 0 || marks);
+  // The date differs from the stored one, set or changed here.
+  const initialFinishedKey = initial?.finishedAt ? `${initial.finishedAt}|${initial.finishedAtPrecision ?? ""}` : "";
+  const finishedKey = markWhen ? `${markWhen.watchedAt}|${markWhen.watchedAtPrecision ?? ""}` : "";
+  const dateChanged = dateTouched && finishedKey !== initialFinishedKey;
+  // Stars are never needed: marking alone, a review alone, a date alone
+  // (ratingSheetSave says when the rating record itself is written).
+  const saveState = ratingSheetSave({ stars: rating, review, dateChanged, marks, willMark });
+  const putsRecord = saveState.putsRecord;
+  const canSave = !busy && saveState.canSave;
 
   const reviewCount = graphemes(review.trim());
   const name = isSeason ? `${title} ${subtitle ?? ""}`.trim() : title;
@@ -264,6 +276,19 @@ export default function RatingSheet({
     throw new Error(added > 0 && total ? `Logged ${added} of ${total}. ${why}` : why);
   }
 
+  // A season's remaining aired episodes at its finished date (the catch-up
+  // route's season scope); the count written.
+  async function markSeason(finished: { finishedAt?: string; finishedAtPrecision?: WatchPrecision }): Promise<number> {
+    const when = { watchedAt: finished.finishedAt, ...(finished.finishedAtPrecision ? { watchedAtPrecision: finished.finishedAtPrecision } : {}) };
+    const r = await apiFetch("/api/log/catch-up", {
+      method: "POST",
+      json: { tmdbId: subject.tmdbId, title, season: subject.season, scope: "season", ...when },
+    });
+    const b = await readJson<{ added: number }>(r);
+    if (!r.ok) throw new Error(b.error ?? "Couldn't log the episodes");
+    return typeof b.added === "number" ? b.added : 0;
+  }
+
   async function save() {
     if (!canSave) return;
     if (reviewCount > MAX_REVIEW_GRAPHEMES) {
@@ -274,13 +299,17 @@ export default function RatingSheet({
     setBusyLabel("Saving…");
     setError(null);
     const finished = finishedFields();
-    // Marking only (no stars): the rating is left as it is.
-    if (!rating) {
+    // Marking only (no stars, no review): the rating record is left as it is.
+    if (!putsRecord) {
       let marked = 0;
       try {
-        setBusyLabel(plan ? `Saving ${plural(plan.episodes, "episode")}…` : "Saving…");
-        marked = await markThrough();
-        setHeal(false);
+        if (willMark > 0 && finished.finishedAt) {
+          marked = await markSeason(finished);
+        } else {
+          setBusyLabel(plan ? `Saving ${plural(plan.episodes, "episode")}…` : "Saving…");
+          marked = await markThrough();
+          setHeal(false);
+        }
         showToast(marked > 0 ? `Logged ${plural(marked, "episode")} of ${name}.` : `Updated ${name}.`);
         router.refresh();
         onClose();
@@ -296,7 +325,7 @@ export default function RatingSheet({
     try {
       const res = await apiFetch("/api/rating", {
         method: "PUT",
-        json: { tmdbId: subject.tmdbId, ...(isSeason ? { season: subject.season } : {}), rating, ...finished, review, title },
+        json: { tmdbId: subject.tmdbId, ...(isSeason ? { season: subject.season } : {}), ...(rating ? { rating } : {}), ...finished, review, title },
       });
       const body = await readJson<{ did: string }>(res);
       if (res.status === 403 && body.reauth && body.did) {
@@ -309,15 +338,8 @@ export default function RatingSheet({
       let added = 0;
       let warning: string | null = null;
       if (willMark > 0 && finished.finishedAt) {
-        const when = { watchedAt: finished.finishedAt, ...(finished.finishedAtPrecision ? { watchedAtPrecision: finished.finishedAtPrecision } : {}) };
         try {
-          const r = await apiFetch("/api/log/catch-up", {
-            method: "POST",
-            json: { tmdbId: subject.tmdbId, title, season: subject.season, scope: "season", ...when },
-          });
-          const b = await readJson<{ added: number }>(r);
-          if (!r.ok) throw new Error(b.error ?? "Couldn't log the episodes");
-          added = typeof b.added === "number" ? b.added : 0;
+          added = await markSeason(finished);
         } catch (err) {
           warning = err instanceof Error ? err.message : "Couldn't log the episodes";
         }
@@ -328,15 +350,16 @@ export default function RatingSheet({
           added = await markThrough();
           setHeal(false);
         } catch (err) {
-          // Rated; the marking says what landed, in the sheet.
-          setError(`Rated ${name}. ${err instanceof Error ? err.message : "Couldn't log the episodes"}`);
+          // Saved; the marking says what landed, in the sheet.
+          setError(`${rating ? "Rated" : "Saved"} ${name}. ${err instanceof Error ? err.message : "Couldn't log the episodes"}`);
           router.refresh();
           setReloadKey((k) => k + 1);
           return;
         }
       }
-      if (warning) showToast(`Rated ${name}, but logging the episodes failed: ${warning}`, "warning");
-      else showToast(added > 0 ? `Rated ${name} and logged ${plural(added, "episode")}.` : `Rated ${name}.`);
+      const did = rating ? "Rated" : "Saved";
+      if (warning) showToast(`${did} ${name}, but logging the episodes failed: ${warning}`, "warning");
+      else showToast(added > 0 ? `${did} ${name} and logged ${plural(added, "episode")}.` : `${did} ${name}.`);
       router.refresh();
       onClose();
     } catch (err) {
@@ -361,7 +384,7 @@ export default function RatingSheet({
         return;
       }
       if (!res.ok) throw new Error(body.error ?? "Couldn't clear the rating");
-      showToast(`Cleared your rating of ${name}.`);
+      showToast(initial?.rating ? `Cleared your rating of ${name}.` : `Cleared ${name}.`);
       router.refresh();
       onClose();
     } catch (err) {
@@ -501,6 +524,7 @@ export default function RatingSheet({
                       type="button"
                       onClick={() => {
                         setFinishedSet(false);
+                        setDateTouched(true);
                         setDateOpen(false);
                       }}
                       className={textButtonClass}
@@ -568,7 +592,7 @@ export default function RatingSheet({
         </button>
         {initial && (
           <button type="button" onClick={() => void clear()} disabled={busy} className={`${textButtonClass} -mb-2 mt-1 w-full`}>
-            Clear rating
+            {initial.rating ? "Clear rating" : "Clear"}
           </button>
         )}
       </div>

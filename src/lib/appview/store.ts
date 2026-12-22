@@ -59,7 +59,7 @@ import { watchesStore } from "./watchesStore.ts";
 import { REPLIES_MIGRATION, repliesStore } from "./repliesStore.ts";
 import { SHOW_META_MIGRATION, showMetaStore } from "./showMetaStore.ts";
 import { SOCIAL_MIGRATION, socialStore } from "./socialStore.ts";
-import { RATINGS_MIGRATION, ratingsStore } from "./ratingsStore.ts";
+import { RATINGS_MIGRATION, RATINGS_OPTIONAL_MIGRATION, ratingsStore } from "./ratingsStore.ts";
 
 export type { AccountRow, BackfillState, RoutingKind } from "./accountsStore.ts";
 export type { ListItemWithEpisodes } from "./listsStore.ts";
@@ -557,6 +557,9 @@ const MIGRATIONS: string[] = [
   // 18: ratings of shows and seasons (./ratingsStore.ts): ratings, and
   // accounts.ratings_indexed_at.
   RATINGS_MIGRATION,
+  // 19: a rating without stars (a review or a finished date alone):
+  // ratings.rating may be NULL (./ratingsStore.ts; the table is rebuilt).
+  RATINGS_OPTIONAL_MIGRATION,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
