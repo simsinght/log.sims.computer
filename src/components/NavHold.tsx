@@ -5,13 +5,18 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { useClientRender } from "@/lib/client/useClientRender";
 
 /**
- * How long a tapped page may take before its loading skeleton shows. Until
- * then the page you're on stays (the tapped thing dimmed as pending,
- * PressFeedback) and the new page arrives whole, pushed in on its real
- * content. A local server has a page in 200-650ms; past this a skeleton
- * says the tap was heard and the page is on its way.
+ * How long a tapped page may take before its loading skeleton shows. The
+ * push starts with the tap (PagePush's pushOnTap: the page you're on moves
+ * off, an empty page slides in) and the new page joins the slide when it is
+ * in, whole; a local server has one in 200-650ms. The slide takes
+ * PAGE_PUSH_MS (450); the empty page then stays at most ~250ms more before
+ * the skeleton shows. Not sooner: once a skeleton is on screen React holds
+ * it at least 300ms (its Suspense reveal throttle), so a page arriving just
+ * after a shorter hold would show up later than if it had waited. Without
+ * the slide (reduced motion) the page you're on stays this long, its tapped
+ * link dimmed as pending.
  */
-export const NAV_HOLD_MS = 800;
+export const NAV_HOLD_MS = 700;
 
 // After hydration only: a skeleton streamed with a first page load shows at once.
 let ready = false;

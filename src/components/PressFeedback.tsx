@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { noteNavTap } from "@/components/NavHold";
+import { pushOnTap } from "@/components/PagePush";
 
 // A pending link gives up its look after this long, whatever happened.
 const PENDING_MAX_MS = 10_000;
@@ -26,8 +27,9 @@ function navLink(target: EventTarget | null): HTMLAnchorElement | null {
  * - A tapped in-app link stays "pending" (data-pending: the same dim as a
  *   press) until the address changes, so the thing tapped keeps answering
  *   while the next page is fetched; the tap also starts the navigation's
- *   hold (NavHold: the page stays until the next one is in, up to
- *   NAV_HOLD_MS). Nothing is prefetched: links are prefetch={false}
+ *   hold (NavHold: no skeleton until the next page is in, up to
+ *   NAV_HOLD_MS) and the page push (PagePush's pushOnTap: the slide starts
+ *   now and the page joins it when it arrives). Nothing is prefetched: links are prefetch={false}
  *   app-wide (src/lib/routes.ts), and a skeleton fetched ahead would only
  *   show after the hold, so the tap's one request brings the page.
  */
@@ -79,6 +81,8 @@ export default function PressFeedback() {
       pendingAt = Date.now();
       a.setAttribute("data-pending", "");
       noteNavTap();
+      // The push starts with the tap, the page it brings joins it mid-slide.
+      pushOnTap(a.href);
       frame = requestAnimationFrame(watch);
     };
 

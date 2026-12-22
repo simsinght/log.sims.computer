@@ -40,6 +40,110 @@ let pushing = false;
 type PageCopy = { box: HTMLDivElement; sources: Element[]; scrolls: [Element, Element][] };
 let leaving: PageCopy | null = null;
 
+/** A tapped push with no commit by now gives up and puts the page back (PressFeedback's pending look lasts as long). */
+const EARLY_MAX_MS = 10_000;
+
+// A push started by the tap (pushOnTap), until its page commits or it is
+// called off: the copy of the page being left, moving off; the empty panel
+// sliding in where the new page will be.
+type Early = {
+  o: HTMLDivElement;
+  el: HTMLDivElement;
+  box: HTMLDivElement | null;
+  leave: Animation | null;
+  panel: HTMLDivElement;
+  slide: Animation;
+  failsafe: number;
+};
+let early: Early | null = null;
+// The mounted wrapper (outer, inner), for a push started outside React.
+let mountedWrapper: { o: HTMLDivElement; el: HTMLDivElement } | null = null;
+
+function moveOff(box: HTMLDivElement): Animation {
+  return box.animate(
+    [
+      { transform: "translate3d(0, 0, 0)", opacity: 1 },
+      { transform: `translate3d(${LEAVE_SHIFT}, 0, 0)`, opacity: LEAVE_OPACITY },
+    ],
+    { duration: PAGE_PUSH_MS, easing: EASING, fill: "forwards" },
+  );
+}
+
+const SLIDE_IN: Keyframe[] = [{ transform: "translate3d(100%, 0, 0)" }, { transform: "translate3d(0, 0, 0)" }];
+
+/** Takes down a push started by the tap: the panel and the copy go, the page shows again. */
+function dropEarly(e: Early): void {
+  window.clearTimeout(e.failsafe);
+  e.slide.cancel();
+  e.panel.remove();
+  e.leave?.cancel();
+  e.box?.remove();
+  e.el.style.visibility = "";
+}
+
+/** Calls off a push started by the tap that hasn't committed (back, a failed or abandoned navigation): the page as it was. */
+function cancelEarly(): void {
+  const e = early;
+  if (!e) return;
+  early = null;
+  dropEarly(e);
+  pushing = false;
+  window.dispatchEvent(new Event(PAGE_PUSH_END));
+}
+
+/**
+ * A link to another page was tapped (PressFeedback): the push starts now,
+ * not when the page arrives. The page being left is swapped for its copy
+ * (copyPage, the real one hidden under it until the navigation commits),
+ * which moves off, and an empty panel in the page colour, with the new
+ * page's edge, slides in where the new page will be. The navigation hold
+ * (NavHold) keeps React from committing a skeleton meanwhile; when the new
+ * page commits, the layout effect puts it in the panel's place and carries
+ * on the same slide from where the panel is. Not for what wouldn't push
+ * anyway (the same path, /search, reduced motion, a locked page).
+ */
+export function pushOnTap(href: string): void {
+  if (!PAGE_PUSH || !mountedWrapper) return;
+  let to: URL;
+  try {
+    to = new URL(href, window.location.href);
+  } catch {
+    return;
+  }
+  if (to.origin !== window.location.origin || samePath(to.pathname, window.location.pathname) || NO_PUSH.has(to.pathname)) return;
+  const { o, el } = mountedWrapper;
+  if (!canAnimate(el)) return;
+  cancelEarly();
+  // Where the new page will be: the wrapper's top with the page at the top
+  // (the new page starts there), to the bottom of the screen.
+  const top = Math.max(0, el.getBoundingClientRect().top + window.scrollY);
+  let copy: PageCopy | null = null;
+  try {
+    copy = copyPage(el);
+  } catch {
+    copy = null;
+  }
+  const parent = o.parentNode;
+  if (!parent) return;
+  let leave: Animation | null = null;
+  if (copy) {
+    parent.insertBefore(copy.box, o);
+    for (const [from, toEl] of copy.scrolls) {
+      toEl.scrollLeft = from.scrollLeft;
+      toEl.scrollTop = from.scrollTop;
+    }
+    leave = moveOff(copy.box);
+    el.style.visibility = "hidden";
+  }
+  const panel = document.createElement("div");
+  panel.setAttribute("aria-hidden", "true");
+  panel.style.cssText = `position:fixed;left:0;right:0;top:${top}px;height:${Math.max(0, window.innerHeight - top)}px;background:var(--background);box-shadow:${EDGE_SHADOW};z-index:1;pointer-events:none;`;
+  parent.insertBefore(panel, o);
+  const slide = panel.animate(SLIDE_IN, { duration: PAGE_PUSH_MS, easing: EASING, fill: "forwards" });
+  pushing = true;
+  early = { o, el, box: copy?.box ?? null, leave, panel, slide, failsafe: window.setTimeout(cancelEarly, EARLY_MAX_MS) };
+}
+
 /**
  * True while a page is sliding in: anything measured against an element
  * outside the page (the header) is off by the slide until PAGE_PUSH_END.
@@ -168,35 +272,45 @@ function copyPage(inner: HTMLElement): PageCopy | null {
  * Forward navigation as a native push: the new page slides in from the
  * right (PAGE_PUSH_MS) over the page it replaces, which moves a little to
  * the left and dims under it, while the header and floating buttons
- * (outside this wrapper, in AppChrome) stay put. The old page is gone from
- * the document when the new one commits, so what moves off is a static,
- * inert copy of it (copyPage), removed when the push ends. The new page is
- * opaque for the height of the screen and has a short shadow on its leading
- * edge, so the push reads even when both pages are mostly black. Without a
- * copy (too big, or it would have been of the new page) the new page slides
- * in alone, edge and all.
+ * (outside this wrapper, in AppChrome) stay put. What moves off is a
+ * static, inert copy of the old page (copyPage), removed when the push
+ * ends. The new page is opaque for the height of the screen and has a short
+ * shadow on its leading edge, so the push reads even when both pages are
+ * mostly black. Without a copy (too big, or it would have been of the new
+ * page) the new page slides in alone, edge and all.
+ *
+ * A tapped link starts the push at the tap (pushOnTap): the copy moves off
+ * and an empty panel slides in at once, while the navigation hold keeps the
+ * old page in React's tree until the new one is in; when it commits, mid-
+ * slide as a rule, it takes the panel's place and finishes the same slide
+ * (its animation shares the panel's start time). A slide that ends first
+ * leaves the empty panel in place until the page (or, after the hold, its
+ * skeleton) commits. Back, a navigation that never commits, or a commit
+ * that isn't this push calls it off: panel and copy go, the page shows as
+ * it was (or the new page shows without the slide).
  *
  * Push, not traverse: Next writes the address in the same commit as the new
  * page (history.pushState for a push, replaceState otherwise), before any
  * layout effect, and (Next 15.5) before that commit takes the old page out
- * of the document. A patched pushState notes where it went and copies the
- * page still on screen; the layout effect for the new pathname animates
- * only if that matches, and uses the copy only if the elements it copied
- * have left the document since (if they haven't, it copied the new page).
- * Back/forward (the iOS edge swipe, which brings its own animation, browser
- * back, history.back) fire popstate and never call pushState, so they never
- * animate (popstate also drops any copy); nor do router.replace, query-only
- * changes, #hash links within the page (they scroll), reduced motion, a
- * locked page (a sheet open) or a page that isn't at the top when it
- * commits. A #hash link to another page is a push like any other: it
- * commits on the route's skeleton, where the anchor isn't yet, so the page
- * starts at the top; a page that scrolls to its anchor later (mid-slide,
- * /activity) keeps the slide's box at the bottom of the screen.
+ * of the document. A patched pushState notes where it went and (for a push
+ * not started by a tap) copies the page still on screen; the layout effect
+ * for the new pathname animates only if that matches, and uses that copy
+ * only if the elements it copied have left the document since (if they
+ * haven't, it copied the new page). Back/forward (the iOS edge swipe, which
+ * brings its own animation, browser back, history.back) fire popstate and
+ * never call pushState, so they never animate (popstate also drops any copy
+ * and calls off a tapped push); nor do router.replace, query-only changes,
+ * #hash links within the page (they scroll), reduced motion, a locked page
+ * (a sheet open) or (unless the tap already started it) a page that isn't
+ * at the top when it commits. A #hash link to another page is a push like
+ * any other; a page that scrolls to its anchor mid-slide (/activity) keeps
+ * the slide's box at the bottom of the screen.
  *
  * Runs in the commit's layout phase, after Next has scrolled the new page to
  * the top and before it paints, so nothing waits on it and the old page
- * itself never shows again. While it runs the page's box ends at the bottom
- * of the screen (a transformed box re-anchors position: fixed children, the
+ * itself never shows again (behind the copy, its scroll going back to the
+ * top isn't seen). While it runs the page's box ends at the bottom of the
+ * screen (a transformed box re-anchors position: fixed children, the
  * /history search bar and the note composer, so its bottom must be the
  * screen's) and is clipped sideways, then everything is put back and the
  * copy removed: at the end, when cut short, on popstate, on unmount, and
@@ -211,6 +325,7 @@ export default function PagePush({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!PAGE_PUSH) return;
+    if (outer.current && inner.current) mountedWrapper = { o: outer.current, el: inner.current };
     const h = window.history;
     const prev = h.pushState;
     const ours: History["pushState"] = (data, unused, url) => {
@@ -224,7 +339,7 @@ export default function PagePush({ children }: { children: ReactNode }) {
           if (to.origin === window.location.origin && !samePath(to.pathname, window.location.pathname)) {
             pushedTo = to.pathname;
             const el = inner.current;
-            if (el && !NO_PUSH.has(to.pathname) && canAnimate(el)) leaving = copyPage(el);
+            if (!early && el && !NO_PUSH.has(to.pathname) && canAnimate(el)) leaving = copyPage(el);
           }
         } catch {
           // Not a URL we can read (no animation), or a page we couldn't copy (no copy).
@@ -237,12 +352,18 @@ export default function PagePush({ children }: { children: ReactNode }) {
     const onPop = () => {
       pushedTo = null;
       leaving = null;
+      cancelEarly();
       dropCopy.current();
     };
     window.addEventListener("popstate", onPop);
+    // Back to this page from the browser's page cache: nothing of a push.
+    window.addEventListener("pageshow", cancelEarly);
     return () => {
       if (h.pushState === ours) h.pushState = prev;
       window.removeEventListener("popstate", onPop);
+      window.removeEventListener("pageshow", cancelEarly);
+      cancelEarly();
+      mountedWrapper = null;
     };
   }, []);
 
@@ -251,16 +372,27 @@ export default function PagePush({ children }: { children: ReactNode }) {
     shown.current = pathname;
     const target = pushedTo;
     const snap = leaving;
+    // A push the tap started: this commit finishes it or calls it off.
+    const e = early;
+    early = null;
+    if (e) window.clearTimeout(e.failsafe);
     pushedTo = null;
     leaving = null;
     const o = outer.current;
     const el = inner.current;
-    if (!target || !samePath(target, pathname) || !o || !el) return;
-    if (NO_PUSH.has(pathname)) return;
-    if (typeof el.animate !== "function" || !CSS.supports("overflow", "clip")) return;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    if (window.scrollY > 1 || document.body.style.position === "fixed") return;
+    const callOff = () => {
+      if (!e) return;
+      dropEarly(e);
+      pushing = false;
+      window.dispatchEvent(new Event(PAGE_PUSH_END));
+    };
+    if (!target || !samePath(target, pathname) || !o || !el) return callOff();
+    if (NO_PUSH.has(pathname)) return callOff();
+    if (typeof el.animate !== "function" || !CSS.supports("overflow", "clip")) return callOff();
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return callOff();
+    if ((!e && window.scrollY > 1) || document.body.style.position === "fixed") return callOff();
 
+    el.style.visibility = "";
     const top = el.getBoundingClientRect().top;
     // Sideways only: a page may reach up under the header (show heroes,
     // the History title), and that must slide in with it.
@@ -290,23 +422,21 @@ export default function PagePush({ children }: { children: ReactNode }) {
       el.style.zIndex = "41";
     }
 
-    // The page being left, if what was copied has left the document.
+    // The page being left: the tap's copy, already moving off; or one taken
+    // in pushState, if what it copied has left the document.
     let copy: HTMLDivElement | null = null;
     let leave: Animation | null = null;
-    if (snap && snap.sources.every((n) => !n.isConnected)) {
+    if (e) {
+      copy = e.box;
+      leave = e.leave;
+    } else if (snap && snap.sources.every((n) => !n.isConnected)) {
       copy = snap.box;
       o.parentNode?.insertBefore(copy, o);
       for (const [from, to] of snap.scrolls) {
         to.scrollLeft = from.scrollLeft;
         to.scrollTop = from.scrollTop;
       }
-      leave = copy.animate(
-        [
-          { transform: "translate3d(0, 0, 0)", opacity: 1 },
-          { transform: `translate3d(${LEAVE_SHIFT}, 0, 0)`, opacity: LEAVE_OPACITY },
-        ],
-        { duration: PAGE_PUSH_MS, easing: EASING, fill: "forwards" },
-      );
+      leave = moveOff(copy);
     }
     const removeCopy = () => {
       leave?.cancel();
@@ -316,10 +446,15 @@ export default function PagePush({ children }: { children: ReactNode }) {
     dropCopy.current = removeCopy;
 
     pushing = true;
-    const anim = el.animate(
-      [{ transform: "translate3d(100%, 0, 0)" }, { transform: "translate3d(0, 0, 0)" }],
-      { duration: PAGE_PUSH_MS, easing: EASING },
-    );
+    const anim = el.animate(SLIDE_IN, { duration: PAGE_PUSH_MS, easing: EASING });
+    if (e) {
+      // Carry on the panel's slide: same start, so the page lands exactly
+      // where the panel is, then the panel goes.
+      if (e.slide.startTime !== null) anim.startTime = e.slide.startTime;
+      else anim.currentTime = Number(e.slide.currentTime ?? 0);
+      e.slide.cancel();
+      e.panel.remove();
+    }
     let ended = false;
     let failsafe = 0;
     const end = () => {
