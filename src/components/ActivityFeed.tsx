@@ -273,7 +273,7 @@ function posterCard(o: {
   };
 }
 
-/** An episode card: the 146×82 still, "S2E5" with its marks and the title (or an empty band); opens the episode. */
+/** An episode card: the 146×82 still, "S2E5" with its marks and the title under it; opens the episode. */
 function episodeCard(o: {
   key: string;
   id?: string;
@@ -287,7 +287,6 @@ function episodeCard(o: {
   backdropUrl: string | null;
   posterUrl: string | null;
   flags?: LogItem["flags"];
-  caption: boolean;
 }): PosterRowItem {
   return {
     key: o.key,
@@ -298,7 +297,7 @@ function episodeCard(o: {
     stillUrl: o.stillUrl,
     backdropUrl: o.backdropUrl,
     label: `${o.title}, S${o.season}E${o.episode}${o.episodeTitle ? `, ${o.episodeTitle}` : ""}`,
-    caption: o.caption ? (
+    caption: (
       <span className="block">
         <span className="flex h-4 items-center gap-1 text-xs leading-4 text-gray-200">
           S{o.season}E{o.episode}
@@ -306,8 +305,6 @@ function episodeCard(o: {
         </span>
         <span className="block h-4 truncate text-xs leading-4 text-gray-500">{o.episodeTitle}</span>
       </span>
-    ) : (
-      NO_CAPTION
     ),
   };
 }
@@ -322,14 +319,12 @@ function Heading({
   href,
   line,
   icon,
-  marks,
   time,
 }: {
   title: string;
   href: string | null;
   line: string;
   icon?: React.ReactNode;
-  marks?: React.ReactNode;
   time: string | null;
 }) {
   return (
@@ -345,7 +340,6 @@ function Heading({
         <p className="flex items-center gap-1 text-xs leading-4 text-gray-400">
           {icon}
           <span className="min-w-0 truncate">{line}</span>
-          {marks}
         </p>
       </div>
       {time && <span className="shrink-0 pt-0.5 text-xs tabular-nums text-gray-500">{time}</span>}
@@ -383,10 +377,11 @@ function Unit({
     const verb = fav ? "favorited" : "added to watchlist";
     const one = subjects.length === 1 ? subjects[0] : null;
     const sameShow = subjects.every((sj) => sj.tmdbId === subjects[0].tmdbId);
-    const what = one ? subjectLine(one) : null;
+    // An episode's card caption names it; a season (a poster card) is named here.
+    const what = one && one.episode === null ? subjectLine(one) : null;
     const cards = subjects.map((sj, i) =>
       sj.episode !== null && sj.season !== null
-        ? episodeCard({ key: `${sj.tmdbId}-${sj.season}-${sj.episode}-${i}`, tmdbId: sj.tmdbId, season: sj.season, episode: sj.episode, title: sj.title, episodeTitle: sj.episodeTitle, stillUrl: sj.stillUrl, backdropUrl: sj.backdropUrl, posterUrl: sj.posterUrl, caption: !one })
+        ? episodeCard({ key: `${sj.tmdbId}-${sj.season}-${sj.episode}-${i}`, tmdbId: sj.tmdbId, season: sj.season, episode: sj.episode, title: sj.title, episodeTitle: sj.episodeTitle, stillUrl: sj.stillUrl, backdropUrl: sj.backdropUrl, posterUrl: sj.posterUrl })
         : posterCard({ key: `${sj.tmdbId}-${sj.season}-${i}`, url: sj.posterUrl, href: subjectHref(sj), label: [sj.title, subjectLine(sj)].filter(Boolean).join(", "), height: posterHeight }),
     );
     return (
@@ -409,8 +404,6 @@ function Unit({
   const first = logs[0];
   const notes = logs.flatMap((l) => l.notes);
   const finished = unit.finished.show || unit.finished.seasons.length > 0;
-  // One episode: its line names it (unitLine), so its card has no caption.
-  const single = logs.length === 1;
   const cards: PosterRowItem[] = [];
   if (finished) {
     // The poster: the latest finished season's, else the show's.
@@ -430,7 +423,7 @@ function Unit({
   }
   for (const l of logs) {
     const id = activityAnchor(l.key);
-    cards.push(episodeCard({ ...l, key: l.key, id, className: highlight(target === id), flags: l.flags, caption: !single }));
+    cards.push(episodeCard({ ...l, key: l.key, id, className: highlight(target === id), flags: l.flags }));
   }
   return (
     <div className="py-2">
@@ -438,7 +431,6 @@ function Unit({
         title={first.title}
         href={showHref(first.tmdbId)}
         line={unit.text}
-        marks={single ? <ActivityGlyphs flags={{ ...first.flags, note: false }} /> : undefined}
         time={ago ? ago(first.createdMs) : null}
       />
       <PosterRow items={cards} shape="still" eager={2} label={`${first.title}, ${unit.text}`} />

@@ -553,8 +553,6 @@ export interface FoldItem {
   /** The person's fully watched finished seasons of the show (their shelf), null = unknown. */
   personDone?: number[] | null;
   notes?: readonly unknown[];
-  /** The episode's name, when known (a single-episode unit's line). */
-  episodeTitle?: string | null;
 }
 
 /** /activity's units for one person's stretch of items. */
@@ -572,26 +570,20 @@ export type ActivityUnit<T> =
   | { type: "events"; key: string; kind: string; items: T[] };
 
 /**
- * A run unit's one descriptor line. Several episodes: what it finished, then
- * how many episodes were logged in the run (the strip's cards, not the
- * season's total): "Finished Season 4 · 6 episodes", "Finished · 5
- * episodes", "Finished Seasons 1–2 · 11 episodes", or just "5 episodes".
- * One episode: the episode itself, after what it finished if anything
- * ("Finished · S5E8 · The Original Beef", "S1E7 · Review"); its card then
- * carries no caption, so nothing is said twice.
+ * A run unit's one descriptor line: always the number of episodes logged in
+ * the run (the strip's cards, not the season's total), after what it
+ * finished if anything: "Finished Season 4 \u00b7 6 episodes", "Finished \u00b7 5
+ * episodes", "Finished Seasons 1\u20132 \u00b7 11 episodes", "5 episodes",
+ * "Finished \u00b7 1 episode", "1 episode". Which episodes is said by the cards'
+ * captions, so the line never repeats them.
  */
 export function unitLine(
   finished: { show: boolean; seasons: readonly number[] },
-  logs: readonly { season?: number; episode?: number; episodeTitle?: string | null }[],
+  logs: readonly unknown[],
   wording: "a" | "b" = "a",
 ): string {
   const what = finishedText(finished, wording);
-  if (logs.length === 1) {
-    const l = logs[0];
-    const ep = `S${l.season}E${l.episode}${l.episodeTitle ? ` \u00b7 ${l.episodeTitle}` : ""}`;
-    return what ? `${what} \u00b7 ${ep}` : ep;
-  }
-  const count = `${logs.length} episodes`;
+  const count = `${logs.length} episode${logs.length === 1 ? "" : "s"}`;
   return what ? `${what} \u00b7 ${count}` : count;
 }
 
@@ -637,7 +629,6 @@ export function activityUnits<T extends FoldItem>(items: readonly T[], wording: 
     const done = logs.find((l) => l.showDone)?.showDone ?? null;
     const person = logs.find((l) => l.personDone !== undefined)?.personDone ?? null;
     const finished = finishedInRun(logs, done, person);
-    const n = logs.length;
     out.push({
       type: "run",
       key: first.key,
