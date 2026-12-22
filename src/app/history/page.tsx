@@ -21,6 +21,7 @@ import {
   type HistoryFilter,
 } from "@/lib/historyFilter";
 import { Page } from "@/components/ui/Page";
+import { HeldFallback } from "@/components/NavHold";
 
 export const dynamic = "force-dynamic";
 
@@ -83,7 +84,7 @@ export default async function HistoryPage({
           <HistoryControls />
           <HistoryPanels
             episodes={
-              <Suspense fallback={<EpisodesFallback />}>
+              <Suspense fallback={<HeldFallback><EpisodesFallback /></HeldFallback>}>
                 <FirstPage agent={agent} session={session} filter={filter} />
               </Suspense>
             }

@@ -6,7 +6,7 @@ import { PosterRowSection, type PosterRowItem } from "@/components/PosterRow";
 import { CheckIcon } from "@/components/ui/icons/CheckIcon";
 import { CloseIcon } from "@/components/ui/icons/CloseIcon";
 import { PlusIcon } from "@/components/ui/icons/PlusIcon";
-import { HoldMenu, HoldMenuDivider, holdMenuRow, swallowNextClick } from "@/components/HoldMenu";
+import { HoldMenu, HoldMenuDivider, holdMenuRow, holdTouchGuard, swallowNextClick } from "@/components/HoldMenu";
 import { showToast } from "@/components/Toaster";
 import type { DiscoverItem, DiscoverPerson } from "@/lib/discover";
 import { createHoldTracker, isMenuKey, type HoldTracker } from "@/lib/discoverHold";
@@ -105,6 +105,15 @@ export default function DiscoverRow({ shows }: { shows: DiscoverItem[] }) {
     const all = trackers.current;
     return () => all.forEach((t) => t.cancel());
   }, []);
+
+  // The page (and the row) stay put under a finger dragging from a held
+  // poster to a row of the menu (HoldMenu); on the row, which holds every poster.
+  const hasRow = shows.length > 0;
+  useEffect(() => {
+    if (!hasRow) return;
+    const row = document.querySelector<HTMLElement>("[data-discover]");
+    return row ? (holdTouchGuard(row) ?? undefined) : undefined;
+  }, [hasRow]);
 
   const visible = shows.filter((s) => !hidden.has(s.tmdbId));
   return (

@@ -56,6 +56,7 @@ const PUBLIC_PREFIXES = [
   // cookies; gating them would break sign-in for everyone.
   "/api/auth/",
   "/icons/", // manifest icons
+  "/splash/", // iOS launch images, fetched by the home-screen app
   // Link-preview cards: the static default card and the per-page ones
   // (/og/show/…, /og/person/…, /og/profile/…; src/lib/preview), fetched by
   // crawlers without cookies. The per-page preview shells are not listed:

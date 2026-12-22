@@ -16,6 +16,7 @@ import HistoryControls from "@/components/HistoryControls";
 import PersonHistoryList, { PersonHistoryTitle } from "@/components/PersonHistoryList";
 import { filterQuery, paramsFromRecord, parseHistoryFilter, type HistoryFilter } from "@/lib/historyFilter";
 import { Page } from "@/components/ui/Page";
+import { HeldFallback } from "@/components/NavHold";
 
 export const dynamic = "force-dynamic";
 
@@ -107,7 +108,7 @@ export default async function PersonHistoryPage({
       <>
         <PersonHistoryTitle />
         {whose}
-        <Suspense fallback={<HistorySkeleton />}>
+        <Suspense fallback={<HeldFallback><HistorySkeleton /></HeldFallback>}>
           <PlainFirstPage actor={actor} />
         </Suspense>
       </>,
@@ -127,7 +128,7 @@ export default async function PersonHistoryPage({
       <HistoryControls />
       <HistoryPanels
         episodes={
-          <Suspense fallback={<EpisodesFallback />}>
+          <Suspense fallback={<HeldFallback><EpisodesFallback /></HeldFallback>}>
             <FullFirstPage actor={actor} filter={filter} />
           </Suspense>
         }

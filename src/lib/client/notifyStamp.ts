@@ -43,11 +43,13 @@ export function publishNotifyState(s: NotifyState): void {
 
 /**
  * Whether a refresh of the page's server data could disturb the viewer
- * right now: a modal sheet or dialog is open, or they are typing (an
- * input, textarea, select or editable element has focus). Then it waits.
+ * right now: a modal sheet or dialog is open, a hold menu is open (its
+ * lifted copy and rows stand for the page under them, which may be locked
+ * mid-drag), or they are typing (an input, textarea, select or editable
+ * element has focus). Then it waits.
  */
 export function refreshWouldDisturb(doc: Pick<Document, "querySelector" | "activeElement">): boolean {
-  if (doc.querySelector('[role="dialog"][aria-modal="true"], dialog[open]')) return true;
+  if (doc.querySelector('[role="dialog"][aria-modal="true"], dialog[open], [data-hold-menu]')) return true;
   const a = doc.activeElement as (Element & { isContentEditable?: boolean }) | null;
   if (!a) return false;
   const tag = a.tagName;

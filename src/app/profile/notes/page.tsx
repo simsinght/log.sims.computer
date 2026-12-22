@@ -7,6 +7,7 @@ import { errFields } from "@/lib/errors";
 import { ownNotesPage, type OwnNotesPage } from "@/lib/ownNotes";
 import OwnNotesList, { NotesFallback } from "@/components/OwnNotesList";
 import { Page, PageTitle } from "@/components/ui/Page";
+import { HeldFallback } from "@/components/NavHold";
 
 export const dynamic = "force-dynamic";
 
@@ -33,7 +34,7 @@ export default async function OwnNotesPage() {
       <div className="container mx-auto max-w-3xl px-4 pb-12 pt-8">
         <PageTitle>Notes</PageTitle>
         <div className="mt-4">
-          <Suspense fallback={<NotesFallback />}>
+          <Suspense fallback={<HeldFallback><NotesFallback /></HeldFallback>}>
             <FirstPage agent={agent} session={session} />
           </Suspense>
         </div>

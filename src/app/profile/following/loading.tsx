@@ -1,8 +1,10 @@
 import { Page, PageTitle } from "@/components/ui/Page";
+import NavHold from "@/components/NavHold";
 
 export default function Loading() {
   return (
     <Page>
+      <NavHold />
       <div className="container mx-auto max-w-2xl px-4 pb-12 pt-8">
         <PageTitle>Following</PageTitle>
         <ul aria-hidden className="mt-6 animate-pulse">

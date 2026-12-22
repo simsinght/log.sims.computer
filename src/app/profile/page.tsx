@@ -30,6 +30,7 @@ import FollowCounts from "@/components/FollowCounts";
 import { followersOf, ownFollowing } from "@/lib/social/follow";
 import { Page } from "@/components/ui/Page";
 import { sectionHeading } from "@/components/ui/headings";
+import { HeldFallback } from "@/components/NavHold";
 
 export const dynamic = "force-dynamic";
 
@@ -199,7 +200,7 @@ export default async function ProfilePage() {
             </h2>
             <SeeAll href="/history" />
           </div>
-          <Suspense fallback={<RowSkeleton kind="recent" />}>
+          <Suspense fallback={<HeldFallback><RowSkeleton kind="recent" /></HeldFallback>}>
             <Recent agent={agent} session={session} />
           </Suspense>
         </section>
@@ -215,7 +216,7 @@ export default async function ProfilePage() {
             </h2>
             <SeeAll href="/watchlist" />
           </div>
-          <Suspense fallback={<RowSkeleton kind="watchlist" />}>
+          <Suspense fallback={<HeldFallback><RowSkeleton kind="watchlist" /></HeldFallback>}>
             <Watchlist agent={agent} session={session} />
           </Suspense>
         </section>

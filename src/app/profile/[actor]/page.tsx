@@ -25,6 +25,7 @@ import ProfileHeader, { profilePageClass } from "@/components/ProfileHeader";
 import { Page } from "@/components/ui/Page";
 import { sectionHeading } from "@/components/ui/headings";
 import { handleAsName } from "@/lib/displayName";
+import { HeldFallback } from "@/components/NavHold";
 
 export const dynamic = "force-dynamic";
 
@@ -237,7 +238,7 @@ export default async function PersonPage({ params }: { params: Promise<{ actor: 
       />
       {/* The Follow control's sign-in / error line, when there is one. */}
       <div id="follow-note" className="mt-2 text-center empty:hidden" />
-      <Suspense fallback={<SectionsSkeleton />}>
+      <Suspense fallback={<HeldFallback><SectionsSkeleton /></HeldFallback>}>
         <Sections viewer={agent} actor={actor} canonical={canonical} />
       </Suspense>
     </Shell>

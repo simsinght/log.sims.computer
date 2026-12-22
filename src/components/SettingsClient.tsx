@@ -2,7 +2,6 @@
 
 import { draftStore } from "@/lib/client/draftAccount";
 import { clearAllDrafts } from "@/lib/logDraft";
-import { buildInfo } from "@/lib/config";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -113,6 +112,9 @@ const sectionClass = "py-6 first:pt-0";
 // Plain text button, at least 44px tall.
 const textButtonClass =
   "inline-flex min-h-11 items-center text-sm text-gray-400 transition-colors hover:text-white disabled:opacity-50";
+// The same, in the app's red for a destructive action (Sign out).
+const destructiveTextButtonClass =
+  "inline-flex min-h-11 items-center text-sm text-red-300 transition-colors hover:text-red-200 disabled:opacity-50";
 // The one primary action of a section: a quiet white rectangle.
 const primaryClass =
   "inline-flex min-h-11 items-center rounded-md bg-white px-5 text-sm font-semibold text-black transition-colors hover:bg-gray-200 disabled:cursor-not-allowed disabled:opacity-50";
@@ -513,13 +515,11 @@ function DisplayNameField({
 
 function AccountSection({
   handle,
-  did,
   publicDiary,
   displayName,
   blueskyName,
 }: {
   handle: string;
-  did: string;
   publicDiary: boolean;
   displayName: string | null;
   blueskyName: string | null;
@@ -542,16 +542,11 @@ function AccountSection({
         <button
           onClick={onSignOut}
           disabled={signingOut}
-          className={`${textButtonClass} -mr-2 shrink-0 px-2`}
+          className={`${destructiveTextButtonClass} -mr-2 shrink-0 px-2`}
         >
           {signingOut ? "Signing out…" : "Sign out"}
         </button>
       </div>
-      <p className="truncate font-mono text-xs text-gray-600">{did}</p>
-      {/* Which build this is, for "is the new version running?" questions. */}
-      <p className="font-mono text-xs text-gray-700">
-        Build {buildInfo().commit} · {buildInfo().id}
-      </p>
       <DisplayNameField initial={displayName} placeholder={blueskyName || handle} />
       {/* A public diary says nothing here: the Notes section below covers
           what is public. A whole diary in a space has no Notes section. */}
@@ -1013,7 +1008,6 @@ export default function SettingsClient({
     <div className="mt-6 divide-y divide-gray-900">
       <AccountSection
         handle={handle}
-        did={did}
         publicDiary={publicDiary}
         displayName={displayName}
         blueskyName={blueskyName}

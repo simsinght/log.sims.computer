@@ -5,10 +5,12 @@ import {
 } from "@/components/ProfileHeader";
 import { Page } from "@/components/ui/Page";
 import { sectionHeading } from "@/components/ui/headings";
+import NavHold from "@/components/NavHold";
 
 export default function Loading() {
   return (
     <Page>
+      <NavHold />
       <div className={profilePageClass}>
         <ProfileHeaderSkeleton />
         <section className="mt-6 sm:mt-8">
