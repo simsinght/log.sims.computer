@@ -159,8 +159,8 @@ export function readerLog(): boolean {
 /**
  * Which build is running: the commit it was built from (short SHA; the
  * GIT_SHA build arg or git at build time, see next.config.ts) and its build
- * id. Both are inlined at build time (literal process.env reads), so client
- * code can show them too (Settings) as well as /api/healthz.
+ * id. Both are inlined at build time (literal process.env reads); reported
+ * by /api/healthz.
  */
 export function buildInfo(): { commit: string; id: string } {
   return {
