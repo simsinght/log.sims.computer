@@ -57,7 +57,9 @@ export interface Policy {
  */
 export const POLICIES: { pattern: RegExp; name: string; policy: Policy }[] = [
   // Show detail: seasons, last_episode_to_air — changes when episodes air.
-  { name: "tv", pattern: /^\/tv\/\d+$/, policy: { freshMs: 12 * HOUR, graceMs: 12 * HOUR } },
+  // Fetched with external_ids appended (tmdb.ts showDetailPath); the bare
+  // path is what rows cached before that carry.
+  { name: "tv", pattern: /^\/tv\/\d+(\?append_to_response=external_ids)?$/, policy: { freshMs: 12 * HOUR, graceMs: 12 * HOUR } },
   // A season's episode list: new episodes, air dates, stills.
   { name: "season", pattern: /^\/tv\/\d+\/season\/\d+$/, policy: { freshMs: 12 * HOUR, graceMs: 12 * HOUR } },
   // One episode (+ credits): settles once aired.
