@@ -458,6 +458,8 @@ export interface Glyphs {
   rewatch: boolean;
   /** The person favorited this show, season or one of these episodes. */
   heart: boolean;
+  /** ...one of these very episodes (an /activity card's heart; the show or a season is said in the heading). */
+  heartEpisode?: boolean;
 }
 
 function glyphsFor(viewer: string, it: FriendsItem & { did: string }): Glyphs {

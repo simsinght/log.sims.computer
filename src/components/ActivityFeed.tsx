@@ -5,7 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { smallSectionHeading } from "@/components/ui/headings";
 import { initials } from "@/lib/format";
-import { activityAnchor, activityUnits, favoriteLabel, type ActivityUnit } from "@/lib/friends/feed";
+import { activityAnchor, activityUnits, cardHeart, favoriteCount, favoriteLabel, type ActivityUnit } from "@/lib/friends/feed";
 import { episodeHref, noteHref, profileHref, seasonHref, showHref } from "@/lib/routes";
 import NoteText from "@/components/NoteText";
 import ActivityGlyphs from "@/components/ActivityGlyphs";
@@ -320,34 +320,46 @@ function Heading({
   line,
   icon,
   favorited,
+  favorites,
   time,
 }: {
   title: string;
   href: string | null;
   line: string;
   icon?: React.ReactNode;
-  // A favorite drawn into a run: " · ♥ favorited" after the line.
+  // A show / season favorite drawn into a run: "♥ favorited" after the title.
   favorited?: string | null;
+  // Episode favorites drawn into a run: " · ♥ 1 favorite" after the line.
+  favorites?: string | null;
   time: string | null;
 }) {
   return (
     <div className="mb-2 flex items-start gap-2">
       <div className="min-w-0 flex-1">
-        {href ? (
-          <Link href={href} prefetch={false} className="block truncate text-sm font-medium leading-5 text-gray-100 hover:text-white">
-            {title}
-          </Link>
-        ) : (
-          <p className="truncate text-sm font-medium leading-5 text-gray-100">{title}</p>
-        )}
+        {/* The title truncates first; a favorite's mark and the time stay whole. */}
+        <div className="flex min-w-0 items-center gap-2">
+          {href ? (
+            <Link href={href} prefetch={false} className="block min-w-0 truncate text-sm font-medium leading-5 text-gray-100 hover:text-white">
+              {title}
+            </Link>
+          ) : (
+            <p className="min-w-0 truncate text-sm font-medium leading-5 text-gray-100">{title}</p>
+          )}
+          {favorited && (
+            <span className="flex shrink-0 items-center gap-1 text-xs leading-4 text-gray-400">
+              <HeartIcon filled className="h-3 w-3 shrink-0 text-gray-500" />
+              {favorited}
+            </span>
+          )}
+        </div>
         <p className="flex items-center gap-1 text-xs leading-4 text-gray-400">
           {icon}
           <span className="min-w-0 truncate">
             {line}
-            {favorited && (
+            {favorites && (
               <>
                 {" \u00b7 "}
-                <HeartIcon filled className="inline h-3 w-3 align-[-2px] text-gray-500" /> {favorited}
+                <HeartIcon filled className="inline h-3 w-3 align-[-2px] text-gray-500" /> {favorites}
               </>
             )}
           </span>
@@ -434,9 +446,8 @@ function Unit({
   }
   for (const l of logs) {
     const id = activityAnchor(l.key);
-    // An episode favorited right next to the run: the heart on its card.
-    const faved = unit.favorite?.episodes.includes(`${l.season}:${l.episode}`) ?? false;
-    cards.push(episodeCard({ ...l, key: l.key, id, className: highlight(target === id), flags: { ...l.flags, heart: l.flags.heart || faved } }));
+    // A card's heart: only a favorite of that very episode (cardHeart).
+    cards.push(episodeCard({ ...l, key: l.key, id, className: highlight(target === id), flags: { ...l.flags, heart: cardHeart(l.flags, unit.favorite, l.season, l.episode) } }));
   }
   // Favorites drawn into this run answer to their own anchors (a home card's link).
   const absorbed = unit.absorbed.map((k) => activityAnchor(k));
@@ -449,6 +460,7 @@ function Unit({
         title={first.title}
         href={showHref(first.tmdbId)}
         line={unit.text}
+        favorites={favoriteCount(unit.favorite)}
         favorited={favoriteLabel(unit.favorite, logs)}
         time={ago ? ago(first.createdMs) : null}
       />

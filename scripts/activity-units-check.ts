@@ -25,6 +25,8 @@ import {
   type ShowDone,
   unitLine,
   favoriteLabel,
+  favoriteCount,
+  cardHeart,
   mergeFavorites,
 } from "../src/lib/friends/feed.ts";
 
@@ -234,6 +236,13 @@ console.log("a favorite next to a run of its show");
   check("a season favorite of a season not in the run: no merge", w10.length === 2);
   const wl = activityUnits([...run(), { kind: "watchlist", key: "w", notes: [], subjects: [{ tmdbId: SHOW, season: null, episode: null }] }]);
   check("a Watchlist add of the show: not merged", wl.length === 2);
+  check("episode favorites count on the line: 1 favorite", favoriteCount(runOf(w6).favorite) === "1 favorite");
+  check("...2 favorites", favoriteCount({ episodes: ["1:1", "1:2"] }) === "2 favorites");
+  check("...none: null", favoriteCount(null) === null && favoriteCount({ episodes: [] }) === null);
+  check("a show favorite: the heading's mark, no count on the line", favoriteLabel(runOf(w1).favorite, runOf(w1).logs) === "favorited" && favoriteCount(runOf(w1).favorite) === null);
+  check("card heart: an episode favorite in the run", cardHeart({}, runOf(w6).favorite, 1, 3) && !cardHeart({}, runOf(w6).favorite, 1, 2));
+  check("card heart: the index's episode-level favorite", cardHeart({ heartEpisode: true }, null, 1, 2));
+  check("card heart: a show-level favorite lights no card", !cardHeart({ heartEpisode: false }, runOf(w1).favorite, 1, 2));
   check("mergeFavorites alone keeps unrelated units", mergeFavorites(activityUnits([showFav("z", OTHER)])).length === 1);
 }
 

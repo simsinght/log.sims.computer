@@ -326,7 +326,7 @@ export function networkStore(q: Q, tx: Tx) {
       rkeys: string[],
       tmdbId: number,
       episodes: { season: number; episode: number }[],
-    ): { note: boolean; rewatch: boolean; heart: boolean } {
+    ): { note: boolean; rewatch: boolean; heart: boolean; heartEpisode: boolean } {
       let note = false;
       let rewatch = false;
       const st = q("SELECT note IS NOT NULL AS n, rewatch FROM network_logs WHERE did = ? AND rkey = ?");
@@ -335,18 +335,18 @@ export function networkStore(q: Q, tx: Tx) {
         if (r?.n) note = true;
         if (r?.rewatch) rewatch = true;
       }
-      const fav = (table: string) =>
-        (
-          q(`SELECT season, episode FROM ${table} WHERE did = ? AND tmdb_id = ?${table === "network_events" ? " AND kind = 'favorite'" : ""}`).all(
-            did,
-            tmdbId,
-          ) as { season: number | null; episode: number | null }[]
-        ).some(
-          (f) =>
-            f.season === null ||
-            episodes.some((e) => e.season === f.season && (f.episode === null || f.episode === e.episode)),
-        );
-      return { note, rewatch, heart: fav("favorites") || fav("network_events") };
+      const favs = (table: string) =>
+        q(`SELECT season, episode FROM ${table} WHERE did = ? AND tmdb_id = ?${table === "network_events" ? " AND kind = 'favorite'" : ""}`).all(
+          did,
+          tmdbId,
+        ) as { season: number | null; episode: number | null }[];
+      const all = [...favs("favorites"), ...favs("network_events")];
+      const heart = all.some(
+        (f) => f.season === null || episodes.some((e) => e.season === f.season && (f.episode === null || f.episode === e.episode)),
+      );
+      // One of these very episodes (not just the show or a season).
+      const heartEpisode = all.some((f) => f.episode !== null && episodes.some((e) => e.season === f.season && e.episode === f.episode));
+      return { note, rewatch, heart, heartEpisode };
     },
 
     /** Public notes of these kept logs (`did/rkey` → text), those that have one. */

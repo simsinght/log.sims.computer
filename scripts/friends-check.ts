@@ -1003,6 +1003,7 @@ console.log("Activity kinds: favorites and public Watchlist adds; bursts, recenc
   emit(h, commit(A, rk(1), "create", { ...rec({ tmdbId: "13", episode: 1, note: "a note" }), rewatch: true }));
   const flags = h.store.itemFlags(A, [rk(1)], 13, [{ season: 1, episode: 1 }]);
   check("glyphs: note (presence only), rewatch, heart (show favorited) without fetching text", flags.note && flags.rewatch && flags.heart, flags);
+  check("a show-level favorite is not an episode-level heart (an /activity card's)", flags.heartEpisode === false, flags);
   check("no heart for a show they haven't favorited", !h.store.itemFlags(A, [rk(1)], 77, [{ season: 1, episode: 1 }]).heart);
   // Catch-up: a page of favorites / list items, recent and not a burst.
   const h2 = harness({

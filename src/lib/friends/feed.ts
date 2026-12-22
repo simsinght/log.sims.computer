@@ -708,10 +708,10 @@ export function mergeFavorites<T extends FoldItem>(units: ActivityUnit<T>[]): Ac
 }
 
 /**
- * What a run's line adds for a favorite next to it: "favorited" (the show,
- * or seasons that are all the run covers), "favorited Season 2" when the run
- * covers more than the favorited seasons; null when only episodes were
- * favorited (their cards carry the heart).
+ * What a run's heading says, next to the show's title, for a show or season
+ * favorite right next to it: "favorited" (the show, or seasons that are all
+ * the run covers), "favorited Season 2" when the run covers more than the
+ * favorited seasons; null when only episodes were favorited (favoriteCount).
  */
 export function favoriteLabel(
   fav: { show: boolean; seasons: readonly number[]; episodes: readonly string[] } | null,
@@ -723,6 +723,26 @@ export function favoriteLabel(
   const runSeasons = new Set(logs.map((l) => l.season).filter((x): x is number => x !== undefined && x >= 1));
   const covered = [...runSeasons].every((x) => fav.seasons.includes(x));
   return covered ? "favorited" : `favorited ${seasonsPhrase(fav.seasons)}`;
+}
+
+/** A run's line's favorite count, for episodes of the run favorited right next to it: "1 favorite", "2 favorites"; null for none. */
+export function favoriteCount(fav: { episodes: readonly string[] } | null): string | null {
+  const n = fav?.episodes.length ?? 0;
+  return n === 0 ? null : `${n} favorite${n === 1 ? "" : "s"}`;
+}
+
+/**
+ * Whether an /activity episode card carries the heart: only for a favorite
+ * of that very episode (the index's, or one right next to the run). A show
+ * or season favorite lights no card: the heading says it.
+ */
+export function cardHeart(
+  flags: { heartEpisode?: boolean },
+  fav: { episodes: readonly string[] } | null,
+  season: number,
+  episode: number,
+): boolean {
+  return !!flags.heartEpisode || (fav?.episodes.includes(`${season}:${episode}`) ?? false);
 }
 
 // --- profiles -------------------------------------------------------------------
