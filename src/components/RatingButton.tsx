@@ -28,6 +28,7 @@ export default function RatingButton({
   initial,
   favorite,
   remaining = 0,
+  airDate = null,
   marking,
 }: {
   subject: RatingSubject;
@@ -36,8 +37,11 @@ export default function RatingButton({
   initial: RatingValue | null;
   favorite: boolean;
   remaining?: number;
-  // Shows: "Log", and "Mark seasons watched" in the sheet (RatingSheet).
-  marking?: { seasonLabels: number[] };
+  // Seasons: the last aired episode's air date (the date picker's Air date).
+  airDate?: string | null;
+  // Shows: "Log", and "Mark seasons watched" in the sheet (RatingSheet);
+  // lastAirDate: the show's last aired episode's (the picker's Air date).
+  marking?: { seasonLabels: number[]; lastAirDate?: string | null };
 }) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<PendingRating["draft"] | undefined>(
@@ -101,6 +105,7 @@ export default function RatingButton({
             initial={initial}
             favorite={favorite}
             remaining={remaining}
+            airDate={airDate}
             marking={marking}
             draft={draft}
             onClose={() => {

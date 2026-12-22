@@ -16,6 +16,7 @@ import { dateRowLabel } from "@/lib/dateRowLabel";
 import { MAX_REVIEW_GRAPHEMES, ratingRkey, ratingSheetSave, starsLabel, type RatingSubject } from "@/lib/ratings";
 import { toWatchWhen, type WatchPrecision } from "@/lib/watchDate";
 import ShowMarking, { type MarkPlan } from "@/components/ShowMarking";
+import DatePickerActions from "@/components/DatePickerActions";
 
 /** A rating as the pages hand it to the sheet (plain, serialisable). */
 export interface RatingValue {
@@ -45,6 +46,12 @@ function graphemes(s: string): number {
 
 function plural(n: number, noun: string): string {
   return `${n} ${noun}${n === 1 ? "" : "s"}`;
+}
+
+// An air date (YYYY-MM-DD) as a local noon, or null.
+function airDateNoon(raw: string | null | undefined): Date | null {
+  const m = raw ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw) : null;
+  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12) : null;
 }
 
 // The picker's wheels for a stored date: its own value, else this month.
@@ -94,6 +101,7 @@ export default function RatingSheet({
   initial,
   favorite,
   remaining = 0,
+  airDate = null,
   draft,
   marking,
   onClose,
@@ -108,10 +116,13 @@ export default function RatingSheet({
   favorite: boolean | null;
   // Aired, unwatched episodes of the season (seasons only).
   remaining?: number;
+  // Seasons: the season's last aired episode's air date (the picker's "Air
+  // date"); shows take theirs from `marking`.
+  airDate?: string | null;
   // A draft brought back from a sign-in round trip.
   draft?: PendingRating["draft"];
   // Shows only: the aired regular seasons, for "Mark seasons watched".
-  marking?: { seasonLabels: number[] };
+  marking?: { seasonLabels: number[]; lastAirDate?: string | null };
   onClose: () => void;
 }) {
   const router = useRouter();
@@ -157,6 +168,8 @@ export default function RatingSheet({
   const [heal, setHeal] = useState(false);
   const [stuck, setStuck] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  // A chosen season's last air date (ShowMarking), null when none chosen.
+  const [chosenAir, setChosenAir] = useState<string | null>(null);
   const showMarking = !isSeason && marking !== undefined;
   // A one-season show: no "Mark seasons watched"; its Finished date marks
   // the season's remaining aired episodes, as the season sheet does, but
@@ -401,6 +414,9 @@ export default function RatingSheet({
     "flex min-h-[44px] items-center justify-center px-3 text-sm text-gray-400 transition-colors hover:text-gray-200 active:text-gray-200 disabled:opacity-50";
 
   const dateLabel = finishedSet ? dateRowLabel({ date, precision }) : "Not set";
+  // The picker's "Air date": a season's last aired episode; a show's chosen
+  // season's last aired episode, else the show's last aired episode.
+  const air = airDateNoon(isSeason ? airDate : (chosenAir ?? marking?.lastAirDate));
   // The header's X and its Save (while writing) swap in one fixed slot, as
   // in the log sheet.
   const swapClass =
@@ -519,21 +535,28 @@ export default function RatingSheet({
                   precisions={PRECISIONS}
                   showReadout={false}
                 />
-                {finishedSet && (
-                  <div className="-mb-1 flex justify-center">
-                    <button
-                      type="button"
-                      onClick={() => {
+                <DatePickerActions
+                  secondary={[
+                    finishedSet && {
+                      label: "No date",
+                      onClick: () => {
                         setFinishedSet(false);
                         setDateTouched(true);
                         setDateOpen(false);
-                      }}
-                      className={textButtonClass}
-                    >
-                      No date
-                    </button>
-                  </div>
-                )}
+                      },
+                    },
+                    air && {
+                      label: "Air date",
+                      ariaLabel: "Move to the air date",
+                      onClick: () => {
+                        setDate(air);
+                        setFinishedSet(true);
+                        setDateTouched(true);
+                      },
+                    },
+                  ]}
+                  onUse={() => setDateOpen(false)}
+                />
               </div>
             )}
           </div>
@@ -548,6 +571,7 @@ export default function RatingSheet({
               reloadKey={reloadKey}
               when={markWhen}
               onPlan={setMarkPlan}
+              onChosenAirDate={setChosenAir}
             />
           )}
 

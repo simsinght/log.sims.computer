@@ -48,7 +48,8 @@ console.log("which episodes, and the slider's numbers");
   check("specials only when asked for", L.pickCandidates([seasons[0]], new Set(), today).length === 1);
   check("the 'before' scope stops at its episode", L.pickCandidates(regular.filter((s) => s.season <= 2), new Set(), today, { season: 2, episode: 2 }).map((c) => `${c.season}-${c.episode}`).join() === "1-1,1-2,1-3,2-1");
   const counts = L.seasonCounts(seasons, watched, today);
-  check("counts: regular seasons with an aired episode", JSON.stringify(counts) === JSON.stringify([
+  check("each season's last aired date (the sheet's Air date)", counts.map((c) => c.lastAired).join() === "2011-01-15,2012-01-08,2026-12-21", counts);
+  check("counts: regular seasons with an aired episode", JSON.stringify(counts.map(({ lastAired: _l, ...c }) => c)) === JSON.stringify([
     { season: 1, aired: 3, unwatched: 0 }, { season: 2, aired: 2, unwatched: 1 }, { season: 3, aired: 2, unwatched: 2 },
   ]), counts);
   check("watched through: the fully watched seasons from the first", L.watchedThrough(counts) === 1);
@@ -195,7 +196,7 @@ console.log("the route's \"through\" scope");
   const dry = await post({ tmdbId: 70523, title: "Dark", season: 2, scope: "through", dryRun: true });
   const db = (await dry.json()) as { count?: number; seasons?: unknown; max?: number };
   check("dry run: count, per-season counts, the cap", dry.status === 200 && db.count === 4 && typeof db.max === "number" &&
-    JSON.stringify(db.seasons) === JSON.stringify([{ season: 1, aired: 3, unwatched: 2 }, { season: 2, aired: 2, unwatched: 2 }]), db);
+    JSON.stringify((db.seasons as { lastAired?: string }[]).map(({ lastAired: _l, ...c }) => c)) === JSON.stringify([{ season: 1, aired: 3, unwatched: 2 }, { season: 2, aired: 2, unwatched: 2 }]), db);
   check("a dry run writes nothing", ops.length === 0, ops);
 
   const res = await post({ tmdbId: 70523, title: "Dark", season: 2, scope: "through", watchedAt: "2025-12-01T12:00:00.000Z", watchedAtPrecision: "month" });
@@ -320,6 +321,11 @@ console.log("the show sheet's rules (source)");
   const slider = fs.readFileSync(new URL("../src/components/ui/SeasonSlider.tsx", import.meta.url), "utf8");
   check("closed, a chosen season keeps its value and count line (only the slider hides)", /Up to Season \{labels\[stop - 1\]\}/.test(marking) && /\{!open && stop !== null && line && \(/.test(marking) && !/if \(!open \|\| stuck/.test(marking));
   check("the watched part clears the choice; a tap on the lens too; Backspace / Delete", /return raw < floor \? null : clamp\(raw\);/.test(slider) && /under === value/.test(slider) && /e\.key === "Backspace" \|\| e\.key === "Delete"/.test(slider));
+  const actions = fs.readFileSync(new URL("../src/components/DatePickerActions.tsx", import.meta.url), "utf8");
+  const logDialog = fs.readFileSync(new URL("../src/components/LogDialog.tsx", import.meta.url), "utf8");
+  check("picker actions: Use this date (primary, right) closes; secondary at the left", />\s*Use this date\s*</.test(actions) && /justify-between/.test(actions) && /onUse=\{\(\) => setDateOpen\(false\)\}/.test(sheet) && /onUse=\{\(\) => setDateOpen\(false\)\}/.test(logDialog));
+  check("Air date names no date, and only moves the wheels (the picker stays open)", /label: "Air date"/.test(sheet) && /label: "Air date"/.test(logDialog) && !/Aired \{/.test(logDialog) && /onClick: \(\) => \{\s*setDate\(air\);\s*setFinishedSet\(true\);\s*setDateTouched\(true\);\s*\}/.test(sheet));
+  check("Air date: a season's last aired, a show's chosen season's, else the show's", /const air = airDateNoon\(isSeason \? airDate : \(chosenAir \?\? marking\?\.lastAirDate\)\);/.test(sheet));
   check("Clear reads Clear rating only when there are stars", /initial\.rating \? "Clear rating" : "Clear"/.test(sheet));
 }
 

@@ -48,6 +48,7 @@ export default function ShowMarking({
   reloadKey,
   when,
   onPlan,
+  onChosenAirDate,
 }: {
   tmdbId: number;
   title: string;
@@ -60,6 +61,8 @@ export default function ShowMarking({
   // The sheet's Watch date, null when not set.
   when: { watchedAt: string; watchedAtPrecision?: WatchPrecision } | null;
   onPlan: (plan: MarkPlan | null) => void;
+  // The chosen season's last aired episode's date (the picker's Air date).
+  onChosenAirDate?: (airDate: string | null) => void;
 }) {
   const sectionId = useId();
   const [open, setOpen] = useState(false);
@@ -118,6 +121,11 @@ export default function ShowMarking({
       ...(when.watchedAtPrecision ? { watchedAtPrecision: when.watchedAtPrecision } : {}),
     });
   }, [stuck, stop, when, newEps, overLimit, seasons, onPlan]);
+
+  const chosenAir = seasons && stop !== null ? (seasons[stop - 1]?.lastAired ?? null) : null;
+  useEffect(() => {
+    onChosenAirDate?.(chosenAir);
+  }, [chosenAir, onChosenAirDate]);
 
   const line = countsError ? null : !seasons ? null : allWatched
     ? "All aired episodes watched"

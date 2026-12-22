@@ -35,6 +35,9 @@ export interface SeasonCount {
   aired: number;
   // Aired episodes not yet on the shelf item (what marking it would log).
   unwatched: number;
+  // The season's last aired episode's air date (YYYY-MM-DD; the sheet's
+  // "Air date"), absent when none is dated.
+  lastAired?: string;
 }
 
 export function aired(airDate: string | null, today: string): boolean {
@@ -72,10 +75,12 @@ export function seasonCounts(seasons: SeasonEpisodes[], watched: ReadonlySet<str
     if (s.season < 1) continue;
     const airedEps = s.episodes.filter((e) => aired(e.airDate, today));
     if (airedEps.length === 0) continue;
+    const last = airedEps.reduce<string | null>((m, e) => (e.airDate && (!m || e.airDate > m) ? e.airDate : m), null);
     out.push({
       season: s.season,
       aired: airedEps.length,
       unwatched: airedEps.filter((e) => !watched.has(`${s.season}-${e.episodeNumber}`)).length,
+      ...(last ? { lastAired: last } : {}),
     });
   }
   return out;
