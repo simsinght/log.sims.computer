@@ -24,6 +24,8 @@ import {
   type RowLogCard,
   type ShowDone,
   unitLine,
+  favoriteLabel,
+  mergeFavorites,
 } from "../src/lib/friends/feed.ts";
 
 let failures = 0;
@@ -195,6 +197,44 @@ console.log("run boundaries and other items");
   const nu = activityUnits(noted)[0];
   check("notes stay with their logs (listed under the unit)", nu.type === "run" && nu.logs.flatMap((l) => l.notes).length === 2);
   check("seasonSpans: 1,2,3,5 → [1,3],[5,5]", eq(seasonSpans([5, 1, 3, 2]), [[1, 3], [5, 5]]));
+}
+
+console.log("a favorite next to a run of its show");
+{
+  type Sub = { tmdbId: number; season: number | null; episode: number | null };
+  const fav = (k: string, subjects: Sub[]): It => ({ kind: "favorite", key: k, notes: [], subjects });
+  const showFav = (k: string, id = SHOW) => fav(k, [{ tmdbId: id, season: null, episode: null }]);
+  const run = () => logs(1, 5, 1, { showDone: done([[1, 5]], true) });
+  const runOf = (u: ActivityUnit<It>[]) => u.find((x) => x.type === "run") as Extract<ActivityUnit<It>, { type: "run" }>;
+  const w1 = activityUnits([...run(), showFav("f1")]);
+  check("watch then favorite: one unit", w1.length === 1 && runOf(w1).favorite?.show === true && eq(runOf(w1).absorbed, ["f1"]));
+  check("...its line: Finished · 5 episodes · favorited", runOf(w1).text === "Finished · 5 episodes" && favoriteLabel(runOf(w1).favorite, runOf(w1).logs) === "favorited");
+  const w2 = activityUnits([showFav("f1"), ...run()]);
+  check("favorite then watch: one unit, the run's key", w2.length === 1 && w2[0].type === "run" && runOf(w2).favorite?.show === true);
+  const w3 = activityUnits([...run(), showFav("a", OTHER), showFav("b"), showFav("c", 303)]);
+  check("a favorite inside a group of three: pulled out, the other two stay grouped", w3.length === 2 && w3[1].type === "events" && w3[1].items.length === 2 && runOf(w3).favorite?.show === true && w3[1].key === "a");
+  const w4 = activityUnits([...run(), showFav("x", OTHER), ...logs(2, 1, 1, { tmdbId: 404 }), showFav("f1")]);
+  check("a unit in between: no merge", w4.length === 4 && runOf(w4).favorite === null);
+  const other = activityUnits(run());
+  const otherFav = activityUnits([showFav("f1")]);
+  check("different person or day (separate stretches): no merge", other.length === 1 && otherFav.length === 1 && runOf(other).favorite === null);
+  const multi = fav("m", [{ tmdbId: SHOW, season: null, episode: null }, { tmdbId: OTHER, season: null, episode: null }]);
+  const w5 = activityUnits([...run(), multi]);
+  check("an item with several subjects: only the matching one moves", w5.length === 2 && w5[1].type === "events" && w5[1].items[0].subjects?.length === 1 && runOf(w5).absorbed.length === 0);
+  const w6 = activityUnits([...run(), fav("e", [{ tmdbId: SHOW, season: 1, episode: 3 }])]);
+  check("an episode favorite inside the run: on that card, no label", w6.length === 1 && eq(runOf(w6).favorite?.episodes, ["1:3"]) && favoriteLabel(runOf(w6).favorite, runOf(w6).logs) === null);
+  const w7 = activityUnits([...run(), fav("e", [{ tmdbId: SHOW, season: 2, episode: 3 }])]);
+  check("an episode favorite not in the run: stays its own unit", w7.length === 2);
+  const two = [...logs(2, 2, 1), ...logs(1, 2, 1)];
+  const w8 = activityUnits([...two, fav("s", [{ tmdbId: SHOW, season: 2, episode: null }])]);
+  check("a season favorite, run covers more: favorited Season 2", w8.length === 1 && favoriteLabel(runOf(w8).favorite, runOf(w8).logs) === "favorited Season 2");
+  const w9 = activityUnits([...logs(2, 2, 1), fav("s", [{ tmdbId: SHOW, season: 2, episode: null }])]);
+  check("a season favorite, run is only that season: favorited", favoriteLabel(runOf(w9).favorite, runOf(w9).logs) === "favorited");
+  const w10 = activityUnits([...logs(2, 2, 1), fav("s", [{ tmdbId: SHOW, season: 3, episode: null }])]);
+  check("a season favorite of a season not in the run: no merge", w10.length === 2);
+  const wl = activityUnits([...run(), { kind: "watchlist", key: "w", notes: [], subjects: [{ tmdbId: SHOW, season: null, episode: null }] }]);
+  check("a Watchlist add of the show: not merged", wl.length === 2);
+  check("mergeFavorites alone keeps unrelated units", mergeFavorites(activityUnits([showFav("z", OTHER)])).length === 1);
 }
 
 console.log("home card label (same finishing rule)");

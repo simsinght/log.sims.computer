@@ -5,7 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { smallSectionHeading } from "@/components/ui/headings";
 import { initials } from "@/lib/format";
-import { activityAnchor, activityUnits, type ActivityUnit } from "@/lib/friends/feed";
+import { activityAnchor, activityUnits, favoriteLabel, type ActivityUnit } from "@/lib/friends/feed";
 import { episodeHref, noteHref, profileHref, seasonHref, showHref } from "@/lib/routes";
 import NoteText from "@/components/NoteText";
 import ActivityGlyphs from "@/components/ActivityGlyphs";
@@ -319,12 +319,15 @@ function Heading({
   href,
   line,
   icon,
+  favorited,
   time,
 }: {
   title: string;
   href: string | null;
   line: string;
   icon?: React.ReactNode;
+  // A favorite drawn into a run: " · ♥ favorited" after the line.
+  favorited?: string | null;
   time: string | null;
 }) {
   return (
@@ -339,7 +342,15 @@ function Heading({
         )}
         <p className="flex items-center gap-1 text-xs leading-4 text-gray-400">
           {icon}
-          <span className="min-w-0 truncate">{line}</span>
+          <span className="min-w-0 truncate">
+            {line}
+            {favorited && (
+              <>
+                {" \u00b7 "}
+                <HeartIcon filled className="inline h-3 w-3 align-[-2px] text-gray-500" /> {favorited}
+              </>
+            )}
+          </span>
         </p>
       </div>
       {time && <span className="shrink-0 pt-0.5 text-xs tabular-nums text-gray-500">{time}</span>}
@@ -423,14 +434,22 @@ function Unit({
   }
   for (const l of logs) {
     const id = activityAnchor(l.key);
-    cards.push(episodeCard({ ...l, key: l.key, id, className: highlight(target === id), flags: l.flags }));
+    // An episode favorited right next to the run: the heart on its card.
+    const faved = unit.favorite?.episodes.includes(`${l.season}:${l.episode}`) ?? false;
+    cards.push(episodeCard({ ...l, key: l.key, id, className: highlight(target === id), flags: { ...l.flags, heart: l.flags.heart || faved } }));
   }
+  // Favorites drawn into this run answer to their own anchors (a home card's link).
+  const absorbed = unit.absorbed.map((k) => activityAnchor(k));
   return (
-    <div className="py-2">
+    <div className={`-mx-2 scroll-mt-24 px-2 py-2 ${absorbed.length ? highlight(target !== null && absorbed.includes(target)) : ""}`}>
+      {absorbed.map((a) => (
+        <span key={a} id={a} aria-hidden className="block" />
+      ))}
       <Heading
         title={first.title}
         href={showHref(first.tmdbId)}
         line={unit.text}
+        favorited={favoriteLabel(unit.favorite, logs)}
         time={ago ? ago(first.createdMs) : null}
       />
       <PosterRow items={cards} shape="still" eager={2} label={`${first.title}, ${unit.text}`} />

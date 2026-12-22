@@ -550,6 +550,8 @@ export interface FoldItem {
   episode?: number;
   /** The show's finished seasons / end (showDone), the same on every log of a show. */
   showDone?: ShowDone | null;
+  /** A favorite's / Watchlist add's subjects (events only). */
+  subjects?: readonly { tmdbId: number; season: number | null; episode: number | null }[];
   /** The person's fully watched finished seasons of the show (their shelf), null = unknown. */
   personDone?: number[] | null;
   notes?: readonly unknown[];
@@ -562,7 +564,21 @@ export type ActivityUnit<T> =
    * (`logs`, newest first). `finished`: what it finished (finishedInRun);
    * `text`: what the unit says ("Finished Season 2", "Finished", "5 episodes").
    */
-  | { type: "run"; key: string; logs: T[]; finished: { show: boolean; seasons: number[] }; text: string }
+  | {
+      type: "run";
+      key: string;
+      logs: T[];
+      finished: { show: boolean; seasons: number[] };
+      text: string;
+      /**
+       * What the person favorited of this show right next to the run
+       * (mergeFavorites): the show, seasons of it, episodes among the run's
+       * ("S:E"); null when nothing. `absorbed`: keys of favorite items
+       * drawn into this unit whole (their anchors land here).
+       */
+      favorite: { show: boolean; seasons: number[]; episodes: string[] } | null;
+      absorbed: string[];
+    }
   /**
    * Consecutive favorites (or consecutive Watchlist adds): one unit, `items`
    * in order (each may already hold several subjects: collapseEvents).
@@ -635,9 +651,78 @@ export function activityUnits<T extends FoldItem>(items: readonly T[], wording: 
       logs,
       finished,
       text: unitLine(finished, logs, wording),
+      favorite: null,
+      absorbed: [],
     });
   }
-  return out;
+  return mergeFavorites(out);
+}
+
+/**
+ * A run and a favorites unit right next to it (before or after, same
+ * person and day: the units of one stretch) become one: each favorite of the
+ * run's show (the show, a season the run has logs of, or one of the run's
+ * episodes) moves onto the run (`favorite`), and the favorites unit keeps
+ * the rest (gone when nothing is left). Favorites of other shows, Watchlist
+ * adds, and anything not adjacent are left alone.
+ */
+export function mergeFavorites<T extends FoldItem>(units: ActivityUnit<T>[]): ActivityUnit<T>[] {
+  const out = units.map((u) => (u.type === "events" ? { ...u, items: [...u.items] } : { ...u }));
+  out.forEach((u, i) => {
+    if (u.type !== "run") return;
+    const show = u.logs[0].tmdbId;
+    const seasons = new Set(u.logs.map((l) => l.season));
+    const episodes = new Set(u.logs.map((l) => `${l.season}:${l.episode}`));
+    for (const j of [i - 1, i + 1]) {
+      const n = out[j];
+      if (!n || n.type !== "events" || n.kind !== "favorite") continue;
+      const kept: T[] = [];
+      for (const item of n.items) {
+        const subs = item.subjects ?? [];
+        const take = subs.filter(
+          (sj) =>
+            sj.tmdbId === show &&
+            (sj.season === null ||
+              (sj.episode === null ? seasons.has(sj.season) : episodes.has(`${sj.season}:${sj.episode}`))),
+        );
+        if (take.length === 0) {
+          kept.push(item);
+          continue;
+        }
+        const f = u.favorite ?? { show: false, seasons: [], episodes: [] };
+        for (const sj of take) {
+          if (sj.season === null) f.show = true;
+          else if (sj.episode === null) f.seasons = [...new Set([...f.seasons, sj.season])].sort((a, b) => a - b);
+          else f.episodes = [...new Set([...f.episodes, `${sj.season}:${sj.episode}`])];
+        }
+        u.favorite = f;
+        const rest = subs.filter((sj) => !take.includes(sj));
+        if (rest.length === 0) u.absorbed = [...u.absorbed, item.key];
+        else kept.push({ ...item, subjects: rest });
+      }
+      n.items = kept;
+      if (kept.length > 0) n.key = kept[0].key;
+    }
+  });
+  return out.filter((u) => u.type !== "events" || u.items.length > 0);
+}
+
+/**
+ * What a run's line adds for a favorite next to it: "favorited" (the show,
+ * or seasons that are all the run covers), "favorited Season 2" when the run
+ * covers more than the favorited seasons; null when only episodes were
+ * favorited (their cards carry the heart).
+ */
+export function favoriteLabel(
+  fav: { show: boolean; seasons: readonly number[]; episodes: readonly string[] } | null,
+  logs: readonly { season?: number }[],
+): string | null {
+  if (!fav) return null;
+  if (fav.show) return "favorited";
+  if (fav.seasons.length === 0) return null;
+  const runSeasons = new Set(logs.map((l) => l.season).filter((x): x is number => x !== undefined && x >= 1));
+  const covered = [...runSeasons].every((x) => fav.seasons.includes(x));
+  return covered ? "favorited" : `favorited ${seasonsPhrase(fav.seasons)}`;
 }
 
 // --- profiles -------------------------------------------------------------------
