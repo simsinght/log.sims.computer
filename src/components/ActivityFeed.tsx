@@ -6,7 +6,7 @@ import Link from "next/link";
 import EpisodeArt from "@/components/EpisodeArt";
 import { smallSectionHeading } from "@/components/ui/headings";
 import { initials } from "@/lib/format";
-import { activityAnchor, activityUnits, seasonsLabel, type ActivityUnit, type StripCard } from "@/lib/friends/feed";
+import { activityAnchor, activityUnits, type ActivityUnit } from "@/lib/friends/feed";
 import { episodeHref, noteHref, profileHref, seasonHref, showHref } from "@/lib/routes";
 import NoteText from "@/components/NoteText";
 import ActivityGlyphs from "@/components/ActivityGlyphs";
@@ -28,29 +28,36 @@ import type { ActivityItem, ActivityNote } from "@/lib/friends/server";
  * "Yesterday", then dates; the viewer's timezone, so drawn after mount),
  * and within a day by person: "who" leads (small avatar + name, a link to
  * their profile), then "what", one unit per show (feed.ts activityUnits):
- * a heading ("Severance · 5 episodes", "The Last of Us · Season 2 and 4
- * episodes", "Chernobyl · Finished"; the title opens the show) over a strip
- * of the home rows' cards, newest first: episode stills (146×82, "S2E5" and
- * the title, opening the episode) and, for whole finished seasons or a
- * finished show, portrait posters of the same height ("Season 2", "Seasons
- * 1–3", "Finished"). A single episode is one still with the show, the
- * episode and the time beside it (SINGLE_AS_STRIP for the heading + one-card
- * form). Notes are listed in full under their unit. Today's units say how
- * long ago on the right; under a dated heading nothing is needed. 30 items a
- * page ("Load more"; a run that continues on the next page joins its strip);
- * the index keeps 30 days, hence the end line. Nothing is folded away.
+ * every logged episode is its own card in a horizontal strip of the home
+ * rows' cards (146×82 stills, "S2E5" and the title, newest first, opening
+ * the episode). A run that finished a season or the show (its finale is in
+ * the run; feed.ts finishedInRun) has that season's poster (the show's)
+ * pinned at its left, the unit's full height, with the title, "Finished
+ * Season 2" / "Finished" and the time beside it; the strip scrolls under
+ * the poster's edge. Other runs: "<Show> · 5 episodes" over the strip
+ * (UNFINISHED_POSTER pins the show's poster for them too). A single episode
+ * is its still with the show and episode beside it. Notes are listed in
+ * full under their unit. Today's units say how long ago on the right;
+ * under a dated heading nothing is needed. 30 items a page ("Load more"; a
+ * run that continues on the next page joins its strip); the index keeps 30
+ * days, hence the end line. Nothing is folded away.
  */
 
-/** A single-episode unit as a heading + one-card strip instead of a still with its text beside it. */
-export const SINGLE_AS_STRIP = false;
+/** Runs that finished nothing also get the show's poster pinned at the left (else a heading line over the strip). */
+export const UNFINISHED_POSTER = false;
+/** How a run says what it finished: "a" "Finished Season 2", "b" "Season 2 finished" (a show: "Finished"). */
+export const FINISHED_WORDING: "a" | "b" = "a";
+
 export default function ActivityFeed({
   initial,
   initialCursor,
-  singleAsStrip = SINGLE_AS_STRIP,
+  posterForAll = UNFINISHED_POSTER,
+  wording = FINISHED_WORDING,
 }: {
   initial: ActivityItem[];
   initialCursor: string | null;
-  singleAsStrip?: boolean;
+  posterForAll?: boolean;
+  wording?: "a" | "b";
 }) {
   const [items, setItems] = useState(initial);
   const [cursor, setCursor] = useState(initialCursor);
@@ -66,7 +73,7 @@ export default function ActivityFeed({
   // view below the title and across its strip, briefly highlighted (no
   // animation with reduced motion). It is always in the first page (the
   // home row shows the newest ten items); otherwise the page just starts at
-  // the top. A log inside a season / "Finished" card lands on that card.
+  // the top.
   const [target, setTarget] = useState<string | null>(null);
   const arrived = useRef(false);
   useEffect(() => {
@@ -76,10 +83,8 @@ export default function ActivityFeed({
     if (!id) return;
     const el = document.getElementById(id);
     if (!el) return;
-    // A season / "Finished" card's other logs are empty spans inside it.
-    const card = el.tagName === "SPAN" && el.parentElement ? el.parentElement : el;
-    card.scrollIntoView({ block: "center", inline: "center" });
-    setTarget(card.id || id);
+    el.scrollIntoView({ block: "center", inline: "center" });
+    setTarget(id);
     const t = setTimeout(() => setTarget(null), 1600);
     return () => clearTimeout(t);
   }, [now]);
@@ -115,8 +120,8 @@ export default function ActivityFeed({
             <div key={run.key} className="mt-1">
               <Person item={run.items[0]} />
               <div className="mt-1">
-                {activityUnits(run.items).map((unit) => (
-                  <Unit key={unit.key} unit={unit} ago={day.today ? (ms: number) => ago(ms, now) : null} target={target} singleAsStrip={singleAsStrip} />
+                {activityUnits(run.items, wording).map((unit) => (
+                  <Unit key={unit.key} unit={unit} ago={day.today ? (ms: number) => ago(ms, now) : null} target={target} posterForAll={posterForAll} />
                 ))}
               </div>
             </div>
@@ -229,91 +234,50 @@ function highlight(on: boolean): string {
   return on ? "rounded-md bg-white/10" : "rounded-md bg-transparent motion-safe:transition-colors motion-safe:duration-1000";
 }
 
-/** A card's logs and its DOM ids: its first log's anchor is the card's id, the rest are spans inside it. */
-function cardLogs(c: StripCard<ActivityItem>): LogItem[] {
-  return (c.type === "episode" ? [c.log] : c.logs).filter((l): l is LogItem => l.kind === "log");
-}
-
-function anyFlags(logs: LogItem[]) {
+/** One strip card: the episode's 146×82 still, "S2E5" with its marks and the title; opens the episode. */
+function stripItem(l: LogItem, target: string | null): PosterRowItem {
+  const id = activityAnchor(l.key);
   return {
-    note: false,
-    rewatch: logs.some((l) => l.flags.rewatch),
-    heart: logs.some((l) => l.flags.heart),
-  };
-}
-
-/** One strip card: an episode's still, or a season / show poster of the same height. */
-function stripItem(c: StripCard<ActivityItem>, target: string | null, priority: boolean): PosterRowItem {
-  const logs = cardLogs(c);
-  const first = logs[0];
-  const anchors = logs.map((l) => activityAnchor(l.key));
-  const extra = (
-    <>
-      {anchors.slice(1).map((a) => (
-        <span key={a} id={a} aria-hidden className="absolute left-0 top-0" />
-      ))}
-    </>
-  );
-  const base = {
-    key: first.key,
-    id: anchors[0],
-    className: highlight(target !== null && anchors.includes(target)),
-    overlay: extra,
-  };
-  if (c.type === "episode") {
-    return {
-      ...base,
-      href: episodeHref(first.tmdbId, first.season, first.episode),
-      posterUrl: first.posterUrl,
-      stillUrl: first.stillUrl,
-      backdropUrl: first.backdropUrl,
-      label: `${first.title}, S${first.season}E${first.episode}${first.episodeTitle ? `, ${first.episodeTitle}` : ""}`,
-      caption: (
-        <span className="block">
-          <span className="flex h-4 items-center gap-1 text-xs leading-4 text-gray-200">
-            S{first.season}E{first.episode}
-            <ActivityGlyphs flags={anyFlags([first])} />
-          </span>
-          <span className="block h-4 truncate text-xs leading-4 text-gray-500">{first.episodeTitle}</span>
-        </span>
-      ),
-    };
-  }
-  const what = c.type === "show" ? "Finished" : seasonsLabel(c.from, c.to);
-  const one = c.type === "seasons" && c.from === c.to;
-  const poster = one ? (first.seasonPosterUrl ?? first.posterUrl) : first.posterUrl;
-  return {
-    ...base,
-    href: one ? seasonHref(first.tmdbId, c.from) : showHref(first.tmdbId),
-    posterUrl: poster,
-    label: `${first.title}, ${what}`,
-    width: POSTER_ROW_STILL_POSTER_WIDTH,
-    art: (
-      <Poster url={poster} sizes="55px" priority={priority} box="relative block aspect-[2/3] w-full overflow-hidden rounded-md bg-raised" fallback={null} />
-    ),
+    key: l.key,
+    id,
+    className: highlight(target === id),
+    href: episodeHref(l.tmdbId, l.season, l.episode),
+    posterUrl: l.posterUrl,
+    stillUrl: l.stillUrl,
+    backdropUrl: l.backdropUrl,
+    label: `${l.title}, S${l.season}E${l.episode}${l.episodeTitle ? `, ${l.episodeTitle}` : ""}`,
     caption: (
       <span className="block">
-        <span className="flex h-4 items-center gap-1 whitespace-nowrap text-xs leading-4 text-gray-200">
-          {what}
-          <ActivityGlyphs flags={anyFlags(logs)} />
+        <span className="flex h-4 items-center gap-1 text-xs leading-4 text-gray-200">
+          S{l.season}E{l.episode}
+          <ActivityGlyphs flags={{ ...l.flags, note: false }} />
         </span>
-        <span className="block h-4" />
+        <span className="block h-4 truncate text-xs leading-4 text-gray-500">{l.episodeTitle}</span>
       </span>
     ),
   };
 }
 
-/** A person's unit: a run (heading + strip, or a single still with its text beside it) or an event row; then its notes. */
+/**
+ * A person's unit: a run of one show, or an event row; then its notes.
+ * A run that finished a season or the show (feed.ts finishedInRun) has the
+ * season's poster (the show's when it finished the show) pinned at the
+ * left, the unit's full height, with the title, what it finished and the
+ * time beside it over its episodes' strip, which scrolls under the poster's
+ * edge. Other runs: the same with the show's poster (UNFINISHED_POSTER) or
+ * a heading line over the strip. A single unfinished episode is its still
+ * with its text beside it.
+ */
 function Unit({
   unit,
   ago,
   target,
-  singleAsStrip,
+  posterForAll,
 }: {
   unit: ActivityUnit<ActivityItem>;
   ago: ((ms: number) => string) | null;
   target: string | null;
-  singleAsStrip: boolean;
+  posterForAll: boolean;
 }) {
   if (unit.type === "item") {
     const it = unit.item;
@@ -335,7 +299,8 @@ function Unit({
       ))}
     </div>
   );
-  if (logs.length === 1 && !singleAsStrip) {
+  const finished = unit.finished.show || unit.finished.seasons.length > 0;
+  if (logs.length === 1 && !finished) {
     const id = activityAnchor(first.key);
     return (
       <div className="py-1.5">
@@ -346,27 +311,58 @@ function Unit({
       </div>
     );
   }
-  return (
-    <div className="pb-2">
-      <div className="flex min-h-11 items-center gap-2">
-        <p className="min-w-0 flex-1 truncate text-sm">
-          <Link href={showHref(first.tmdbId)} prefetch={false} className="font-medium text-gray-100 hover:text-white">
-            {first.title}
-          </Link>
-          <span className="text-gray-400"> · {unit.coverage}</span>
-        </p>
-        {ago && <span className="shrink-0 text-xs tabular-nums text-gray-500">{ago(first.createdMs)}</span>}
+  const strip = (
+    <PosterRow items={logs.map((l) => stripItem(l, target))} shape="still" eager={2} label={`${first.title}, ${unit.text}`} />
+  );
+  const time = ago && <span className="shrink-0 text-xs tabular-nums text-gray-500">{ago(first.createdMs)}</span>;
+  if (!finished && !posterForAll) {
+    return (
+      <div className="pb-2">
+        <div className="flex min-h-11 items-center gap-2">
+          <p className="min-w-0 flex-1 truncate text-sm">
+            <Link href={showHref(first.tmdbId)} prefetch={false} className="font-medium text-gray-100 hover:text-white">
+              {first.title}
+            </Link>
+            <span className="text-gray-400"> · {unit.text}</span>
+          </p>
+          {time}
+        </div>
+        {strip}
+        {noteList}
       </div>
-      <PosterRow
-        items={unit.cards.map((c, i) => stripItem(c, target, i < 2))}
-        shape="still"
-        eager={2}
-        label={`${first.title}, ${unit.coverage}`}
-      />
+    );
+  }
+  // The poster: the latest finished season's, else the show's.
+  const latest = unit.finished.show ? null : Math.max(...unit.finished.seasons);
+  const seasonLog = latest === null ? undefined : logs.find((l) => l.season === latest && l.seasonPosterUrl);
+  const poster = seasonLog?.seasonPosterUrl ?? first.posterUrl;
+  const posterHref = seasonLog && latest !== null ? seasonHref(first.tmdbId, latest) : showHref(first.tmdbId);
+  return (
+    <div className="py-2">
+      <div className="flex">
+        <Link href={posterHref} prefetch={false} aria-label={`${first.title}, ${unit.text}`} className={`relative z-10 shrink-0 bg-background pr-3`}>
+          <Poster url={poster} sizes="105px" box={UNIT_POSTER_BOX} />
+        </Link>
+        <div className="min-w-0 flex-1">
+          <div className="flex h-10 items-start gap-2">
+            <div className="min-w-0 flex-1">
+              <Link href={showHref(first.tmdbId)} prefetch={false} className="block truncate text-sm font-medium leading-5 text-gray-100 hover:text-white">
+                {first.title}
+              </Link>
+              <p className="truncate text-xs leading-4 text-gray-400">{unit.text}</p>
+            </div>
+            {time}
+          </div>
+          {strip}
+        </div>
+      </div>
       {noteList}
     </div>
   );
 }
+
+/** A unit's pinned poster: the full height of the title lines and a strip card (40 + 82 + 36 ≈ 158px) at 2:3. */
+const UNIT_POSTER_BOX = "relative block aspect-[2/3] w-[105px] overflow-hidden rounded-md bg-raised";
 
 /**
  * A single logged episode: the same 146×82 still as a strip card, the show,

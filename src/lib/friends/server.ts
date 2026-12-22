@@ -18,7 +18,7 @@
  * public addresses only, connection pinned to the vetted address, no
  * redirects, timeout and size cap; the server sits on a home network).
  */
-import { getStore } from "@/lib/appview/service";
+import { getStore, indexReadiness } from "@/lib/appview/service";
 import { createJetstream, jetstreamHealth, type Jetstream } from "@/lib/appview/jetstream";
 import { FOLLOWS_API } from "@/lib/tiers/limits";
 import { getSeasonEpisodesShared, getShowDetailShared, type ShowDetail, type TmdbEpisode } from "@/lib/tmdb";
@@ -37,6 +37,7 @@ import {
 import { count } from "@/lib/metrics/counters";
 import {
   EVENT_COLLECTION_NSIDS,
+  LIST_ITEM_COLLECTION_NSID,
   NETWORK_COLLECTION,
   friendName,
   isPlausibleDid,
@@ -257,6 +258,42 @@ export interface ItemArt {
    * detail already read. Never sent with home cards.
    */
   seasonPosterUrl?: string | null;
+  /**
+   * The person's fully watched finished seasons of this show (personDoneFor),
+   * null when their progress isn't known here.
+   */
+  personDone?: number[] | null;
+}
+
+/** The shelves a log updates (records.ts targetListType); their watchedEpisodes are the person's progress. */
+const SHELF_TYPES = new Set(["currently_watching_tv_shows", "watched_tv_shows"]);
+
+/**
+ * Of `done`'s finished seasons, the ones `did` has watched every episode of,
+ * from their shelf item for the show in this server's index (no fetch).
+ * Only for an account the index vouches for (signed in here, backfilled,
+ * current) whose diary and shelves are public records (no space): their
+ * shelf is then public data already. Null otherwise (unknown).
+ */
+function personDoneFor(did: string, tmdbId: number, done: ShowDone | null): number[] | null {
+  if (!done || done.seasons.length === 0) return null;
+  try {
+    const store = getStore();
+    if (!store || !indexReadiness(did).ready) return null;
+    const account = store.getAccount(did);
+    if (!account || account.routing !== "public" || account.watchlistSpace !== null) return null;
+    const shelf = store
+      .listItemsForShow(did, tmdbId)
+      .filter((i) => i.collection === LIST_ITEM_COLLECTION_NSID && SHELF_TYPES.has(i.listType));
+    if (shelf.length === 0) return null;
+    const watched = new Set(shelf.flatMap((i) => i.episodes.map((e) => `${e.season}:${e.episode}`)));
+    return done.seasons.filter(([n, count]) => {
+      for (let e = 1; e <= count; e++) if (!watched.has(`${n}:${e}`)) return false;
+      return true;
+    }).map(([n]) => n);
+  } catch {
+    return null;
+  }
 }
 
 export type FriendsRowItem = RowItem & ItemArt;
@@ -306,6 +343,7 @@ function decorate<T extends FriendsItem>(items: T[], deadline: number): Promise<
   // Per show: its finished seasons, from the show and the listings already
   // fetched here (no other reads; each bounded by `deadline`).
   const done = new Map<number, Promise<ShowDone | null>>();
+  const person = new Map<string, number[] | null>();
   const doneFor = (id: number, d: ShowDetail) => {
     let p = done.get(id);
     if (!p) {
@@ -335,7 +373,9 @@ function decorate<T extends FriendsItem>(items: T[], deadline: number): Promise<
         const sd = await doneFor(it.tmdbId, d);
         const finished = !!sd?.seasons.some(([n]) => n === it.season);
         const path = finished ? d.seasons.find((x) => x.seasonNumber === it.season)?.posterPath : null;
-        return { showDone: sd, seasonPosterUrl: imageUrl(path, POSTER_SIZE) };
+        const pk = `${it.did} ${it.tmdbId}`;
+        if (!person.has(pk)) person.set(pk, personDoneFor(it.did, it.tmdbId, sd));
+        return { showDone: sd, seasonPosterUrl: imageUrl(path, POSTER_SIZE), personDone: person.get(pk) ?? null };
       })()),
       title: d.title,
       episodeTitle: ep?.name?.trim() || null,
@@ -397,7 +437,8 @@ export async function friendsRowFor(viewer: string, waitMs: number = FRIENDS_WAI
         return { ...rest, subject: withImage(rest.subject, chosen[i]) };
       }
       const label = runLabel(c);
-      const { members: _members, altStillUrls: _alt, showDone: _done, seasonPosterUrl: _sp, ...rest } = withImage(c, chosen[i]);
+      const { members: _members, altStillUrls: _alt, showDone: _done, seasonPosterUrl: _sp, personDone: _pd, ...rest } = withImage(c, chosen[i]);
+      void _pd;
       void _sp;
       void _members;
       void _alt;
