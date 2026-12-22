@@ -6,13 +6,20 @@ import Link from "next/link";
 import EpisodeArt from "@/components/EpisodeArt";
 import { smallSectionHeading } from "@/components/ui/headings";
 import { initials } from "@/lib/format";
-import { activityAnchor, activityRows, seasonsLabel, type ActivityRow } from "@/lib/friends/feed";
+import { activityAnchor, activityUnits, seasonsLabel, type ActivityUnit, type StripCard } from "@/lib/friends/feed";
 import { episodeHref, noteHref, profileHref, seasonHref, showHref } from "@/lib/routes";
 import NoteText from "@/components/NoteText";
 import ActivityGlyphs from "@/components/ActivityGlyphs";
 import { useClientRender } from "@/lib/client/useClientRender";
 import { HeartIcon } from "@/components/ui/icons/HeartIcon";
 import { Poster } from "@/components/ui/Poster";
+import {
+  POSTER_ROW_STILL_POSTER_WIDTH,
+  POSTER_ROW_STILL_SIZES,
+  POSTER_ROW_STILL_WIDTH,
+  PosterRow,
+  type PosterRowItem,
+} from "@/components/PosterRow";
 import type { ActivityItem, ActivityNote } from "@/lib/friends/server";
 
 /**
@@ -20,23 +27,30 @@ import type { ActivityItem, ActivityNote } from "@/lib/friends/server";
  * its own (not the home row's cards stacked). Grouped by day ("Today",
  * "Yesterday", then dates; the viewer's timezone, so drawn after mount),
  * and within a day by person: "who" leads (small avatar + name, a link to
- * their profile), then "what", one row per item in the History rows'
- * shape: the episode's still, the show, and "S1E4 · Episode title" (opens
- * the episode) or, for a run, "S1 · 3 eps" (opens the season). Today's rows
- * say how long ago on the right; under a dated heading nothing is needed.
- * 30 items a page ("Load more"); the index keeps 30 days, hence the end
- * line. Items render through a kind switch (only "log" today) so other
- * events can join later. Within a person, one show's run lists at most three
- * rows, then a quiet "and N more" that opens the rest in place; a whole
- * finished season logged in the run is one "Season N" row (feed.ts
- * activityRows).
+ * their profile), then "what", one unit per show (feed.ts activityUnits):
+ * a heading ("Severance · 5 episodes", "The Last of Us · Season 2 and 4
+ * episodes", "Chernobyl · Finished"; the title opens the show) over a strip
+ * of the home rows' cards, newest first: episode stills (146×82, "S2E5" and
+ * the title, opening the episode) and, for whole finished seasons or a
+ * finished show, portrait posters of the same height ("Season 2", "Seasons
+ * 1–3", "Finished"). A single episode is one still with the show, the
+ * episode and the time beside it (SINGLE_AS_STRIP for the heading + one-card
+ * form). Notes are listed in full under their unit. Today's units say how
+ * long ago on the right; under a dated heading nothing is needed. 30 items a
+ * page ("Load more"; a run that continues on the next page joins its strip);
+ * the index keeps 30 days, hence the end line. Nothing is folded away.
  */
+
+/** A single-episode unit as a heading + one-card strip instead of a still with its text beside it. */
+export const SINGLE_AS_STRIP = false;
 export default function ActivityFeed({
   initial,
   initialCursor,
+  singleAsStrip = SINGLE_AS_STRIP,
 }: {
   initial: ActivityItem[];
   initialCursor: string | null;
+  singleAsStrip?: boolean;
 }) {
   const [items, setItems] = useState(initial);
   const [cursor, setCursor] = useState(initialCursor);
@@ -48,33 +62,27 @@ export default function ActivityFeed({
   const clientRender = useClientRender();
   const [now, setNow] = useState<number | null>(() => (clientRender ? Date.now() : null));
   useEffect(() => setNow((n) => n ?? Date.now()), []);
-  // Arriving from a home card (/activity#<entry>): that entry, in view
-  // below the title, briefly highlighted (no animation with reduced
-  // motion). It is always in the first page (the home row shows the newest
-  // ten items); otherwise the page just starts at the top.
+  // Arriving from a home card (/activity#<entry>): that entry's card, in
+  // view below the title and across its strip, briefly highlighted (no
+  // animation with reduced motion). It is always in the first page (the
+  // home row shows the newest ten items); otherwise the page just starts at
+  // the top. A log inside a season / "Finished" card lands on that card.
   const [target, setTarget] = useState<string | null>(null);
-  // The entry a home card links to is never folded into "and N more".
-  const [keep, setKeep] = useState<{ key: string; id: string } | null>(null);
-  // Runs opened with "and N more" (by the run's first item key).
-  const [open, setOpen] = useState<Set<string>>(new Set());
   const arrived = useRef(false);
   useEffect(() => {
     if (now === null || arrived.current) return;
     arrived.current = true;
     const id = decodeURIComponent(window.location.hash.slice(1));
     if (!id) return;
-    const hit = items.find((it) => activityAnchor(it.key) === id);
-    if (hit) setKeep({ key: hit.key, id });
-  }, [now, items]);
-  useEffect(() => {
-    if (!keep) return;
-    const el = document.getElementById(keep.id);
+    const el = document.getElementById(id);
     if (!el) return;
-    el.scrollIntoView({ block: "center" });
-    setTarget(keep.id);
+    // A season / "Finished" card's other logs are empty spans inside it.
+    const card = el.tagName === "SPAN" && el.parentElement ? el.parentElement : el;
+    card.scrollIntoView({ block: "center", inline: "center" });
+    setTarget(card.id || id);
     const t = setTimeout(() => setTarget(null), 1600);
     return () => clearTimeout(t);
-  }, [keep]);
+  }, [now]);
 
   async function more() {
     if (!cursor) return;
@@ -106,58 +114,11 @@ export default function ActivityFeed({
           {day.runs.map((run) => (
             <div key={run.key} className="mt-1">
               <Person item={run.items[0]} />
-              <ul className="mt-1">
-                {activityRows(run.items, undefined, keep?.key ?? null).map((row, i) => {
-                  if (row.type === "more") {
-                    if (open.has(row.run)) return null;
-                    return (
-                      <li key={`more-${row.run}`}>
-                        <button
-                          type="button"
-                          onClick={() => setOpen((o) => new Set(o).add(row.run))}
-                          className="flex min-h-11 items-center text-xs font-medium text-gray-400 hover:text-gray-200"
-                        >
-                          and {row.count} more
-                        </button>
-                      </li>
-                    );
-                  }
-                  if (row.fold !== null && !open.has(row.fold)) return null;
-                  const it = row.type === "one" ? row.item : seasonItem(row);
-                  const id = it.kind === "log" ? it.tmdbId : 0;
-                  const whole =
-                    row.type === "show"
-                      ? { what: "Finished", href: showHref(id), showArt: true }
-                      : row.type === "seasons"
-                        ? {
-                            what: seasonsLabel(row.from, row.to),
-                            href: row.from === row.to ? seasonHref(id, row.from) : showHref(id),
-                            showArt: false,
-                          }
-                        : undefined;
-                  // A season / show row answers to each of its logs' anchors.
-                  const anchors = row.type === "one" ? [activityAnchor(it.key)] : row.logs.map((l) => activityAnchor(l.key));
-                  return (
-                    <li
-                      key={`${it.key}-${i}`}
-                      id={anchors[0]}
-                      className={`-mx-2 scroll-mt-24 rounded-md px-2 ${target !== null && anchors.includes(target) ? "bg-white/10" : "bg-transparent motion-safe:transition-colors motion-safe:duration-1000"}`}
-                    >
-                      {anchors.slice(1).map((a) => (
-                        <span key={a} id={a} className="block scroll-mt-24" />
-                      ))}
-                      {it.kind === "log" ? (
-                        <>
-                          <LogRow it={it} ago={day.today ? ago(it.createdMs, now) : null} whole={whole} />
-                          {it.notes.length > 0 && <Notes it={it} />}
-                        </>
-                      ) : (
-                        <EventRow it={it} ago={day.today ? ago(it.createdMs, now) : null} />
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
+              <div className="mt-1">
+                {activityUnits(run.items).map((unit) => (
+                  <Unit key={unit.key} unit={unit} ago={day.today ? (ms: number) => ago(ms, now) : null} target={target} singleAsStrip={singleAsStrip} />
+                ))}
+              </div>
             </div>
           ))}
         </section>
@@ -263,53 +224,161 @@ function Person({ item }: { item: ActivityItem }) {
 type LogItem = Extract<ActivityItem, { kind: "log" }>;
 type EventItem = Exclude<ActivityItem, { kind: "log" }>;
 
-/** A whole-season / whole-show row's item: its newest log, standing for all of them (notes and marks of every one). */
-function seasonItem(row: Extract<ActivityRow<ActivityItem>, { type: "seasons" | "show" }>): LogItem {
-  const logs = row.logs.filter((l): l is LogItem => l.kind === "log");
-  const newest = logs[0];
+/** The arrival highlight (a home card's target), as the feed's rows have it. */
+function highlight(on: boolean): string {
+  return on ? "rounded-md bg-white/10" : "rounded-md bg-transparent motion-safe:transition-colors motion-safe:duration-1000";
+}
+
+/** A card's logs and its DOM ids: its first log's anchor is the card's id, the rest are spans inside it. */
+function cardLogs(c: StripCard<ActivityItem>): LogItem[] {
+  return (c.type === "episode" ? [c.log] : c.logs).filter((l): l is LogItem => l.kind === "log");
+}
+
+function anyFlags(logs: LogItem[]) {
   return {
-    ...newest,
-    episodes: logs.length,
-    notes: logs.flatMap((l) => l.notes),
-    flags: {
-      note: logs.some((l) => l.flags.note),
-      rewatch: logs.some((l) => l.flags.rewatch),
-      heart: logs.some((l) => l.flags.heart),
-    },
+    note: false,
+    rewatch: logs.some((l) => l.flags.rewatch),
+    heart: logs.some((l) => l.flags.heart),
   };
 }
 
-/**
- * A log row. `whole`: a whole-season / whole-show row ("Season 4",
- * "Seasons 1–3", "Finished"), its link, and whether it shows the show's art
- * (backdrop, else poster) instead of the newest episode's still.
- */
-function LogRow({
-  it,
+/** One strip card: an episode's still, or a season / show poster of the same height. */
+function stripItem(c: StripCard<ActivityItem>, target: string | null, priority: boolean): PosterRowItem {
+  const logs = cardLogs(c);
+  const first = logs[0];
+  const anchors = logs.map((l) => activityAnchor(l.key));
+  const extra = (
+    <>
+      {anchors.slice(1).map((a) => (
+        <span key={a} id={a} aria-hidden className="absolute left-0 top-0" />
+      ))}
+    </>
+  );
+  const base = {
+    key: first.key,
+    id: anchors[0],
+    className: highlight(target !== null && anchors.includes(target)),
+    overlay: extra,
+  };
+  if (c.type === "episode") {
+    return {
+      ...base,
+      href: episodeHref(first.tmdbId, first.season, first.episode),
+      posterUrl: first.posterUrl,
+      stillUrl: first.stillUrl,
+      backdropUrl: first.backdropUrl,
+      label: `${first.title}, S${first.season}E${first.episode}${first.episodeTitle ? `, ${first.episodeTitle}` : ""}`,
+      caption: (
+        <span className="block">
+          <span className="flex h-4 items-center gap-1 text-xs leading-4 text-gray-200">
+            S{first.season}E{first.episode}
+            <ActivityGlyphs flags={anyFlags([first])} />
+          </span>
+          <span className="block h-4 truncate text-xs leading-4 text-gray-500">{first.episodeTitle}</span>
+        </span>
+      ),
+    };
+  }
+  const what = c.type === "show" ? "Finished" : seasonsLabel(c.from, c.to);
+  const one = c.type === "seasons" && c.from === c.to;
+  const poster = one ? (first.seasonPosterUrl ?? first.posterUrl) : first.posterUrl;
+  return {
+    ...base,
+    href: one ? seasonHref(first.tmdbId, c.from) : showHref(first.tmdbId),
+    posterUrl: poster,
+    label: `${first.title}, ${what}`,
+    width: POSTER_ROW_STILL_POSTER_WIDTH,
+    art: (
+      <Poster url={poster} sizes="55px" priority={priority} box="relative block aspect-[2/3] w-full overflow-hidden rounded-md bg-raised" fallback={null} />
+    ),
+    caption: (
+      <span className="block">
+        <span className="flex h-4 items-center gap-1 whitespace-nowrap text-xs leading-4 text-gray-200">
+          {what}
+          <ActivityGlyphs flags={anyFlags(logs)} />
+        </span>
+        <span className="block h-4" />
+      </span>
+    ),
+  };
+}
+
+/** A person's unit: a run (heading + strip, or a single still with its text beside it) or an event row; then its notes. */
+function Unit({
+  unit,
   ago,
-  whole,
+  target,
+  singleAsStrip,
 }: {
-  it: LogItem;
-  ago: string | null;
-  whole?: { what: string; href: string; showArt: boolean };
+  unit: ActivityUnit<ActivityItem>;
+  ago: ((ms: number) => string) | null;
+  target: string | null;
+  singleAsStrip: boolean;
 }) {
-  const run = it.episodes > 1;
-  const href = whole ? whole.href : run ? seasonHref(it.tmdbId, it.season) : episodeHref(it.tmdbId, it.season, it.episode);
-  const what = whole
-    ? whole.what
-    : run
-      ? `S${it.season} · ${it.episodes} eps`
-      : `S${it.season}E${it.episode}${it.episodeTitle ? ` · ${it.episodeTitle}` : ""}`;
+  if (unit.type === "item") {
+    const it = unit.item;
+    if (it.kind === "log") return null;
+    const id = activityAnchor(it.key);
+    return (
+      <div id={id} className={`-mx-2 scroll-mt-24 px-2 ${highlight(target === id)}`}>
+        <EventRow it={it} ago={ago ? ago(it.createdMs) : null} />
+      </div>
+    );
+  }
+  const logs = unit.logs.filter((l): l is LogItem => l.kind === "log");
+  const first = logs[0];
+  const notes = logs.flatMap((l) => l.notes);
+  const noteList = notes.length > 0 && (
+    <div className="mt-1">
+      {notes.map((n) => (
+        <NoteBody key={n.rkey} note={n} label={logs.length > 1 ? `S${n.season}E${n.episode}` : null} author={first.did} />
+      ))}
+    </div>
+  );
+  if (logs.length === 1 && !singleAsStrip) {
+    const id = activityAnchor(first.key);
+    return (
+      <div className="py-1.5">
+        <div id={id} className={`-mx-2 scroll-mt-24 px-2 ${highlight(target === id)}`}>
+          <SingleRow it={first} ago={ago ? ago(first.createdMs) : null} />
+        </div>
+        {noteList}
+      </div>
+    );
+  }
   return (
-    <Link href={href} prefetch={false} className="flex min-h-14 items-center gap-3 py-1.5">
-      <div className="w-24 shrink-0">
-        <EpisodeArt
-          stillUrl={whole?.showArt ? null : it.stillUrl}
-          backdropUrl={it.backdropUrl}
-          posterUrl={it.posterUrl}
-          sizes="96px"
-          className="rounded"
-        />
+    <div className="pb-2">
+      <div className="flex min-h-11 items-center gap-2">
+        <p className="min-w-0 flex-1 truncate text-sm">
+          <Link href={showHref(first.tmdbId)} prefetch={false} className="font-medium text-gray-100 hover:text-white">
+            {first.title}
+          </Link>
+          <span className="text-gray-400"> · {unit.coverage}</span>
+        </p>
+        {ago && <span className="shrink-0 text-xs tabular-nums text-gray-500">{ago(first.createdMs)}</span>}
+      </div>
+      <PosterRow
+        items={unit.cards.map((c, i) => stripItem(c, target, i < 2))}
+        shape="still"
+        eager={2}
+        label={`${first.title}, ${unit.coverage}`}
+      />
+      {noteList}
+    </div>
+  );
+}
+
+/**
+ * A single logged episode: the same 146×82 still as a strip card, the show,
+ * "S1E4 · Episode title" and its marks beside it, vertically centred; opens
+ * the episode.
+ */
+function SingleRow({ it, ago }: { it: LogItem; ago: string | null }) {
+  const what = `S${it.season}E${it.episode}${it.episodeTitle ? ` · ${it.episodeTitle}` : ""}`;
+  return (
+    <Link href={episodeHref(it.tmdbId, it.season, it.episode)} prefetch={false} className="flex items-center gap-3">
+      <div className={`${POSTER_ROW_STILL_WIDTH} shrink-0`}>
+        <EpisodeArt stillUrl={it.stillUrl} backdropUrl={it.backdropUrl} posterUrl={it.posterUrl} sizes={POSTER_ROW_STILL_SIZES} className="rounded-md" />
       </div>
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium" title={it.title}>
@@ -317,7 +386,6 @@ function LogRow({
         </p>
         <p className="flex items-center gap-1.5 text-xs text-gray-400" title={what}>
           <span className="min-w-0 truncate">{what}</span>
-          {/* No note glyph here: the note (or its "Note" reveal) is right below. */}
           <ActivityGlyphs flags={{ ...it.flags, note: false }} />
         </p>
       </div>
@@ -352,9 +420,9 @@ function EventRow({ it, ago }: { it: EventItem; ago: string | null }) {
     const sj = it.subjects[0];
     const line = subjectLine(sj);
     return (
-      <Link href={subjectHref(sj)} prefetch={false} className="flex min-h-14 items-center gap-3 py-1.5">
-        <div className="w-24 shrink-0">
-          <EpisodeArt stillUrl={sj.stillUrl} backdropUrl={sj.backdropUrl} posterUrl={sj.posterUrl} sizes="96px" className="rounded" />
+      <Link href={subjectHref(sj)} prefetch={false} className="flex items-center gap-3 py-1.5">
+        <div className={`${POSTER_ROW_STILL_WIDTH} shrink-0`}>
+          <EpisodeArt stillUrl={sj.stillUrl} backdropUrl={sj.backdropUrl} posterUrl={sj.posterUrl} sizes={POSTER_ROW_STILL_SIZES} className="rounded-md" />
         </div>
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-medium" title={sj.title}>
@@ -380,9 +448,9 @@ function EventRow({ it, ago }: { it: EventItem; ago: string | null }) {
       </p>
       <ul className="mt-1.5 flex gap-2">
         {it.subjects.map((sj) => (
-          <li key={`${sj.tmdbId}-${sj.season}-${sj.episode}`} className="w-14 shrink-0">
+          <li key={`${sj.tmdbId}-${sj.season}-${sj.episode}`} className={`${POSTER_ROW_STILL_POSTER_WIDTH} shrink-0`}>
             <Link href={subjectHref(sj)} prefetch={false} aria-label={[sj.title, subjectLine(sj)].filter(Boolean).join(", ")}>
-              <Poster url={sj.posterUrl} sizes="56px" />
+              <Poster url={sj.posterUrl} sizes="55px" />
             </Link>
           </li>
         ))}
@@ -394,37 +462,12 @@ function EventRow({ it, ago }: { it: EventItem; ago: string | null }) {
 // --- notes ----------------------------------------------------------------------
 
 /**
- * An item's notes: public ones, and friends-only ones by mutuals (where a
- * note is kept is said on its page, not here). Each shows inline, clamped to four
- * lines, and is one link to its page (/note/<did>/<rkey>: its likes,
- * replies and the composer live there, not here). No spoiler gating (the
- * owner's call: most notes aren't spoilers). A run ("3 eps") shows
- * "2 notes", which opens them, each labelled with its episode.
+ * A note (public, or friends-only by a mutual; where it is kept is said on
+ * its page, not here), shown in full under its unit, clamped to four lines,
+ * one link to its page (/note/<did>/<rkey>: its likes, replies and the
+ * composer live there). In a run the episode heads it, quietly. No spoiler
+ * gating (the owner's call: most notes aren't spoilers).
  */
-// Notes sit full width under their entry row, from the still's left edge.
-function Notes({ it }: { it: LogItem }) {
-  const [open, setOpen] = useState(false);
-  if (it.episodes <= 1) return <NoteBody note={it.notes[0]} label={null} author={it.did} />;
-  if (!open) {
-    return (
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        className={`-mt-1 mb-1 py-1 text-xs font-medium text-gray-400 hover:text-gray-200`}
-      >
-        {it.notes.length === 1 ? "1 note" : `${it.notes.length} notes`}
-      </button>
-    );
-  }
-  return (
-    <div className="mb-1">
-      {[...it.notes].sort((a, b) => a.season - b.season || a.episode - b.episode).map((n) => (
-        <NoteBody key={`${n.season}-${n.episode}`} note={n} label={`S${n.season}E${n.episode}`} author={it.did} />
-      ))}
-    </div>
-  );
-}
-
 function NoteBody({ note, label, author }: { note: ActivityNote; label: string | null; author: string }) {
   return (
     <Link

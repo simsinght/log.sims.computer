@@ -524,12 +524,13 @@ export function runLabel(card: {
   return seasonsLabel(from, to);
 }
 
-// --- /activity rows -------------------------------------------------------------------
+// --- /activity units -------------------------------------------------------------------
 
-/** What activityRows reads off an /activity item (server.ts ActivityItem). */
+/** What activityUnits reads off an /activity item (server.ts ActivityItem). */
 export interface FoldItem {
   kind: string;
   key: string;
+  createdMs?: number;
   tmdbId?: number;
   season?: number;
   episode?: number;
@@ -538,84 +539,98 @@ export interface FoldItem {
   notes?: readonly unknown[];
 }
 
-/** /activity's rows for one person's stretch of items. */
-export type ActivityRow<T> =
-  /** One item as today. `fold`: the run it is folded into ("and N more"), null when shown. */
-  | { type: "one"; item: T; fold: string | null }
-  /** Whole finished seasons from..to logged in this run (one when from = to): their logs, in run order. */
-  | { type: "seasons"; logs: T[]; from: number; to: number; fold: string | null }
-  /** The whole ended show logged in this run ("Finished"): every log of the run, specials too. */
-  | { type: "show"; logs: T[]; fold: string | null }
-  /** "and N more": `count` folded rows of run `run`. */
-  | { type: "more"; run: string; count: number };
+/** One card of a run's strip. */
+export type StripCard<T> =
+  /** One logged episode (its still). */
+  | { type: "episode"; log: T }
+  /** Whole finished seasons from..to (one when from = to; a poster): their logs. */
+  | { type: "seasons"; logs: T[]; from: number; to: number }
+  /** The whole ended show ("Finished"; a poster): every log of the run, specials too. */
+  | { type: "show"; logs: T[] };
 
-/** Rows of one show's run shown before "and N more". */
-export const RUN_ROWS_SHOWN = 3;
+/** /activity's units for one person's stretch of items. */
+export type ActivityUnit<T> =
+  /** A run: one person's consecutive logs of one show; `key` is its first (newest) log's. */
+  | { type: "run"; key: string; logs: T[]; cards: StripCard<T>[]; coverage: string }
+  /** Anything else (a favorite, a Watchlist add) as its own row. */
+  | { type: "item"; key: string; item: T };
 
-const hasNotes = (it: FoldItem) => (it.notes?.length ?? 0) > 0;
+/** "1–3" or "5"; several as "1–3 and 5" / "1, 3 and 5". */
+function spanList(spans: readonly [number, number][]): string {
+  const parts = spans.map(([a, b]) => (a === b ? `${a}` : `${a}–${b}`));
+  return parts.length <= 1 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
+}
 
 /**
- * One person's consecutive /activity items (newest first) → the rows the
- * page lists. A run is consecutive logs of one show (any other item, or a
- * log of another show, ends it; favorites / Watchlist adds are always their
- * own row, never folded). Within a run (as a set of episodes: order and
- * repeats don't matter):
- * - every aired regular episode of an ended show logged: the whole run is
- *   one "Finished" row;
- * - else whole finished seasons become rows, consecutive ones merged
- *   ("Seasons 1–3"; a lone season needs two episodes), each where its
- *   newest log was; everything else stays episode rows.
- * Then the run shows its first `max` rows, plus any row with a note (a note
- * is never folded away; a season / show row carries its logs' notes), and
- * the rest fold into one "and N more" row at the end of the run. `keep`: an
- * item key whose row must show (the entry a home card links to).
+ * A run's coverage in the fewest words: "Finished"; "Season 2", "Seasons
+ * 1–3", "Seasons 1 and 3"; "5 episodes" (or "1 episode"); or both, "Season 2
+ * and 4 episodes".
  */
-export function activityRows<T extends FoldItem>(
-  items: readonly T[],
-  max: number = RUN_ROWS_SHOWN,
-  keep: string | null = null,
-): ActivityRow<T>[] {
-  const out: ActivityRow<T>[] = [];
+export function runCoverage<T>(cards: readonly StripCard<T>[]): string {
+  if (cards.some((c) => c.type === "show")) return "Finished";
+  const spans = cards
+    .filter((c): c is Extract<StripCard<T>, { type: "seasons" }> => c.type === "seasons")
+    .map((c) => [c.from, c.to] as [number, number])
+    .sort((a, b) => a[0] - b[0]);
+  const eps = cards.filter((c) => c.type === "episode").length;
+  const seasons = spans.length === 0 ? "" : spans.length === 1 && spans[0][0] === spans[0][1] ? `Season ${spans[0][0]}` : `Seasons ${spanList(spans)}`;
+  const episodes = eps === 0 ? "" : `${eps} episode${eps === 1 ? "" : "s"}`;
+  return [seasons, episodes].filter(Boolean).join(" and ");
+}
+
+const newest = (logs: readonly FoldItem[]) => Math.max(...logs.map((l) => l.createdMs ?? 0));
+
+/**
+ * One run's strip cards (as sets: the order the logs come in doesn't
+ * matter): every aired regular episode of an ended show logged → one
+ * "Finished" card; else each span of whole finished seasons (consecutive
+ * ones merged, "Seasons 1–3"; a lone season needs two episodes) is one
+ * poster card, and every other log (partial seasons, specials) is an
+ * episode card. Newest first (a card's time is its newest log's; at the
+ * same time, as in a bulk mark, the later season / episode first, a poster
+ * counting as its last season).
+ */
+export function stripCards<T extends FoldItem>(run: readonly T[]): StripCard<T>[] {
+  const done = run.find((l) => l.showDone)?.showDone ?? null;
+  const whole = wholeSpans(run, done);
+  if (whole.finished) return [{ type: "show", logs: [...run] }];
+  const spans = seasonSpans(whole.seasons, done);
+  const spanOf = (s: number | undefined) => (s === undefined ? -1 : spans.findIndex(([a, b]) => s >= a && s <= b));
+  const cards: StripCard<T>[] = spans.map(([from, to], k) => ({ type: "seasons", logs: run.filter((x) => spanOf(x.season) === k), from, to }));
+  for (const l of run) if (spanOf(l.season) < 0) cards.push({ type: "episode", log: l });
+  const sortKey = (c: StripCard<T>): [number, number, number] =>
+    c.type === "episode"
+      ? [c.log.createdMs ?? 0, c.log.season ?? -1, c.log.episode ?? -1]
+      : [newest(c.logs), c.type === "seasons" ? c.to : Infinity, Infinity];
+  return cards.sort((a, b) => {
+    const [x, y] = [sortKey(a), sortKey(b)];
+    return y[0] - x[0] || y[1] - x[1] || y[2] - x[2] || (a.type === "episode" && b.type === "episode" ? (a.log.key < b.log.key ? -1 : 1) : 0);
+  });
+}
+
+/**
+ * One person's consecutive /activity items (newest first) → the units the
+ * page shows. A run is consecutive logs of one show (any other item, or a
+ * log of another show, ends it): one unit, its strip cards (stripCards) and
+ * coverage (runCoverage). Favorites and Watchlist adds are units of their
+ * own. Nothing is ever hidden.
+ */
+export function activityUnits<T extends FoldItem>(items: readonly T[]): ActivityUnit<T>[] {
+  const out: ActivityUnit<T>[] = [];
   let i = 0;
   while (i < items.length) {
     const first = items[i];
     if (first.kind !== "log") {
-      out.push({ type: "one", item: first, fold: null });
+      out.push({ type: "item", key: first.key, item: first });
       i++;
       continue;
     }
     let j = i + 1;
     while (j < items.length && items[j].kind === "log" && items[j].tmdbId === first.tmdbId) j++;
-    const run = items.slice(i, j);
+    const logs = items.slice(i, j);
     i = j;
-    const done = run.find((l) => l.showDone)?.showDone ?? null;
-    const whole = wholeSpans(run, done);
-    const rows: Exclude<ActivityRow<T>, { type: "more" }>[] = [];
-    if (whole.finished) {
-      rows.push({ type: "show", logs: run, fold: null });
-    } else {
-      const spans = seasonSpans(whole.seasons, done);
-      const spanOf = (s: number | undefined) => (s === undefined ? -1 : spans.findIndex(([a, b]) => s >= a && s <= b));
-      const placed = new Set<number>();
-      for (const l of run) {
-        const k = spanOf(l.season);
-        if (k < 0) rows.push({ type: "one", item: l, fold: null });
-        else if (!placed.has(k)) {
-          placed.add(k);
-          const [from, to] = spans[k];
-          rows.push({ type: "seasons", logs: run.filter((x) => spanOf(x.season) === k), from, to, fold: null });
-        }
-      }
-    }
-    let folded = 0;
-    rows.forEach((r, n) => {
-      const its = r.type === "one" ? [r.item] : r.logs;
-      if (n < max || its.some(hasNotes) || (keep !== null && its.some((x) => x.key === keep))) return;
-      r.fold = first.key;
-      folded++;
-    });
-    out.push(...rows);
-    if (folded > 0) out.push({ type: "more", run: first.key, count: folded });
+    const cards = stripCards(logs);
+    out.push({ type: "run", key: first.key, logs, cards, coverage: runCoverage(cards) });
   }
   return out;
 }

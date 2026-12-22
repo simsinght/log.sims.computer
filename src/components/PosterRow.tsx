@@ -21,8 +21,11 @@ const POSTER_ROW_CARD_WIDTH = "w-[82px]";
 const POSTER_ROW_IMAGE_SIZES = "82px";
 // shape="still" (Following: items are episodes, plus round person tiles): a 16:9 episode still,
 // 146 wide → 82 tall, about 2.6 visible at 402pt.
-const POSTER_ROW_STILL_WIDTH = "w-[146px]";
-const POSTER_ROW_STILL_SIZES = "146px";
+export const POSTER_ROW_STILL_WIDTH = "w-[146px]";
+export const POSTER_ROW_STILL_SIZES = "146px";
+// A portrait poster in a still row (/activity's season / show cards): the
+// stills' 82px height at 2:3.
+export const POSTER_ROW_STILL_POSTER_WIDTH = "w-[55px]";
 
 type PosterRowShape = "poster" | "still";
 // Between a section's heading and its row, and between home sections.
@@ -63,6 +66,10 @@ export interface PosterRowItem {
   // More on the item's link (Discover's press-and-hold handlers and its
   // callout/drag suppression); onClick runs before onOpen, className is added.
   linkProps?: Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "href">;
+  // The item's DOM id (an /activity card: the #anchor a home card links to)
+  // and classes added to it (its arrival highlight).
+  id?: string;
+  className?: string;
 }
 
 /** A section heading + row; renders nothing when there are no items. */
@@ -110,17 +117,20 @@ export function PosterRowSection({
   );
 }
 
-/** Just the scrolling row (for a section that draws its own heading). */
-function PosterRow({
+/** Just the scrolling row (for a section that draws its own heading; /activity's strips). */
+export function PosterRow({
   items,
   labelledBy,
   eager = 5,
   shape = "poster",
+  label,
 }: {
   items: PosterRowItem[];
   labelledBy?: string;
   eager?: number;
   shape?: PosterRowShape;
+  // The row's accessible name when no heading labels it.
+  label?: string;
 }) {
   const still = shape === "still";
   return (
@@ -128,10 +138,15 @@ function PosterRow({
       // Focusable so the row can be scrolled with the arrow keys.
       tabIndex={0}
       aria-labelledby={labelledBy}
+      aria-label={labelledBy ? undefined : label}
       className={`${posterRowClass} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/40`}
     >
       {items.map((item, i) => (
-        <li key={item.key} className={`${item.width ?? (still ? POSTER_ROW_STILL_WIDTH : POSTER_ROW_CARD_WIDTH)} relative shrink-0 snap-start`}>
+        <li
+          key={item.key}
+          id={item.id}
+          className={`${item.width ?? (still ? POSTER_ROW_STILL_WIDTH : POSTER_ROW_CARD_WIDTH)} relative shrink-0 snap-start ${item.className ?? ""}`}
+        >
           <Link
             {...item.linkProps}
             href={item.href}

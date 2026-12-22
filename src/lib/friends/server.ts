@@ -251,6 +251,12 @@ export interface ItemArt {
    * /activity's season / show rows and the home card's label.
    */
   showDone?: ShowDone | null;
+  /**
+   * The poster of the item's season, only when that season has finished
+   * airing (it may stand as a season card on /activity); from the show
+   * detail already read. Never sent with home cards.
+   */
+  seasonPosterUrl?: string | null;
 }
 
 export type FriendsRowItem = RowItem & ItemArt;
@@ -325,7 +331,12 @@ function decorate<T extends FriendsItem>(items: T[], deadline: number): Promise<
     return {
       ...it,
       altStillUrls,
-      showDone: await doneFor(it.tmdbId, d),
+      ...(await (async () => {
+        const sd = await doneFor(it.tmdbId, d);
+        const finished = !!sd?.seasons.some(([n]) => n === it.season);
+        const path = finished ? d.seasons.find((x) => x.seasonNumber === it.season)?.posterPath : null;
+        return { showDone: sd, seasonPosterUrl: imageUrl(path, POSTER_SIZE) };
+      })()),
       title: d.title,
       episodeTitle: ep?.name?.trim() || null,
       stillUrl: imageUrl(ep?.stillPath, STILL_SIZE),
@@ -386,7 +397,8 @@ export async function friendsRowFor(viewer: string, waitMs: number = FRIENDS_WAI
         return { ...rest, subject: withImage(rest.subject, chosen[i]) };
       }
       const label = runLabel(c);
-      const { members: _members, altStillUrls: _alt, showDone: _done, ...rest } = withImage(c, chosen[i]);
+      const { members: _members, altStillUrls: _alt, showDone: _done, seasonPosterUrl: _sp, ...rest } = withImage(c, chosen[i]);
+      void _sp;
       void _members;
       void _alt;
       void _done;
