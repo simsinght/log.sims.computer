@@ -236,6 +236,126 @@ export function collapseFriendsItems(
   return items;
 }
 
+// --- the row's cards, side by side ------------------------------------------------
+
+/** A log card as mergeRowCards reads it (server.ts HomeRowItem "log", before members are dropped). */
+export interface RowLogCard {
+  kind: "log";
+  did: string;
+  tmdbId: number;
+  episodes: number;
+  createdMs: number;
+  members?: { rkey: string; season: number; episode: number }[];
+  flags: { note: boolean; rewatch: boolean; heart: boolean };
+}
+
+/** A favorite card as mergeRowCards reads it: `shows`, every subject's show. */
+export interface RowFavoriteCard {
+  kind: "favorite";
+  did: string;
+  createdMs: number;
+  count: number;
+  shows: number[];
+}
+
+/** The one show a card is about, or null (a favorite card of several shows). */
+function cardShow(c: RowLogCard | RowFavoriteCard): number | null {
+  if (c.kind === "log") return c.tmdbId;
+  return c.shows.length > 0 && c.shows.every((s) => s === c.shows[0]) ? c.shows[0] : null;
+}
+
+/**
+ * The home row, newest first → no two neighbouring cards by the same person
+ * about the same show: they become one. Two logs: one run (the newer card's
+ * episode and art, the distinct episodes of both counted, a note / rewatch /
+ * heart mark kept if either had it). A log and a favorite: the log card, with
+ * its heart. Two favorites: one, the counts added. The merged card keeps the
+ * newer time (it stays where the pair was).
+ */
+export function mergeRowCards<C extends RowLogCard | RowFavoriteCard>(cards: C[]): C[] {
+  type L = Extract<C, RowLogCard>;
+  type F = Extract<C, RowFavoriteCard>;
+  const out: C[] = [];
+  for (const c of cards) {
+    const prev = out[out.length - 1];
+    const show = cardShow(c);
+    if (!prev || prev.did !== c.did || show === null || cardShow(prev) !== show) {
+      out.push(c);
+      continue;
+    }
+    const createdMs = Math.max(prev.createdMs, c.createdMs);
+    let merged: C;
+    if (prev.kind === "log" && c.kind === "log") {
+      const members = [...(prev.members ?? []), ...(c.members ?? [])];
+      const eps = new Set(members.map((m) => `${m.season}:${m.episode}`));
+      merged = {
+        ...(prev as L),
+        createdMs,
+        members,
+        episodes: Math.max(eps.size, prev.episodes, c.episodes),
+        flags: {
+          note: prev.flags.note || c.flags.note,
+          rewatch: prev.flags.rewatch || c.flags.rewatch,
+          heart: prev.flags.heart || c.flags.heart,
+        },
+      };
+    } else if (prev.kind === "log" || c.kind === "log") {
+      const log = (prev.kind === "log" ? prev : c) as L;
+      merged = { ...log, createdMs, flags: { ...log.flags, heart: true } } as C;
+    } else {
+      merged = { ...(prev as F), createdMs, count: (prev as F).count + (c as F).count } as C;
+    }
+    out[out.length - 1] = merged;
+  }
+  return out;
+}
+
+/**
+ * Picture per card so that no two neighbours show the same image when either
+ * has another: `choices[i]` is card i's images in order of preference
+ * (non-null; may be empty: the card shows no picture this rule picks).
+ * `pinned[i]`: the card should keep its first choice if it can (a single
+ * episode keeps its own still; a run or a favorite gives way). Left to
+ * right; a card changes its picture only when it repeats its left
+ * neighbour's. Returns the chosen image per card (null for an empty list).
+ */
+export function spreadImages(choices: string[][], pinned: boolean[] = []): (string | null)[] {
+  const chosen: (string | null)[] = choices.map((c) => c[0] ?? null);
+  const pick = (i: number, avoid: (string | null)[]): string | null =>
+    choices[i].find((u) => !avoid.includes(u)) ?? null;
+  for (let i = 1; i < choices.length; i++) {
+    if (chosen[i] === null || chosen[i] !== chosen[i - 1]) continue;
+    const left = i >= 2 ? chosen[i - 2] : null;
+    const right = i + 1 < choices.length ? chosen[i + 1] : null;
+    // The left neighbour gives way first when this card is pinned and it isn't.
+    const leftAlt = pick(i - 1, [chosen[i], left]);
+    if (pinned[i] && !pinned[i - 1] && leftAlt) {
+      chosen[i - 1] = leftAlt;
+      continue;
+    }
+    const own = pick(i, [chosen[i - 1], right]) ?? pick(i, [chosen[i - 1]]);
+    if (own) chosen[i] = own;
+    else if (leftAlt) chosen[i - 1] = leftAlt;
+  }
+  return chosen;
+}
+
+/** A card's art with `chosen` (one of its still / alternative stills / backdrop / poster) shown first. */
+export function withImage<A extends { stillUrl: string | null; backdropUrl: string | null; posterUrl: string | null }>(
+  art: A,
+  chosen: string | null,
+): A {
+  if (chosen === null || chosen === art.stillUrl) return art;
+  if (chosen === art.backdropUrl) return { ...art, stillUrl: null };
+  if (chosen === art.posterUrl) return { ...art, stillUrl: null, backdropUrl: null };
+  return { ...art, stillUrl: chosen };
+}
+
+/** A card's images in order: its still, other stills (a run's other episodes), the backdrop, the poster. */
+export function imageChoices(art: { stillUrl: string | null; backdropUrl: string | null; posterUrl: string | null }, alt: string[] = []): string[] {
+  return [...new Set([art.stillUrl, ...alt, art.backdropUrl, art.posterUrl].filter((u): u is string => !!u))];
+}
+
 /**
  * The DOM id of a row/feed item on /activity (home cards link to
  * /activity#<it>): from the item's key (its author's DID and the rkey of the

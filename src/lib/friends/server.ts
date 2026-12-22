@@ -23,7 +23,7 @@ import { createJetstream, jetstreamHealth, type Jetstream } from "@/lib/appview/
 import { FOLLOWS_API } from "@/lib/tiers/limits";
 import { getSeasonEpisodesShared, getShowDetailShared, type ShowDetail, type TmdbEpisode } from "@/lib/tmdb";
 import { createFriends, type Friends, type RowItem, type Suggestion } from "./core";
-import type { FriendsItem } from "./feed";
+import { FRIENDS_MAX, imageChoices, mergeRowCards, spreadImages, withImage, type FriendsItem } from "./feed";
 import { count } from "@/lib/metrics/counters";
 import {
   EVENT_COLLECTION_NSIDS,
@@ -233,6 +233,8 @@ export interface ItemArt {
   stillUrl: string | null;
   backdropUrl: string | null;
   posterUrl: string | null;
+  /** Server-side only: a run's other episodes' stills (dropped before the item leaves the server). */
+  altStillUrls?: string[];
 }
 
 export type FriendsRowItem = RowItem & ItemArt;
@@ -283,8 +285,15 @@ function decorate<T extends FriendsItem>(items: T[], deadline: number): Promise<
     if (!d?.title) return null;
     const season = await eps.get(`${it.tmdbId}:${it.season}`);
     const ep = season?.find((e) => e.episodeNumber === it.episode);
+    // A run's other episodes in the same season (the listing is already
+    // here): stills its card can fall back to (spreadImages).
+    const altStillUrls = (it.members ?? [])
+      .filter((m) => m.season === it.season && m.episode !== it.episode)
+      .map((m) => imageUrl(season?.find((e) => e.episodeNumber === m.episode)?.stillPath, STILL_SIZE))
+      .filter((u): u is string => u !== null);
     return {
       ...it,
+      altStillUrls,
       title: d.title,
       episodeTitle: ep?.name?.trim() || null,
       stillUrl: imageUrl(ep?.stillPath, STILL_SIZE),
@@ -311,14 +320,13 @@ export async function friendsRowFor(viewer: string, waitMs: number = FRIENDS_WAI
     const favs = f.rowFavorites(viewer);
     const favDids = [...new Set(favs.map((e) => e.did))];
     const favProfiles = favDids.length ? store.networkProfiles(favDids) : new Map<string, FriendProfile>();
-    const out: HomeRowItem[] = [];
+    type LogCard = Extract<HomeRowItem, { kind: "log" }> & Pick<FriendsItem, "members">;
+    type FavCard = Extract<HomeRowItem, { kind: "favorite" }> & { shows: number[] };
+    const cards: (LogCard | FavCard)[] = [];
     for (const p of decorate(items, deadline)) {
       const it = await p;
       if (!it) continue;
-      const flags = glyphsFor(viewer, it);
-      const { members: _members, ...rest } = it;
-      void _members;
-      out.push({ ...rest, kind: "log", flags });
+      cards.push({ ...it, kind: "log", flags: glyphsFor(viewer, it) });
     }
     for (const e of favs) {
       const prof = favProfiles.get(e.did);
@@ -327,10 +335,29 @@ export async function friendsRowFor(viewer: string, waitMs: number = FRIENDS_WAI
       if (!name) continue;
       const subjects = await subjectsArt(e.subjects.slice(0, 1), deadline);
       if (subjects.length === 0) continue;
-      out.push({ kind: "favorite", did: e.did, createdMs: e.createdMs, key: e.key, name, handle, avatar: prof?.avatar ?? null, count: e.subjects.length, subject: subjects[0] });
+      const shows = e.subjects.map((s) => s.tmdbId);
+      cards.push({ kind: "favorite", did: e.did, createdMs: e.createdMs, key: e.key, name, handle, avatar: prof?.avatar ?? null, count: e.subjects.length, subject: subjects[0], shows });
     }
-    out.sort((a, b) => b.createdMs - a.createdMs);
-    return out.slice(0, 10);
+    cards.sort((a, b) => b.createdMs - a.createdMs);
+    // Neighbours by one person about one show are one card; then no two
+    // neighbours share a picture when either has another (feed.ts).
+    const row = mergeRowCards(cards).slice(0, FRIENDS_MAX);
+    const art = (c: LogCard | FavCard) => (c.kind === "log" ? c : c.subject);
+    const chosen = spreadImages(
+      row.map((c) => imageChoices(art(c), c.kind === "log" ? c.altStillUrls : [])),
+      row.map((c) => c.kind === "log" && c.episodes === 1),
+    );
+    return row.map((c, i): HomeRowItem => {
+      if (c.kind === "favorite") {
+        const { shows: _shows, ...rest } = c;
+        void _shows;
+        return { ...rest, subject: withImage(rest.subject, chosen[i]) };
+      }
+      const { members: _members, altStillUrls: _alt, ...rest } = withImage(c, chosen[i]);
+      void _members;
+      void _alt;
+      return rest;
+    });
   } catch (err) {
     console.warn("[friends] row failed; leaving it out", { error: (err as { name?: string })?.name ?? "unknown" });
     return [];
@@ -529,8 +556,9 @@ export async function activityFor(
         });
       }
       const flags = glyphsFor(viewer, it);
-      const { members: _members, ...rest } = it;
+      const { members: _members, altStillUrls: _alt, ...rest } = it;
       void _members;
+      void _alt;
       logs.set(it.key, { kind: "log", notes, flags, ...rest });
     }
     // In the page's order (logs and events interleaved by time).
@@ -545,7 +573,21 @@ export async function activityFor(
       const subjects = await (eventArts.get(it.key) ?? Promise.resolve([]));
       if (w && subjects.length) items.push({ kind: it.kind, did: it.did, createdMs: it.createdMs, key: it.key, ...w, subjects });
     }
-    return { items, next: page.next };
+    // Neighbouring rows don't share a picture when either has another (a
+    // favorite of the episode just logged shows the show's backdrop). Rows
+    // of several favorites show posters only: no picture to spread.
+    const pictured = (it: ActivityItem) => (it.kind === "log" ? it : it.subjects.length === 1 ? it.subjects[0] : null);
+    const chosen = spreadImages(
+      items.map((it) => {
+        const a = pictured(it);
+        return a ? imageChoices(a) : [];
+      }),
+      items.map((it) => it.kind === "log"),
+    );
+    const spread = items.map((it, i): ActivityItem =>
+      it.kind === "log" ? withImage(it, chosen[i]) : it.subjects.length === 1 ? { ...it, subjects: [withImage(it.subjects[0], chosen[i])] } : it,
+    );
+    return { items: spread, next: page.next };
   } catch (err) {
     console.warn("[friends] activity failed", { error: (err as { name?: string })?.name ?? "unknown" });
     return { items: [], next: null };

@@ -48,7 +48,9 @@ function captionFor(p: Suggestion): string {
  * opened or hidden, it is gone for good, and it expires 7 days after it was first shown (Find
  * friends still lists everyone). Then recent logs by people the viewer
  * follows on tvlog (not Bluesky): the episode's still (backdrop or poster
- * when there is none; a run shows its newest episode's), the author (avatar
+ * when there is none; a run shows its newest episode's, or another of its
+ * episodes' when the card beside it already shows that picture:
+ * friends/feed.ts spreadImages), the author (avatar
  * + name, to their profile) and what ("S1E4 Severance", "3 eps Severance");
  * one episode opens that episode, a run the show.
  *

@@ -186,6 +186,15 @@ export const COUNTERS = [
   "tmdb.upstreamMs",
   "tmdb.guestRefused",
   "tmdb.posterFetches",
+  // The show page's Wikipedia link (src/lib/showLinksServer.ts): one
+  // Wikidata lookup per show per cache period. Counts only.
+  "showLinks.cacheHits", // the link (or "no link") answered from memory/disk
+  "showLinks.cacheMisses", // not cached or expired: a lookup follows for signed-in renders
+  "showLinks.lookups", // outbound Wikidata requests
+  "showLinks.lookupMs",
+  "showLinks.found", // ... answered with an English article
+  "showLinks.none", // ... no item or no English article (cached like a hit)
+  "showLinks.lookupFailures", // ... timeout, network, non-200, unreadable (cached 1 day)
   // Link previews (src/lib/preview): signed-out shells and card images
   "preview.shells", // a signed-out GET of a shareable page answered with its preview shell
   "preview.cardHits", // a card served from the on-disk cache

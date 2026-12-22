@@ -22,6 +22,7 @@ import FavoriteButton from "@/components/FavoriteButton";
 import AddToList from "@/components/AddToList";
 import { favoriteEpisodes, favoriteRkey } from "@/lib/favorites";
 import ShareButton from "@/components/ShareButton";
+import ShowReferenceLinks from "@/components/ShowReferenceLinks";
 import CopyHold from "@/components/CopyHold";
 import SeasonList from "@/components/SeasonList";
 import EpisodeList from "@/components/EpisodeList";
@@ -298,6 +299,15 @@ export default async function ShowPage({
             >
               {show.overview}
             </CopyHold>
+          )}
+          {/* Reference links, quiet, at the end of the synopsis: for judging
+              a show before starting it. Left out with a person filter, like
+              the synopsis. */}
+          {!personGroups && (
+            <ShowReferenceLinks
+              wikidataId={show.wikidataId}
+              mayLookUp={state.signedIn}
+            />
           )}
         </div>
 
