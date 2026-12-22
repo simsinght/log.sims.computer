@@ -320,6 +320,8 @@ console.log("the show sheet's rules (source)");
   check("stars are sent only when there are some", /\.\.\.\(rating \? \{ rating \} : \{\}\)/.test(sheet));
   const slider = fs.readFileSync(new URL("../src/components/ui/SeasonSlider.tsx", import.meta.url), "utf8");
   check("closed, a chosen season keeps its value and count line (only the slider hides)", /Up to Season \{labels\[stop - 1\]\}/.test(marking) && /\{!open && stop !== null && line && \(/.test(marking) && !/if \(!open \|\| stuck/.test(marking));
+  check("numbers never move: the lens has no text, sits centred under its cell, and the chosen number only changes colour", /data-season-slider-thumb\s*\/>/.test(slider) && /calc\(\$\{pct\(value - 0\.5\)\}% - \$\{thumbW\} \/ 2\)/.test(slider) && /chosen \? "text-black"/.test(slider) && !/stop === value \? null/.test(slider));
+  check("the row's value and count line use tabular numerals", /truncate tabular-nums" data-show-marking-value/.test(marking) && (marking.match(/text-xs tabular-nums text-gray-500/g) ?? []).length === 2 && /min-h-\[1\.5rem\] pt-2/.test(marking));
   check("the watched part clears the choice; a tap on the lens too; Backspace / Delete", /return raw < floor \? null : clamp\(raw\);/.test(slider) && /under === value/.test(slider) && /e\.key === "Backspace" \|\| e\.key === "Delete"/.test(slider));
   const actions = fs.readFileSync(new URL("../src/components/DatePickerActions.tsx", import.meta.url), "utf8");
   const logDialog = fs.readFileSync(new URL("../src/components/LogDialog.tsx", import.meta.url), "utf8");

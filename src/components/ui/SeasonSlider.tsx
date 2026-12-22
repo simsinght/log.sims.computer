@@ -6,7 +6,9 @@ import { useRef, type KeyboardEvent, type PointerEvent } from "react";
  * "Mark seasons watched": a slider over a show's aired regular seasons, on the
  * segmented control's capsule track (src/components/ui/SegmentedControl.tsx)
  * with the season numbers inside it. One continuous fill runs from the left
- * edge to the thumb (the white lens, carrying the chosen season's number):
+ * edge to the thumb (the white lens, drawn centred under the chosen season's
+ * own number, which only turns black: every number keeps one position, in
+ * the fill, under the lens or on the bare track, chosen or not):
  * the seasons already watched brighter, the ones Save would mark dimmer;
  * past the thumb, grey numbers on the bare track. Over 17 seasons the
  * numbers inside become dots with the ends and every tenth kept.
@@ -145,7 +147,9 @@ export default function SeasonSlider({
   const thumbW = dense ? "36px" : `min(44px, ${pct(1)}%)`;
   // With no choice the fill stops at what is watched.
   const shown = value ?? Math.min(watched, count);
-  const end = `${pct(shown)}%`;
+  // The lens: centred on its season's cell; the fill ends at its right edge.
+  const lensLeft = value === null ? "0px" : `calc(${pct(value - 0.5)}% - ${thumbW} / 2)`;
+  const end = value === null ? `${pct(shown)}%` : `calc(${pct(value - 0.5)}% + ${thumbW} / 2)`;
   const landmark = (n: number) => n === 0 || n === count - 1 || labels[n] % 10 === 0;
 
   return (
@@ -180,21 +184,36 @@ export default function SeasonSlider({
             style={{ width: `max(${pct(Math.min(watched, shown))}%, 28px)` }}
           />
         )}
+        {/* The thumb: a white lens centred on the chosen season's cell, under
+            its number (no text of its own). */}
+        {value !== null && (
+          <span
+            aria-hidden
+            className="absolute inset-y-0 z-[1] rounded-full bg-white"
+            style={{ left: lensLeft, width: thumbW }}
+            data-season-slider-thumb
+          />
+        )}
         {labels.map((n, i) => {
           const stop = i + 1;
+          const chosen = stop === value;
           const done = stop <= watched;
           const marked = value !== null && stop > watched && stop <= value;
-          const tone = done ? "text-gray-100" : marked ? "text-gray-300" : "text-gray-500";
+          // Colour only: the chosen number is black on the lens, same size
+          // and weight, so nothing moves.
+          const tone = chosen ? "text-black" : done ? "text-gray-100" : marked ? "text-gray-300" : "text-gray-500";
           const near = value === null ? Infinity : Math.abs(stop - value);
           return (
             <span
               key={n}
               aria-hidden
-              className={`relative z-[1] flex h-7 min-w-0 flex-1 basis-0 items-center justify-center text-[13px] font-semibold tabular-nums ${tone}`}
+              className={`relative z-[2] flex h-7 min-w-0 flex-1 basis-0 items-center justify-center text-[13px] font-semibold tabular-nums ${tone}`}
+              data-season-num={n}
             >
-              {stop === value ? null : dense ? (
-                landmark(i) && near > 2 ? (
-                  <span className="text-[11px]">{n}</span>
+              {dense ? (
+                chosen || (landmark(i) && near > 2) ? (
+                  // Overflows its narrow cell centred, never pushing a neighbour.
+                  <span className="whitespace-nowrap text-[11px]">{n}</span>
                 ) : near > 1 ? (
                   <span className={`block h-[3px] w-[3px] rounded-full ${done ? "bg-gray-200" : marked ? "bg-gray-400" : "bg-gray-600"}`} />
                 ) : null
@@ -204,17 +223,6 @@ export default function SeasonSlider({
             </span>
           );
         })}
-        {/* The thumb: its right edge at the fill's end. */}
-        {value !== null && (
-          <span
-            aria-hidden
-            className="absolute inset-y-0 z-[2] flex items-center justify-center rounded-full bg-white text-[13px] font-semibold tabular-nums text-black"
-            style={{ left: `calc(${end} - ${thumbW})`, width: thumbW }}
-            data-season-slider-thumb
-          >
-            {labels[value - 1]}
-          </span>
-        )}
       </div>
     </div>
   );

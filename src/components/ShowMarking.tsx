@@ -164,7 +164,7 @@ export default function ShowMarking({
       </button>
       {/* Closed with a season chosen: its count line stays, as the date row's. */}
       {!open && stop !== null && line && (
-        <p className="-mt-2 pb-2.5 text-xs text-gray-500" data-mark-line>
+        <p className="-mt-2 pb-2.5 text-xs tabular-nums text-gray-500" data-mark-line>
           {line}
         </p>
       )}
@@ -181,7 +181,9 @@ export default function ShowMarking({
               disabled={!seasons || allWatched || disabled || stuck}
             />
           )}
-          <p className={`text-xs text-gray-500 ${single ? "pb-1" : "min-h-[1rem] pt-2"}`} data-mark-line>
+          {/* Its height held with or without text (padding included), so the
+              sheet never grows and the slider never moves. */}
+          <p className={`text-xs tabular-nums text-gray-500 ${single ? "pb-1" : "min-h-[1.5rem] pt-2"}`} data-mark-line>
             {countsError ? (
               <button type="button" onClick={() => setCountsTry((n) => n + 1)} className="text-gray-400 hover:text-gray-200">
                 Couldn&apos;t read the seasons. Try again
