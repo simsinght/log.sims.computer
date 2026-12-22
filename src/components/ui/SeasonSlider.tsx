@@ -13,12 +13,18 @@ import { useRef, type KeyboardEvent, type PointerEvent } from "react";
  *
  * Stops are 1-based positions in `labels` (the season numbers, in order).
  * The thumb never goes below `floor` (the seasons already watched: the sheet
- * only adds). A press anywhere on the track jumps the thumb to the season
- * under it (a tap on a number picks it) and a drag follows the finger; the
- * track owns horizontal moves (touch-action: pan-y, as the star row) and
- * never starts the sheet's swipe-to-close ([data-no-sheet-drag]). Keyboard:
+ * only adds). A tap on the track picks the season under it, and a sideways
+ * drag follows the finger; a touch that moves vertically first is left to
+ * scroll and changes nothing. The track owns horizontal moves (touch-action:
+ * pan-y, as the star row) and never starts the sheet's swipe-to-close
+ * ([data-no-sheet-drag]). Keyboard:
  * arrows step, Home / End go to the floor / the last season.
  */
+// Sideways movement that makes a touch a drag; vertical movement that lets
+// it go (the segmented control's thresholds).
+const DRAG_START_PX = 6;
+const DRAG_VERTICAL_PX = 10;
+
 export default function SeasonSlider({
   labels,
   value,
@@ -38,7 +44,9 @@ export default function SeasonSlider({
   disabled?: boolean;
 }) {
   const rail = useRef<HTMLDivElement | null>(null);
-  const dragging = useRef<number | null>(null);
+  // The press in progress: where it went down; active once it is a
+  // sideways drag (a mouse press is active at once).
+  const press = useRef<{ id: number; x: number; y: number; active: boolean } | null>(null);
   const count = labels.length;
   const clamp = (v: number) => Math.min(count, Math.max(floor, v));
 
@@ -50,22 +58,44 @@ export default function SeasonSlider({
   function set(next: number) {
     if (next !== value) onChange(next);
   }
+  // A finger moves the thumb only once its move is sideways (or on a tap,
+  // at lift-off), so a vertical swipe that starts on the track scrolls the
+  // sheet and leaves the value alone. A mouse press jumps at once.
   function onPointerDown(e: PointerEvent<HTMLDivElement>) {
     if (disabled || (e.pointerType === "mouse" && e.button !== 0)) return;
-    dragging.current = e.pointerId;
+    const mouse = e.pointerType === "mouse";
+    press.current = { id: e.pointerId, x: e.clientX, y: e.clientY, active: mouse };
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
       // the pointer is gone already
     }
-    set(at(e.clientX));
+    if (mouse) set(at(e.clientX));
   }
   function onPointerMove(e: PointerEvent<HTMLDivElement>) {
-    if (dragging.current !== e.pointerId) return;
+    const p = press.current;
+    if (!p || p.id !== e.pointerId) return;
+    if (!p.active) {
+      const dx = Math.abs(e.clientX - p.x);
+      const dy = Math.abs(e.clientY - p.y);
+      if (dy > DRAG_VERTICAL_PX && dy > dx) {
+        press.current = null;
+        return;
+      }
+      if (dx < DRAG_START_PX || dx < dy) return;
+      p.active = true;
+    }
     set(at(e.clientX));
   }
-  function onPointerEnd(e: PointerEvent<HTMLDivElement>) {
-    if (dragging.current === e.pointerId) dragging.current = null;
+  function onPointerUp(e: PointerEvent<HTMLDivElement>) {
+    const p = press.current;
+    if (!p || p.id !== e.pointerId) return;
+    press.current = null;
+    // A tap: the season under the finger.
+    if (!p.active) set(at(e.clientX));
+  }
+  function onPointerCancel(e: PointerEvent<HTMLDivElement>) {
+    if (press.current?.id === e.pointerId) press.current = null;
   }
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     if (disabled) return;
@@ -101,8 +131,8 @@ export default function SeasonSlider({
       aria-disabled={disabled || undefined}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
-      onPointerUp={onPointerEnd}
-      onPointerCancel={onPointerEnd}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerCancel}
       onKeyDown={onKeyDown}
       className="relative flex h-8 touch-pan-y select-none rounded-full bg-white/[0.06] p-0.5 outline-none [-webkit-tap-highlight-color:transparent] focus-visible:ring-2 focus-visible:ring-white/40"
       data-season-slider
