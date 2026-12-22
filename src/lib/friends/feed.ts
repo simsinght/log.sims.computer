@@ -563,8 +563,11 @@ export type ActivityUnit<T> =
    * `text`: what the unit says ("Finished Season 2", "Finished", "5 episodes").
    */
   | { type: "run"; key: string; logs: T[]; finished: { show: boolean; seasons: number[] }; text: string }
-  /** Anything else (a favorite, a Watchlist add) as its own row. */
-  | { type: "item"; key: string; item: T };
+  /**
+   * Consecutive favorites (or consecutive Watchlist adds): one unit, `items`
+   * in order (each may already hold several subjects: collapseEvents).
+   */
+  | { type: "events"; key: string; kind: string; items: T[] };
 
 /**
  * A run's logs newest first, as a set (the order they come in doesn't
@@ -585,7 +588,8 @@ export function runOrder<T extends FoldItem>(run: readonly T[]): T[] {
  * One person's consecutive /activity items (newest first) → the units the
  * page shows. A run is consecutive logs of one show (any other item, or a
  * log of another show, ends it): one unit, every log its own card, with
- * what it finished. Favorites and Watchlist adds are units of their own.
+ * what it finished. Consecutive favorites are one unit, and so are
+ * consecutive Watchlist adds (a log or the other kind in between ends it).
  * Nothing is ever hidden.
  */
 export function activityUnits<T extends FoldItem>(items: readonly T[], wording: "a" | "b" = "a"): ActivityUnit<T>[] {
@@ -594,8 +598,10 @@ export function activityUnits<T extends FoldItem>(items: readonly T[], wording: 
   while (i < items.length) {
     const first = items[i];
     if (first.kind !== "log") {
-      out.push({ type: "item", key: first.key, item: first });
-      i++;
+      let j = i + 1;
+      while (j < items.length && items[j].kind === first.kind) j++;
+      out.push({ type: "events", key: first.key, kind: first.kind, items: items.slice(i, j) });
+      i = j;
       continue;
     }
     let j = i + 1;

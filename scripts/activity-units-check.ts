@@ -54,13 +54,13 @@ function logs(season: number, hi: number, lo: number, o: Partial<It> = {}): It[]
 /** "[text] S1E2 S1E1" per run, the kind for other items. */
 function shape(units: ActivityUnit<It>[]): string[] {
   return units.map((u) =>
-    u.type === "item" ? u.item.kind : `[${u.text}] ${u.logs.map((l) => `${l.tmdbId === OTHER ? "B " : ""}S${l.season}E${l.episode}`).join(" ")}`,
+    u.type === "events" ? `${u.kind} x${u.items.length}` : `[${u.text}] ${u.logs.map((l) => `${l.tmdbId === OTHER ? "B " : ""}S${l.season}E${l.episode}`).join(" ")}`,
   );
 }
 const one = (items: It[], w: "a" | "b" = "a") => shape(activityUnits(items, w));
 const text = (items: It[], w: "a" | "b" = "a") => {
   const u = activityUnits(items, w)[0];
-  return u.type === "run" ? u.text : u.item.kind;
+  return u.type === "run" ? u.text : u.kind;
 };
 function shuffled<T>(xs: T[], seed0 = 7): T[] {
   const a = [...xs];
@@ -164,7 +164,13 @@ console.log("run boundaries and other items");
   const split = [...logs(1, 3, 2), log(1, 1, { tmdbId: OTHER }), log(1, 1)];
   check("another show in between: separate units", eq(one(split), ["[2 episodes] S1E3 S1E2", "[1 episode] B S1E1", "[1 episode] S1E1"]));
   const fav: It = { kind: "favorite", key: "fav1", notes: [] };
-  check("a favorite among the logs is its own unit and ends the run", eq(one([...logs(1, 9, 8), fav, ...logs(1, 7, 6)]), ["[2 episodes] S1E9 S1E8", "favorite", "[2 episodes] S1E7 S1E6"]));
+  check("a favorite among the logs is its own unit and ends the run", eq(one([...logs(1, 9, 8), fav, ...logs(1, 7, 6)]), ["[2 episodes] S1E9 S1E8", "favorite x1", "[2 episodes] S1E7 S1E6"]));
+  const f = (k: string, kind = "favorite"): It => ({ kind, key: k, notes: [] });
+  check("3 favorites in a row: one unit", eq(one([f("a"), f("b"), f("c")]), ["favorite x3"]));
+  check("2 Watchlist adds in a row: one unit", eq(one([f("w1", "watchlist"), f("w2", "watchlist")]), ["watchlist x2"]));
+  check("favorites, then Watchlist adds: two units", eq(one([f("a"), f("b"), f("w1", "watchlist"), f("w2", "watchlist")]), ["favorite x2", "watchlist x2"]));
+  check("a log between favorites splits them", eq(one([f("a"), log(1, 1), f("b")]), ["favorite x1", "[1 episode] S1E1", "favorite x1"]));
+  check("the group's key is its first item's", (() => { const u = activityUnits([f("a"), f("b")])[0]; return u.type === "events" && u.key === "a"; })());
   const noted = logs(1, 5, 1);
   noted[1].notes = ["a"];
   noted[4].notes = ["b"];
