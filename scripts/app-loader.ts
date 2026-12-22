@@ -34,7 +34,7 @@ const STUBS: Record<string, string> = {
      export async function takeGuestLookup() { return globalThis.__tvlogGuestLookup ? globalThis.__tvlogGuestLookup() : true; }`,
   ),
   "@/lib/appview/service": stub(
-    `export function readyStore() { return null; }
+    `export function readyStore() { return globalThis.__tvlogFakeReadyStore ?? null; }
      export function readyListStore() { return null; }
      export function listReadiness() { return "off"; }
      export function getStore() { return null; }

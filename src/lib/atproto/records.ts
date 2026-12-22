@@ -309,6 +309,9 @@ export interface UpsertWorkInput {
   // Extra episodes to merge into watchedEpisodes in the same putRecord, on top
   // of the season/episode pair above. Used by catch-up backfill.
   episodes?: WatchedEpisode[];
+  // Per-episode logging (the currently-watching shelf) without a target
+  // episode of its own: a backfill's first put, before its logs land.
+  perEpisode?: boolean;
 }
 
 export async function upsertListItem(
@@ -329,7 +332,7 @@ export async function upsertListItemWithHistory(
   input: UpsertWorkInput,
 ): Promise<{ subject: StrongRef; alreadyWatched: boolean }> {
   await ensureOwnLists(agent, did);
-  const isPerEpisode = input.season !== undefined || input.episode !== undefined;
+  const isPerEpisode = input.perEpisode === true || input.season !== undefined || input.episode !== undefined;
   const listType = targetListType(isPerEpisode);
   const listUri = ensureList(did, listType);
 
@@ -525,41 +528,6 @@ export class PartialWriteError extends Error {
     this.name = "PartialWriteError";
     this.written = written;
     this.total = total;
-  }
-}
-
-/**
- * Takes episodes back off the show's shelf item (its watchedEpisodes),
- * nothing else changed: after a backfill whose logs only partly landed, so
- * the shelf claims only what was logged and a retry writes the rest. A no-op
- * when there is no item or none of them is on it.
- */
-export async function forgetWatchedEpisodes(
-  agent: Agent,
-  did: string,
-  tmdbId: number,
-  drop: { seasonNumber: number; episodeNumber: number }[],
-): Promise<void> {
-  if (drop.length === 0) return;
-  const existing = await findWorkItem(agent, did, tmdbId);
-  if (!existing) return;
-  const gone = new Set(drop.map((e) => `${e.seasonNumber}-${e.episodeNumber}`));
-  const value = { ...(existing.value as ListItemValue) };
-  const before = Array.isArray(value.watchedEpisodes) ? (value.watchedEpisodes as WatchedEpisode[]) : [];
-  const kept = before.filter((e) => !gone.has(`${e.seasonNumber}-${e.episodeNumber}`));
-  if (kept.length === before.length) return;
-  if (kept.length > 0) value.watchedEpisodes = kept;
-  else delete value.watchedEpisodes;
-  try {
-    await writePut(agent, PUBLIC_REPO, {
-      repo: did,
-      collection: LIST_ITEM_COLLECTION,
-      rkey: shelfItemRkey(tmdbId),
-      record: value,
-      validate: false,
-    });
-  } finally {
-    invalidateListItems(did);
   }
 }
 

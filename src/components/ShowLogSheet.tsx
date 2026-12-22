@@ -102,6 +102,12 @@ export default function ShowLogSheet({
   const [countsError, setCountsError] = useState(false);
   const [stop, setStop] = useState(seasonLabels.length);
   const [busy, setBusy] = useState<string | null>(null);
+  // After a save whose logs landed but the shelf put failed: Save again
+  // puts them on the shelf (heal; the route never logs them twice when the
+  // account's logs are indexed), or, when it can't tell, logging is off for
+  // this sheet (stuck), so they are never logged twice.
+  const [heal, setHeal] = useState(false);
+  const [stuck, setStuck] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { keyboardUp } = useSheetKeyboard(panelRef);
   const dismissDrag = useSheetDismissDrag({ panelRef, scrollRef, headerRef, onClose });
@@ -155,7 +161,7 @@ export default function ShowLogSheet({
   const value = seasons ? clampStop(stop, seasons) : labels.length;
   const newEps = seasons ? toMark(seasons, value) : 0;
   const overLimit = counts ? newEps > counts.max : false;
-  const willMark = dateSet && newEps > 0 && !overLimit ? newEps : 0;
+  const willMark = dateSet && newEps > 0 && !overLimit && !stuck ? newEps : 0;
   // Seasons that would get new logs: "All N on this date" when more than one.
   const seasonsCovered = seasons ? seasons.slice(0, value).filter((s) => s.unwatched > 0).length : 0;
   const atEnd = value === labels.length;
@@ -164,7 +170,7 @@ export default function ShowLogSheet({
   const ratingChanged =
     rating > 0 &&
     (rating !== (initial?.rating ?? 0) || review.trim() !== (initial?.review ?? "").trim());
-  const canSave = !busy && (ratingChanged || willMark > 0);
+  const canSave = !busy && (ratingChanged || willMark > 0 || heal);
 
   const onPickPrecision = useCallback((p: PickPrecision) => {
     if (p !== "exact") setPrecision(p);
@@ -183,7 +189,7 @@ export default function ShowLogSheet({
 
   // Marks the episodes; the count written, or throws with what happened.
   async function markEpisodes(): Promise<number> {
-    const w = toWatchWhen(date, precision);
+    const w = dateSet ? toWatchWhen(date, precision) : null;
     const res = await apiFetch("/api/log/catch-up", {
       method: "POST",
       json: {
@@ -191,15 +197,24 @@ export default function ShowLogSheet({
         title,
         season: labels[value - 1],
         scope: "through",
-        watchedAt: w.watchedAt,
-        ...(w.watchedAtPrecision ? { watchedAtPrecision: w.watchedAtPrecision } : {}),
+        ...(w ? { watchedAt: w.watchedAt } : {}),
+        ...(w?.watchedAtPrecision ? { watchedAtPrecision: w.watchedAtPrecision } : {}),
       },
     });
-    const body = await readJson<{ added: number; total: number }>(res);
+    const body = await readJson<{ added: number; total: number; shelfBehind: boolean; retrySafe: boolean }>(res);
     if (res.ok) return typeof body.added === "number" ? body.added : 0;
     const added = typeof body.added === "number" ? body.added : 0;
     const total = typeof body.total === "number" ? body.total : null;
     const why = body.error ?? "Couldn't log the episodes";
+    if (body.shelfBehind) {
+      // The logs are there; the show's progress didn't take them.
+      setHeal(body.retrySafe === true);
+      setStuck(body.retrySafe !== true);
+      throw new Error(
+        `Logged ${plural(added, "episode")}, but the show's progress didn't update. ` +
+          (body.retrySafe ? "Save again to update it." : "Saving again would log them twice."),
+      );
+    }
     throw new Error(added > 0 && total ? `Logged ${added} of ${total}. ${why}` : why);
   }
 
@@ -234,11 +249,13 @@ export default function ShowLogSheet({
   async function save() {
     if (!canSave) return;
     setError(null);
+    const healing = heal && willMark === 0;
     let logged = 0;
     try {
-      if (willMark > 0) {
-        setBusy(`Saving ${plural(willMark, "episode")}…`);
+      if (willMark > 0 || heal) {
+        setBusy(willMark > 0 ? `Saving ${plural(willMark, "episode")}…` : "Saving…");
         logged = await markEpisodes();
+        setHeal(false);
       }
       if (ratingChanged) {
         setBusy("Saving…");
@@ -249,7 +266,7 @@ export default function ShowLogSheet({
       }
       const parts = [logged > 0 ? `logged ${plural(logged, "episode")}` : null, ratingChanged ? "rated" : null].filter(Boolean);
       const said = parts.join(" and ");
-      showToast(said ? `${title}: ${said}.` : `${title}: nothing new to log.`);
+      showToast(said ? `${title}: ${said}.` : healing ? `${title}: progress updated.` : `${title}: nothing new to log.`);
       router.refresh();
       onClose();
     } catch (err) {

@@ -6,19 +6,16 @@ import { resolveRouting } from "@/lib/atproto/routing";
 import {
   createWatches,
   getShowListItem,
+  PartialWriteError,
   upsertListItem,
   type CreateWatchInput,
   type WatchedEpisode,
 } from "@/lib/atproto/records";
 import { getSeasonEpisodes, getShowDetail, isSlowDown } from "@/lib/tmdb";
-import {
-  forgetWatchedEpisodes,
-  PartialWriteError,
-} from "@/lib/atproto/records";
 import { pickCandidates, seasonCounts, type SeasonEpisodes } from "@/lib/showLog";
-import { upstreamErrorBody } from "@/lib/apiErrors";
+import { loggedEpisodesFromIndex } from "@/lib/appview/readers";
 import { invalidateWatchIndex } from "@/lib/watchIndex";
-import { upstreamError } from "@/lib/apiErrors";
+import { upstreamError, upstreamErrorBody } from "@/lib/apiErrors";
 import { POINTS, assertWriteBudget } from "@/lib/atproto/writeBudget";
 
 export const runtime = "nodejs";
@@ -62,11 +59,22 @@ function positionOf(c: { season: number; episode: number } | undefined) {
  *    the sheet can price every stop of its slider from one request.
  * `dryRun` answers the count and range without writing.
  *
- * The whole job's cost is checked against the account's known write budget
- * before the first write (429 with the reset time, nothing written). If the
- * logs then land only partly, the episodes that weren't logged are taken
- * back off the shelf item (so a retry writes exactly what is missing) and
- * the answer is the refusal's status with { error, added, total }.
+ * "Watched" is the shelf item's watchedEpisodes and, when the index is
+ * ready, the episodes the account has logged (one show's stored logs, no
+ * diary scan): an episode in either is never logged again.
+ *
+ * The writes, in this order, so the shelf only ever gains episodes whose
+ * logs landed: the whole job's cost is checked against the account's known
+ * write budget first (429 with the reset time, nothing written); the shelf
+ * item is put without the new episodes (it is the logs' subject; it moves to
+ * currently watching, and gains any episode already logged but missing from
+ * it); the logs go in batches; the shelf is put again with the ones that
+ * landed. A run refused partway answers the refusal's status with
+ * { error, added, total }; a retry logs exactly what is missing. If the last
+ * shelf put fails, the logs are there but the shelf doesn't list them yet:
+ * the answer adds `shelfBehind: true` and `retrySafe` (whether this
+ * account's logs are indexed, so a retry heals the shelf instead of logging
+ * them twice).
  */
 export const POST = withAuth(async (agent, request) => {
   const did = agent.did;
@@ -107,11 +115,19 @@ export const POST = withAuth(async (agent, request) => {
       getShowDetail(tmdbId),
     ]);
 
-    const watched = new Set(
+    const onShelf = new Set(
       (listItem?.watchedEpisodes ?? []).map(
         (e) => `${e.seasonNumber}-${e.episodeNumber}`,
       ),
     );
+    // Logged episodes from the index (null: not ready, or routing unknown).
+    let logged: Set<string> | null = null;
+    try {
+      logged = loggedEpisodesFromIndex(did, await resolveRouting(agent, await getSession()), tmdbId);
+    } catch {
+      logged = null;
+    }
+    const watched = new Set([...onShelf, ...(logged ?? [])]);
 
     // Specials (season 0) are never backfilled, and a season TMDB doesn't list
     // is never fetched — that keeps this to real seasons up to the target's.
@@ -160,7 +176,21 @@ export const POST = withAuth(async (agent, request) => {
       });
     }
 
-    if (candidates.length === 0) {
+    // Logged but not on the shelf (a shelf put that failed after its logs
+    // landed): put back on it with this run's shelf write.
+    const scoped = new Set(seasonNumbers);
+    const heal: WatchedEpisode[] = [];
+    for (const s of fetched) {
+      if (!scoped.has(s.season)) continue;
+      for (const ep of s.episodes) {
+        const k = `${s.season}-${ep.episodeNumber}`;
+        if (!logged?.has(k) || onShelf.has(k)) continue;
+        if (!wholeSeason && !through && s.season === season && ep.episodeNumber >= episode) continue;
+        heal.push({ seasonNumber: s.season, episodeNumber: ep.episodeNumber, ...(ep.tmdbId ? { tmdbId: ep.tmdbId } : {}) });
+      }
+    }
+
+    if (candidates.length === 0 && heal.length === 0) {
       return NextResponse.json({ added: 0, first: null, last: null });
     }
 
@@ -177,19 +207,19 @@ export const POST = withAuth(async (agent, request) => {
     // spaces can't be confirmed this throws, so nothing is written at all.
     const routing = await resolveRouting(agent, await getSession());
 
-    // Known to be refused right now: say so before writing anything.
-    assertWriteBudget(did, POINTS.update + candidates.length * POINTS.create);
+    // Known to be refused right now: say so before writing anything. Two
+    // shelf puts (before and after the logs) and a create per episode.
+    assertWriteBudget(did, 2 * POINTS.update + candidates.length * POINTS.create);
 
-    // The shelf item's target: the logged episode (catch-up), or the
-    // season's last one marked here.
-    const target = wholeSeason || through ? candidates[candidates.length - 1] : { season, episode };
+    // The shelf item's target: the logged episode (catch-up), or the last
+    // episode marked here, once its log has landed.
+    const target = wholeSeason || through ? null : { season, episode };
     const subject = await upsertListItem(agent, did, {
       tmdbId,
       title,
       watchedAt,
-      season: target.season,
-      episode: target.episode,
-      episodes,
+      ...(target ? { season: target.season, episode: target.episode } : { perEpisode: true }),
+      episodes: heal,
     });
 
     // Each backfilled episode lands one second earlier than the next, so the
@@ -211,30 +241,53 @@ export const POST = withAuth(async (agent, request) => {
       episode: c.episode,
     }));
 
-    let added: number;
+    let added = 0;
+    let refusal: unknown = null;
     try {
       added = await createWatches(agent, did, inputs, routing.diary);
     } catch (err) {
-      if (!(err instanceof PartialWriteError)) throw err;
-      // Only the first `written` logs landed: the shelf item already claims
-      // them all, so take the rest back off it; a retry then logs exactly
-      // what is missing. If that fails too, say so (the shelf then shows
-      // episodes as watched that have no log).
-      const missing = episodes.slice(err.written);
-      let shelfFixed = true;
-      try {
-        await forgetWatchedEpisodes(agent, did, tmdbId, missing);
-      } catch {
-        shelfFixed = false;
+      if (!(err instanceof PartialWriteError)) {
+        invalidateWatchIndex(did);
+        throw err;
       }
-      const { status, body: failure } = upstreamErrorBody(err.cause ?? err);
+      // Batches are all-or-nothing: the first `written` landed.
+      added = err.written;
+      refusal = err.cause ?? err;
+    }
+    // Even a partial backfill wrote records the Notes index doesn't hold.
+    if (added > 0) invalidateWatchIndex(did);
+
+    // The shelf gains exactly the episodes whose logs landed.
+    const landed = episodes.slice(0, added);
+    let shelfError: unknown = null;
+    if (landed.length > 0) {
+      const lastLanded = landed[landed.length - 1];
+      const shelfTarget = target ?? { season: lastLanded.seasonNumber, episode: lastLanded.episodeNumber };
+      try {
+        await upsertListItem(agent, did, {
+          tmdbId,
+          title,
+          watchedAt,
+          season: shelfTarget.season,
+          episode: shelfTarget.episode,
+          episodes: landed,
+        });
+      } catch (err) {
+        shelfError = err;
+      }
+    }
+
+    if (refusal !== null || shelfError !== null) {
+      const { status, body: failure } = upstreamErrorBody(refusal ?? shelfError);
       return NextResponse.json(
-        { ...failure, added: err.written, total: err.total, ...(shelfFixed ? {} : { shelfFixed: false }) },
+        {
+          ...failure,
+          added,
+          total: candidates.length,
+          ...(shelfError !== null ? { shelfBehind: true, retrySafe: logged !== null } : {}),
+        },
         { status },
       );
-    } finally {
-      // Even a partial backfill wrote records the Notes index doesn't hold.
-      invalidateWatchIndex(did);
     }
     return NextResponse.json({ added, first, last });
   } catch (err) {

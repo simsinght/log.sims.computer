@@ -9,7 +9,12 @@
  *    those episodes at one date and precision and puts them on the shelf;
  *    again: nothing; a known-refused budget answers 429 before any write;
  *    a log run refused halfway answers how many landed, takes the rest back
- *    off the shelf, and a retry writes only what is missing.
+ *    off the shelf, and a retry writes only what is missing;
+ *  - the shelf only gains episodes whose logs landed: when the shelf put
+ *    after the logs fails, the answer says so (shelfBehind, retrySafe), and
+ *    with the index ready a retry logs nothing twice and heals the shelf;
+ *  - the "before" scope (the log sheet's Catch up) still logs up to its
+ *    target and puts the target on the shelf.
  * No network, no accounts. Run: node scripts/show-log-check.ts.
  */
 import "./app-loader.ts";
@@ -68,6 +73,8 @@ let seq = 0;
 // When set, the nth applyWrites call (1-based) is refused for the rate limit.
 let refuseApplyWrites: number | null = null;
 let applyCalls = 0;
+// When > 0, the nth putRecord of a shelf item from now fails (1 = the next).
+let failShelfPut = 0;
 const fakeAgent: Record<string, unknown> & { did: string } = {
   did: DID,
   com: {
@@ -79,6 +86,9 @@ const fakeAgent: Record<string, unknown> & { did: string } = {
           return { data: { uri: `at://${p.repo}/${p.collection}/${p.rkey}`, cid: "c", value: v } };
         },
         putRecord: async (p: { repo: string; collection: string; rkey: string; record: Record<string, unknown> }) => {
+          if (failShelfPut > 0 && p.collection === "at.stim.tv.listItem" && --failShelfPut === 0) {
+            throw Object.assign(new Error("upstream failure"), { status: 502, error: "InternalServerError" });
+          }
           ops.push(`put ${p.collection}/${p.rkey}`);
           repo.set(`${p.collection}/${p.rkey}`, p.record);
           return { data: { uri: `at://${p.repo}/${p.collection}/${p.rkey}`, cid: `c${++seq}` } };
@@ -234,6 +244,59 @@ console.log("budget and partial failure");
   check("a retry writes only the missing 50", retry.status === 200 && rtb.added === 50 && all.length === 250, { status: retry.status, rtb, n: all.length });
   check("...each episode logged exactly once", new Set(all.map((l) => `${l.season}-${l.episode}`)).size === 250);
   check("...and the shelf holds all 250", shelf(456).length === 250);
+}
+
+console.log("the shelf put after the logs fails");
+{
+  // Show 64396-like: one season of 3 (reuse 70523's S1 via a fresh show id).
+  repo.delete(`${LIST_ITEM_COLLECTION}/70523`);
+  for (const [k, v] of [...repo.entries()]) if (k.startsWith("at.stim.tv.log/") && v.tmdbId === "70523") repo.delete(k);
+  const datePost = () => post({ tmdbId: 70523, title: "Dark", season: 2, scope: "through", watchedAt: "2025-12-01T12:00:00.000Z", watchedAtPrecision: "month" });
+
+  // Index not ready: the logs land, the shelf doesn't list them, and the
+  // answer says a retry isn't safe.
+  failShelfPut = 1; // the first shelf write is a create (no item yet); the put after the logs fails
+  const r1 = await datePost();
+  const b1 = (await r1.json()) as { added?: number; total?: number; shelfBehind?: boolean; retrySafe?: boolean };
+  check("shelf put fails: an error status with added, shelfBehind, retrySafe false", r1.status >= 400 && b1.added === 5 && b1.total === 5 && b1.shelfBehind === true && b1.retrySafe === false, { status: r1.status, b1 });
+  check("...5 logs, and the shelf lists none of them", logsOf("70523").length === 5 && shelf(70523).length === 0, { logs: logsOf("70523").length, shelf: shelf(70523) });
+
+  // With the index ready (it holds those logs), a retry logs nothing twice
+  // and puts them on the shelf.
+  (globalThis as { __tvlogFakeReadyStore?: unknown }).__tvlogFakeReadyStore = {
+    watchRecordsForShow: (_did: string, tmdbId: number | string) =>
+      [...repo.entries()].filter(([k, v]) => k.startsWith("at.stim.tv.log/") && v.tmdbId === String(tmdbId)).map(([k, value]) => ({ rkey: k.split("/")[1], value })),
+  };
+  const dry = (await (await post({ tmdbId: 70523, title: "Dark", season: 2, scope: "through", dryRun: true })).json()) as { count?: number };
+  check("index ready: the dry run counts the logged ones as watched", dry.count === 0, dry);
+  const r2 = await datePost();
+  const b2 = (await r2.json()) as { added?: number };
+  check("retry: nothing logged twice", r2.status === 200 && b2.added === 0 && logsOf("70523").length === 5, { status: r2.status, b2 });
+  check("...and the shelf now lists all five", shelf(70523).join() === "1-1,1-2,1-3,2-1,2-2", shelf(70523));
+
+  // Shelf put fails again with the index ready: retrySafe.
+  repo.delete(`${LIST_ITEM_COLLECTION}/456`);
+  for (const [k, v] of [...repo.entries()]) if (k.startsWith("at.stim.tv.log/") && v.tmdbId === "456") repo.delete(k);
+  failShelfPut = 1; // the first shelf write is a create (no item yet); the put after the logs fails
+  const r3 = await post({ tmdbId: 456, title: "Long", season: 1, scope: "through", watchedAt: "2025-12-01T12:00:00.000Z", watchedAtPrecision: "month" });
+  const b3 = (await r3.json()) as { shelfBehind?: boolean; retrySafe?: boolean; added?: number };
+  check("index ready: shelfBehind with retrySafe true", b3.shelfBehind === true && b3.retrySafe === true && b3.added === 250, b3);
+  failShelfPut = 0;
+  (globalThis as { __tvlogFakeReadyStore?: unknown }).__tvlogFakeReadyStore = undefined;
+}
+
+console.log("the \"before\" scope (Catch up) is unchanged");
+{
+  repo.delete(`${LIST_ITEM_COLLECTION}/70523`);
+  for (const [k, v] of [...repo.entries()]) if (k.startsWith("at.stim.tv.log/") && v.tmdbId === "70523") repo.delete(k);
+  const r = await post({ tmdbId: 70523, title: "Dark", season: 2, episode: 2, watchedAt: "2025-12-01T12:00:00.000Z" });
+  const b = (await r.json()) as { added?: number };
+  const logs = logsOf("70523");
+  check("logs everything before S2E2, never the target", r.status === 200 && b.added === 4 && logs.map((l) => `${l.season}-${l.episode}`).sort().join() === "1-1,1-2,1-3,2-1", { b, logs: logs.map((l) => `${l.season}-${l.episode}`) });
+  check("exact time: each a second before the next, before the target", logs.every((l) => typeof l.watchedAt === "string" && (l.watchedAt as string) < "2025-12-01T12:00:00.000Z" && !("watchedAtPrecision" in l)));
+  check("the shelf holds the backfill and the target", shelf(70523).join() === "1-1,1-2,1-3,2-1,2-2", shelf(70523));
+  const item = repo.get(`${LIST_ITEM_COLLECTION}/70523`) as { listType?: string };
+  check("...on the currently-watching shelf", item.listType === "currently_watching_tv_shows", item.listType);
 }
 
 if (failures > 0) {

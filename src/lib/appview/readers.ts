@@ -924,6 +924,28 @@ export async function withPrivateNotes<T extends { rkey: string; note?: string }
   );
 }
 
+/**
+ * The episodes of a show the caller has logged ("<season>-<episode>"), from
+ * the index only (one show's stored logs, no diary scan); null when the
+ * index isn't ready for this account. The catch-up route counts these as
+ * watched beside the shelf item, so a backfill whose shelf update failed is
+ * never logged twice.
+ */
+export function loggedEpisodesFromIndex(did: string, routing: RecordRouting, tmdbId: number): Set<string> | null {
+  const store = readyStore(did, routing);
+  if (!store) return null;
+  try {
+    const out = new Set<string>();
+    for (const r of store.watchRecordsForShow(did, tmdbId)) {
+      const v = r.value as { season?: unknown; episode?: unknown };
+      if (Number.isInteger(v.season) && Number.isInteger(v.episode)) out.add(`${v.season}-${v.episode}`);
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
 export function showDiaryWatchesFromIndex(store: Store, did: string, tmdbId: number): EpisodeWatch[] {
   const out: EpisodeWatch[] = [];
   // Newest rkey first, as a cold-built watch index holds them, so ties in
