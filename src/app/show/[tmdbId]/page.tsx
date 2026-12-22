@@ -52,6 +52,7 @@ import { Page } from "@/components/ui/Page";
 import { sectionHeading } from "@/components/ui/headings";
 import PosterLightbox from "@/components/PosterLightbox";
 import RatingButton from "@/components/RatingButton";
+import { airedSeasonNumbers } from "@/lib/showLog";
 import { ratingFor } from "@/lib/ratingState";
 
 export const dynamic = "force-dynamic";
@@ -143,7 +144,7 @@ export default async function ShowPage({
   const favorites = new Set(state.favorites);
   const showSubject = { tmdbId: show.tmdbId, season: null, episode: null };
   // The controls, two rows: the watchlist control and "add to list"
-  // (src/components/AddToList.tsx); then the heart and your rating ("Rate"
+  // (src/components/AddToList.tsx); then the heart and your rating ("Log"
   // until there is one), heart first, as on the season page and in the
   // rating sheet. A watched show has no watchlist control: "add to list"
   // joins the second row rather than sit alone.
@@ -161,6 +162,7 @@ export default async function ShowPage({
         subtitle={show.year}
         initial={rating}
         favorite={favorites.has(favoriteRkey(showSubject))}
+        marking={{ seasonLabels: airedSeasonNumbers(show), lastAirDate: show.lastAiredDate }}
       />
     </>
   );

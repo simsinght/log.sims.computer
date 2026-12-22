@@ -1050,7 +1050,7 @@ console.log("network follows (socket #2): edges touching a tvlog member, from ac
   check("an unfollow on the feed removes the edge", !h.store.tvFollows(S, M));
 }
 
-console.log("migration v10 -> v18: Bluesky-derived rows wiped, tvlog follows kept");
+console.log("migration v10 -> v19: Bluesky-derived rows wiped, tvlog follows kept");
 {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "friends-v11-"));
   const file = path.join(dir, "appview.sqlite");
@@ -1072,7 +1072,7 @@ console.log("migration v10 -> v18: Bluesky-derived rows wiped, tvlog follows kep
   raw.close();
   const m = openStore(file);
   const rowDids = new Set(m.friendsCandidates(V, 0, 100).map((l) => l.did));
-  check("schema is v18", m.schemaVersion() === 18);
+  check("schema is v19", m.schemaVersion() === 19);
   check("the row is tvlog follows only at once (Tv, Both; not Bs)", rowDids.has(Tv) && rowDids.has(Both) && !rowDids.has(Bs) && rowDids.size === 2, [...rowDids]);
   check("stored Bluesky lists deleted; nobody opted in", m.followList(V) === null && m.networkCounts().followLists === 0 && m.bskySuggest(V) === null && m.blueskyFollowsOnTvlog(V, 100).length === 0);
   check("logs only a Bluesky list kept are dropped, that account back to idle", rowsOf(m, Bs) === 0 && m.networkCounts().rows === 2 && m.networkCatchupsDue(T0, 0, 5, 10).length === 0);
@@ -1080,7 +1080,7 @@ console.log("migration v10 -> v18: Bluesky-derived rows wiped, tvlog follows kep
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
-console.log("schema: v4 migrates to the latest (v18)");
+console.log("schema: v4 migrates to the latest (v19)");
 {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "friends-mig-"));
   const file = path.join(dir, "appview.sqlite");
@@ -1092,7 +1092,7 @@ console.log("schema: v4 migrates to the latest (v18)");
   raw.exec("DROP INDEX list_items_by_position; ALTER TABLE list_items DROP COLUMN position; DROP TABLE network_logs; DROP TABLE network_accounts; DROP TABLE follow_lists; DROP TABLE follows; DROP TABLE network_profiles; DROP TABLE favorites; DROP TABLE tv_follows; ALTER TABLE accounts DROP COLUMN favorites_indexed_at; ALTER TABLE accounts DROP COLUMN follows_indexed_at; ALTER TABLE accounts DROP COLUMN settings_indexed_at; DROP TABLE friend_notes; DROP TABLE friend_spaces; DROP TABLE bsky_follows; DROP TABLE suggest_prefs; DROP TABLE suggest_dismissed; DROP TABLE network_events; DROP TABLE note_likes; DROP TABLE notifications; DROP TABLE notifications_seen; DROP TABLE note_replies; DROP TABLE show_meta; DROP TABLE show_genres; DROP TABLE genre_names; DROP TABLE ratings; ALTER TABLE accounts DROP COLUMN ratings_indexed_at; PRAGMA user_version = 4;");
   raw.close();
   const m = openStore(file);
-  check("v4 -> v18, existing data kept, new tables usable", m.schemaVersion() === 18 && m.privateNotes(did(1)).get("3m1") === "p" && m.networkCounts().rows === 0 && m.tvFollowTotal() === 0);
+  check("v4 -> v19, existing data kept, new tables usable", m.schemaVersion() === 19 && m.privateNotes(did(1)).get("3m1") === "p" && m.networkCounts().rows === 0 && m.tvFollowTotal() === 0);
   m.close();
   fs.rmSync(dir, { recursive: true, force: true });
 }

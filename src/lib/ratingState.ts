@@ -26,6 +26,16 @@ export async function ratingFor(agent: Agent & { did: string }, subject: RatingS
   }
 }
 
+/** The season's last aired episode's air date (YYYY-MM-DD), or null: the date picker's "Air date". */
+export function lastAiredDate(
+  episodes: readonly { airDate: string | null }[] | null,
+  today: string,
+): string | null {
+  let last: string | null = null;
+  for (const e of episodes ?? []) if (e.airDate !== null && e.airDate <= today && (!last || e.airDate > last)) last = e.airDate;
+  return last;
+}
+
 /** Aired episodes of a season not yet watched (what "Mark remaining" would log). */
 export function remainingEpisodes(
   episodes: readonly { episodeNumber: number; airDate: string | null }[] | null,

@@ -12,6 +12,10 @@ import { testLoginCredentials } from "@/lib/debugRoutes";
 
 export const dynamic = "force-dynamic";
 
+/** TMDB's attribution sentence, word for word (also in the README). */
+const TMDB_ATTRIBUTION = "This product uses the TMDB API but is not endorsed or certified by TMDB.";
+const TMDB_URL = "https://www.themoviedb.org/";
+
 // The Notes row: shown for a public-repo diary whose PDS supports spaces, or
 // might ("unknown": the row still offers Private, and the consent plus the
 // authenticated probe decide), and always while notes are private (so
@@ -81,6 +85,24 @@ export default async function SettingsPage({
           displayName={displayName}
           blueskyName={session.displayName?.trim() || null}
         />
+        {/* TMDB's attribution (API terms §3: their logo, less prominent than
+            tvlog's own marks, and the not-endorsed sentence), at the very
+            end. The logo is TMDB's official "Primary short (blue)" SVG,
+            unaltered, from https://www.themoviedb.org/about/logos-attribution
+            (public/tmdb-logo.svg), drawn 14px tall. */}
+        <footer className="mt-10" data-tmdb-credit>
+          <a
+            href={TMDB_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="TMDB (opens themoviedb.org)"
+            className="-my-3 inline-flex min-h-11 items-center"
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element -- a small local static file */}
+            <img src="/tmdb-logo.svg" alt="" width={108} height={14} className="h-3.5 w-auto" />
+          </a>
+          <p className="mt-1 text-xs text-gray-500">{TMDB_ATTRIBUTION}</p>
+        </footer>
       </div>
     </Page>
   );

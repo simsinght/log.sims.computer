@@ -42,7 +42,7 @@ import PosterLightbox from "@/components/PosterLightbox";
 import { showSeasonText } from "@/lib/seasonTitle";
 import { CrumbLink } from "@/components/ui/CrumbLink";
 import RatingButton from "@/components/RatingButton";
-import { ratingFor, remainingEpisodes } from "@/lib/ratingState";
+import { lastAiredDate, ratingFor, remainingEpisodes } from "@/lib/ratingState";
 
 export const dynamic = "force-dynamic";
 
@@ -111,6 +111,8 @@ export default async function SeasonPage({
     }),
     ratingFor(agent, ratingSubject),
   ]);
+  // The rating sheet's date picker "Air date": the season's last aired episode.
+  const seasonAir = lastAiredDate(episodes, todayIso());
 
   const watchedHere = new Set(
     state.watched
@@ -192,7 +194,7 @@ export default async function SeasonPage({
                 />
               </div>
               {state.signedIn && (
-                // The heart, then your rating ("Rate" until there is one).
+                // The heart, then your rating ("Log" until it has stars).
                 <div className="mt-3 flex items-center gap-5">
                   <FavoriteButton
                     subject={{ tmdbId: show.tmdbId, season: seasonNumber, episode: null }}
@@ -209,6 +211,7 @@ export default async function SeasonPage({
                     initial={rating}
                     favorite={state.favorites.includes(favoriteRkey(ratingSubject))}
                     remaining={remainingEpisodes(episodes, state.watched, seasonNumber, todayIso())}
+                    airDate={seasonAir}
                   />
                   {/* Trial: who you follow watched this season, at the row's
                       right end; nothing (and no space) without anyone. */}

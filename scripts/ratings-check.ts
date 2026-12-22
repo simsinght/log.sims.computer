@@ -13,7 +13,11 @@
  *  - the appview: write-through indexes and un-indexes a rating, Jetstream
  *    and the backfill take the collection (public repo, both routings), a
  *    backfill marks the account's ratings indexed, and the migration from
- *    production's v17 to v18 keeps everything and marks backfilled accounts;
+ *    production's v17 to v18 keeps everything and marks backfilled accounts,
+ *    v18 to v19 (stars optional) keeps every row and takes a starless one;
+ *  - stars are optional: a review or a date alone is a record without
+ *    `rating`, an empty save clears, and readers that show or average stars
+ *    (History's values, the people lists' stars) skip a starless record;
  *  - "Mark remaining episodes watched": the catch-up route's season scope
  *    logs exactly the season's aired, unwatched episodes at the finished date.
  * No network, no accounts. Run: node scripts/ratings-check.ts. Exits non-zero
@@ -83,6 +87,16 @@ console.log("the record");
   check("rating out of range not read", toRating("7", { ...show, rating: 11 }) === null && toRating("7", { ...show, rating: 0 }) === null && toRating("7", { ...show, rating: 7.5 }) === null);
   check("string season not read", toRating("1-s1", { tmdbId: "1", season: "1", rating: 5, createdAt: "x" }) === null);
   check("an episode rating (someone else's) still reads", toRating("1-s1e2", { tmdbId: "1", season: 1, episode: 2, rating: 5, createdAt: "x" })?.episode === 2);
+  const noStars = buildRatingRecord(s, { review: "Loved it" }, null, new Date("2026-12-01T00:00:00Z"));
+  check("no stars: the record has no rating field", !("rating" in noStars) && noStars.review === "Loved it", noStars);
+  const nullStars = buildRatingRecord(s, { rating: null, finishedAt: "2026-11-01T08:00:00.000Z" });
+  check("null stars: no rating field either", !("rating" in nullStars) && nullStars.finishedAt === "2026-11-01T08:00:00.000Z");
+  const r2 = toRating("1396-s2", noStars);
+  check("a review alone reads back, rating null", r2 !== null && r2.rating === null && r2.review === "Loved it", r2);
+  check("a date alone reads back", toRating("1396-s2", nullStars)?.finishedAt === "2026-11-01T08:00:00.000Z");
+  check("nothing at all (no rating, review or date) is not read", toRating("7", { tmdbId: "7", createdAt: "x" }) === null && toRating("7", { tmdbId: "7", review: "  ", createdAt: "x" }) === null);
+  check("rating null is no stars, not a bad value", toRating("7", { tmdbId: "7", rating: null, review: "r", createdAt: "x" })?.rating === null);
+  check("hasContent", R.ratingHasContent({ rating: 3 }) && R.ratingHasContent({ review: "r" }) && R.ratingHasContent({ finishedAt: "2026-01-01T00:00:00Z" }) && !R.ratingHasContent({ rating: null, review: " " }));
 }
 
 console.log("lexicon");
@@ -90,7 +104,7 @@ console.log("lexicon");
   const lex = JSON.parse(fs.readFileSync(new URL(`../lexicons/${RATING_COLLECTION}.json`, import.meta.url), "utf8"));
   const main = lex.defs.main;
   check("id, record, key any", lex.id === RATING_COLLECTION && main.type === "record" && main.key === "any");
-  check("required tmdbId + rating + createdAt", main.record.required.join() === "tmdbId,rating,createdAt");
+  check("required tmdbId + createdAt (stars optional)", main.record.required.join() === "tmdbId,createdAt");
   const written = Object.keys(buildRatingRecord({ tmdbId: 1, season: 1, episode: 2 }, { rating: 5, finishedAt: "2026-01-01T00:00:00Z", finishedAtPrecision: "day", review: "r", title: "t" })).filter((k) => k !== "$type");
   check("exactly the fields the code can write", Object.keys(main.record.properties).sort().join() === written.sort().join(), { lex: Object.keys(main.record.properties), written });
   check("rating 1-10 integer", main.record.properties.rating.type === "integer" && main.record.properties.rating.minimum === 1 && main.record.properties.rating.maximum === 10);
@@ -199,8 +213,6 @@ console.log("API route");
   const get = (qs: string) => GET(new NextRequest(`http://x/api/rating?${qs}`));
 
   for (const [name, body] of [
-    ["no rating", { tmdbId: 1396 }],
-    ["rating 0", { tmdbId: 1396, rating: 0 }],
     ["rating 11", { tmdbId: 1396, rating: 11 }],
     ["rating 7.5", { tmdbId: 1396, rating: 7.5 }],
     ["an episode", { tmdbId: 1396, season: 1, episode: 2, rating: 6 }],
@@ -234,6 +246,32 @@ console.log("API route");
   check("putting the same rating twice is idempotent (one record)", [...repo.keys()].filter((k) => k.startsWith(`${RATING_COLLECTION}/`)).length === 1 && repo.get(`${RATING_COLLECTION}/1396-s1`)!.rating === 8);
   await put({ tmdbId: 1396, rating: 10 });
   check("show rating at <tmdbId>", repo.get(`${RATING_COLLECTION}/1396`)?.rating === 10 && !("season" in repo.get(`${RATING_COLLECTION}/1396`)!));
+
+  console.log("stars optional");
+  ops.length = 0;
+  const rv = await put({ tmdbId: 1396, season: 2, review: "  Just a note  " });
+  const rvb = (await rv.json()) as { rating?: Record<string, unknown> };
+  const rvStored = repo.get(`${RATING_COLLECTION}/1396-s2`);
+  check("PUT a review with no stars -> 200, one putRecord, no rating field", rv.status === 200 && ops.join() === `put ${RATING_COLLECTION}/1396-s2` && rvStored !== undefined && !("rating" in rvStored) && rvStored.review === "Just a note", { status: rv.status, ops, rvStored, rvb });
+  const gr = (await (await get("tmdbId=1396&season=2")).json()) as { rating: { rating: number | null; review: string | null } | null };
+  check("GET reads it back: rating null, the review", gr.rating?.rating === null && gr.rating?.review === "Just a note", gr);
+  check("indexed by write-through with a NULL rating", store.ratingOf(DID, "1396-s2")?.rating === null && store.ratingOf(DID, "1396-s2")?.review === "Just a note");
+  check("History's values skip it (no 0 stars)", !store.ratingValues(DID).has("1396-s2"));
+  check("the people lists' stars skip it", !store.ratingsOfSubject([DID], "1396-s2").has(DID));
+  ops.length = 0;
+  const rz = await put({ tmdbId: 1396, season: 2, rating: 0, review: "Still" });
+  check("rating 0 is no stars (not refused)", rz.status === 200 && !("rating" in repo.get(`${RATING_COLLECTION}/1396-s2`)!), rz.status);
+  ops.length = 0;
+  const rd = await put({ tmdbId: 1396, season: 2, finishedAt: "2026-11-01T08:00:00.000Z", finishedAtPrecision: "month" });
+  check("a date alone is a record too", rd.status === 200 && repo.get(`${RATING_COLLECTION}/1396-s2`)?.finishedAtPrecision === "month" && !("review" in repo.get(`${RATING_COLLECTION}/1396-s2`)!));
+  ops.length = 0;
+  const empty = await put({ tmdbId: 1396, season: 2 });
+  const eb = (await empty.json()) as { rating: unknown };
+  check("an empty save clears the record (one deleteRecord), as Clear does", empty.status === 200 && eb.rating === null && ops.join() === `delete ${RATING_COLLECTION}/1396-s2` && !repo.has(`${RATING_COLLECTION}/1396-s2`) && store.ratingOf(DID, "1396-s2") === null, { ops });
+  ops.length = 0;
+  const empty2 = await put({ tmdbId: 1396, season: 2, rating: null, review: "   " });
+  check("...also with null stars and a blank review (a no-op delete when none)", empty2.status === 200 && ops.join() === `delete ${RATING_COLLECTION}/1396-s2`, ops);
+  ops.length = 0;
 
   const g = (await (await get("tmdbId=1396&season=1")).json()) as { rating: { rating: number } | null };
   check("GET reads it (PDS path: index not ready)", g.rating?.rating === 8, g);
@@ -301,7 +339,7 @@ console.log("migration from production's v17");
   const os = await import("node:os");
   const path = await import("node:path");
   const { SCHEMA_VERSION } = await import("../src/lib/appview/store.ts");
-  check("ladder ends at v18", SCHEMA_VERSION === 18, SCHEMA_VERSION);
+  check("ladder ends at v19", SCHEMA_VERSION === 19, SCHEMA_VERSION);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ratings-mig-"));
   const file = path.join(dir, "appview.sqlite");
   // A v17 file: today's schema minus v18's step.
@@ -317,7 +355,7 @@ console.log("migration from production's v17");
   raw.exec("DROP TABLE ratings; ALTER TABLE accounts DROP COLUMN ratings_indexed_at; PRAGMA user_version = 17;");
   raw.close();
   const m = openStore(file);
-  check("v17 opens and migrates to v18", m.schemaVersion() === 18, m.schemaVersion());
+  check("v17 opens and migrates to v19", m.schemaVersion() === 19, m.schemaVersion());
   check("existing rows kept", m.derivedCounts("did:plc:a").watches === 1);
   check("a backfilled account is marked as holding its (no) ratings", m.getAccount("did:plc:a")?.ratingsIndexedAt === 1234);
   check("an account never backfilled is not", m.getAccount("did:plc:b")?.ratingsIndexedAt === null);
@@ -325,8 +363,53 @@ console.log("migration from production's v17");
   check("the new table takes live writes", m.ratingOf("did:plc:a", "5")?.rating === 4);
   m.close();
   const again = openStore(file);
-  check("reopening at v18 is a no-op and keeps the rating", again.schemaVersion() === 18 && again.ratingOf("did:plc:a", "5")?.rating === 4);
+  check("reopening at v19 is a no-op and keeps the rating", again.schemaVersion() === 19 && again.ratingOf("did:plc:a", "5")?.rating === 4);
   again.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
+console.log("migration v18 -> v19 (stars optional)");
+{
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite");
+  const { RATINGS_MIGRATION } = await import("../src/lib/appview/ratingsStore.ts");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ratings-v19-"));
+  const file = path.join(dir, "appview.sqlite");
+  const v = openStore(file);
+  v.upsertAccount({ did: "did:plc:a", handle: null, pds: null, routing: "public", diarySpace: null, watchlistSpace: null });
+  v.close();
+  // A v18 file: the ratings table exactly as v18 made it (rating NOT NULL), with rows.
+  const raw = new DatabaseSync(file);
+  raw.exec("DROP TABLE ratings; ALTER TABLE accounts DROP COLUMN ratings_indexed_at;");
+  raw.exec(RATINGS_MIGRATION);
+  raw.exec("UPDATE accounts SET ratings_indexed_at = 77;");
+  const ins = raw.prepare(`INSERT INTO ratings (did, rkey, tmdb_id, season, episode, rating, finished_at, finished_precision, review, title, created_at, updated_at, updated_ms)
+    VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  ins.run("did:plc:a", "5", 5, null, 8, "2026-11-01T08:00:00.000Z", "month", "Good", "Show", "2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z", 2);
+  ins.run("did:plc:a", "5-s1", 5, 1, 3, null, null, null, null, "2026-12-01T00:00:00Z", "2026-12-01T00:00:00Z", 1);
+  let threw = false;
+  try {
+    ins.run("did:plc:a", "6", 6, null, null, null, null, "r", null, "x", "x", 0);
+  } catch {
+    threw = true;
+  }
+  check("set up: v18's rating column refuses NULL", threw);
+  raw.exec("PRAGMA user_version = 18;");
+  raw.close();
+  const m = openStore(file);
+  check("v18 opens and migrates to v19", m.schemaVersion() === 19, m.schemaVersion());
+  const show = m.ratingOf("did:plc:a", "5");
+  check("every row copied as it was", show?.rating === 8 && show.finishedAtPrecision === "month" && show.review === "Good" && show.title === "Show" && show.updatedMs === 2 &&
+    m.ratingOf("did:plc:a", "5-s1")?.rating === 3 && m.showRatings("did:plc:a", 5).length === 2, show);
+  check("ratings_indexed_at kept (nothing re-read)", m.getAccount("did:plc:a")?.ratingsIndexedAt === 77);
+  m.applyUpsert("did:plc:a", RATING_COLLECTION, "6", "c1", "repo", { tmdbId: "6", review: "No stars", createdAt: "2026-12-01T00:00:00Z" });
+  check("a starless record is now a row", m.ratingOf("did:plc:a", "6")?.rating === null && m.ratingOf("did:plc:a", "6")?.review === "No stars");
+  check("...left out of the stars readers", JSON.stringify([...m.ratingValues("did:plc:a")].sort()) === '[["5",8],["5-s1",3]]' && !m.ratingsOfSubject(["did:plc:a"], "6").has("did:plc:a"));
+  check("rows.ratings counts it (counts only)", m.tableCounts().ratings === 3);
+  const plan = m.explain("SELECT rkey FROM ratings WHERE tmdb_id = ? AND season IS NULL", 5).join(" ");
+  check("the show index is back", /ratings_by_show/.test(plan), plan);
+  m.close();
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
