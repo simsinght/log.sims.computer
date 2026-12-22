@@ -67,9 +67,10 @@ function startDate(at: string | undefined): Date {
  * The heart, the stars and their value share one row (heart left, as
  * elsewhere). Save (full width) puts the one rating record; "Clear rating"
  * ("Clear" for a record without stars) deletes it. Stars are optional: a
- * review, or a date changed here, is saved without them (the record then
- * has no `rating`); marking episodes with no stars and no review writes no
- * rating record at all (the date is only the episodes'). While the review is written on the on-screen keyboard the
+ * review is saved without them (the record then has no `rating`); marking
+ * episodes with no stars and no review writes no rating record at all (the
+ * date is only the episodes'); a date alone, with nothing to mark, doesn't
+ * enable Save. While the review is written on the on-screen keyboard the
  * header's X becomes Save and the footer steps aside (the log sheet's
  * keyboard handling, src/lib/client/useSheetKeyboard.ts).
  *
@@ -203,8 +204,8 @@ export default function RatingSheet({
   const initialFinishedKey = initial?.finishedAt ? `${initial.finishedAt}|${initial.finishedAtPrecision ?? ""}` : "";
   const finishedKey = markWhen ? `${markWhen.watchedAt}|${markWhen.watchedAtPrecision ?? ""}` : "";
   const dateChanged = dateTouched && finishedKey !== initialFinishedKey;
-  // Stars are never needed: marking alone, a review alone, a date alone
-  // (ratingSheetSave says when the rating record itself is written).
+  // Stars are never needed: marking alone or a review alone saves; a date
+  // alone (nothing to mark) does not (ratingSheetSave).
   const saveState = ratingSheetSave({ stars: rating, review, dateChanged, marks, willMark });
   const putsRecord = saveState.putsRecord;
   const canSave = !busy && saveState.canSave;

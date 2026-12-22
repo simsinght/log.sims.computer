@@ -251,12 +251,13 @@ export function ratingHasContent(input: { rating?: number | null; review?: strin
 }
 
 /**
- * The rating sheet's Save (src/components/RatingSheet.tsx): enabled when
- * anything is set (stars, a review, a date set or changed here, episodes
- * to mark), never needing stars; the rating record is written only when it
- * has something of its own: stars, a review, or a changed date that isn't
- * only the marked episodes' date (`marks`: the show's marking; `willMark`:
- * a season's remaining episodes at its finished date).
+ * The rating sheet's Save (src/components/RatingSheet.tsx), never needing
+ * stars: enabled by stars, a review, or episodes to mark (`marks`: the
+ * show's chosen season with a date, or a one-season show's Finished date;
+ * `willMark`: a season's remaining episodes, at a date set or changed
+ * here). A date alone, with nothing to mark, enables nothing and writes
+ * nothing. The rating record is written only for stars or a review (a
+ * changed date goes into it then).
  */
 export function ratingSheetSave(s: {
   stars: number;
@@ -267,8 +268,8 @@ export function ratingSheetSave(s: {
 }): { canSave: boolean; putsRecord: boolean } {
   const own = s.stars > 0 || s.review.trim() !== "";
   return {
-    canSave: own || s.dateChanged || s.marks,
-    putsRecord: own || (s.dateChanged && !s.marks && s.willMark === 0),
+    canSave: own || s.marks || (s.dateChanged && s.willMark > 0),
+    putsRecord: own,
   };
 }
 

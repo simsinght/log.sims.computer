@@ -20,6 +20,10 @@ import { useRef, type KeyboardEvent, type PointerEvent } from "react";
  * pan-y, as the star row) and never starts the sheet's swipe-to-close
  * ([data-no-sheet-drag]). Keyboard:
  * arrows step, Home / End go to the floor / the last season.
+ *
+ * Clearing the choice (onChange(null): no lens, no value): a tap or a drag
+ * onto the already-watched part (below the floor), a tap on the lens itself,
+ * or, by keyboard, Left / Down from the floor, Backspace or Delete.
  */
 // Sideways movement that makes a touch a drag; vertical movement that lets
 // it go (the segmented control's thresholds).
@@ -42,24 +46,30 @@ export default function SeasonSlider({
   floor: number;
   // Stops already fully watched from the first one (the brighter fill).
   watched: number;
-  onChange: (stop: number) => void;
+  // null: the choice cleared.
+  onChange: (stop: number | null) => void;
   label: string;
   disabled?: boolean;
 }) {
   const rail = useRef<HTMLDivElement | null>(null);
   // The press in progress: where it went down; active once it is a
   // sideways drag (a mouse press is active at once).
-  const press = useRef<{ id: number; x: number; y: number; active: boolean } | null>(null);
+  // `changed`: the press already moved the value (a mouse press at once).
+  const press = useRef<{ id: number; x: number; y: number; active: boolean; changed: boolean } | null>(null);
   const count = labels.length;
   const clamp = (v: number) => Math.min(count, Math.max(floor, v));
 
-  function at(clientX: number): number {
+  // The stop under x, or null on the already-watched part (clears).
+  function at(clientX: number): number | null {
     const r = rail.current?.getBoundingClientRect();
-    if (!r || r.width <= 0) return value ?? floor;
-    return clamp(Math.ceil(((clientX - r.left) / r.width) * count));
+    if (!r || r.width <= 0) return value;
+    const raw = Math.ceil(((clientX - r.left) / r.width) * count);
+    return raw < floor ? null : clamp(raw);
   }
-  function set(next: number) {
-    if (next !== value) onChange(next);
+  function set(next: number | null): boolean {
+    if (next === value) return false;
+    onChange(next);
+    return true;
   }
   // Keys from no choice yet: the first season not watched (the floor).
   const from = value ?? floor - 1;
@@ -69,13 +79,13 @@ export default function SeasonSlider({
   function onPointerDown(e: PointerEvent<HTMLDivElement>) {
     if (disabled || (e.pointerType === "mouse" && e.button !== 0)) return;
     const mouse = e.pointerType === "mouse";
-    press.current = { id: e.pointerId, x: e.clientX, y: e.clientY, active: mouse };
+    press.current = { id: e.pointerId, x: e.clientX, y: e.clientY, active: mouse, changed: false };
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
       // the pointer is gone already
     }
-    if (mouse) set(at(e.clientX));
+    if (mouse) press.current.changed = set(at(e.clientX));
   }
   function onPointerMove(e: PointerEvent<HTMLDivElement>) {
     const p = press.current;
@@ -90,20 +100,32 @@ export default function SeasonSlider({
       if (dx < DRAG_START_PX || dx < dy) return;
       p.active = true;
     }
-    set(at(e.clientX));
+    if (set(at(e.clientX))) p.changed = true;
   }
   function onPointerUp(e: PointerEvent<HTMLDivElement>) {
     const p = press.current;
     if (!p || p.id !== e.pointerId) return;
     press.current = null;
+    const under = at(e.clientX);
+    // A tap on the lens (a press that changed nothing): clear the choice.
+    if (!p.changed && value !== null && under === value && Math.abs(e.clientX - p.x) < DRAG_START_PX) {
+      onChange(null);
+      return;
+    }
     // A tap: the season under the finger.
-    if (!p.active) set(at(e.clientX));
+    if (!p.active) set(under);
   }
   function onPointerCancel(e: PointerEvent<HTMLDivElement>) {
     if (press.current?.id === e.pointerId) press.current = null;
   }
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     if (disabled) return;
+    if (e.key === "Backspace" || e.key === "Delete" || ((e.key === "ArrowLeft" || e.key === "ArrowDown") && value === floor)) {
+      if (value === null) return;
+      e.preventDefault();
+      set(null);
+      return;
+    }
     let next: number | null = null;
     if (e.key === "ArrowRight" || e.key === "ArrowUp") next = from + 1;
     else if (e.key === "ArrowLeft" || e.key === "ArrowDown") next = value === null ? floor : from - 1;

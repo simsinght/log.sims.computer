@@ -317,6 +317,9 @@ console.log("the show sheet's rules (source)");
   check("Save and the record follow ratingSheetSave (stars never needed)", /ratingSheetSave\(\{ stars: rating, review, dateChanged, marks, willMark \}\)/.test(sheet) && /if \(!putsRecord\) \{/.test(sheet));
   check("a date counts as changed only when set or changed here", /const dateChanged = dateTouched && finishedKey !== initialFinishedKey;/.test(sheet));
   check("stars are sent only when there are some", /\.\.\.\(rating \? \{ rating \} : \{\}\)/.test(sheet));
+  const slider = fs.readFileSync(new URL("../src/components/ui/SeasonSlider.tsx", import.meta.url), "utf8");
+  check("closed, a chosen season keeps its value and count line (only the slider hides)", /Up to Season \{labels\[stop - 1\]\}/.test(marking) && /\{!open && stop !== null && line && \(/.test(marking) && !/if \(!open \|\| stuck/.test(marking));
+  check("the watched part clears the choice; a tap on the lens too; Backspace / Delete", /return raw < floor \? null : clamp\(raw\);/.test(slider) && /under === value/.test(slider) && /e\.key === "Backspace" \|\| e\.key === "Delete"/.test(slider));
   check("Clear reads Clear rating only when there are stars", /initial\.rating \? "Clear rating" : "Clear"/.test(sheet));
 }
 
@@ -329,7 +332,9 @@ console.log("Save without stars (ratingSheetSave)");
     ["stars only", { stars: 7 }, true, true],
     ["review only, no stars", { review: "Loved it" }, true, true],
     ["a blank review is nothing", { review: "   " }, false, false],
-    ["a changed date alone (nothing marked)", { dateChanged: true }, true, true],
+    ["a changed date alone (nothing marked): nothing", { dateChanged: true }, false, false],
+    ["a changed date with stars: the record", { dateChanged: true, stars: 6 }, true, true],
+    ["a changed date with a review: the record", { dateChanged: true, review: "r" }, true, true],
     ["seasons marked (season + date), no stars: logs only", { dateChanged: true, marks: true }, true, false],
     ["one season, Finished set, no stars: marks only", { dateChanged: true, marks: true }, true, false],
     ["a season page's date marks its remaining, no stars: logs only", { dateChanged: true, willMark: 3 }, true, false],

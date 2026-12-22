@@ -28,8 +28,12 @@ export interface MarkPlan {
  * seasons already watched filled and nothing chosen, and the count line.
  * The date is the sheet's one Watch date row (`when`, null when not set).
  * Only a chosen season and a date make a plan (onPlan): a date alone, even
- * one prefilled from a stored finished date, marks nothing; closed again, or
- * left alone, there is no plan and Save marks nothing. A one-season show has
+ * one prefilled from a stored finished date, marks nothing; left alone,
+ * there is no plan and Save marks nothing. Like the date row, the row keeps
+ * its value when closed: "Up to Season N" on the right and the count line
+ * under it (only the slider hides), and Save marks it. The choice is cleared
+ * on the slider (SeasonSlider: back onto the watched part, a tap on the
+ * lens, Backspace). A one-season show has
  * no slider: opening the row chooses its one season. The counts (aired,
  * unwatched per season) are read when the row is first opened (the catch-up
  * route's "through" dry run); `reloadKey` reads them again (after a save
@@ -102,7 +106,7 @@ export default function ShowMarking({
   const overLimit = counts !== null && newEps > counts.max;
 
   useEffect(() => {
-    if (!open || stuck || stop === null || !when || newEps === 0 || overLimit || !seasons) {
+    if (stuck || stop === null || !when || newEps === 0 || overLimit || !seasons) {
       onPlan(null);
       return;
     }
@@ -113,7 +117,7 @@ export default function ShowMarking({
       watchedAt: when.watchedAt,
       ...(when.watchedAtPrecision ? { watchedAtPrecision: when.watchedAtPrecision } : {}),
     });
-  }, [open, stuck, stop, when, newEps, overLimit, seasons, onPlan]);
+  }, [stuck, stop, when, newEps, overLimit, seasons, onPlan]);
 
   const line = countsError ? null : !seasons ? null : allWatched
     ? "All aired episodes watched"
@@ -141,8 +145,21 @@ export default function ShowMarking({
         data-show-marking-toggle
       >
         <span className="text-gray-200">Mark seasons watched</span>
-        <ChevronDownIcon className={`h-4 w-4 shrink-0 text-gray-400 transition-transform ${open ? "rotate-180" : ""}`} />
+        <span className="flex min-w-0 items-center gap-1.5 text-gray-400">
+          {stop !== null && !single && (
+            <span className="truncate tabular-nums" data-show-marking-value>
+              Up to Season {labels[stop - 1]}
+            </span>
+          )}
+          <ChevronDownIcon className={`h-4 w-4 shrink-0 transition-transform ${open ? "rotate-180" : ""}`} />
+        </span>
       </button>
+      {/* Closed with a season chosen: its count line stays, as the date row's. */}
+      {!open && stop !== null && line && (
+        <p className="-mt-2 pb-2.5 text-xs text-gray-500" data-mark-line>
+          {line}
+        </p>
+      )}
       {open && (
         <div id={sectionId} className="pb-1">
           {!single && (
