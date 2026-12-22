@@ -8,7 +8,10 @@
  *    page wrapper) over a copy of the page it left, which moves off too, and
  *    afterwards nothing is left behind (no inline styles, no copy, page at
  *    the top);
- *  - going back while a push runs removes the copy at once;
+ *  - the slide starts with the tap (an empty panel, on the page being left);
+ *  - going back while a push runs removes the copy at once, and going back
+ *    before the tapped page arrives takes down panel and copy and shows the
+ *    page again;
  *  - back (history.back, as the iOS edge swipe) and forward animate nothing,
  *    and back puts the scroll where it was;
  *  - with reduced motion a link tap animates nothing.
@@ -42,10 +45,14 @@ function check(name, cond, extra = "") {
 const INIT = () => {
   window.__pushes = [];
   window.__copies = 0;
+  window.__panels = [];
   const animate = Element.prototype.animate;
   Element.prototype.animate = function (keyframes, options) {
     const a = animate.call(this, keyframes, options);
-    if (this.inert && this.nextElementSibling?.hasAttribute("data-page-push")) window.__copies++;
+    const fixedChild = this.parentElement === document.body && this.style.position === "fixed" && this.getAttribute("aria-hidden") === "true";
+    if (fixedChild && this.inert) window.__copies++;
+    // The empty panel a tap slides in before its page commits.
+    if (fixedChild && !this.inert && this.style.boxShadow) window.__panels.push({ at: location.pathname, t: performance.now() });
     if (this.parentElement?.hasAttribute("data-page-push")) {
       window.__pushes.push({ at: location.pathname, keyframes: JSON.stringify(keyframes), duration: options?.duration });
     }
@@ -92,7 +99,7 @@ async function pickLink(page) {
 
 const pushes = (page) => page.evaluate(() => window.__pushes.length);
 // Copies of a left page still in the document.
-const copiesLeft = (page) => page.evaluate(() => [...document.body.children].filter((e) => e.inert && e.nextElementSibling?.hasAttribute("data-page-push")).length);
+const copiesLeft = (page) => page.evaluate(() => [...document.body.children].filter((e) => e.style.position === "fixed" && e.getAttribute("aria-hidden") === "true" && (e.inert || e.style.boxShadow)).length);
 const settle = (page) => page.waitForTimeout(700);
 
 {
@@ -123,6 +130,8 @@ const settle = (page) => page.waitForTimeout(700);
     });
     check("after the push nothing is left behind", !after.outer && !after.inner && after.running === 0, JSON.stringify(after));
     check("the page left moved off with it (a copy), and the copy is gone", (await page.evaluate(() => window.__copies)) === 1 && (await copiesLeft(page)) === 0);
+    const panels = await page.evaluate(() => window.__panels);
+    check("the slide started with the tap, on the page being left (one panel), and nothing of it is left", panels.length === 1 && panels[0].at === from, JSON.stringify(panels));
     check("the new page starts at the top", after.y === 0, `scrollY ${after.y}`);
 
     await page.evaluate(() => history.back());
@@ -174,6 +183,43 @@ const settle = (page) => page.waitForTimeout(700);
 }
 
 {
+  console.log("back before the page arrives");
+  const { context, page } = await signedInPage();
+  await settle(page);
+  // One page in first, so back stays in the app.
+  const first = await pickLink(page);
+  if (first) {
+    const home = new URL(page.url()).pathname;
+    await first.el.click();
+    await page.waitForURL((u) => u.pathname !== home, { timeout: 30_000 });
+    await settle(page);
+  }
+  // The page's request answers late, so the tap's slide is still waiting for it.
+  await page.route(() => true, async (route) => {
+    if (route.request().headers()["rsc"] && !route.request().headers()["next-router-prefetch"]) await new Promise((r) => setTimeout(r, 2000));
+    await route.continue().catch(() => {});
+  });
+  const link = await pickLink(page);
+  if (link) {
+    const from = new URL(page.url()).pathname;
+    await link.el.click();
+    await page.waitForTimeout(150);
+    const during = await copiesLeft(page);
+    const hidden = await page.evaluate(() => getComputedStyle(document.querySelector("[data-page-push]").firstElementChild).visibility);
+    const here = await page.evaluate(() => location.pathname);
+    await page.evaluate(() => history.back());
+    await page.waitForTimeout(60);
+    const right = await copiesLeft(page);
+    const shown = await page.evaluate(() => getComputedStyle(document.querySelector("[data-page-push]").firstElementChild).visibility);
+    check("before the page commits: panel and copy up, the page hidden under them", during === 2 && hidden === "hidden" && here === from, `during ${during}, ${hidden}, ${from} -> ${here}`);
+    check("back then: panel and copy gone at once, the page shown again", right === 0 && shown === "visible", `after back ${right}, ${shown}`);
+    await page.waitForTimeout(2500);
+    check("and nothing comes back later", (await copiesLeft(page)) === 0);
+  } else check("back before the page arrives: found a link", false);
+  await context.close();
+}
+
+{
   console.log("reduced motion");
   const { context, page } = await signedInPage({ reducedMotion: "reduce" });
   await settle(page);
@@ -183,7 +229,7 @@ const settle = (page) => page.waitForTimeout(700);
     await link.el.click();
     await page.waitForURL((u) => u.pathname !== from, { timeout: 30_000 });
     await settle(page);
-    check("reduced motion: no push, no copy", (await pushes(page)) === 0 && (await page.evaluate(() => window.__copies)) === 0);
+    check("reduced motion: no push, no copy, no panel", (await pushes(page)) === 0 && (await page.evaluate(() => window.__copies + window.__panels.length)) === 0);
   } else check("reduced motion: found a link", false);
   await context.close();
 }
