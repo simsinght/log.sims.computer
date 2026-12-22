@@ -170,6 +170,9 @@ export function useSheetKeyboard(panelRef: RefObject<HTMLDivElement | null>): {
   useLayoutEffect(() => {
     const panel = panelRef.current;
     if (!panel) return;
+    // Marks a keyboard session (also while it leaves) for the surface that
+    // carries on below the panel (.sheet-panel[data-keyboard], globals.css).
+    panel.toggleAttribute("data-keyboard", keyboard !== null);
     if (!keyboard) {
       panel.style.paddingBottom = "";
       panel.style.maxHeight = "";
