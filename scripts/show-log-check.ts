@@ -306,7 +306,7 @@ console.log("the show sheet's rules (source)");
   const sheet = fs.readFileSync(new URL("../src/components/RatingSheet.tsx", import.meta.url), "utf8");
   const marking = fs.readFileSync(new URL("../src/components/ShowMarking.tsx", import.meta.url), "utf8");
   const button = fs.readFileSync(new URL("../src/components/RatingButton.tsx", import.meta.url), "utf8");
-  check("show pages read Log, season pages Rate", /marking \? "Log" : "Rate"/.test(button));
+  check("show and season pages both read Log (never Rate)", /<span>Log<\/span>/.test(button) && /`Log \$\{name\}`/.test(button) && !/"Rate"/.test(button));
   check("the row reads Mark seasons watched", marking.includes(">Mark seasons watched<"));
   check("multi-season: Watch date; one season and seasons: Finished", /multiSeason \? "Watch date" : "Finished"/.test(sheet));
   check("one season: only a date set or changed here marks", /oneSeason\s*\?\s*finishedSet && dateTouched && showRemaining > 0/.test(sheet));
@@ -319,7 +319,7 @@ console.log("the show sheet's rules (source)");
   check("a date counts as changed only when set or changed here", /const dateChanged = dateTouched && finishedKey !== initialFinishedKey;/.test(sheet));
   check("stars are sent only when there are some", /\.\.\.\(rating \? \{ rating \} : \{\}\)/.test(sheet));
   const slider = fs.readFileSync(new URL("../src/components/ui/SeasonSlider.tsx", import.meta.url), "utf8");
-  check("closed, a chosen season keeps its value and count line (only the slider hides)", /Up to Season \{labels\[stop - 1\]\}/.test(marking) && /\{!open && stop !== null && line && \(/.test(marking) && !/if \(!open \|\| stuck/.test(marking));
+  check("closed, a chosen season keeps its value and count line (only the slider hides)", /\{markingValueLabel\(stop, labels\)\}/.test(marking) && /\{!open && stop !== null && line && \(/.test(marking) && !/if \(!open \|\| stuck/.test(marking));
   check("numbers never move: the lens (no text) and every number share one slot per season, ending at the cell's right edge; the chosen number only changes colour", /data-season-slider-thumb\s*\/>/.test(slider) && /const slotLeft = \(stop: number\) => `max\(0px, calc\(\$\{pct\(stop\)\}% - \$\{thumbW\}\)\)`;/.test(slider) && /style=\{\{ left: slotLeft\(value\), width: thumbW \}\}/.test(slider) && /style=\{\{ left: slotLeft\(stop\), width: thumbW \}\}/.test(slider) && /chosen \? "text-black"/.test(slider));
   check("the row's value and count line use tabular numerals", /truncate tabular-nums" data-show-marking-value/.test(marking) && (marking.match(/text-xs tabular-nums text-gray-500/g) ?? []).length === 2 && /min-h-\[1\.5rem\] pt-2/.test(marking));
   check("the watched part clears the choice; a tap on the lens too; Backspace / Delete", /return raw < floor \? null : clamp\(raw\);/.test(slider) && /under === value/.test(slider) && /e\.key === "Backspace" \|\| e\.key === "Delete"/.test(slider));
@@ -333,6 +333,14 @@ console.log("the show sheet's rules (source)");
   check("stars taken away always reach Save", /const starsRemoved = Boolean\(initial\?\.rating\) && rating === 0;/.test(sheet) && /ratingSheetSave\(\{ stars: rating, review, dateChanged, marks, willMark, starsRemoved \}\)/.test(sheet));
   check("a season chosen without a date: Save asks first (No watch date / N episodes won't be marked / Add date / Save rating only)", /multiSeason && chosenCount !== null && chosenCount > 0 && !markWhen/.test(sheet) && />\s*No watch date\s*</.test(sheet) && /won&apos;t be marked\./.test(sheet) && />\s*Add date\s*</.test(sheet) && /"Save rating only" : "Save review only"/.test(sheet) && /setClearKey\(\(k\) => k \+ 1\);\s*void save\(\{ skipPrompt: true \}\);/.test(sheet));
   check("Clear reads Clear rating only when there are stars", /initial\.rating \? "Clear rating" : "Clear"/.test(sheet));
+}
+
+console.log("the row's value: All seasons on the last cell");
+{
+  const { markingValueLabel } = await import("../src/lib/showLog.ts");
+  check("last cell: All seasons", markingValueLabel(5, [1, 2, 3, 4, 5]) === "All seasons" && markingValueLabel(2, [1, 2]) === "All seasons");
+  check("earlier: Up to Season N", markingValueLabel(1, [1, 2]) === "Up to Season 1" && markingValueLabel(3, [1, 2, 3, 4, 5]) === "Up to Season 3");
+  check("last cell is the slider's (seasons it excludes don't count)", markingValueLabel(2, [2, 3]) === "All seasons" && markingValueLabel(1, [2, 3]) === "Up to Season 2");
 }
 
 console.log("Save without stars (ratingSheetSave)");

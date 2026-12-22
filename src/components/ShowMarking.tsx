@@ -5,7 +5,7 @@ import SeasonSlider from "@/components/ui/SeasonSlider";
 import { ChevronDownIcon } from "@/components/ui/icons/ChevronDownIcon";
 import { apiFetch, readJson } from "@/lib/client/apiFetch";
 import type { WatchPrecision } from "@/lib/watchDate";
-import { clampStop, sliderFloor, toMark, watchedThrough, type SeasonCount } from "@/lib/showLog";
+import { clampStop, markingValueLabel, sliderFloor, toMark, watchedThrough, type SeasonCount } from "@/lib/showLog";
 
 function plural(n: number, noun: string): string {
   return `${n} ${noun}${n === 1 ? "" : "s"}`;
@@ -30,7 +30,7 @@ export interface MarkPlan {
  * Only a chosen season and a date make a plan (onPlan): a date alone, even
  * one prefilled from a stored finished date, marks nothing; left alone,
  * there is no plan and Save marks nothing. Like the date row, the row keeps
- * its value when closed: "Up to Season N" on the right and the count line
+ * its value when closed: "Up to Season N" ("All seasons" on the last) on the right and the count line
  * under it (only the slider hides), and Save marks it. The choice is cleared
  * on the slider (SeasonSlider: back onto the watched part, a tap on the
  * lens, Backspace). A one-season show has
@@ -170,7 +170,7 @@ export default function ShowMarking({
         <span className="flex min-w-0 items-center gap-1.5 text-gray-400">
           {stop !== null && !single && (
             <span className="truncate tabular-nums" data-show-marking-value>
-              Up to Season {labels[stop - 1]}
+              {markingValueLabel(stop, labels)}
             </span>
           )}
           <ChevronDownIcon className={`h-4 w-4 shrink-0 transition-transform ${open ? "rotate-180" : ""}`} />

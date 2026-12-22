@@ -126,6 +126,14 @@ export function markCost(episodes: number, points = { create: 3, update: 2 }): n
  * sheet's slider before its counts arrive; the counts replace it): every
  * season from 1 up to the one TMDB's newest aired episode is in.
  */
+/**
+ * The "Mark seasons watched" row's value for a chosen stop (1-based on the
+ * slider): "All seasons" on the slider's last cell, else "Up to Season N".
+ */
+export function markingValueLabel(stop: number, labels: readonly number[]): string {
+  return stop === labels.length ? "All seasons" : `Up to Season ${labels[stop - 1]}`;
+}
+
 export function airedSeasonNumbers(show: {
   seasons: { seasonNumber: number }[];
   lastAired: { season: number } | null;

@@ -144,7 +144,7 @@ export default async function ShowPage({
   const favorites = new Set(state.favorites);
   const showSubject = { tmdbId: show.tmdbId, season: null, episode: null };
   // The controls, two rows: the watchlist control and "add to list"
-  // (src/components/AddToList.tsx); then the heart and your rating ("Rate"
+  // (src/components/AddToList.tsx); then the heart and your rating ("Log"
   // until there is one), heart first, as on the season page and in the
   // rating sheet. A watched show has no watchlist control: "add to list"
   // joins the second row rather than sit alone.

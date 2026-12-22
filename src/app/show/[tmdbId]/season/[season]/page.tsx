@@ -194,7 +194,7 @@ export default async function SeasonPage({
                 />
               </div>
               {state.signedIn && (
-                // The heart, then your rating ("Rate" until there is one).
+                // The heart, then your rating ("Log" until it has stars).
                 <div className="mt-3 flex items-center gap-5">
                   <FavoriteButton
                     subject={{ tmdbId: show.tmdbId, season: seasonNumber, episode: null }}
