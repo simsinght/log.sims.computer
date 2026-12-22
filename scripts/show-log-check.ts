@@ -1,0 +1,243 @@
+/**
+ * Offline checks for logging a whole show (the show page's Log sheet;
+ * src/lib/showLog.ts, the catch-up route's "through" scope):
+ *  - which episodes get marked: aired only, regular seasons only (no
+ *    specials), nothing already on the shelf, in order;
+ *  - the slider's numbers: per-season counts, the floor (already watched:
+ *    the sheet only adds), clamping, how many a stop marks, the write cost;
+ *  - the route: a dry run answers per-season counts; a save logs exactly
+ *    those episodes at one date and precision and puts them on the shelf;
+ *    again: nothing; a known-refused budget answers 429 before any write;
+ *    a log run refused halfway answers how many landed, takes the rest back
+ *    off the shelf, and a retry writes only what is missing.
+ * No network, no accounts. Run: node scripts/show-log-check.ts.
+ */
+import "./app-loader.ts";
+
+let failures = 0;
+function check(name: string, cond: boolean, detail?: unknown): void {
+  if (cond) console.log(`  ok   ${name}`);
+  else {
+    failures++;
+    console.log(`  FAIL ${name}${detail === undefined ? "" : ` :: ${JSON.stringify(detail)}`}`);
+  }
+}
+
+const L = await import("../src/lib/showLog.ts");
+
+console.log("which episodes, and the slider's numbers");
+{
+  const today = "2026-12-21";
+  const ep = (n: number, airDate: string | null) => ({ episodeNumber: n, airDate, tmdbId: `e${n}` });
+  const seasons = [
+    { season: 0, episodes: [ep(1, "2010-01-01")] },
+    { season: 1, episodes: [ep(1, "2011-01-01"), ep(2, "2011-01-08"), ep(3, "2011-01-15")] },
+    { season: 2, episodes: [ep(1, "2012-01-01"), ep(2, "2012-01-08")] },
+    { season: 3, episodes: [ep(1, "2026-12-01"), ep(2, "2026-12-21"), ep(3, "2026-12-28"), ep(4, null)] },
+    { season: 4, episodes: [ep(1, "2027-03-01")] },
+  ];
+  const watched = new Set(["1-1", "1-2", "1-3", "2-1"]);
+  const regular = seasons.filter((s) => s.season >= 1);
+  const picked = L.pickCandidates(regular, watched, today);
+  check("aired, unwatched, regular, in order", picked.map((c) => `${c.season}-${c.episode}`).join() === "2-2,3-1,3-2", picked);
+  check("specials only when asked for", L.pickCandidates([seasons[0]], new Set(), today).length === 1);
+  check("the 'before' scope stops at its episode", L.pickCandidates(regular.filter((s) => s.season <= 2), new Set(), today, { season: 2, episode: 2 }).map((c) => `${c.season}-${c.episode}`).join() === "1-1,1-2,1-3,2-1");
+  const counts = L.seasonCounts(seasons, watched, today);
+  check("counts: regular seasons with an aired episode", JSON.stringify(counts) === JSON.stringify([
+    { season: 1, aired: 3, unwatched: 0 }, { season: 2, aired: 2, unwatched: 1 }, { season: 3, aired: 2, unwatched: 2 },
+  ]), counts);
+  check("watched through: the fully watched seasons from the first", L.watchedThrough(counts) === 1);
+  check("floor: what is watched, at least the first season", L.sliderFloor(counts) === 1 && L.sliderFloor([{ season: 1, aired: 1, unwatched: 1 }]) === 1);
+  const allWatched = counts.map((c) => ({ ...c, unwatched: 0 }));
+  check("all watched: the floor is the last season", L.sliderFloor(allWatched) === 3 && L.clampStop(1, allWatched) === 3);
+  const twoWatched = [{ season: 1, aired: 3, unwatched: 0 }, { season: 2, aired: 2, unwatched: 0 }, { season: 3, aired: 2, unwatched: 2 }];
+  check("can't go below what is watched (the sheet only adds)", L.clampStop(1, twoWatched) === 2 && L.clampStop(0, twoWatched) === 2);
+  check("can't go past the last season", L.clampStop(9, counts) === 3);
+  check("no seasons: stop 0", L.clampStop(3, []) === 0);
+  check("marks: up to the stop", L.toMark(counts, 1) === 0 && L.toMark(counts, 2) === 1 && L.toMark(counts, 3) === 3);
+  check("cost: a create each plus the shelf update; nothing for none", L.markCost(304) === 2 + 304 * 3 && L.markCost(0) === 0);
+  check("aired seasons from the show detail", L.airedSeasonNumbers({ seasons: [{ seasonNumber: 0 }, { seasonNumber: 2 }, { seasonNumber: 1 }, { seasonNumber: 3 }], lastAired: { season: 2 } }).join() === "1,2");
+  check("nothing aired: no seasons", L.airedSeasonNumbers({ seasons: [{ seasonNumber: 1 }], lastAired: null }).length === 0);
+}
+
+// --- an in-memory PDS behind a fake agent ------------------------------------
+const DID = "did:plc:showlogcheck";
+const repo = new Map<string, Record<string, unknown>>();
+const ops: string[] = [];
+let seq = 0;
+// When set, the nth applyWrites call (1-based) is refused for the rate limit.
+let refuseApplyWrites: number | null = null;
+let applyCalls = 0;
+const fakeAgent: Record<string, unknown> & { did: string } = {
+  did: DID,
+  com: {
+    atproto: {
+      repo: {
+        getRecord: async (p: { repo: string; collection: string; rkey: string }) => {
+          const v = repo.get(`${p.collection}/${p.rkey}`);
+          if (!v) throw Object.assign(new Error("not found"), { status: 400, error: "RecordNotFound" });
+          return { data: { uri: `at://${p.repo}/${p.collection}/${p.rkey}`, cid: "c", value: v } };
+        },
+        putRecord: async (p: { repo: string; collection: string; rkey: string; record: Record<string, unknown> }) => {
+          ops.push(`put ${p.collection}/${p.rkey}`);
+          repo.set(`${p.collection}/${p.rkey}`, p.record);
+          return { data: { uri: `at://${p.repo}/${p.collection}/${p.rkey}`, cid: `c${++seq}` } };
+        },
+        createRecord: async (p: { repo: string; collection: string; rkey?: string; record: Record<string, unknown> }) => {
+          const rkey = p.rkey ?? `tid${++seq}`;
+          ops.push(`create ${p.collection}/${rkey}`);
+          repo.set(`${p.collection}/${rkey}`, p.record);
+          return { data: { uri: `at://${p.repo}/${p.collection}/${rkey}`, cid: `c${++seq}` } };
+        },
+        deleteRecord: async (p: { repo: string; collection: string; rkey: string }) => {
+          ops.push(`delete ${p.collection}/${p.rkey}`);
+          repo.delete(`${p.collection}/${p.rkey}`);
+          return { data: {} };
+        },
+        applyWrites: async (p: { repo: string; writes: { $type: string; collection: string; rkey?: string; value?: Record<string, unknown> }[] }) => {
+          applyCalls++;
+          if (refuseApplyWrites !== null && applyCalls === refuseApplyWrites) {
+            throw Object.assign(new Error("RateLimitExceeded"), {
+              status: 429,
+              error: "RateLimitExceeded",
+              headers: { "ratelimit-reset": String(Math.floor(Date.now() / 1000) + 900) },
+            });
+          }
+          const results = p.writes.map((w) => {
+            const rkey = w.rkey ?? `tid${++seq}`;
+            ops.push(`${w.$type.split("#")[1]} ${w.collection}/${rkey}`);
+            repo.set(`${w.collection}/${rkey}`, w.value!);
+            return { $type: `${w.$type}Result`, uri: `at://${p.repo}/${w.collection}/${rkey}`, cid: `c${++seq}` };
+          });
+          return { data: { results } };
+        },
+        listRecords: async (p: { repo: string; collection: string }) => ({
+          data: {
+            records: [...repo.entries()]
+              .filter(([k]) => k.startsWith(`${p.collection}/`))
+              .map(([k, value]) => ({ uri: `at://${p.repo}/${k}`, cid: "c", value })),
+          },
+        }),
+      },
+      space: new Proxy({}, { get: () => async () => { ops.push("space"); throw new Error("no space writes"); } }),
+    },
+  },
+};
+(globalThis as { __tvlogFakeAgent?: unknown }).__tvlogFakeAgent = fakeAgent;
+(globalThis as { __tvlogFakeSession?: unknown }).__tvlogFakeSession = {
+  did: DID,
+  pdsUrl: "https://pds.invalid",
+  method: "password",
+  diaryMode: { diaryLocation: "repo", noteVisibility: "public", source: "record", checkedAt: Date.now() },
+};
+
+// TMDB. Show 70523: specials, S1 (3 aired), S2 (3 aired, the third not yet).
+// Show 456: one season of 250 aired episodes (two batches of logs).
+globalThis.fetch = (async (input: string | URL) => {
+  const p = new URL(String(input)).pathname.replace(/^\/3/, "");
+  const json = (v: unknown) => new Response(JSON.stringify(v), { status: 200, headers: { "content-type": "application/json" } });
+  const season = (n: number, count: number, unairedFrom = Infinity) => ({
+    season_number: n,
+    episodes: Array.from({ length: count }, (_, i) => ({
+      id: n * 1000 + i + 1, episode_number: i + 1, season_number: n, name: `E${i + 1}`,
+      air_date: i + 1 >= unairedFrom ? "2999-01-01" : "2017-12-01",
+    })),
+  });
+  if (p === "/tv/70523") {
+    return json({
+      id: 70523, name: "Dark", first_air_date: "2017-12-01", poster_path: "/p.jpg", status: "Ended",
+      seasons: [0, 1, 2].map((n) => ({ season_number: n, episode_count: 3, poster_path: null, name: `S${n}` })),
+    });
+  }
+  if (p === "/tv/70523/season/0") return json(season(0, 2));
+  if (p === "/tv/70523/season/1") return json(season(1, 3));
+  if (p === "/tv/70523/season/2") return json(season(2, 3, 3));
+  if (p === "/tv/456") {
+    return json({ id: 456, name: "Long", first_air_date: "1989-12-17", poster_path: null, seasons: [{ season_number: 1, episode_count: 250, poster_path: null, name: "S1" }] });
+  }
+  if (p === "/tv/456/season/1") return json(season(1, 250));
+  return new Response("{}", { status: 404 });
+}) as typeof fetch;
+
+const { NextRequest } = await import("next/server");
+const { POST } = await import("../src/app/api/log/catch-up/route.ts");
+const post = (body: unknown) =>
+  POST(new NextRequest("http://x/api/log/catch-up", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
+const { LIST_ITEM_COLLECTION, LIST_COLLECTION } = await import("../src/lib/lists.ts");
+for (const t of ["tv_show_watchlist", "currently_watching_tv_shows", "watched_tv_shows"]) {
+  repo.set(`${LIST_COLLECTION}/${t}`, { $type: LIST_COLLECTION, listType: t, name: t, createdAt: "2026-01-01T00:00:00Z" });
+}
+const logsOf = (tmdbId: string) =>
+  [...repo.entries()].filter(([k, v]) => k.startsWith("at.stim.tv.log/") && v.tmdbId === tmdbId).map(([, v]) => v);
+const shelf = (tmdbId: number) =>
+  ((repo.get(`${LIST_ITEM_COLLECTION}/${tmdbId}`) as { watchedEpisodes?: { seasonNumber: number; episodeNumber: number }[] } | undefined)?.watchedEpisodes ?? [])
+    .map((e) => `${e.seasonNumber}-${e.episodeNumber}`)
+    .sort();
+
+console.log("the route's \"through\" scope");
+{
+  // S1E1 already watched (on the shelf).
+  repo.set(`${LIST_ITEM_COLLECTION}/70523`, {
+    $type: LIST_ITEM_COLLECTION, creativeWorkType: "tv_show", listType: "currently_watching_tv_shows",
+    listUri: `at://${DID}/at.stim.tv.list/currently_watching_tv_shows`, identifiers: { tmdbId: "70523" }, title: "Dark",
+    addedAt: "2026-01-01T00:00:00Z", watchedEpisodes: [{ seasonNumber: 1, episodeNumber: 1 }],
+  });
+  const dry = await post({ tmdbId: 70523, title: "Dark", season: 2, scope: "through", dryRun: true });
+  const db = (await dry.json()) as { count?: number; seasons?: unknown; max?: number };
+  check("dry run: count, per-season counts, the cap", dry.status === 200 && db.count === 4 && typeof db.max === "number" &&
+    JSON.stringify(db.seasons) === JSON.stringify([{ season: 1, aired: 3, unwatched: 2 }, { season: 2, aired: 2, unwatched: 2 }]), db);
+  check("a dry run writes nothing", ops.length === 0, ops);
+
+  const res = await post({ tmdbId: 70523, title: "Dark", season: 2, scope: "through", watchedAt: "2025-12-01T12:00:00.000Z", watchedAtPrecision: "month" });
+  const body = (await res.json()) as { added?: number };
+  const logs = logsOf("70523");
+  check("logs the 4 aired, unwatched regular episodes", res.status === 200 && body.added === 4 && logs.length === 4, { status: res.status, body });
+  check("...S1E2, S1E3, S2E1, S2E2 (no specials, nothing unaired, S1E1 not again)",
+    logs.map((l) => `${l.season}-${l.episode}`).sort().join() === "1-2,1-3,2-1,2-2", logs);
+  check("...all on the one date, at its precision, as TV logs",
+    logs.every((l) => l.watchedAt === "2025-12-01T12:00:00.000Z" && l.watchedAtPrecision === "month" && l.mediaType === "tv"), logs);
+  const written = new Set(ops.map((o) => o.split(" ")[1].split("/")[0]));
+  check("writes only logs and the shelf item", [...written].every((c) => c === "at.stim.tv.log" || c === LIST_ITEM_COLLECTION), [...written]);
+  check("the shelf holds every aired episode", shelf(70523).join() === "1-1,1-2,1-3,2-1,2-2", shelf(70523));
+  const again = (await (await post({ tmdbId: 70523, title: "Dark", season: 2, scope: "through", watchedAt: "2025-12-01T12:00:00.000Z", watchedAtPrecision: "month" })).json()) as { added?: number };
+  check("again: nothing written twice", again.added === 0 && logsOf("70523").length === 4);
+  check("bad scope still 400", (await post({ tmdbId: 70523, title: "Dark", season: 2, scope: "all" })).status === 400);
+}
+
+console.log("budget and partial failure");
+{
+  const budget = await import("../src/lib/atproto/writeBudget.ts");
+  // The server reported 10 points left this hour: a 250-episode job (752) is
+  // refused before anything is written.
+  const reset = Math.floor(Date.now() / 1000) + 1200;
+  budget.observeWrite(DID, "pds.invalid", { "ratelimit-limit": "5000", "ratelimit-remaining": "10", "ratelimit-reset": String(reset), "ratelimit-policy": "5000;w=3600" }, 3);
+  ops.length = 0;
+  const refused = await post({ tmdbId: 456, title: "Long", season: 1, scope: "through", watchedAt: "2025-12-01T12:00:00.000Z", watchedAtPrecision: "month" });
+  const rb = (await refused.json()) as { error?: string };
+  check("over the known budget: 429 with when, nothing written", refused.status === 429 && ops.length === 0 && typeof rb.error === "string", { status: refused.status, rb, ops });
+  budget.resetBudgets();
+
+  // The second batch of logs is refused: 200 of 250 land.
+  ops.length = 0;
+  applyCalls = 0;
+  refuseApplyWrites = 2;
+  const partial = await post({ tmdbId: 456, title: "Long", season: 1, scope: "through", watchedAt: "2025-12-01T12:00:00.000Z", watchedAtPrecision: "month" });
+  const pb = (await partial.json()) as { added?: number; total?: number; error?: string; shelfFixed?: boolean };
+  check("partly written: the refusal's status, how many landed", partial.status === 429 && pb.added === 200 && pb.total === 250 && pb.shelfFixed === undefined, { status: partial.status, pb });
+  check("200 logs exist", logsOf("456").length === 200);
+  check("the shelf claims only what was logged", shelf(456).length === 200, shelf(456).length);
+  budget.resetBudgets();
+  refuseApplyWrites = null;
+  const retry = await post({ tmdbId: 456, title: "Long", season: 1, scope: "through", watchedAt: "2025-12-01T12:00:00.000Z", watchedAtPrecision: "month" });
+  const rtb = (await retry.json()) as { added?: number };
+  const all = logsOf("456");
+  check("a retry writes only the missing 50", retry.status === 200 && rtb.added === 50 && all.length === 250, { status: retry.status, rtb, n: all.length });
+  check("...each episode logged exactly once", new Set(all.map((l) => `${l.season}-${l.episode}`)).size === 250);
+  check("...and the shelf holds all 250", shelf(456).length === 250);
+}
+
+if (failures > 0) {
+  console.log(`\n${failures} check(s) failed`);
+  process.exit(1);
+}
+console.log("\nall show-log checks passed");

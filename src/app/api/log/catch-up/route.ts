@@ -10,7 +10,13 @@ import {
   type CreateWatchInput,
   type WatchedEpisode,
 } from "@/lib/atproto/records";
-import { getSeasonEpisodes, getShowDetail } from "@/lib/tmdb";
+import { getSeasonEpisodes, getShowDetail, isSlowDown } from "@/lib/tmdb";
+import {
+  forgetWatchedEpisodes,
+  PartialWriteError,
+} from "@/lib/atproto/records";
+import { pickCandidates, seasonCounts, type SeasonEpisodes } from "@/lib/showLog";
+import { upstreamErrorBody } from "@/lib/apiErrors";
 import { invalidateWatchIndex } from "@/lib/watchIndex";
 import { upstreamError } from "@/lib/apiErrors";
 import { POINTS, assertWriteBudget } from "@/lib/atproto/writeBudget";
@@ -32,19 +38,13 @@ interface CatchUpBody {
   scope?: unknown;
 }
 
-interface Candidate {
-  season: number;
-  episode: number;
-  tmdbId: string | null;
-}
-
 function requiredInt(raw: unknown, min: number): number | null {
   const n = typeof raw === "number" ? raw : Number(raw);
   if (!Number.isInteger(n) || n < min) return null;
   return n;
 }
 
-function positionOf(c: Candidate | undefined) {
+function positionOf(c: { season: number; episode: number } | undefined) {
   return c ? { season: c.season, episode: c.episode } : null;
 }
 
@@ -55,7 +55,18 @@ function positionOf(c: Candidate | undefined) {
  *  - "season": every aired, unwatched episode of `season` (no `episode`);
  *    the rating sheet's "Mark remaining episodes watched", dated with the
  *    finished date (or undated).
+ *  - "through": every aired, unwatched episode of the regular seasons 1 to
+ *    `season` (no `episode`); the show page's Log sheet ("Watched through
+ *    Season N", src/lib/showLog.ts), all at one date. Its dry run also
+ *    answers `seasons`: per regular season, aired and unwatched counts, so
+ *    the sheet can price every stop of its slider from one request.
  * `dryRun` answers the count and range without writing.
+ *
+ * The whole job's cost is checked against the account's known write budget
+ * before the first write (429 with the reset time, nothing written). If the
+ * logs then land only partly, the episodes that weren't logged are taken
+ * back off the shelf item (so a retry writes exactly what is missing) and
+ * the answer is the refusal's status with { error, added, total }.
  */
 export const POST = withAuth(async (agent, request) => {
   const did = agent.did;
@@ -72,13 +83,14 @@ export const POST = withAuth(async (agent, request) => {
   const season = requiredInt(body.season, 0);
   if (season === null) return errorJson("Invalid season");
 
-  if (body.scope !== undefined && body.scope !== "before" && body.scope !== "season") {
+  if (body.scope !== undefined && body.scope !== "before" && body.scope !== "season" && body.scope !== "through") {
     return errorJson("Invalid scope");
   }
   const wholeSeason = body.scope === "season";
+  const through = body.scope === "through";
 
-  // A whole season has no target episode: everything in it counts.
-  const episode = wholeSeason ? Number.MAX_SAFE_INTEGER : requiredInt(body.episode, 1);
+  // A whole season (or seasons) has no target episode: everything counts.
+  const episode = wholeSeason || through ? Number.MAX_SAFE_INTEGER : requiredInt(body.episode, 1);
   if (episode === null) return errorJson("Invalid episode");
 
   // Absent (or null / ""): watched, date unknown — written without the field.
@@ -113,27 +125,24 @@ export const POST = withAuth(async (agent, request) => {
           .sort((a, b) => a - b);
 
     const today = new Date().toISOString().slice(0, 10);
-    const candidates: Candidate[] = [];
+    const fetched: SeasonEpisodes[] = [];
     for (const s of seasonNumbers) {
       const episodes = await getSeasonEpisodes(tmdbId, s);
-      for (const ep of episodes) {
-        if (s === season && ep.episodeNumber >= episode) continue;
-        if (ep.airDate === null || ep.airDate > today) continue;
-        if (watched.has(`${s}-${ep.episodeNumber}`)) continue;
-        candidates.push({
-          season: s,
-          episode: ep.episodeNumber,
-          tmdbId: ep.tmdbId,
-        });
-      }
+      fetched.push({
+        season: s,
+        episodes: episodes.map((ep) => ({ episodeNumber: ep.episodeNumber, airDate: ep.airDate, tmdbId: ep.tmdbId })),
+      });
     }
-    candidates.sort((a, b) =>
-      a.season !== b.season ? a.season - b.season : a.episode - b.episode,
+    const candidates = pickCandidates(
+      fetched,
+      watched,
+      today,
+      wholeSeason || through ? undefined : { season, episode },
     );
 
-    if (candidates.length > MAX_CATCH_UP) {
+    if (candidates.length > MAX_CATCH_UP && !(dryRun && through)) {
       return errorJson(
-        wholeSeason
+        wholeSeason || through
           ? `That would log ${candidates.length} episodes, over the ${MAX_CATCH_UP} limit.`
           : `Catching up would log ${candidates.length} episodes, over the ${MAX_CATCH_UP} limit. Log a later episode first, then catch up in smaller steps.`,
       );
@@ -143,7 +152,12 @@ export const POST = withAuth(async (agent, request) => {
     const last = positionOf(candidates[candidates.length - 1]);
 
     if (dryRun) {
-      return NextResponse.json({ count: candidates.length, first, last });
+      return NextResponse.json({
+        count: candidates.length,
+        first,
+        last,
+        ...(through ? { seasons: seasonCounts(fetched, watched, today), max: MAX_CATCH_UP } : {}),
+      });
     }
 
     if (candidates.length === 0) {
@@ -168,7 +182,7 @@ export const POST = withAuth(async (agent, request) => {
 
     // The shelf item's target: the logged episode (catch-up), or the
     // season's last one marked here.
-    const target = wholeSeason ? candidates[candidates.length - 1] : { season, episode };
+    const target = wholeSeason || through ? candidates[candidates.length - 1] : { season, episode };
     const subject = await upsertListItem(agent, did, {
       tmdbId,
       title,
@@ -200,12 +214,33 @@ export const POST = withAuth(async (agent, request) => {
     let added: number;
     try {
       added = await createWatches(agent, did, inputs, routing.diary);
+    } catch (err) {
+      if (!(err instanceof PartialWriteError)) throw err;
+      // Only the first `written` logs landed: the shelf item already claims
+      // them all, so take the rest back off it; a retry then logs exactly
+      // what is missing. If that fails too, say so (the shelf then shows
+      // episodes as watched that have no log).
+      const missing = episodes.slice(err.written);
+      let shelfFixed = true;
+      try {
+        await forgetWatchedEpisodes(agent, did, tmdbId, missing);
+      } catch {
+        shelfFixed = false;
+      }
+      const { status, body: failure } = upstreamErrorBody(err.cause ?? err);
+      return NextResponse.json(
+        { ...failure, added: err.written, total: err.total, ...(shelfFixed ? {} : { shelfFixed: false }) },
+        { status },
+      );
     } finally {
       // Even a partial backfill wrote records the Notes index doesn't hold.
       invalidateWatchIndex(did);
     }
     return NextResponse.json({ added, first, last });
   } catch (err) {
+    // A guest out of TMDB lookups (a long show's seasons, uncached): the
+    // calm "slow down" answer, not the PDS's write limit.
+    if (isSlowDown(err)) return errorJson(err instanceof Error ? err.message : "Slow down", 429);
     return upstreamError(err);
   }
 });

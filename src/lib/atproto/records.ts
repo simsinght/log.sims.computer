@@ -500,13 +500,67 @@ export async function createWatches(
       });
     } catch (err) {
       const detail = err instanceof Error ? err.message : "unknown error";
-      throw new Error(
+      throw new PartialWriteError(
         `Writing watch records failed after ${written} of ${writes.length}: ${detail}`,
+        written,
+        writes.length,
+        err,
       );
     }
     written += batch.length;
   }
   return written;
+}
+
+/**
+ * createWatches stopped partway: `written` of `total` logs landed (the
+ * first `written` inputs, in order: batches are all-or-nothing). `cause` is
+ * the refusal (a RateLimitedError when the PDS limited the account).
+ */
+export class PartialWriteError extends Error {
+  written: number;
+  total: number;
+  constructor(message: string, written: number, total: number, cause: unknown) {
+    super(message, { cause });
+    this.name = "PartialWriteError";
+    this.written = written;
+    this.total = total;
+  }
+}
+
+/**
+ * Takes episodes back off the show's shelf item (its watchedEpisodes),
+ * nothing else changed: after a backfill whose logs only partly landed, so
+ * the shelf claims only what was logged and a retry writes the rest. A no-op
+ * when there is no item or none of them is on it.
+ */
+export async function forgetWatchedEpisodes(
+  agent: Agent,
+  did: string,
+  tmdbId: number,
+  drop: { seasonNumber: number; episodeNumber: number }[],
+): Promise<void> {
+  if (drop.length === 0) return;
+  const existing = await findWorkItem(agent, did, tmdbId);
+  if (!existing) return;
+  const gone = new Set(drop.map((e) => `${e.seasonNumber}-${e.episodeNumber}`));
+  const value = { ...(existing.value as ListItemValue) };
+  const before = Array.isArray(value.watchedEpisodes) ? (value.watchedEpisodes as WatchedEpisode[]) : [];
+  const kept = before.filter((e) => !gone.has(`${e.seasonNumber}-${e.episodeNumber}`));
+  if (kept.length === before.length) return;
+  if (kept.length > 0) value.watchedEpisodes = kept;
+  else delete value.watchedEpisodes;
+  try {
+    await writePut(agent, PUBLIC_REPO, {
+      repo: did,
+      collection: LIST_ITEM_COLLECTION,
+      rkey: shelfItemRkey(tmdbId),
+      record: value,
+      validate: false,
+    });
+  } finally {
+    invalidateListItems(did);
+  }
 }
 
 export interface CurrentlyWatchingItem {

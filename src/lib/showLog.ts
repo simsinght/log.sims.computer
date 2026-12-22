@@ -1,0 +1,131 @@
+/**
+ * Logging a whole show (the show page's Log sheet, src/components/ShowLogSheet.tsx):
+ * "Watched through Season N" marks every aired, unlogged episode of the
+ * regular seasons up to N, all at one date. Pure helpers shared by the
+ * catch-up route's "through" scope and the sheet; standalone-loadable
+ * (erasable TS, no "@/" imports) for scripts/show-log-check.ts.
+ *
+ * The rules:
+ *  - regular seasons only (specials, season 0, never), as the catch-up's
+ *    other scopes;
+ *  - aired episodes only (an air date on or before today; none = not aired);
+ *  - an episode already on the shelf item (watchedEpisodes) is never
+ *    written again;
+ *  - the sheet only adds: its slider can't go below the seasons already
+ *    fully watched (watchedThrough), and a stop with nothing new marks
+ *    nothing;
+ *  - nothing is marked without a date (the sheet's rule, as the season
+ *    sheet's).
+ */
+
+export interface SeasonEpisodes {
+  season: number;
+  episodes: { episodeNumber: number; airDate: string | null; tmdbId: string | null }[];
+}
+
+export interface Candidate {
+  season: number;
+  episode: number;
+  tmdbId: string | null;
+}
+
+/** One regular season as the sheet sees it. */
+export interface SeasonCount {
+  season: number;
+  // Aired episodes.
+  aired: number;
+  // Aired episodes not yet on the shelf item (what marking it would log).
+  unwatched: number;
+}
+
+export function aired(airDate: string | null, today: string): boolean {
+  return airDate !== null && airDate <= today;
+}
+
+/**
+ * The episodes to log: aired, not yet watched, in `seasons` (callers pass
+ * only the seasons in scope: regular ones, or the one season asked for), in
+ * episode order. `before` (the catch-up's
+ * own scope) stops at that episode of its season.
+ */
+export function pickCandidates(
+  seasons: SeasonEpisodes[],
+  watched: ReadonlySet<string>,
+  today: string,
+  before?: { season: number; episode: number },
+): Candidate[] {
+  const out: Candidate[] = [];
+  for (const s of seasons) {
+    for (const ep of s.episodes) {
+      if (before && s.season === before.season && ep.episodeNumber >= before.episode) continue;
+      if (!aired(ep.airDate, today)) continue;
+      if (watched.has(`${s.season}-${ep.episodeNumber}`)) continue;
+      out.push({ season: s.season, episode: ep.episodeNumber, tmdbId: ep.tmdbId });
+    }
+  }
+  return out.sort((a, b) => (a.season !== b.season ? a.season - b.season : a.episode - b.episode));
+}
+
+/** Per regular season with at least one aired episode: aired and unwatched counts. */
+export function seasonCounts(seasons: SeasonEpisodes[], watched: ReadonlySet<string>, today: string): SeasonCount[] {
+  const out: SeasonCount[] = [];
+  for (const s of [...seasons].sort((a, b) => a.season - b.season)) {
+    if (s.season < 1) continue;
+    const airedEps = s.episodes.filter((e) => aired(e.airDate, today));
+    if (airedEps.length === 0) continue;
+    out.push({
+      season: s.season,
+      aired: airedEps.length,
+      unwatched: airedEps.filter((e) => !watched.has(`${s.season}-${e.episodeNumber}`)).length,
+    });
+  }
+  return out;
+}
+
+/**
+ * How many of the slider's stops (seasons, in order) are already fully
+ * watched from the first one on: the slider's floor. 0 when the first
+ * season still has an unwatched episode.
+ */
+export function watchedThrough(seasons: SeasonCount[]): number {
+  let n = 0;
+  while (n < seasons.length && seasons[n].unwatched === 0) n++;
+  return n;
+}
+
+/** The slider's lowest stop (1-based): what is already watched, at least the first season. */
+export function sliderFloor(seasons: SeasonCount[]): number {
+  return Math.max(1, watchedThrough(seasons));
+}
+
+/** A stop clamped to the slider's range: never below what is watched. */
+export function clampStop(stop: number, seasons: SeasonCount[]): number {
+  if (seasons.length === 0) return 0;
+  return Math.min(seasons.length, Math.max(sliderFloor(seasons), Math.round(stop)));
+}
+
+/** Episodes that marking through `stop` (1-based) would log. */
+export function toMark(seasons: SeasonCount[], stop: number): number {
+  return seasons.slice(0, Math.max(0, stop)).reduce((n, s) => n + s.unwatched, 0);
+}
+
+/** PDS write points for marking `episodes`: one create each plus the shelf item's update. */
+export function markCost(episodes: number, points = { create: 3, update: 2 }): number {
+  return episodes === 0 ? 0 : points.update + episodes * points.create;
+}
+
+/**
+ * The aired regular seasons' numbers, from the show detail alone (the
+ * page's first paint of the slider; the sheet's counts replace it): every
+ * season from 1 up to the one TMDB's newest aired episode is in.
+ */
+export function airedSeasonNumbers(show: {
+  seasons: { seasonNumber: number }[];
+  lastAired: { season: number } | null;
+}): number[] {
+  const last = show.lastAired?.season ?? 0;
+  return show.seasons
+    .map((s) => s.seasonNumber)
+    .filter((n) => n >= 1 && n <= last)
+    .sort((a, b) => a - b);
+}
