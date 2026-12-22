@@ -1,5 +1,5 @@
 /**
- * Offline checks for logging a whole show (the show rating sheet's "Mark episodes watched";
+ * Offline checks for logging a whole show (the show rating sheet's "Mark seasons watched";
  * src/lib/showLog.ts, the catch-up route's "through" scope):
  *  - which episodes get marked: aired only, regular seasons only (no
  *    specials), nothing already on the shelf, in order;
@@ -297,6 +297,21 @@ console.log("the \"before\" scope (Catch up) is unchanged");
   check("the shelf holds the backfill and the target", shelf(70523).join() === "1-1,1-2,1-3,2-1,2-2", shelf(70523));
   const item = repo.get(`${LIST_ITEM_COLLECTION}/70523`) as { listType?: string };
   check("...on the currently-watching shelf", item.listType === "currently_watching_tv_shows", item.listType);
+}
+
+console.log("the show sheet's rules (source)");
+{
+  const fs = await import("node:fs");
+  const sheet = fs.readFileSync(new URL("../src/components/RatingSheet.tsx", import.meta.url), "utf8");
+  const marking = fs.readFileSync(new URL("../src/components/ShowMarking.tsx", import.meta.url), "utf8");
+  const button = fs.readFileSync(new URL("../src/components/RatingButton.tsx", import.meta.url), "utf8");
+  check("show pages read Log, season pages Rate", /marking \? "Log" : "Rate"/.test(button));
+  check("the row reads Mark seasons watched", marking.includes(">Mark seasons watched<"));
+  check("multi-season: Watch date; one season and seasons: Finished", /multiSeason \? "Watch date" : "Finished"/.test(sheet));
+  check("one season: only a date set or changed here marks", /oneSeason\s*\?\s*finishedSet && dateTouched && showRemaining > 0/.test(sheet));
+  check("one season: no Mark seasons watched row", /\{multiSeason && marking && \(\s*<ShowMarking/.test(sheet));
+  check("marking through an earlier season keeps the stored finished date", /if \(plan && !plan\.toEnd\)/.test(sheet));
+  check("a plan needs a chosen season and a date", /stop === null \|\| !when/.test(marking));
 }
 
 if (failures > 0) {

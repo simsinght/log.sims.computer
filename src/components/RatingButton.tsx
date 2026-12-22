@@ -14,7 +14,8 @@ import { ratingRkey, starsLabel, type RatingSubject } from "@/lib/ratings";
 
 /**
  * The rating control on a show or season page, beside the heart: "Rate"
- * (a star outline) until rated, then your stars; a tap opens the rating
+ * (a star outline; "Log" on a show page, whose sheet also marks seasons
+ * watched) until rated, then your stars; a tap opens the rating
  * sheet (editing, clearing). Registers itself for "Rate season" requests
  * (src/lib/client/rateRequests.ts) and reopens a draft brought back from a
  * sign-in round trip. A 44px tap target, pulled back in like the heart's.
@@ -34,7 +35,7 @@ export default function RatingButton({
   initial: RatingValue | null;
   favorite: boolean;
   remaining?: number;
-  // Shows: "Mark episodes watched" in the sheet (RatingSheet).
+  // Shows: "Log", and "Mark seasons watched" in the sheet (RatingSheet).
   marking?: { seasonLabels: number[] };
 }) {
   const [open, setOpen] = useState(false);
@@ -74,7 +75,7 @@ export default function RatingButton({
         aria-label={
           initial
             ? `Your rating of ${name}: ${starsLabel(initial.rating)} stars. Edit`
-            : `Rate ${name}`
+            : `${marking ? "Log" : "Rate"} ${name}`
         }
         className="-m-[11px] flex shrink-0 items-center gap-1.5 p-[11px] text-sm text-gray-400 transition-colors hover:text-gray-200 active:opacity-70"
         data-rating-button
@@ -84,7 +85,7 @@ export default function RatingButton({
         ) : (
           <>
             <StarIcon size={22} className="block text-gray-500" />
-            <span>Rate</span>
+            <span>{marking ? "Log" : "Rate"}</span>
           </>
         )}
       </button>

@@ -3,7 +3,7 @@
 import { useRef, type KeyboardEvent, type PointerEvent } from "react";
 
 /**
- * "Mark episodes watched": a slider over a show's aired regular seasons, on the
+ * "Mark seasons watched": a slider over a show's aired regular seasons, on the
  * segmented control's capsule track (src/components/ui/SegmentedControl.tsx)
  * with the season numbers inside it. One continuous fill runs from the left
  * edge to the thumb (the white lens, carrying the chosen season's number):

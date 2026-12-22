@@ -1,5 +1,5 @@
 /**
- * Marking a show's episodes watched (the show rating sheet's "Mark episodes
+ * Marking a show's episodes watched (the show rating sheet's "Mark seasons
  * watched", src/components/ShowMarking.tsx in RatingSheet): a chosen season N
  * marks every aired, unlogged episode of the regular seasons up to N, all at
  * the sheet's one Watch date. Pure helpers shared by the

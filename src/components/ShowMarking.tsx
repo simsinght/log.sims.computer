@@ -23,7 +23,7 @@ export interface MarkPlan {
 
 /**
  * The show rating sheet's opt-in episode marking (RatingSheet, shows only):
- * one row, "Mark episodes watched", closed when the sheet opens. Opened, it
+ * one row, "Mark seasons watched", closed when the sheet opens. Opened, it
  * shows the season slider (src/components/ui/SeasonSlider.tsx) with the
  * seasons already watched filled and nothing chosen, and the count line.
  * The date is the sheet's one Watch date row (`when`, null when not set).
@@ -140,7 +140,7 @@ export default function ShowMarking({
         className={rowClass}
         data-show-marking-toggle
       >
-        <span className="text-gray-200">Mark episodes watched</span>
+        <span className="text-gray-200">Mark seasons watched</span>
         <ChevronDownIcon className={`h-4 w-4 shrink-0 text-gray-400 transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
       {open && (

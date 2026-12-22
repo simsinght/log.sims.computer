@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useSheetKeyboard } from "@/lib/client/useSheetKeyboard";
 import { useSheetDismissDrag } from "@/lib/client/useSheetDismissDrag";
 import { useRouter } from "next/navigation";
@@ -70,14 +70,17 @@ function startDate(at: string | undefined): Date {
  * keyboard handling, src/lib/client/useSheetKeyboard.ts).
  *
  * A show's sheet (with `marking`) calls the date row "Watch date" and adds
- * one closed row under it, "Mark episodes watched" (src/components/
+ * one closed row under it, "Mark seasons watched" (src/components/
  * ShowMarking.tsx): opened, a chosen season marks every aired, unlogged
  * episode up to it at that one date (the catch-up route's "through" scope;
  * no date, no marking; a prefilled date alone marks nothing). The date is
  * also the rating's finishedAt exactly as on main, except when marking
  * through an earlier season than the last (the stored one is kept then).
  * Left closed or untouched, the sheet is the rating sheet above. Marking
- * alone needs no stars and writes no rating.
+ * alone needs no stars and writes no rating. A one-season show has no such
+ * row: its date row stays "Finished", and a date set or changed in this
+ * session marks the season's remaining aired episodes, as the season sheet
+ * does (a prefilled stored date alone marks nothing).
  */
 export default function RatingSheet({
   subject,
@@ -102,7 +105,7 @@ export default function RatingSheet({
   remaining?: number;
   // A draft brought back from a sign-in round trip.
   draft?: PendingRating["draft"];
-  // Shows only: the aired regular seasons, for "Mark episodes watched".
+  // Shows only: the aired regular seasons, for "Mark seasons watched".
   marking?: { seasonLabels: number[] };
   onClose: () => void;
 }) {
@@ -138,7 +141,6 @@ export default function RatingSheet({
   // Writing the review on the on-screen keyboard: Save moves to the header.
   const writing = keyboardUp && reviewFocused;
   // Logged with a season rating that has a date (see the header).
-  const willMark = isSeason && finishedSet && remaining > 0 ? remaining : 0;
   const [busy, setBusy] = useState(false);
   const [busyLabel, setBusyLabel] = useState("Saving…");
   const [error, setError] = useState<string | null>(null);
@@ -151,25 +153,64 @@ export default function RatingSheet({
   const [stuck, setStuck] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const showMarking = !isSeason && marking !== undefined;
-  const marks = showMarking && (markPlan !== null || heal);
-  const canSave = !busy && (rating > 0 || marks);
+  // A one-season show: no "Mark seasons watched"; its Finished date marks
+  // the season's remaining aired episodes, as the season sheet does, but
+  // only a date set or changed in this session (dateTouched), never one
+  // prefilled from the stored rating alone.
+  const oneSeason = showMarking && marking.seasonLabels.length === 1;
+  const multiSeason = showMarking && !oneSeason;
+  const [dateTouched, setDateTouched] = useState(false);
+  const [showRemaining, setShowRemaining] = useState(0);
+  useEffect(() => {
+    if (!oneSeason) return;
+    let live = true;
+    void (async () => {
+      try {
+        const res = await apiFetch("/api/log/catch-up", {
+          method: "POST",
+          json: { tmdbId: subject.tmdbId, title, season: marking.seasonLabels[0], scope: "through", dryRun: true },
+        });
+        const body = await readJson<{ count: number }>(res);
+        if (live && res.ok && typeof body.count === "number") setShowRemaining(body.count);
+      } catch {
+        // no line, nothing marked
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [oneSeason, subject.tmdbId, title, marking, reloadKey]);
   // The one date row, as the marked episodes' date (a show's sheet).
   const markWhen = useMemo(
     () => (finishedSet ? toWatchWhen(date, precision) : null),
     [finishedSet, date, precision],
   );
+  const plan: MarkPlan | null = oneSeason
+    ? finishedSet && dateTouched && showRemaining > 0 && markWhen && !stuck
+      ? { season: marking.seasonLabels[0], episodes: showRemaining, toEnd: true, ...markWhen }
+      : null
+    : markPlan;
+  // Logged with a season rating that has a date (see the header).
+  const willMark = isSeason && finishedSet && remaining > 0 ? remaining : 0;
+  // The line under the date: that, or a one-season show's date set here.
+  const markLine = willMark > 0 ? willMark : oneSeason && plan ? plan.episodes : 0;
+  const marks = showMarking && (plan !== null || heal);
+  const canSave = !busy && (rating > 0 || marks);
 
   const reviewCount = graphemes(review.trim());
   const name = isSeason ? `${title} ${subtitle ?? ""}`.trim() : title;
 
   const onPickPrecision = useCallback((p: PickPrecision) => {
-    if (p !== "exact") setPrecision(p);
+    if (p !== "exact") {
+      setPrecision(p);
+      setDateTouched(true);
+    }
   }, []);
 
   function finishedFields(): { finishedAt?: string; finishedAtPrecision?: WatchPrecision } {
     // A show marked through an earlier season isn't finished: the date is
     // only the episodes'; the stored finished date (if any) is kept.
-    if (markPlan && !markPlan.toEnd) {
+    if (plan && !plan.toEnd) {
       return initial?.finishedAt
         ? { finishedAt: initial.finishedAt, ...(initial.finishedAtPrecision ? { finishedAtPrecision: initial.finishedAtPrecision } : {}) }
         : {};
@@ -196,7 +237,6 @@ export default function RatingSheet({
   // Marks the show's episodes (the plan, or a shelf repair); the count
   // written, or throws saying what landed.
   async function markThrough(): Promise<number> {
-    const plan = markPlan;
     const res = await apiFetch("/api/log/catch-up", {
       method: "POST",
       json: {
@@ -238,7 +278,7 @@ export default function RatingSheet({
     if (!rating) {
       let marked = 0;
       try {
-        setBusyLabel(markPlan ? `Saving ${plural(markPlan.episodes, "episode")}…` : "Saving…");
+        setBusyLabel(plan ? `Saving ${plural(plan.episodes, "episode")}…` : "Saving…");
         marked = await markThrough();
         setHeal(false);
         showToast(marked > 0 ? `Logged ${plural(marked, "episode")} of ${name}.` : `Updated ${name}.`);
@@ -284,7 +324,7 @@ export default function RatingSheet({
       }
       if (marks && !warning) {
         try {
-          setBusyLabel(markPlan ? `Saving ${plural(markPlan.episodes, "episode")}…` : "Saving…");
+          setBusyLabel(plan ? `Saving ${plural(plan.episodes, "episode")}…` : "Saving…");
           added = await markThrough();
           setHeal(false);
         } catch (err) {
@@ -416,33 +456,42 @@ export default function RatingSheet({
               type="button"
               onClick={() => {
                 // Opening the picker sets a date (the wheels' value).
-                if (!dateOpen && !finishedSet) setFinishedSet(true);
+                if (!dateOpen && !finishedSet) {
+                  setFinishedSet(true);
+                  setDateTouched(true);
+                }
                 setDateOpen((v) => !v);
               }}
               aria-expanded={dateOpen}
               aria-controls={dateId}
               className="flex min-h-[44px] w-full items-center justify-between gap-3 text-left text-sm"
             >
-              <span className="text-gray-200">{showMarking ? "Watch date" : "Finished"}</span>
+              <span className="text-gray-200">{multiSeason ? "Watch date" : "Finished"}</span>
               <span className="flex min-w-0 items-center gap-1.5 text-gray-400">
                 <span className="truncate tabular-nums">{dateLabel}</span>
                 <ChevronDownIcon className={`h-4 w-4 shrink-0 transition-transform ${dateOpen ? "rotate-180" : ""}`} />
               </span>
             </button>
-            {willMark > 0 && (
+            {markLine > 0 && (
               <p className="-mt-2 pb-2.5 text-xs text-gray-500" data-will-mark>
-                {plural(willMark, "remaining episode")} will be marked watched
+                {plural(markLine, "remaining episode")} will be marked watched
               </p>
             )}
             {dateOpen && (
               <div id={dateId} className="pb-1 pt-1">
                 <WheelDatePicker
                   value={date}
-                  onChange={setDate}
+                  onChange={(d) => {
+                    setDate(d);
+                    setDateTouched(true);
+                  }}
                   precision={precision}
                   onPrecisionChange={onPickPrecision}
                   undated={!finishedSet}
-                  onUndatedChange={(u) => setFinishedSet(!u)}
+                  onUndatedChange={(u) => {
+                    setFinishedSet(!u);
+                    setDateTouched(true);
+                  }}
                   precisions={PRECISIONS}
                   showReadout={false}
                 />
@@ -464,7 +513,7 @@ export default function RatingSheet({
             )}
           </div>
 
-          {showMarking && marking && (
+          {multiSeason && marking && (
             <ShowMarking
               tmdbId={subject.tmdbId}
               title={title}

@@ -53,7 +53,7 @@ function positionOf(c: { season: number; episode: number } | undefined) {
  *    the rating sheet's "Mark remaining episodes watched", dated with the
  *    finished date (or undated).
  *  - "through": every aired, unwatched episode of the regular seasons 1 to
- *    `season` (no `episode`); the show rating sheet's "Mark episodes
+ *    `season` (no `episode`); the show rating sheet's "Mark seasons
  *    watched" (src/lib/showLog.ts), all at one date. Its dry run also
  *    answers `seasons`: per regular season, aired and unwatched counts, so
  *    the sheet can price every stop of its slider from one request.
