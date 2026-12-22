@@ -169,10 +169,25 @@ const settle = (page) => page.waitForTimeout(700);
   const link = await pickLink(page);
   if (link) {
     const from = new URL(page.url()).pathname;
+    // The page in the router cache first, so it commits within the slide
+    // (a page that takes longer than the slide commits after it, when the
+    // copy is already going: that is no push to go back from).
     await link.el.click();
     await page.waitForURL((u) => u.pathname !== from, { timeout: 30_000 });
-    await page.waitForTimeout(100);
-    const during = await copiesLeft(page);
+    await settle(page);
+    await page.evaluate(() => history.back());
+    await page.waitForURL((u) => u.pathname === from, { timeout: 30_000 });
+    await settle(page);
+    const again = await pickLink(page);
+    await again.el.click();
+    // The copy, counted in the first frame after the commit.
+    const during = await page
+      .waitForFunction(
+        (from) => (location.pathname !== from ? [...document.body.children].filter((e) => e.style.position === "fixed" && e.getAttribute("aria-hidden") === "true" && (e.inert || e.style.boxShadow)).length : false),
+        from,
+        { polling: "raf", timeout: 30_000 },
+      )
+      .then((h) => h.jsonValue());
     await page.evaluate(() => history.back());
     await page.waitForTimeout(60);
     const right = await copiesLeft(page);
