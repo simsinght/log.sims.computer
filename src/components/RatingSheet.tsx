@@ -170,6 +170,24 @@ export default function RatingSheet({
   const [reloadKey, setReloadKey] = useState(0);
   // A chosen season's last air date (ShowMarking), null when none chosen.
   const [chosenAir, setChosenAir] = useState<string | null>(null);
+  // A chosen season's episode count (ShowMarking), null when none chosen;
+  // clearKey clears the choice. With a season chosen but no date, Save
+  // first asks (noDatePrompt): add the date, or save without marking.
+  const [chosenCount, setChosenCount] = useState<number | null>(null);
+  const [clearKey, setClearKey] = useState(0);
+  const [noDatePrompt, setNoDatePrompt] = useState(false);
+  // Escape closes the prompt, not the sheet (the Sheet listens on window;
+  // this runs first, on document, and marks the key consumed).
+  useEffect(() => {
+    if (!noDatePrompt) return;
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      setNoDatePrompt(false);
+    }
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [noDatePrompt]);
   const showMarking = !isSeason && marking !== undefined;
   // A one-season show: no "Mark seasons watched"; its Finished date marks
   // the season's remaining aired episodes, as the season sheet does, but
@@ -219,7 +237,9 @@ export default function RatingSheet({
   const dateChanged = dateTouched && finishedKey !== initialFinishedKey;
   // Stars are never needed: marking alone or a review alone saves; a date
   // alone (nothing to mark) does not (ratingSheetSave).
-  const saveState = ratingSheetSave({ stars: rating, review, dateChanged, marks, willMark });
+  // Stored stars taken away here: Save writes the record without them.
+  const starsRemoved = Boolean(initial?.rating) && rating === 0;
+  const saveState = ratingSheetSave({ stars: rating, review, dateChanged, marks, willMark, starsRemoved });
   const putsRecord = saveState.putsRecord;
   const canSave = !busy && saveState.canSave;
 
@@ -303,8 +323,13 @@ export default function RatingSheet({
     return typeof b.added === "number" ? b.added : 0;
   }
 
-  async function save() {
+  async function save(opts: { skipPrompt?: boolean } = {}) {
     if (!canSave) return;
+    // A season chosen but no date: nothing would be marked. Ask first.
+    if (!opts.skipPrompt && multiSeason && chosenCount !== null && chosenCount > 0 && !markWhen) {
+      setNoDatePrompt(true);
+      return;
+    }
     if (reviewCount > MAX_REVIEW_GRAPHEMES) {
       setError(`Reviews can be up to ${MAX_REVIEW_GRAPHEMES} characters.`);
       return;
@@ -341,13 +366,15 @@ export default function RatingSheet({
         method: "PUT",
         json: { tmdbId: subject.tmdbId, ...(isSeason ? { season: subject.season } : {}), ...(rating ? { rating } : {}), ...finished, review, title },
       });
-      const body = await readJson<{ did: string }>(res);
+      const body = await readJson<{ did: string; rating: unknown }>(res);
       if (res.status === 403 && body.reauth && body.did) {
         const did = body.did;
         showToast(body.error ?? "Sign in again to rate.", "warning", { label: "Sign in", run: () => signInAgain(did) });
         return;
       }
       if (!res.ok) throw new Error(body.error ?? "Couldn't save the rating");
+      // Stars taken away and nothing else left: the record was cleared.
+      const cleared = body.rating === null;
 
       let added = 0;
       let warning: string | null = null;
@@ -371,7 +398,7 @@ export default function RatingSheet({
           return;
         }
       }
-      const did = rating ? "Rated" : "Saved";
+      const did = rating ? "Rated" : cleared ? "Cleared" : "Saved";
       if (warning) showToast(`${did} ${name}, but logging the episodes failed: ${warning}`, "warning");
       else showToast(added > 0 ? `${did} ${name} and logged ${plural(added, "episode")}.` : `${did} ${name}.`);
       router.refresh();
@@ -572,6 +599,8 @@ export default function RatingSheet({
               when={markWhen}
               onPlan={setMarkPlan}
               onChosenAirDate={setChosenAir}
+              onChosenCount={setChosenCount}
+              clearKey={clearKey}
             />
           )}
 
@@ -621,6 +650,62 @@ export default function RatingSheet({
           </button>
         )}
       </div>
+      {noDatePrompt && (
+        // Over the sheet, the app's small popover card (FilterPills): a tap
+        // outside or Escape goes back to the sheet, nothing saved.
+        <div
+          className="absolute inset-0 z-[5] flex items-center justify-center bg-black/30 px-8"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setNoDatePrompt(false);
+          }}
+          data-no-date-backdrop
+        >
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby={`${headingId}-nd`}
+            aria-describedby={`${headingId}-ndb`}
+            className="w-full max-w-[300px] rounded-[22px] border border-white/[0.08] bg-[#232326]/95 px-5 pb-2 pt-4 shadow-2xl backdrop-blur-xl"
+            data-no-date-prompt
+          >
+            <h3 id={`${headingId}-nd`} className="text-[15px] font-semibold">
+              No watch date
+            </h3>
+            <p id={`${headingId}-ndb`} className="mt-1 text-sm text-gray-400">
+              {plural(chosenCount ?? 0, "episode")} won&apos;t be marked.
+            </p>
+            <div className="mt-2 flex items-center justify-between gap-4">
+              <button
+                type="button"
+                autoFocus
+                onClick={() => {
+                  setNoDatePrompt(false);
+                  // As a tap on the date row: opening the picker sets a date.
+                  if (!finishedSet) {
+                    setFinishedSet(true);
+                    setDateTouched(true);
+                  }
+                  setDateOpen(true);
+                }}
+                className={`${textButtonClass} -ml-3`}
+              >
+                Add date
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setNoDatePrompt(false);
+                  setClearKey((k) => k + 1);
+                  void save({ skipPrompt: true });
+                }}
+                className="-mr-3 flex min-h-[44px] items-center justify-center px-3 text-sm font-semibold text-gray-200 transition-colors hover:text-white"
+              >
+                {rating > 0 || starsRemoved ? "Save rating only" : "Save review only"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </Sheet>
   );
 }

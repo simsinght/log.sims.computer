@@ -49,6 +49,8 @@ export default function ShowMarking({
   when,
   onPlan,
   onChosenAirDate,
+  onChosenCount,
+  clearKey = 0,
 }: {
   tmdbId: number;
   title: string;
@@ -63,6 +65,11 @@ export default function ShowMarking({
   onPlan: (plan: MarkPlan | null) => void;
   // The chosen season's last aired episode's date (the picker's Air date).
   onChosenAirDate?: (airDate: string | null) => void;
+  // The chosen season's new episodes, null when none is chosen (the sheet's
+  // "No watch date" prompt).
+  onChosenCount?: (episodes: number | null) => void;
+  // A change clears the choice (the prompt's "Save rating only").
+  clearKey?: number;
 }) {
   const sectionId = useId();
   const [open, setOpen] = useState(false);
@@ -121,6 +128,13 @@ export default function ShowMarking({
       ...(when.watchedAtPrecision ? { watchedAtPrecision: when.watchedAtPrecision } : {}),
     });
   }, [stuck, stop, when, newEps, overLimit, seasons, onPlan]);
+
+  useEffect(() => {
+    if (clearKey > 0) setTarget(null);
+  }, [clearKey]);
+  useEffect(() => {
+    onChosenCount?.(stop !== null && !single && !overLimit ? newEps : null);
+  }, [stop, single, overLimit, newEps, onChosenCount]);
 
   const chosenAir = seasons && stop !== null ? (seasons[stop - 1]?.lastAired ?? null) : null;
   useEffect(() => {

@@ -257,7 +257,9 @@ export function ratingHasContent(input: { rating?: number | null; review?: strin
  * `willMark`: a season's remaining episodes, at a date set or changed
  * here). A date alone, with nothing to mark, enables nothing and writes
  * nothing. The rating record is written only for stars or a review (a
- * changed date goes into it then).
+ * changed date goes into it then), or when stored stars were taken away
+ * (`starsRemoved`: the record is written without `rating`, or cleared when
+ * nothing else is left; always, even beside marking).
  */
 export function ratingSheetSave(s: {
   stars: number;
@@ -265,8 +267,9 @@ export function ratingSheetSave(s: {
   dateChanged: boolean;
   marks: boolean;
   willMark: number;
+  starsRemoved?: boolean;
 }): { canSave: boolean; putsRecord: boolean } {
-  const own = s.stars > 0 || s.review.trim() !== "";
+  const own = s.stars > 0 || s.review.trim() !== "" || Boolean(s.starsRemoved);
   return {
     canSave: own || s.marks || (s.dateChanged && s.willMark > 0),
     putsRecord: own,

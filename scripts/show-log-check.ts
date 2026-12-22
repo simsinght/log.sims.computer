@@ -315,7 +315,7 @@ console.log("the show sheet's rules (source)");
   check("a plan needs a chosen season and a date", /stop === null \|\| !when/.test(marking));
   check("the control shows stars only when the record has them (a review alone stays Log)", /\{initial\?\.rating \? \(/.test(button) && !/\{initial \? \(/.test(button));
   check("one season: the date row's line counts the season's remaining episodes", /const markLine = willMark > 0 \? willMark : oneSeason && plan \? plan\.episodes : 0;/.test(sheet));
-  check("Save and the record follow ratingSheetSave (stars never needed)", /ratingSheetSave\(\{ stars: rating, review, dateChanged, marks, willMark \}\)/.test(sheet) && /if \(!putsRecord\) \{/.test(sheet));
+  check("Save and the record follow ratingSheetSave (stars never needed)", /ratingSheetSave\(\{ stars: rating, review, dateChanged, marks, willMark, starsRemoved \}\)/.test(sheet) && /if \(!putsRecord\) \{/.test(sheet));
   check("a date counts as changed only when set or changed here", /const dateChanged = dateTouched && finishedKey !== initialFinishedKey;/.test(sheet));
   check("stars are sent only when there are some", /\.\.\.\(rating \? \{ rating \} : \{\}\)/.test(sheet));
   const slider = fs.readFileSync(new URL("../src/components/ui/SeasonSlider.tsx", import.meta.url), "utf8");
@@ -328,13 +328,17 @@ console.log("the show sheet's rules (source)");
   check("picker actions: Use this date (quiet text + up chevron, right) closes; secondary at the left", /Use this date\s*<ChevronDownIcon className="h-4 w-4 shrink-0 rotate-180" \/>/.test(actions) && !/bg-white/.test(actions) && /justify-between/.test(actions) && /onUse=\{\(\) => setDateOpen\(false\)\}/.test(sheet) && /onUse=\{\(\) => setDateOpen\(false\)\}/.test(logDialog));
   check("Air date names no date, and only moves the wheels (the picker stays open)", /label: "Air date"/.test(sheet) && /label: "Air date"/.test(logDialog) && !/Aired \{/.test(logDialog) && /onClick: \(\) => \{\s*setDate\(air\);\s*setFinishedSet\(true\);\s*setDateTouched\(true\);\s*\}/.test(sheet));
   check("Air date: a season's last aired, a show's chosen season's, else the show's", /const air = airDateNoon\(isSeason \? airDate : \(chosenAir \?\? marking\?\.lastAirDate\)\);/.test(sheet));
+  const stars = fs.readFileSync(new URL("../src/components/Stars.tsx", import.meta.url), "utf8");
+  check("zero on the stars: left of the first star is none; a tap on the lit value clears; keys reach 0", /if \(clientX < r\.left\) return 0;/.test(stars) && /clearOnUp\.current = value > 0 && next === value;/.test(stars) && /onChange\(e\.key === "Home" \? 0 : MAX_RATING\)/.test(stars) && /aria-valuemin=\{0\}/.test(stars));
+  check("stars taken away always reach Save", /const starsRemoved = Boolean\(initial\?\.rating\) && rating === 0;/.test(sheet) && /ratingSheetSave\(\{ stars: rating, review, dateChanged, marks, willMark, starsRemoved \}\)/.test(sheet));
+  check("a season chosen without a date: Save asks first (No watch date / N episodes won't be marked / Add date / Save rating only)", /multiSeason && chosenCount !== null && chosenCount > 0 && !markWhen/.test(sheet) && />\s*No watch date\s*</.test(sheet) && /won&apos;t be marked\./.test(sheet) && />\s*Add date\s*</.test(sheet) && /"Save rating only" : "Save review only"/.test(sheet) && /setClearKey\(\(k\) => k \+ 1\);\s*void save\(\{ skipPrompt: true \}\);/.test(sheet));
   check("Clear reads Clear rating only when there are stars", /initial\.rating \? "Clear rating" : "Clear"/.test(sheet));
 }
 
 console.log("Save without stars (ratingSheetSave)");
 {
   const { ratingSheetSave } = await import("../src/lib/ratings.ts");
-  const base = { stars: 0, review: "", dateChanged: false, marks: false, willMark: 0 };
+  const base = { stars: 0, review: "", dateChanged: false, marks: false, willMark: 0, starsRemoved: false };
   const cases: [string, Partial<typeof base>, boolean, boolean][] = [
     ["nothing set", {}, false, false],
     ["stars only", { stars: 7 }, true, true],
@@ -350,6 +354,10 @@ console.log("Save without stars (ratingSheetSave)");
     ["marking and a review: both", { marks: true, dateChanged: true, review: "r" }, true, true],
     ["marking and stars: both", { marks: true, dateChanged: true, stars: 8 }, true, true],
     ["a shelf repair (heal) alone", { marks: true }, true, false],
+    ["stored stars taken to none, nothing else: Save on, record written (cleared)", { starsRemoved: true }, true, true],
+    ["stored stars taken to none beside marking: the record still changes", { starsRemoved: true, marks: true, dateChanged: true }, true, true],
+    ["stored stars taken to none, review kept: the record without rating", { starsRemoved: true, review: "r" }, true, true],
+    ["no stars and none stored: nothing", { starsRemoved: false }, false, false],
   ];
   for (const [name, over, canSave, putsRecord] of cases) {
     const got = ratingSheetSave({ ...base, ...over });
