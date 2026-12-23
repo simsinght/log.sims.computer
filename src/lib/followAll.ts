@@ -1,5 +1,5 @@
 /**
- * "Follow the people you know?" → Follow all (the home's one-time question):
+ * Follow all (the /welcome screen's button, POST /api/suggestions/follow-all):
  * turns Bluesky suggestions on, reads the viewer's public Bluesky follows
  * once (the existing bounded read), and writes a tvlog follow record for
  * each of them who is a tvlog member and not already followed — never the
