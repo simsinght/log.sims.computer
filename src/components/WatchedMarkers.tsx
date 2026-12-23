@@ -6,7 +6,9 @@ import { LogPlusIcon } from "@/components/ui/icons/LogPlusIcon";
 // render from server and client components alike.
 
 // "<n> of <m> watched", a green check + "Watched" when every episode is, and
-// nothing at all when none are.
+// nothing at all when none are. Both callers pass the season's aired
+// episodes as `episodeCount` (src/lib/showLog.ts airedEpisodeCounts on the
+// show page, the episodes' air dates on the season page).
 export function SeasonProgress({
   watchedCount,
   episodeCount,

@@ -174,6 +174,44 @@ export function airedSeasonNumbers(
 }
 
 /**
+ * Each listed season's aired episodes, from the show detail alone (the show
+ * page's season list: "N of M watched", M from here), agreeing with the
+ * season page's fully-watched rule (every aired episode logged) without a
+ * season read per row:
+ *  - a regular season not aired (airedSeasonNumbers): 0;
+ *  - the season of TMDB's newest aired episode: that episode's number;
+ *  - the season of the next scheduled episode (a special aired last): the
+ *    episodes before it;
+ *  - any other aired regular season: all its episodes (episodeCount);
+ *  - specials (season 0): episodeCount, as before (the summary has no aired
+ *    count for them, and the season page never calls them fully watched).
+ * Never more than episodeCount (a show numbered across seasons).
+ */
+export function airedEpisodeCounts(
+  show: {
+    seasons: { seasonNumber: number; episodeCount: number; airDate?: string | null }[];
+    lastAired: { season: number; episode: number } | null;
+    nextToAir?: { season: number; episode: number } | null;
+  },
+  today: string,
+): Record<number, number> {
+  const airedSeasons = new Set(airedSeasonNumbers(show, today));
+  const last = show.lastAired;
+  const next = show.nextToAir;
+  const out: Record<number, number> = {};
+  for (const s of show.seasons) {
+    let n: number;
+    if (s.seasonNumber < 1) n = s.episodeCount;
+    else if (!airedSeasons.has(s.seasonNumber)) n = 0;
+    else if (last && last.season === s.seasonNumber) n = last.episode;
+    else if (next && next.season === s.seasonNumber) n = next.episode - 1;
+    else n = s.episodeCount;
+    out[s.seasonNumber] = Math.max(0, Math.min(n, s.episodeCount));
+  }
+  return out;
+}
+
+/**
  * Fully watched: every aired regular episode logged (the marking's own
  * definition: seasonCounts, so specials and unaired episodes never count).
  * Nothing aired is never fully watched. For a show pass every aired regular

@@ -44,6 +44,7 @@ import { showSeasonText } from "@/lib/seasonTitle";
 import { CrumbLink } from "@/components/ui/CrumbLink";
 import RatingButton from "@/components/RatingButton";
 import { lastAiredDate, ratingFor, remainingEpisodes } from "@/lib/ratingState";
+import { aired } from "@/lib/showLog";
 
 export const dynamic = "force-dynamic";
 
@@ -124,6 +125,15 @@ export default async function SeasonPage({
       .filter((w) => w.seasonNumber === seasonNumber)
       .map((w) => w.episodeNumber),
   ).size;
+  // "N of M watched" counts against the aired episodes (by their air dates,
+  // as seasonDone does; specials, or episodes that failed to load: TMDB's
+  // full count), so a caught-up season still airing reads Watched. The show
+  // page's season list derives the same from the show detail
+  // (airedEpisodeCounts).
+  const airedHere =
+    seasonNumber >= 1 && episodes
+      ? episodes.filter((e) => aired(e.airDate, todayIso())).length
+      : season.episodeCount;
 
   // Neighbouring seasons in the show's own order (specials last).
   const index = show.seasons.indexOf(season);
@@ -195,7 +205,7 @@ export default async function SeasonPage({
                 </span>
                 <SeasonProgress
                   watchedCount={watchedHere}
-                  episodeCount={season.episodeCount}
+                  episodeCount={airedHere}
                 />
               </div>
               {state.signedIn && (

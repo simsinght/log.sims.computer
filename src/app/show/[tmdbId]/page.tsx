@@ -53,7 +53,7 @@ import { Page } from "@/components/ui/Page";
 import { sectionHeading } from "@/components/ui/headings";
 import PosterLightbox from "@/components/PosterLightbox";
 import RatingButton from "@/components/RatingButton";
-import { airedSeasonNumbers } from "@/lib/showLog";
+import { airedEpisodeCounts, airedSeasonNumbers } from "@/lib/showLog";
 import { ratingFor } from "@/lib/ratingState";
 
 export const dynamic = "force-dynamic";
@@ -371,6 +371,7 @@ export default async function ShowPage({
                 tmdbId={show.tmdbId}
                 seasons={listedSeasons}
                 watched={state.watched}
+                aired={airedEpisodeCounts(show, todayIso())}
               />
             )}
           </section>

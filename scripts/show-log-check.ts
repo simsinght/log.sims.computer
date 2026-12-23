@@ -98,6 +98,32 @@ console.log("aired seasons when specials air too");
   check("…and the slider offers (and marks) seasons 1-2 only", counts.map((c) => c.season).join() === "1,2" && L.toMark(counts, 2) === 2);
 }
 
+console.log("the season list's aired counts (N of M watched)");
+{
+  const today = "2026-12-21";
+  const s = (seasonNumber: number, episodeCount: number, airDate: string | null) => ({ seasonNumber, episodeCount, airDate });
+  // Season 2 airing (5 of 10 out), season 3 announced with episodes listed.
+  const seasons = [s(1, 8, "2024-01-01"), s(2, 10, "2026-11-20"), s(3, 6, "2027-03-01"), s(0, 3, "2023-01-01")];
+  const counts = (lastAired: { season: number; episode: number } | null, nextToAir: { season: number; episode: number } | null = null, list = seasons) =>
+    L.airedEpisodeCounts({ seasons: list, lastAired, nextToAir }, today);
+  const airing = counts({ season: 2, episode: 5 }, { season: 2, episode: 6 });
+  check("airing season: its aired episodes; earlier: all; unaired: none; specials: all", JSON.stringify(airing) === JSON.stringify({ 0: 3, 1: 8, 2: 5, 3: 0 }), airing);
+  const special = counts({ season: 0, episode: 3 }, { season: 2, episode: 6 });
+  check("a special aired last: the next episode bounds its season", special[1] === 8 && special[2] === 5 && special[3] === 0, special);
+  const between = counts({ season: 0, episode: 3 }, { season: 3, episode: 1 }, [s(1, 8, "2024-01-01"), s(2, 10, "2025-01-01"), s(3, 6, "2027-03-01")]);
+  check("a special between seasons: the finished seasons whole, the next none", between[1] === 8 && between[2] === 10 && between[3] === 0, between);
+  check("nothing aired: none", counts(null)[1] === 0);
+  check("never over the season's count (numbering across seasons)", counts({ season: 2, episode: 14 })[2] === 10);
+  const fs = await import("node:fs");
+  const list = fs.readFileSync(new URL("../src/components/SeasonList.tsx", import.meta.url), "utf8");
+  const showPage = fs.readFileSync(new URL("../src/app/show/[tmdbId]/page.tsx", import.meta.url), "utf8");
+  const seasonPage = fs.readFileSync(new URL("../src/app/show/[tmdbId]/season/[season]/page.tsx", import.meta.url), "utf8");
+  check("the list's progress and the season page's count aired episodes",
+    /episodeCount=\{aired\[season\.seasonNumber\] \?\? season\.episodeCount\}/.test(list) &&
+    /aired=\{airedEpisodeCounts\(show, todayIso\(\)\)\}/.test(showPage) &&
+    /episodeCount=\{airedHere\}/.test(seasonPage));
+}
+
 // --- an in-memory PDS behind a fake agent ------------------------------------
 const DID = "did:plc:showlogcheck";
 const repo = new Map<string, Record<string, unknown>>();
