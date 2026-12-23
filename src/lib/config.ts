@@ -20,9 +20,13 @@
  *   build time.
  * - src/components/ServiceWorkerRegister.tsx: NODE_ENV, inlined into the
  *   client bundle.
+ * - src/lib/env.ts: NODE_ENV (isProduction, re-exported below), the one
+ *   accessor client code may import.
  *
- * No imports, erasable TS: the middleware, client-shared modules and the
- * strip-types checks can all load it.
+ * Server code only: client modules import src/lib/env.ts instead (this
+ * file's accessors name server secrets such as TMDB_API_KEY). One import
+ * (./env.ts), erasable TS: the middleware and the strip-types checks can
+ * load it.
  */
 type Env = Record<string, string | undefined>;
 
@@ -47,11 +51,9 @@ export function envStr(name: string, fallback: string, env: Env = process.env): 
 
 // --- set by Node / Next ---------------------------------------------------------
 
-/** NODE_ENV=production (next build, next start, the container): secure cookies. */
-export function isProduction(): boolean {
-  // The literal process.env.NODE_ENV, which Next inlines at build time.
-  return process.env.NODE_ENV === "production";
-}
+// NODE_ENV=production: defined in the client-safe src/lib/env.ts (a client
+// module imports it from there, never from here).
+export { isProduction } from "./env.ts";
 
 // --- required in production -------------------------------------------------------
 

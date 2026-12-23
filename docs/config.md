@@ -70,7 +70,7 @@ file. It also fails when the code reads a name this table doesn't list. Producti
 
 | Name | What it is | Read in |
 | --- | --- | --- |
-| `NODE_ENV` | `production` under `next build` / `next start` / the container; `development` under `next dev`. Gates secure cookies, the service worker, the debug routes and the session-secret rule | `config.ts` `isProduction()` (cookies); `src/lib/sessionOptions.ts`, `src/lib/debugRoutes.ts`; inlined in `src/components/ServiceWorkerRegister.tsx` |
+| `NODE_ENV` | `production` under `next build` / `next start` / the container; `development` under `next dev`. Gates secure cookies, the service worker, the debug routes and the session-secret rule | `src/lib/env.ts` `isProduction()` (cookies; re-exported by `config.ts`, and the one accessor client code imports); `src/lib/sessionOptions.ts`, `src/lib/debugRoutes.ts`; inlined in `src/components/ServiceWorkerRegister.tsx` |
 | `NEXT_PHASE` | `phase-production-build` during `next build` (the session-secret rule doesn't apply there) | `src/lib/sessionOptions.ts` |
 | `NEXT_RUNTIME` | `nodejs` or `edge`; instrumentation starts the server subsystems on `nodejs` only | `src/instrumentation.ts` |
 | `TVLOG_BUILD_ID` | Generated per `next build` in `next.config.ts` and inlined; can be preset to pin it | `next.config.ts`, `src/lib/offlineHeaders.ts`, `config.ts` `buildInfo()` |

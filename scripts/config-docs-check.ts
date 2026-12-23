@@ -37,6 +37,7 @@ const PATTERNS = [
 // lists as read elsewhere on purpose (src/lib/config.ts header).
 const ENV_READERS = new Set([
   "src/lib/config.ts",
+  "src/lib/env.ts",
   "src/lib/sessionOptions.ts",
   "src/lib/debugRoutes.ts",
   "src/instrumentation.ts",
