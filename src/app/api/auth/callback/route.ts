@@ -4,6 +4,7 @@ import { isFirstSignIn } from "@/lib/welcome";
 import { Agent } from "@atproto/api";
 import { getOAuthClient, resolveCallbackClient } from "@/lib/atproto/oauth";
 import { decodeSignInState, shouldRetryBasic } from "@/lib/atproto/grantFallback";
+import { oauthErrorCode, oauthErrorFields } from "@/lib/atproto/oauthErrorReason";
 import { resolveIdentity } from "@/lib/atproto/identity";
 import { initSpacesForSession } from "@/lib/atproto/spaces";
 import { refreshSessionMode } from "@/lib/atproto/diaryMode";
@@ -185,12 +186,9 @@ export async function GET(request: NextRequest) {
       NextResponse.redirect(new URL(next, origin), { status: 302 }),
     );
   } catch (err) {
-    const e = err as { status?: number; error?: string; message?: string };
-    console.error("[callback] oauth callback failed", {
-      status: e?.status,
-      error: e?.error,
-      message: e?.message,
-    });
+    // A reason and status only: the error's message can name the handle,
+    // the PDS or the issuer (src/lib/atproto/oauthErrorReason.ts).
+    console.error("[callback] oauth callback failed", oauthErrorFields(err));
     // A full-grant sign-in the account's server turned down after the
     // redirect: start the same sign-in again with the basic grant (notes then
     // stay Public until a later "Sign in" for Friends / Private). Not for
@@ -198,7 +196,7 @@ export async function GET(request: NextRequest) {
     const failed = decodeSignInState((err as { state?: unknown })?.state as string | undefined);
     if (shouldRetryBasic(params.get("error"), failed, !!upgradeDid)) {
       console.warn("[callback] full grant refused after redirect; retrying with the basic grant", {
-        error: params.get("error"),
+        error: oauthErrorCode(params.get("error")),
       });
       const retry = new URLSearchParams({ handle: failed.retry, basic: "1" });
       const next = safeNextPath(request.cookies.get(NEXT_COOKIE)?.value);

@@ -31,6 +31,7 @@ import {
   clientScopes,
 } from "@/lib/atproto/scopes";
 import { singleton } from "@/lib/singleton";
+import { oauthErrorFields } from "@/lib/atproto/oauthErrorReason";
 import {
   encodeSignInState,
   isGrantRefusal,
@@ -338,10 +339,11 @@ export async function authorizeWithFallback(
       return await client.authorize(input, { ...extra, scope: attempts[i] });
     } catch (err) {
       if (!isInvalidScope(err) || i === attempts.length - 1) throw err;
+      // Never the error_description: free text from the account's server.
       console.warn("[oauth] scope refused; retrying with the next scope", {
         tag,
         attempt: i + 1,
-        description: (err as { errorDescription?: unknown }).errorDescription,
+        ...oauthErrorFields(err),
       });
     }
   }
@@ -370,9 +372,7 @@ export async function authorizeSignIn(
       return { url, tag: "spaces" };
     } catch (err) {
       if (!isGrantRefusal(err)) throw err;
-      console.warn("[oauth] full grant refused; signing in with the basic grant", {
-        description: (err as { errorDescription?: unknown }).errorDescription,
-      });
+      console.warn("[oauth] full grant refused; signing in with the basic grant", oauthErrorFields(err));
     }
   }
   const url = await authorizeWithFallback("default", input, origin, {

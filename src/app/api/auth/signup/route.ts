@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authorizeSignIn } from "@/lib/atproto/oauth";
+import { oauthErrorFields } from "@/lib/atproto/oauthErrorReason";
 import { requestOrigin } from "@/lib/requestOrigin";
 import { NEXT_COOKIE, UPGRADE_COOKIE, safeNextPath } from "@/lib/authGate";
 import { tiers } from "@/lib/tiers/server";
@@ -70,12 +71,11 @@ export async function GET(request: NextRequest) {
     res.cookies.delete({ name: UPGRADE_COOKIE, path: "/api/auth/" });
     return res;
   } catch (err) {
-    const e = err as { status?: number; error?: string; message?: string };
+    // A reason and status only, never the error's message
+    // (src/lib/atproto/oauthErrorReason.ts).
     console.error("[signup] authorize failed", {
       provider: provider.id,
-      status: e?.status,
-      error: e?.error,
-      message: e?.message,
+      ...oauthErrorFields(err),
     });
     return back(origin, `signup=${encodeURIComponent(provider.id)}`);
   }

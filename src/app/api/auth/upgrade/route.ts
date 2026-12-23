@@ -10,7 +10,7 @@ import {
   safeNextPath,
   loginPath,
 } from "@/lib/authGate";
-import { errFields } from "@/lib/errors";
+import { oauthErrorFields } from "@/lib/atproto/oauthErrorReason";
 import { isProduction } from "@/lib/config";
 
 export const runtime = "nodejs";
@@ -73,7 +73,7 @@ export async function POST(request: Request) {
     res.cookies.set(NEXT_COOKIE, next, cookie);
     return res;
   } catch (err) {
-    console.error("[upgrade] authorize failed", errFields(err));
+    console.error("[upgrade] authorize failed", oauthErrorFields(err));
     return toSettings("error", origin);
   }
 }

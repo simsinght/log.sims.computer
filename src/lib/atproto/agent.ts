@@ -14,7 +14,8 @@ import {
   sessionIsGone,
 } from "@/lib/atproto/restoreErrors";
 import { count } from "@/lib/metrics/counters";
-import { errFields } from "@/lib/errors";
+import { errName } from "@/lib/errors";
+import { oauthErrorFields } from "@/lib/atproto/oauthErrorReason";
 import { noteImportVisit } from "@/lib/import/visit";
 import {
   forgetPasswordSession,
@@ -48,14 +49,14 @@ export const getAuthedAgent = cache(async function getAuthedAgent(): Promise<Age
         // answering 5xx): the stored session is still there, so the cookie
         // stays and the caller shows "try again" (/api/auth/expired).
         // Clearing it here used to sign people out over a blip.
-        console.error("[agent] oauth session restore failed; keeping the session", { kind, ...errFields(err) });
+        console.error("[agent] oauth session restore failed; keeping the session", { kind, ...oauthErrorFields(err) });
         throw new SessionUnavailableError(kind, { cause: err });
       }
       // A cookie the server can't back is a signed-out user, not an error:
       // the session was revoked or its refresh refused, or (without
       // TVLOG_DATA_DIR) the in-memory store was wiped by a restart ("session
       // was deleted by another process" on restore).
-      console.error("[agent] oauth session restore failed; treating as signed out", { kind, ...errFields(err) });
+      console.error("[agent] oauth session restore failed; treating as signed out", { kind, ...oauthErrorFields(err) });
       try {
         session.destroy();
         count(`auth.cookieCleared.${kind}`);
@@ -96,7 +97,8 @@ export const getAuthedAgent = cache(async function getAuthedAgent(): Promise<Age
       if (agent.session) throw err;
       console.error(
         "[agent] app-password session resume failed; treating as signed out",
-        errFields(err),
+        // The name, status and XRPC code: a PDS's message can name the account.
+        { error: errName(err) },
       );
       try {
         session.destroy();

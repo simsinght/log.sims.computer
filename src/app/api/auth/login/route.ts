@@ -14,6 +14,7 @@ import { requestOrigin } from "@/lib/requestOrigin";
 import { NEXT_COOKIE, UPGRADE_COOKIE, loginErrorPath, safeNextPath } from "@/lib/authGate";
 import { tiers } from "@/lib/tiers/server";
 import { isProduction } from "@/lib/config";
+import { oauthErrorFields } from "@/lib/atproto/oauthErrorReason";
 
 export const runtime = "nodejs";
 
@@ -123,18 +124,12 @@ function loginError(code: string, origin: string, next?: string | null): NextRes
   });
 }
 
-// Classify the identifier without logging the raw value (a handle/DID/PDS URL
-// can be privacy-relevant). For a URL we keep only the host.
-function identifierShape(identifier: string): { shape: string; host?: string } {
-  if (identifier.startsWith("did:")) return { shape: "did" };
-  if (/^https?:\/\//i.test(identifier)) {
-    try {
-      return { shape: "url", host: new URL(identifier).host };
-    } catch {
-      return { shape: "url" };
-    }
-  }
-  return { shape: "handle" };
+// Classify the identifier without logging the raw value (a handle, DID or
+// PDS URL, its host included, can be privacy-relevant).
+function identifierShape(identifier: string): "did" | "url" | "handle" {
+  if (identifier.startsWith("did:")) return "did";
+  if (/^https?:\/\//i.test(identifier)) return "url";
+  return "handle";
 }
 
 // Accepts a handle (you.bsky.social / sim.pds.sims.computer), a DID
@@ -195,12 +190,11 @@ async function startLogin(identifier: string | null, next: string | null, basicO
     res.cookies.delete({ name: UPGRADE_COOKIE, path: "/api/auth/" });
     return res;
   } catch (err) {
-    const e = err as { status?: number; error?: string; message?: string };
+    // A reason and status only: the error's message names the handle, the
+    // PDS or the issuer (src/lib/atproto/oauthErrorReason.ts).
     console.error("[login] authorize failed", {
-      ...identifierShape(value),
-      status: e?.status,
-      error: e?.error,
-      message: e?.message,
+      shape: identifierShape(value),
+      ...oauthErrorFields(err),
     });
     return loginError("resolve", origin, next);
   }
