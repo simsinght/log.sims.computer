@@ -6,6 +6,8 @@
  *  - /api/follow and /api/debug/{discover,record}: an account server that
  *    can't be reached to restore the session is withAuth's 503, not a bare
  *    500, and every other answer (and its order) is as before.
+ *  - /api/import/start: a body that isn't a JSON object is a 400, not a
+ *    silent scope "all".
  * No network (fetch is stubbed to fail), no accounts. Run:
  * node scripts/api-guards-check.ts (Node >= 22.18). Exits non-zero on any
  * failure.
@@ -153,6 +155,38 @@ console.log("no route restores the session by hand any more");
   const files = fs.readdirSync(dir, { recursive: true }).map(String).filter((f) => /route\.tsx?$/.test(f));
   const raw = files.filter((f) => /await authedAgent\(\)/.test(fs.readFileSync(new URL(f, dir), "utf8")));
   check("routes use withAuth or authedAgentOrResponse, never a bare authedAgent()", raw.length === 0, raw);
+}
+
+console.log("/api/import/start: bad bodies are a 400");
+{
+  const route = await import("../src/app/api/import/start/route.ts");
+  g.__tvlogFakeAgent = fakeAgent("did:plc:importstartaaaaaaaaaaaa");
+  const post = (body?: string) =>
+    route.POST(
+      new NextRequest("https://tv.example.com/api/import/start", {
+        method: "POST",
+        ...(body === undefined ? {} : { body, headers: { "content-type": "application/json" } }),
+      })
+    );
+  for (const [label, body] of [
+    ["malformed JSON", "{scope:"],
+    ["null", "null"],
+    ["a string", JSON.stringify("all")],
+    ["an array", JSON.stringify([{ scope: "all" }])],
+    ["no body at all", undefined],
+  ] as const) {
+    const a = await answer(await post(body));
+    check(`${label}: 400 Invalid JSON body`, a.status === 400 && a.error === "Invalid JSON body", a);
+  }
+  const bogus = await answer(await post(JSON.stringify({ scope: "everything" })));
+  check("an unknown scope: still 400 Invalid scope", bogus.status === 400 && bogus.error === "Invalid scope", bogus);
+  for (const body of [{}, { scope: "all" }, { scope: "lists" }, { scope: "ratings" }]) {
+    const a = await answer(await post(JSON.stringify(body)));
+    check(`${JSON.stringify(body)}: past the body check (not a 400)`, a.status !== 400, a);
+  }
+  const settings = (await import("node:fs")).readFileSync(new URL("../src/components/SettingsImport.tsx", import.meta.url), "utf8");
+  check("Settings, its one caller, always sends { scope }", /apiFetch\("\/api\/import\/start", \{ method: "POST", json: \{ scope \} \}\)/.test(settings));
+  g.__tvlogFakeAgent = null;
 }
 
 if (failures) {
