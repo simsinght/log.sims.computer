@@ -42,10 +42,10 @@ export function Sheet({
 }) {
   useScrollLock(true, panelRef);
 
-  // While a sheet is open, <html> carries `sheet-open`: on phones the root
-  // canvas (whatever iOS paints outside or behind the page, e.g. around the
-  // keyboard) is then the sheet's grey, while <body> still paints the page's
-  // own #0a0a0a (globals.css). `?kbdebug=1` swaps in loud diagnostic colours.
+  // While a sheet is open, <html> carries `sheet-open`: on phones <body> is
+  // then the sheet's grey, which is what iOS Safari shows behind its
+  // keyboard and bars (globals.css). `?kbdebug=1` swaps in loud diagnostic
+  // colours.
   useLayoutEffect(() => {
     openSheets += 1;
     document.documentElement.classList.add("sheet-open");

@@ -5,10 +5,10 @@
  * debugger to. Off unless the URL has `?kbdebug=1` or `?kbdebug=2` (kept for
  * the tab in sessionStorage; `?kbdebug=0` turns it off). Inert otherwise.
  *
- *  1: while a sheet is open, loud layer colours (html red, body blue, the
- *     panel's tail green, theme-color magenta; globals.css `.kbdebug-1`)
- *     in place of the sheet-open canvas colour, plus the readout.
- *  2: the readout only, with the normal colours.
+ *  1: while a sheet is open, loud layer colours (html red, body blue,
+ *     theme-color magenta; globals.css `.kbdebug-1`) in place of the
+ *     sheet-open body colour, plus the readout.
+ *  2: the readout only, with the normal colours (sheet-open included).
  *
  * The readout is a small monospace block at the top of the panel, written by
  * useSheetKeyboard on the events it already measures on.
