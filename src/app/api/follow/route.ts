@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { authedAgent, errorJson, notAuthenticated, readJson } from "@/lib/route";
+import { authedAgentOrResponse, errorJson, readJson } from "@/lib/route";
 import { deleteFollow, putFollow } from "@/lib/atproto/follows";
 import { followErrorResponse } from "@/lib/followApi";
 import { parseFollowSubject } from "@/lib/follows";
@@ -24,8 +24,8 @@ export const runtime = "nodejs";
  * else keeps working on such a session.
  */
 async function write(did: unknown, op: "put" | "delete"): Promise<Response> {
-  const agent = await authedAgent();
-  if (!agent) return notAuthenticated();
+  const agent = await authedAgentOrResponse();
+  if (agent instanceof Response) return agent;
   const parsed = parseFollowSubject(did, agent.did);
   if (!parsed.ok) return errorJson(parsed.error);
   let rkey: string;

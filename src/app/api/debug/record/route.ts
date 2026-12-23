@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { authedAgent, errorJson, notAuthenticated } from "@/lib/route";
+import { authedAgentOrResponse, errorJson } from "@/lib/route";
 import { WATCH_COLLECTION, listAllRecords } from "@/lib/atproto/records";
 import { debugRoutesEnabled } from "@/lib/debugRoutes";
 
@@ -16,8 +16,8 @@ function sortKey(value: Record<string, unknown>): string {
 export async function GET(request: NextRequest) {
   // Also refused in the middleware, before the sign-in gate.
   if (!debugRoutesEnabled()) return errorJson("Not found", 404);
-  const agent = await authedAgent();
-  if (!agent) return notAuthenticated();
+  const agent = await authedAgentOrResponse();
+  if (agent instanceof Response) return agent;
   const did = agent.did;
 
   const url = new URL(request.url);

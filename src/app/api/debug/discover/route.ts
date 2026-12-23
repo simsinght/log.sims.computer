@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { authedAgent, errorJson, notAuthenticated } from "@/lib/route";
+import { authedAgentOrResponse, errorJson } from "@/lib/route";
 import { debugRoutesEnabled } from "@/lib/debugRoutes";
 import { getSession } from "@/lib/session";
 import { resolveRouting } from "@/lib/atproto/routing";
@@ -18,8 +18,8 @@ export const runtime = "nodejs";
  */
 export async function GET(request: Request) {
   if (!debugRoutesEnabled()) return errorJson("Not found", 404);
-  const agent = await authedAgent();
-  if (!agent) return notAuthenticated();
+  const agent = await authedAgentOrResponse();
+  if (agent instanceof Response) return agent;
   const session = await getSession();
   if (new URL(request.url).searchParams.get("fresh") === "1") forgetDiscoverRow(agent.did);
   const routing = await resolveRouting(agent, session);

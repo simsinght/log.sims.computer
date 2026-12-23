@@ -32,6 +32,24 @@ export async function authedAgent(): Promise<AuthedAgent | null> {
 }
 
 /**
+ * The signed-in account's agent, or the answer when there is none: 401
+ * signed out, 503 when the account's server couldn't be reached to restore
+ * the session (still signed in: try again). What withAuth uses; a route that
+ * must check something before the session (a body, a gate) calls it itself.
+ */
+export async function authedAgentOrResponse(): Promise<AuthedAgent | Response> {
+  let agent: AuthedAgent | null;
+  try {
+    agent = await authedAgent();
+  } catch (err) {
+    // The account's server couldn't be reached: still signed in, try again.
+    if (isSessionUnavailable(err)) return errorJson("Couldn't reach your account's server. Try again.", 503);
+    throw err;
+  }
+  return agent ?? notAuthenticated();
+}
+
+/**
  * A route handler that needs a signed-in account: 401 first, otherwise the
  * handler with the agent. `ctx` is Next's second argument (dynamic params).
  */
@@ -45,15 +63,8 @@ export function withAuth<Ctx>(
   handler: (agent: AuthedAgent, request: NextRequest, ctx: Ctx) => Promise<Response>,
 ): (request: NextRequest, ctx: Ctx) => Promise<Response> {
   return async (request, ctx) => {
-    let agent: AuthedAgent | null;
-    try {
-      agent = await authedAgent();
-    } catch (err) {
-      // The account's server couldn't be reached: still signed in, try again.
-      if (isSessionUnavailable(err)) return errorJson("Couldn't reach your account's server. Try again.", 503);
-      throw err;
-    }
-    if (!agent) return notAuthenticated();
+    const agent = await authedAgentOrResponse();
+    if (agent instanceof Response) return agent;
     return handler(agent, request, ctx);
   };
 }
