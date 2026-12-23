@@ -28,7 +28,7 @@ export const GET = withAuth<{ params: Promise<{ actor: string }> }>(async (_agen
   if (typeof did !== "string") return did;
   const r = await personHistoryPage(did, cursor, filter);
   if (!r.ok) {
-    return r.reason === "slow-down" ? errorJson(SLOW_DOWN_MESSAGE, 429) : errorJson("Unavailable", 502);
+    return r.reason === "slow-down" ? errorJson(SLOW_DOWN_MESSAGE, 429) : errorJson("Unavailable", 503);
   }
   return NextResponse.json(r.page, NO_STORE);
 });

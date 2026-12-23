@@ -19,6 +19,6 @@ export const GET = withAuth<{ params: Promise<{ actor: string }> }>(async (_agen
     return NextResponse.json({ tags: publicHistoryTags(store, did) }, NO_STORE);
   } catch (err) {
     console.error("[person] tags failed", errFields(err));
-    return errorJson("Unavailable", 502);
+    return errorJson("Unavailable", 503);
   }
 });

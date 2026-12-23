@@ -28,6 +28,6 @@ export const GET = withAuth<{ params: Promise<{ actor: string }> }>(async (_agen
     return NextResponse.json(withSeasonRatings(did, await publicSeasonsPage(store, did, cursor, filter)), NO_STORE);
   } catch (err) {
     console.error("[person] seasons page failed", errFields(err));
-    return errorJson("Unavailable", 502);
+    return errorJson("Unavailable", 503);
   }
 });

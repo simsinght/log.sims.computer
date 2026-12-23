@@ -20,6 +20,6 @@ export const GET = withAuth<{ params: Promise<{ actor: string }> }>(async (_agen
     return NextResponse.json({ ...((await historyGenres(did)) ?? { genres: [], names: {} }), ratings: ratingsIndexed(did), favorites: favoritesIndexed(did) }, NO_STORE);
   } catch (err) {
     console.error("[person] genres failed", errFields(err));
-    return errorJson("Unavailable", 502);
+    return errorJson("Unavailable", 503);
   }
 });
