@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { addShowToList, ListError, removeShowFromList } from "@/lib/atproto/lists";
-import { errorJson, errorResponse, parseTmdbId, readJson, trimmedString, withAuth } from "@/lib/route";
+import { errorJson, errorResponse, parseTmdbId, readJsonObject, trimmedString, withAuth } from "@/lib/route";
 
 export const runtime = "nodejs";
 
@@ -12,7 +12,7 @@ type Params = { params: Promise<{ rkey: string }> };
  */
 export const POST = withAuth<Params>(async (agent, request, { params }) => {
   const { rkey } = await params;
-  const body = await readJson<{ tmdbId?: unknown; title?: unknown }>(request);
+  const body = await readJsonObject<{ tmdbId?: unknown; title?: unknown }>(request);
   if (body instanceof Response) return body;
   const tmdbId = parseTmdbId(body.tmdbId);
   if (tmdbId === null) return errorJson("Invalid tmdbId");

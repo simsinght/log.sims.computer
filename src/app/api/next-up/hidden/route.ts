@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { errorJson, parseTmdbId, readJson, withAuth, type AuthedAgent } from "@/lib/route";
+import { errorJson, parseTmdbId, readJsonObject, withAuth, type AuthedAgent } from "@/lib/route";
 import { setNextUpHidden } from "@/lib/atproto/records";
 import { upstreamError } from "@/lib/apiErrors";
 import { count } from "@/lib/metrics/counters";
@@ -25,7 +25,7 @@ async function set(agent: AuthedAgent, tmdbId: number, hidden: boolean) {
 }
 
 export const POST = withAuth(async (agent, request) => {
-  const body = await readJson<{ tmdbId?: unknown }>(request);
+  const body = await readJsonObject<{ tmdbId?: unknown }>(request);
   if (body instanceof Response) return body;
   const tmdbId = parseTmdbId(body.tmdbId);
   if (tmdbId === null) return errorJson("Invalid tmdbId");

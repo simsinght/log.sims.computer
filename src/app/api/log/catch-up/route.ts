@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { parseNewWhen } from "@/lib/watchEdit";
-import { errorJson, readJson, trimmedString, withAuth } from "@/lib/route";
+import { errorJson, readJsonObject, trimmedString, withAuth } from "@/lib/route";
 import { getSession } from "@/lib/session";
 import { resolveRouting } from "@/lib/atproto/routing";
 import {
@@ -79,7 +79,7 @@ function positionOf(c: { season: number; episode: number } | undefined) {
 export const POST = withAuth(async (agent, request) => {
   const did = agent.did;
 
-  const body = await readJson<CatchUpBody>(request);
+  const body = await readJsonObject<CatchUpBody>(request);
   if (body instanceof Response) return body;
 
   const tmdbId = requiredInt(body.tmdbId, 1);

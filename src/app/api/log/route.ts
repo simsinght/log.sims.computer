@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { checkNote, parseNewWhen } from "@/lib/watchEdit";
-import { errorJson, errorResponse, parseTmdbId, readJson, trimmedString, withAuth } from "@/lib/route";
+import { errorJson, errorResponse, parseTmdbId, readJsonObject, trimmedString, withAuth } from "@/lib/route";
 import { getSession } from "@/lib/session";
 import { resolveRouting } from "@/lib/atproto/routing";
 import {
@@ -63,7 +63,7 @@ function optionalInt(raw: unknown): number | undefined {
 export const POST = withAuth(async (agent, request) => {
   const did = agent.did;
 
-  const body = await readJson<LogBody>(request);
+  const body = await readJsonObject<LogBody>(request);
   if (body instanceof Response) return body;
 
   const tmdbId = parseTmdbId(body.tmdbId);

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { errFields } from "@/lib/errors";
-import { errorJson, readJson, withAuth, type AuthedAgent } from "@/lib/route";
+import { errorJson, readJsonObject, withAuth, type AuthedAgent } from "@/lib/route";
 import { getSession } from "@/lib/session";
 import {
   addSpaceMember,
@@ -116,7 +116,7 @@ export const POST = withAuth(async (agent, request) => {
     );
   }
 
-  const body = await readJson<{ action?: unknown; space?: unknown; identifier?: unknown; did?: unknown }>(request);
+  const body = await readJsonObject<{ action?: unknown; space?: unknown; identifier?: unknown; did?: unknown }>(request);
   if (body instanceof Response) return body;
 
   const action = typeof body.action === "string" ? body.action : "";

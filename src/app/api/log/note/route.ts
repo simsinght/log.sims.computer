@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { errorJson, errorResponse, readJson, withAuth } from "@/lib/route";
+import { errorJson, errorResponse, readJsonObject, withAuth } from "@/lib/route";
 import { getSession } from "@/lib/session";
 import { resolveRouting } from "@/lib/atproto/routing";
 import { recordWatchWrite } from "@/lib/watchIndex";
@@ -74,7 +74,7 @@ export const GET = withAuth(async (agent) => {
 export const PUT = withAuth(async (agent, request) => {
   const did = agent.did;
 
-  const body = await readJson<{ rkey?: unknown; note?: unknown; noteVisibility?: unknown }>(request);
+  const body = await readJsonObject<{ rkey?: unknown; note?: unknown; noteVisibility?: unknown }>(request);
   if (body instanceof Response) return body;
 
   const rkey = typeof body.rkey === "string" ? body.rkey : "";

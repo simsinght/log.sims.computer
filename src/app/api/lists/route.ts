@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { upstreamError } from "@/lib/apiErrors";
 import { addShowToList, createList, ListError } from "@/lib/atproto/lists";
-import { errorJson, errorResponse, parseTmdbId, readJson, trimmedString, withAuth } from "@/lib/route";
+import { errorJson, errorResponse, parseTmdbId, readJsonObject, trimmedString, withAuth } from "@/lib/route";
 import { customLists, listMemberships } from "@/lib/appview/readers";
 import { getSession } from "@/lib/session";
 import { listHomeAccess } from "@/lib/ownLists";
@@ -39,7 +39,7 @@ export const GET = withAuth(async (agent, request) => {
 });
 
 export const POST = withAuth(async (agent, request) => {
-  const body = await readJson<{ name?: unknown; visibility?: unknown; tmdbId?: unknown; title?: unknown }>(request);
+  const body = await readJsonObject<{ name?: unknown; visibility?: unknown; tmdbId?: unknown; title?: unknown }>(request);
   if (body instanceof Response) return body;
   const tmdbId = body.tmdbId === undefined ? null : parseTmdbId(body.tmdbId);
   if (body.tmdbId !== undefined && tmdbId === null) return errorJson("Invalid tmdbId");

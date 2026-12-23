@@ -77,12 +77,10 @@ export async function readJson<T = unknown>(request: Request): Promise<T | Respo
 }
 
 /** Like readJson, but a body that is not a plain object (array, null, a number) is the same 400. */
-export async function readJsonObject(request: Request): Promise<Record<string, unknown> | Response> {
+export async function readJsonObject<T extends object = Record<string, unknown>>(request: Request): Promise<T | Response> {
   const body = await readJson(request);
   if (body instanceof Response) return body;
-  return typeof body === "object" && body !== null && !Array.isArray(body)
-    ? (body as Record<string, unknown>)
-    : invalidJson();
+  return typeof body === "object" && body !== null && !Array.isArray(body) ? (body as T) : invalidJson();
 }
 
 /** A domain error that carries its own answer: a status, and sometimes a `reauth` hint for the client. */

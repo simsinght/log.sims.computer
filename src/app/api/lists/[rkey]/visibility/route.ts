@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { isListRkey, ListError, moveState, setListHome } from "@/lib/atproto/lists";
-import { errorJson, errorResponse, readJson, withAuth } from "@/lib/route";
+import { errorJson, errorResponse, readJsonObject, withAuth } from "@/lib/route";
 import { parseListHome } from "@/lib/listHomes";
 import { getSession } from "@/lib/session";
 
@@ -22,7 +22,7 @@ type Params = { params: Promise<{ rkey: string }> };
  */
 export const POST = withAuth<Params>(async (agent, request, { params }) => {
   const { rkey } = await params;
-  const body = await readJson<{ visibility?: unknown }>(request);
+  const body = await readJsonObject<{ visibility?: unknown }>(request);
   if (body instanceof Response) return body;
   const home = parseListHome(body.visibility);
   if (!home.ok || !home.value) return errorJson("Invalid visibility");

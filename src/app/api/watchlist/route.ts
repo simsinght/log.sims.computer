@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { errorJson, parseTmdbId, readJson, trimmedString, withAuth } from "@/lib/route";
+import { errorJson, parseTmdbId, readJsonObject, trimmedString, withAuth } from "@/lib/route";
 import { getSession } from "@/lib/session";
 import { resolveRouting } from "@/lib/atproto/routing";
 import { addToWatchlist, removeFromWatchlist } from "@/lib/atproto/records";
@@ -8,7 +8,7 @@ import { upstreamError } from "@/lib/apiErrors";
 export const runtime = "nodejs";
 
 export const POST = withAuth(async (agent, request) => {
-  const body = await readJson<{ tmdbId?: unknown; title?: unknown }>(request);
+  const body = await readJsonObject<{ tmdbId?: unknown; title?: unknown }>(request);
   if (body instanceof Response) return body;
 
   const tmdbId = parseTmdbId(body.tmdbId);

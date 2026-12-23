@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { errorJson, errorResponse, readJson, withAuth } from "@/lib/route";
+import { errorJson, errorResponse, readJsonObject, withAuth } from "@/lib/route";
 import { getSession } from "@/lib/session";
 import {
   NOTES_MESSAGES,
@@ -27,7 +27,7 @@ export const runtime = "nodejs";
  * is; `message` is one plain line for the page.
  */
 export const POST = withAuth(async (agent, request) => {
-  const body = await readJson<{ visibility?: unknown }>(request);
+  const body = await readJsonObject<{ visibility?: unknown }>(request);
   if (body instanceof Response) return body;
   const session = await getSession();
 

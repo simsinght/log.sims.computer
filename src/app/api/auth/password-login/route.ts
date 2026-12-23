@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { establishPasswordSession } from "@/lib/atproto/passwordSession";
 import { passwordSignInAllowed } from "@/lib/debugRoutes";
-import { errorJson, readJson } from "@/lib/route";
+import { errorJson, readJsonObject } from "@/lib/route";
 
 export const runtime = "nodejs";
 
@@ -14,7 +14,7 @@ function notFound(): NextResponse {
 
 export async function POST(request: NextRequest) {
   const headerKey = request.headers.get("x-tvlog-password-key");
-  const body = await readJson<{ handle?: unknown; password?: unknown; key?: unknown }>(request);
+  const body = await readJsonObject<{ handle?: unknown; password?: unknown; key?: unknown }>(request);
   const bodyKey = !(body instanceof Response) && typeof body.key === "string" ? body.key : null;
   if (!passwordSignInAllowed(headerKey ?? bodyKey)) return notFound();
   if (body instanceof Response) return body;
