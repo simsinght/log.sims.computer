@@ -11,6 +11,7 @@
  * S1E1). When nothing after the earliest watched episode is left unwatched, the
  * show is caught up (null).
  */
+import { aired } from "./showLog.ts";
 
 export interface EpisodeRef {
   seasonNumber: number;
@@ -31,10 +32,6 @@ export interface SeasonEpisodeList {
 
 // An episode has aired once its YYYY-MM-DD air date is on or before today. A
 // missing air date counts as not aired.
-export function hasAired(airDate: string | null, today: string): boolean {
-  return airDate !== null && airDate <= today;
-}
-
 function compare(a: EpisodeRef, b: EpisodeRef): number {
   return a.seasonNumber !== b.seasonNumber
     ? a.seasonNumber - b.seasonNumber
@@ -81,7 +78,7 @@ export function pickNextEpisode(
         episodeNumber: ep.episodeNumber,
       };
       if (compare(ref, start) <= 0) continue;
-      if (!hasAired(ep.airDate, today)) continue;
+      if (!aired(ep.airDate, today)) continue;
       if (seen.has(`${ref.seasonNumber}-${ref.episodeNumber}`)) continue;
       if (best && compare(ref, best) >= 0) continue;
       best = { ...ref, name: ep.name, airDate: ep.airDate };

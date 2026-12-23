@@ -7,6 +7,7 @@
 import type { Agent } from "@atproto/api";
 import { ownRating } from "@/lib/appview/readers";
 import { errName } from "@/lib/errors";
+import { aired } from "@/lib/showLog";
 import type { RatingValue } from "@/components/RatingSheet";
 import type { RatingSubject } from "@/lib/ratings";
 
@@ -32,7 +33,7 @@ export function lastAiredDate(
   today: string,
 ): string | null {
   let last: string | null = null;
-  for (const e of episodes ?? []) if (e.airDate !== null && e.airDate <= today && (!last || e.airDate > last)) last = e.airDate;
+  for (const e of episodes ?? []) if (e.airDate !== null && aired(e.airDate, today) && (!last || e.airDate > last)) last = e.airDate;
   return last;
 }
 
@@ -45,5 +46,5 @@ export function remainingEpisodes(
 ): number {
   if (!episodes) return 0;
   const seen = new Set(watched.filter((w) => w.seasonNumber === season).map((w) => w.episodeNumber));
-  return episodes.filter((e) => e.airDate !== null && e.airDate <= today && !seen.has(e.episodeNumber)).length;
+  return episodes.filter((e) => aired(e.airDate, today) && !seen.has(e.episodeNumber)).length;
 }

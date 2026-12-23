@@ -12,6 +12,7 @@
  * so scripts/friends-check.ts loads it under Node's strip-types.
  */
 import { handleAsName } from "../displayName.ts";
+import { aired } from "../showLog.ts";
 
 export const NETWORK_COLLECTION = "at.stim.tv.log";
 
@@ -392,7 +393,7 @@ export function finishedSeasonEpisodes(
 ): number[] | null {
   if (season < 1 || !episodes || episodes.length === 0) return null;
   if (nextToAir && nextToAir.season === season) return null;
-  if (!episodes.every((e) => e.airDate !== null && e.airDate <= today)) return null;
+  if (!episodes.every((e) => aired(e.airDate, today))) return null;
   return [...new Set(episodes.map((e) => e.episodeNumber))].sort((a, b) => a - b);
 }
 
