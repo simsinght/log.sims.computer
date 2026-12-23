@@ -12,6 +12,7 @@ import WheelDatePicker, { type PickPrecision } from "@/components/WheelDatePicke
 import { Sheet, SheetClose, SheetHandle } from "@/components/ui/Sheet";
 import { ChevronDownIcon } from "@/components/ui/icons/ChevronDownIcon";
 import { apiFetch, readJson } from "@/lib/client/apiFetch";
+import { catchUpDryRun } from "@/lib/client/catchUpDryRun";
 import { dateRowLabel } from "@/lib/dateRowLabel";
 import { MAX_REVIEW_GRAPHEMES, ratingRkey, ratingSheetSave, starsLabel, type RatingSubject } from "@/lib/ratings";
 import { airDateNoon, toWatchWhen, type WatchPrecision } from "@/lib/watchDate";
@@ -198,10 +199,7 @@ export default function RatingSheet({
     let live = true;
     void (async () => {
       try {
-        const res = await apiFetch("/api/log/catch-up", {
-          method: "POST",
-          json: { tmdbId: subject.tmdbId, title, season: marking.seasonLabels[0], scope: "through", dryRun: true },
-        });
+        const res = await catchUpDryRun({ tmdbId: subject.tmdbId, title, season: marking.seasonLabels[0], scope: "through" });
         const body = await readJson<{ count: number }>(res);
         if (live && res.ok && typeof body.count === "number") setShowRemaining(body.count);
       } catch {

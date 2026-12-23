@@ -12,6 +12,9 @@
  *    the page reloads; server unreachable: the offline line.
  *  - the own profile's navigation payload (the profile button): the same
  *    rules, never for a refresh of the profile itself;
+ *  - writes offline: "not saved" and a toast; a catch-up dry run (a read
+ *    sent as a POST, marked x-tvlog-dry-run) is not a write: untouched, no
+ *    toast, not this device's last write;
  *  - optimized images: TMDB never re-fetched, avatars after a week, bounded
  *    by count and bytes, least recently used out first.
  * And the page side (src/lib/client/homeAge.ts): the home's age clock.
@@ -189,9 +192,9 @@ function makeWorker() {
       resultingClientId: clientId,
       clientId: "",
     });
-  const write = (p: string) =>
+  const write = (p: string, headers: Record<string, string> = {}) =>
     dispatch("fetch", {
-      request: { url: ORIGIN + p, method: "POST", mode: "cors", headers: new Headers() },
+      request: { url: ORIGIN + p, method: "POST", mode: "cors", headers: new Headers(headers) },
       clientId: "c1",
     });
   const payload = (p: string, from = "/", clientId = "c1") =>
@@ -377,6 +380,50 @@ console.log("never early");
   await w.settle();
   const res = await w.navigate("/");
   check("server looks down: the offline path (marked saved copy)", !isEarly(res) && timing(res).startsWith("tvlog-saved"), timing(res));
+}
+
+console.log("writes and dry runs");
+{
+  const w = await primed();
+  w.advance(MIN);
+  w.setRespond(() => "fail");
+  const res = await w.write("/api/log");
+  await w.settle();
+  const body = res ? await res.json() : null;
+  check("a write offline: 503 'not saved'", res?.status === 503 && body?.error === "You're offline — not saved", body);
+  check("...and the page is told to toast it", w.posted.some((p) => (p.message as { type?: string }).type === "tvlog:write-offline"), w.posted);
+}
+{
+  const w = await primed();
+  w.advance(MIN);
+  w.setRespond(() => "fail");
+  const res = await w.write("/api/log/catch-up", { "X-Tvlog-Dry-Run": "1" });
+  await w.settle();
+  check("a dry run offline is left to the network (no 'not saved' answer)", res === undefined, res?.status);
+  check("...no toast", w.posted.length === 0, w.posted);
+  check("...nothing sent from the worker", w.fetched.length === 0, w.fetched);
+  w.setRespond(() => page(ACCT_A, "home v2"));
+  const home = await w.navigate("/");
+  check("...and the saved home still opens early (not a write)", isEarly(home) && (await home!.text()) === "home v1");
+}
+{
+  const w = await primed();
+  w.advance(MIN);
+  w.setRespond(() => basic(new Response("{}", { status: 200, headers: { "content-type": "application/json" } })));
+  await w.write("/api/log/catch-up", { "X-Tvlog-Dry-Run": "1" });
+  await w.settle();
+  w.advance(MIN);
+  w.setRespond(() => page(ACCT_A, "home v2"));
+  const home = await w.navigate("/");
+  check("a dry run online is not this device's last write: the home opens early", isEarly(home) && (await home!.text()) === "home v1");
+  w.reset();
+  w.setRespond(() => basic(new Response("{}", { status: 200, headers: { "content-type": "application/json" } })));
+  await w.write("/api/log/catch-up");
+  await w.settle();
+  w.advance(MIN);
+  w.setRespond(() => page(ACCT_A, "home after catch-up"));
+  const after = await w.navigate("/");
+  check("...the real catch-up is: the home goes to the network", !isEarly(after) && (await after!.text()) === "home after catch-up");
 }
 
 console.log("background refresh outcomes");

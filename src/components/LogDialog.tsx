@@ -27,6 +27,7 @@ import {
 import { ChevronDownIcon } from "@/components/ui/icons/ChevronDownIcon";
 import { HeartIcon } from "@/components/ui/icons/HeartIcon";
 import { apiFetch, apiJson } from "@/lib/client/apiFetch";
+import { catchUpDryRun } from "@/lib/client/catchUpDryRun";
 import { tagEditBetween } from "@/lib/tagEdit";
 import { MAX_NOTE_GRAPHEMES, checkNote, graphemeCount } from "@/lib/watchEdit";
 import { tagSuggestions } from "@/lib/tags";
@@ -377,16 +378,12 @@ export default function LogDialog({
   useEffect(() => {
     if (knownGap !== null) return;
     let cancelled = false;
-    apiFetch("/api/log/catch-up", {
-      method: "POST",
-      json: {
-        tmdbId: target.tmdbId,
-        title: target.title,
-        season: target.season,
-        episode: target.episode,
-        watchedAt: new Date().toISOString(),
-        dryRun: true,
-      },
+    catchUpDryRun({
+      tmdbId: target.tmdbId,
+      title: target.title,
+      season: target.season,
+      episode: target.episode,
+      watchedAt: new Date().toISOString(),
     })
       .then((r) => (r.ok ? r.json() : { count: 0 }))
       .then((d: { count?: unknown }) => {
@@ -418,16 +415,12 @@ export default function LogDialog({
     }
     setCatchUpPlan({ state: "counting" });
     try {
-      const res = await apiFetch("/api/log/catch-up", {
-        method: "POST",
-        json: {
-          tmdbId: target.tmdbId,
-          title: target.title,
-          season: target.season,
-          episode: target.episode,
-          ...currentWhen(),
-          dryRun: true,
-        },
+      const res = await catchUpDryRun({
+        tmdbId: target.tmdbId,
+        title: target.title,
+        season: target.season,
+        episode: target.episode,
+        ...currentWhen(),
       });
       if (!res.ok) throw new Error("count failed");
       const data = (await res.json()) as {

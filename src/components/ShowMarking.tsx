@@ -3,7 +3,8 @@
 import { useEffect, useId, useState } from "react";
 import SeasonSlider from "@/components/SeasonSlider";
 import { ChevronDownIcon } from "@/components/ui/icons/ChevronDownIcon";
-import { apiFetch, readJson } from "@/lib/client/apiFetch";
+import { readJson } from "@/lib/client/apiFetch";
+import { catchUpDryRun } from "@/lib/client/catchUpDryRun";
 import type { WatchPrecision } from "@/lib/watchDate";
 import { clampStop, markingValueLabel, sliderFloor, toMark, watchedThrough, type SeasonCount } from "@/lib/showLog";
 import { plural } from "@/lib/format";
@@ -84,10 +85,7 @@ export default function ShowMarking({
     setCountsError(false);
     void (async () => {
       try {
-        const res = await apiFetch("/api/log/catch-up", {
-          method: "POST",
-          json: { tmdbId, title, season: lastSeason, scope: "through", dryRun: true },
-        });
+        const res = await catchUpDryRun({ tmdbId, title, season: lastSeason, scope: "through" });
         const body = await readJson<{ seasons: SeasonCount[]; max: number }>(res);
         if (!res.ok || !Array.isArray(body.seasons)) throw new Error(body.error ?? "Couldn't read the seasons");
         if (live) setCounts({ seasons: body.seasons, max: typeof body.max === "number" ? body.max : Infinity });

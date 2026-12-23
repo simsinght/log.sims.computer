@@ -22,10 +22,12 @@
 //     fetches (the profile button), not for a refresh of the profile itself.
 //   - Never cached: /api/*, /login, non-GET, redirects, errors, cross-origin,
 //     Next prefetches.
+//   - A POST marked x-tvlog-dry-run (the catch-up route's dry run: a read
+//     sent as a POST) is not a write: not touched, not counted as one.
 //
 // No cookies are read here; the worker only sees response headers.
 
-const VERSION = "v2";
+const VERSION = "v3";
 const OFFLINE_URL = "/offline.html";
 const OFFLINE_CACHE = `tvlog-offline-${VERSION}`;
 const STATIC_CACHE = "tvlog-static";
@@ -40,6 +42,8 @@ const SAVED_AT_HEADER = "x-tvlog-saved-at";
 const SENT_AT_HEADER = "x-tvlog-sent-at"; // documents: when their request was sent
 const TAG_HEADER = "x-tvlog-tag"; // build tag on static entries
 const FROM_CACHE_HEADER = "x-tvlog-from-cache";
+// Set by the page on a POST that only reads (src/lib/client/catchUpDryRun.ts).
+const DRY_RUN_HEADER = "x-tvlog-dry-run";
 const ACCOUNT_RE = /^[0-9a-f]{16}$/;
 
 const NAV_TIMEOUT_MS = 4000; // documents, only when a saved copy exists
@@ -135,7 +139,7 @@ function setAccount(account) {
   });
 }
 
-// A write (any non-GET) from this device: a saved home whose request was sent
+// A write (any non-GET but a dry run) from this device: a saved home whose request was sent
 // before it may not show it, so it is never opened early (see earlyHome).
 function noteWrite() {
   const at = Date.now();
@@ -400,6 +404,11 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
 
   if (req.method !== "GET") {
+    // A dry run only reads: it goes to the network untouched, so offline it
+    // fails as a plain network error (the sheet that sent it handles that)
+    // with no "not saved" answer or toast, and it is not this device's last
+    // write (a saved home may still open early after it).
+    if (req.headers.get(DRY_RUN_HEADER) === "1") return;
     if (url.pathname !== "/api/auth/logout") event.waitUntil(noteWrite());
     // File uploads go straight to the network, untouched: re-sending a
     // multipart body from a service worker (fetch(event.request)) loses or
