@@ -103,12 +103,21 @@ export async function withRateLimit<T>(
   throw new Error("unreachable");
 }
 
+/**
+ * Watched Shows once every regular episode is watched, else Currently
+ * Watching. TMDB's number_of_episodes counts regular seasons only (season 0,
+ * specials, is left out), so the watched side leaves specials out too: a
+ * special watched on top of a partial run must not make up the count.
+ */
 export function targetListType(
   g: WorkGroup,
   detail: WorkDetail | null,
 ): ListType {
   const total = detail?.numberOfEpisodes ?? null;
-  if (total !== null && g.episodes.size >= total) return "watched_tv_shows";
+  if (total === null) return "currently_watching_tv_shows";
+  let regular = 0;
+  for (const e of g.episodes.values()) if (e.seasonNumber >= 1) regular++;
+  if (regular >= total) return "watched_tv_shows";
   return "currently_watching_tv_shows";
 }
 

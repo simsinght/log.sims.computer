@@ -15,7 +15,9 @@
 import type { Agent } from "@atproto/api";
 import { normalizeEvent, parseExport, traktWatchedAt, type PlayEvent } from "../src/lib/import/parse.ts";
 import type { Source } from "../src/lib/import/source.ts";
-import { buildWatchValue, watchKey, watchKeys, LIST_ITEM_COLLECTION, WATCH_COLLECTION } from "../src/lib/import/records.ts";
+import { buildWatchValue, targetListType, watchKey, watchKeys, LIST_ITEM_COLLECTION, WATCH_COLLECTION } from "../src/lib/import/records.ts";
+import type { WorkGroup } from "../src/lib/import/parse.ts";
+import type { WorkDetail } from "../src/lib/import/tmdb.ts";
 import { computePlan, executeImport, planListTypes, planPoints } from "../src/lib/import/importer.ts";
 import { resetBudgets } from "../src/lib/atproto/writeBudget.ts";
 
@@ -402,6 +404,23 @@ console.log("a watchlisted show stays on the watchlist (an account still on Popf
   await executeImport(pds.agent, DID, await computePlan(pds.agent, DID, parseExport(srcLater, srcLater.listEntries())), { pace: { batchPauseMs: 0 } });
   const hw2 = pds.coll(ITEM).get(HW)!;
   check("a later import merges more episodes, still on the watchlist", hw2.listType === "tv_show_watchlist" && eps(hw2) === "1x1,1x2,1x3,2x1", eps(hw2));
+}
+
+console.log("targetListType: specials never make up TMDB's regular-episode count");
+{
+  const group = (keys: [number, number][]): WorkGroup => ({
+    key: "tv:1",
+    tmdbId: 1,
+    title: "Show",
+    episodes: new Map(keys.map(([s, e]) => [`${s}-${e}`, { seasonNumber: s, episodeNumber: e }])),
+  });
+  // number_of_episodes: regular seasons only.
+  const detail = { numberOfEpisodes: 3 } as WorkDetail;
+  check("2 of 3 regular + 2 specials -> currently watching", targetListType(group([[1, 1], [1, 2], [0, 1], [0, 2]]), detail) === "currently_watching_tv_shows");
+  check("specials only -> currently watching", targetListType(group([[0, 1], [0, 2], [0, 3]]), detail) === "currently_watching_tv_shows");
+  check("all 3 regular -> watched", targetListType(group([[1, 1], [1, 2], [2, 1]]), detail) === "watched_tv_shows");
+  check("all 3 regular + a special -> watched", targetListType(group([[1, 1], [1, 2], [2, 1], [0, 1]]), detail) === "watched_tv_shows");
+  check("no TMDB count -> currently watching", targetListType(group([[1, 1]]), null) === "currently_watching_tv_shows");
 }
 
 console.log(failures ? `\n${failures} FAILED` : "\nall ok");
