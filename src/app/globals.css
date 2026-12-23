@@ -526,9 +526,20 @@ body:has(.hero-under-header) .top-edge-strip {
 @media (max-width: 639px) {
   .sheet-panel[data-keyboard],
   .sheet-panel:has(textarea:focus, input:not([type="checkbox"]):not([type="radio"]):focus) {
-    box-shadow: 0 1040px 0 1000px theme("colors.sheet");
+    box-shadow: 0 1040px 0 1000px var(--sheet-tail, theme("colors.sheet"));
   }
+  /* A sheet is open (Sheet.tsx): the root canvas, which iOS shows wherever
+     the page itself doesn't reach (e.g. around the keyboard when the visual
+     viewport is panned past the layout viewport), is the sheet's grey. With
+     its own background on <html>, <body>'s no longer propagates to the
+     canvas, so <body> paints #0a0a0a over its own box as before (at least
+     100dvh, and the scroll lock pins it, so the visible page is unchanged). */
+  html.sheet-open { background-color: theme("colors.sheet"); }
 }
+/* ?kbdebug=1 (src/lib/client/kbDebug.ts), while a sheet is open: each layer
+   that could be behind the keyboard in its own loud colour. */
+html.kbdebug-1 { background-color: #f00 !important; --sheet-tail: #0f0; }
+html.kbdebug-1 body { background: #00f; }
 /* The log sheet's footer coming back once the keyboard has settled. */
 @keyframes sheetFooterIn { from { opacity: 0; } to { opacity: 1; } }
 .sheet-footer-in { animation: sheetFooterIn .2s ease-out; }
