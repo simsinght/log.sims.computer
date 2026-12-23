@@ -74,6 +74,13 @@ interface TmdbRawResult {
   first_air_date?: string;
   poster_path?: string | null;
   overview?: string;
+  // /search/tv extras, read only by searchTvRich (src/lib/showSearch.ts).
+  original_name?: string;
+  origin_country?: string[];
+  original_language?: string;
+  genre_ids?: number[];
+  vote_count?: number;
+  popularity?: number;
 }
 
 function yearFromDate(date?: string): string | null {
@@ -1590,6 +1597,42 @@ export async function search(
   return results
     .filter((r) => r.media_type === "movie" || r.media_type === "tv")
     .map((r) => normalize(r, r.media_type as MediaType));
+}
+
+/**
+ * TMDB TV search with the fields the redesigned search shows on a row
+ * (src/lib/showSearch.ts): original title, origin country, genres, votes.
+ * Uncached here, like search(); showSearch keeps its own short cache.
+ */
+export interface TmdbTvSearchHit {
+  tmdbId: number;
+  title: string;
+  originalTitle: string | null;
+  year: string | null;
+  posterPath: string | null;
+  countries: string[];
+  language: string | null;
+  genreIds: number[];
+  votes: number;
+  popularity: number;
+}
+
+export async function searchTvRich(query: string): Promise<TmdbTvSearchHit[]> {
+  const trimmed = query.trim();
+  if (!trimmed) return [];
+  const results = await tmdbFetch("/search/tv", trimmed);
+  return results.map((r) => ({
+    tmdbId: r.id,
+    title: r.name ?? "",
+    originalTitle: r.original_name && r.original_name !== r.name ? r.original_name : null,
+    year: yearFromDate(r.first_air_date),
+    posterPath: r.poster_path ?? null,
+    countries: Array.isArray(r.origin_country) ? r.origin_country.filter((c) => typeof c === "string") : [],
+    language: r.original_language ?? null,
+    genreIds: Array.isArray(r.genre_ids) ? r.genre_ids.filter((g) => typeof g === "number") : [],
+    votes: typeof r.vote_count === "number" ? r.vote_count : 0,
+    popularity: typeof r.popularity === "number" ? r.popularity : 0,
+  }));
 }
 
 /** TMDB person search (uncached, like show search: each one spends a guest lookup). */
