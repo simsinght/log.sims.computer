@@ -62,3 +62,8 @@ export function shortAgo(ms: number, now: number): string {
     ...(d.getFullYear() !== new Date(now).getFullYear() ? { year: "numeric" } : {}),
   });
 }
+
+/** "1 episode", "3 episodes": the count and the noun with a plain "s" past one. */
+export function plural(n: number, noun: string): string {
+  return `${n} ${noun}${n === 1 ? "" : "s"}`;
+}

@@ -17,6 +17,7 @@ import { MAX_REVIEW_GRAPHEMES, ratingRkey, ratingSheetSave, starsLabel, type Rat
 import { toWatchWhen, type WatchPrecision } from "@/lib/watchDate";
 import ShowMarking, { type MarkPlan } from "@/components/ShowMarking";
 import DatePickerActions from "@/components/DatePickerActions";
+import { plural } from "@/lib/format";
 
 /** A rating as the pages hand it to the sheet (plain, serialisable). */
 export interface RatingValue {
@@ -42,10 +43,6 @@ const REVIEW_COUNT_FROM = MAX_REVIEW_GRAPHEMES - 100;
 
 function graphemes(s: string): number {
   return Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(s)).length;
-}
-
-function plural(n: number, noun: string): string {
-  return `${n} ${noun}${n === 1 ? "" : "s"}`;
 }
 
 // An air date (YYYY-MM-DD) as a local noon, or null.

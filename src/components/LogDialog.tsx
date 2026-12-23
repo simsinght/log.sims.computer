@@ -43,13 +43,14 @@ import {
   type LogDraft,
 } from "@/lib/logDraft";
 import { dateRowLabel, type DateRowValue } from "@/lib/dateRowLabel";
-import { enterTime } from "@/lib/wheelHour";
+import { atTimeOf, enterTime } from "@/lib/wheelHour";
 import {
   backspacePressed,
   backspaceReleased,
   draftChanged,
   initialBackspaceState,
 } from "@/lib/tagBackspace";
+import { plural } from "@/lib/format";
 
 export interface LogTarget {
   tmdbId: number;
@@ -209,19 +210,6 @@ function pickedWhen(
   return toWatchWhen(date, precision);
 }
 
-// `day` (a calendar date) at `timeOf`'s time of day.
-function onDayAt(day: Date, timeOf: Date): Date {
-  return new Date(
-    day.getFullYear(),
-    day.getMonth(),
-    day.getDate(),
-    timeOf.getHours(),
-    timeOf.getMinutes(),
-    timeOf.getSeconds(),
-    0,
-  );
-}
-
 interface EpisodePosition {
   season: number;
   episode: number;
@@ -239,10 +227,6 @@ type CatchUpPlan =
 
 function positionLabel(p: EpisodePosition): string {
   return `S${p.season}E${p.episode}`;
-}
-
-function plural(count: number, noun: string): string {
-  return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
 // The small text after "Catch up" on its one line, so it reads on from it
@@ -1770,7 +1754,7 @@ export default function LogDialog({
           onNow: pickedSet ? backToNow : undefined,
           onAirDate:
             airDate && (pickedPrecision === "day" || pickedPrecision === "exact")
-              ? () => pickDate(onDayAt(airDate, pickedDate))
+              ? () => pickDate(atTimeOf(airDate, pickedDate))
               : undefined,
         })}
 
@@ -1935,7 +1919,7 @@ export default function LogDialog({
           ),
           onAirDate:
             airDate && (editPrecision === "exact" || editPrecision === "day")
-              ? () => setEditDate(onDayAt(airDate, editDate))
+              ? () => setEditDate(atTimeOf(airDate, editDate))
               : undefined,
         })}
         {tagsAndNote}

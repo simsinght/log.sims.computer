@@ -6,10 +6,7 @@ import { ChevronDownIcon } from "@/components/ui/icons/ChevronDownIcon";
 import { apiFetch, readJson } from "@/lib/client/apiFetch";
 import type { WatchPrecision } from "@/lib/watchDate";
 import { clampStop, markingValueLabel, sliderFloor, toMark, watchedThrough, type SeasonCount } from "@/lib/showLog";
-
-function plural(n: number, noun: string): string {
-  return `${n} ${noun}${n === 1 ? "" : "s"}`;
-}
+import { plural } from "@/lib/format";
 
 /** What Save will mark: every aired, unlogged episode through `season`, at `when`. */
 export interface MarkPlan {

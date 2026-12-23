@@ -30,6 +30,7 @@ import { SmallSearchIcon } from "@/components/ui/icons/SmallSearchIcon";
 import { smallSectionHeading } from "@/components/ui/headings";
 import { useKeyboardLift } from "@/lib/client/useKeyboardLift";
 import { useHistoryBarMounted } from "@/lib/client/historyBar";
+import { plural } from "@/lib/format";
 
 // Typing settles this long before the views ask the server.
 const DEBOUNCE_MS = 300;
@@ -380,7 +381,6 @@ const LEVELS: { level: BingeLevel; label: string }[] = [
   { level: 4, label: "Fire" },
 ];
 
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 // What each stage means, from the thresholds themselves (showStats): level 1
 // is strictly more than its figure, the others from theirs on.
