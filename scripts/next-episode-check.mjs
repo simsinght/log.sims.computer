@@ -6,7 +6,7 @@ import {
   episodeAlreadyWatched,
   hasEarlierUnwatched,
   pickNextEpisode,
-  seasonFullyWatched,
+  seasonCountCovered,
 } from "../src/lib/nextEpisode.ts";
 
 const TODAY = "2026-11-16";
@@ -94,12 +94,12 @@ results.push({
   detail: picked,
 });
 
-// seasonFullyWatched gates which seasons are fetched at all.
+// seasonCountCovered gates which seasons are fetched at all.
 const fw = [
-  ["fully watched season is skippable", seasonFullyWatched(range(1, 1, 9), 1, 9), true],
-  ["season with a gap is not skippable", seasonFullyWatched(eps(1, 1, 2, 4), 1, 4), false],
-  ["0-episode season is never skippable", seasonFullyWatched([], 2, 0), false],
-  ["other seasons' watches don't count", seasonFullyWatched(range(1, 1, 9), 2, 8), false],
+  ["fully watched season is skippable", seasonCountCovered(range(1, 1, 9), 1, 9), true],
+  ["season with a gap is not skippable", seasonCountCovered(eps(1, 1, 2, 4), 1, 4), false],
+  ["0-episode season is never skippable", seasonCountCovered([], 2, 0), false],
+  ["other seasons' watches don't count", seasonCountCovered(range(1, 1, 9), 2, 8), false],
 ];
 for (const [name, got, want] of fw) {
   results.push({ name, pass: got === want, detail: `got ${got}, want ${want}` });

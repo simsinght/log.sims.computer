@@ -20,7 +20,7 @@ import {
 import {
   earliestWatched,
   pickNextEpisode,
-  seasonFullyWatched,
+  seasonCountCovered,
   type EpisodeRef,
   type NextEpisode,
 } from "@/lib/nextEpisode";
@@ -128,7 +128,7 @@ async function computeNext(
     const loaded: { seasonNumber: number; episodes: TmdbEpisode[] }[] = [];
     for (const summary of seasonsToWalk) {
       if (
-        seasonFullyWatched(
+        seasonCountCovered(
           watched,
           summary.seasonNumber,
           summary.episodeCount,

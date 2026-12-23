@@ -89,11 +89,13 @@ export function pickNextEpisode(
 
 /**
  * True when `watched` covers every episode number 1..episodeCount of a season,
- * i.e. the season holds nothing to suggest and needn't be fetched. A season
+ * i.e. the season holds nothing to suggest and needn't be fetched. (Not
+ * "fully watched" in src/lib/fullyWatched.ts's sense, which goes by air
+ * dates: this is only about TMDB's episode count.) A season
  * TMDB reports with 0 episodes is never treated as complete (it is cheap to
  * fetch and the count may simply be stale).
  */
-export function seasonFullyWatched(
+export function seasonCountCovered(
   watched: EpisodeRef[],
   seasonNumber: number,
   episodeCount: number,
