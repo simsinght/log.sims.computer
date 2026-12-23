@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { aboutDuration } from "@/lib/atproto/writeBudget";
+import { aboutDuration } from "@/lib/format";
 import { apiFetch, readJson } from "@/lib/client/apiFetch";
 import {
   errorClass,

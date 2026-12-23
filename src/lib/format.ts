@@ -67,3 +67,16 @@ export function shortAgo(ms: number, now: number): string {
 export function plural(n: number, noun: string): string {
   return `${n} ${noun}${n === 1 ? "" : "s"}`;
 }
+
+/**
+ * "about 12 minutes", "about 3 hours", "about 2 days" (rate-limit waits:
+ * src/lib/atproto/writeBudget.ts, the Settings import card).
+ */
+export function aboutDuration(ms: number): string {
+  const min = Math.max(1, Math.ceil(ms / 60_000));
+  if (min === 1) return "about a minute";
+  if (min < 90) return `about ${min} minutes`;
+  const hours = Math.round(min / 60);
+  if (hours < 36) return `about ${hours} hours`;
+  return `about ${Math.round(hours / 24)} days`;
+}

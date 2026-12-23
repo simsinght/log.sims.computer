@@ -17,7 +17,6 @@ import {
   HOUR_MS,
   PROBE_POINTS,
   RateLimitedError,
-  aboutDuration,
   assertWriteBudget,
   bulkAllowance,
   bulkDurationMs,
@@ -26,6 +25,7 @@ import {
   resetBudgets,
   setClock,
 } from "../src/lib/atproto/writeBudget.ts";
+import { aboutDuration } from "../src/lib/format.ts";
 import { PUBLIC_REPO, createRecord, putRecord } from "../src/lib/atproto/write.ts";
 import { computePlan, executeImport, planPoints, type ImportProgress } from "../src/lib/import/importer.ts";
 import type { ParsedExport, PlayEvent } from "../src/lib/import/parse.ts";

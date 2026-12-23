@@ -39,6 +39,7 @@
  */
 import { count } from "../metrics/counters.ts";
 import { singleton } from "../singleton.ts";
+import { aboutDuration } from "../format.ts";
 
 export const POINTS = { create: 3, update: 2, delete: 1 } as const;
 
@@ -470,16 +471,6 @@ export function bulkDurationMs(points: number, rate: BulkRate = BLUESKY_BULK_RAT
     }
   }
   return t;
-}
-
-/** "about 12 minutes", "about 3 hours", "about 2 days". */
-export function aboutDuration(ms: number): string {
-  const min = Math.max(1, Math.ceil(ms / 60_000));
-  if (min === 1) return "about a minute";
-  if (min < 90) return `about ${min} minutes`;
-  const hours = Math.round(min / 60);
-  if (hours < 36) return `about ${hours} hours`;
-  return `about ${Math.round(hours / 24)} days`;
 }
 
 /** The message an interactive write shows when the server refuses it. */
