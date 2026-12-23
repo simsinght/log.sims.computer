@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import type { WatchlistShow } from "@/lib/atproto/records";
 import { CloseIcon } from "@/components/ui/icons/CloseIcon";
 import { GRID_POSTER_BOX, Poster } from "@/components/ui/Poster";
+import { apiJson } from "@/lib/client/apiFetch";
 
 function Card({
   show,
@@ -16,21 +17,22 @@ function Card({
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   async function remove() {
     setBusy(true);
+    setError(null);
     try {
-      const res = await fetch(`/api/watchlist?tmdbId=${show.tmdbId}`, {
-        method: "DELETE",
-      });
-      if (res.ok) {
-        // Drop cached pages (the show page's watchlist button) that predate it.
-        router.refresh();
-        onRemove(show.tmdbId);
-      } else setBusy(false);
-    } catch {
+      await apiJson(`/api/watchlist?tmdbId=${show.tmdbId}`, { method: "DELETE" }, "Failed to remove");
+    } catch (err) {
+      // As the show page's watchlist button says it (WatchlistButton).
+      setError(err instanceof Error ? err.message : "Failed to remove");
       setBusy(false);
+      return;
     }
+    // Drop cached pages (the show page's watchlist button) that predate it.
+    router.refresh();
+    onRemove(show.tmdbId);
   }
 
   return (
@@ -56,6 +58,7 @@ function Card({
           )}
         </div>
       </Link>
+      {error && <p className="mt-1 text-xs text-red-300">{error}</p>}
       <button
         onClick={remove}
         disabled={busy}
