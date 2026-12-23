@@ -61,7 +61,16 @@ export const POPFEED_LIST_ITEM_COLLECTION = "social.popfeed.feed.listItem";
 /** The listType of a user-made list (Popfeed's value, kept). */
 export const CUSTOM_LIST_TYPE = "default";
 
-/** The built-in TV shelves (records.ts ListType). */
+/**
+ * A built-in TV shelf's listType. "Watched" state is which shelf a show's
+ * item sits on (there is no status field).
+ */
+export type ListType =
+  | "currently_watching_tv_shows"
+  | "watched_tv_shows"
+  | "tv_show_watchlist";
+
+/** The built-in TV shelves (ListType). */
 export const SHELF_LIST_TYPES: readonly string[] = [
   "currently_watching_tv_shows",
   "watched_tv_shows",

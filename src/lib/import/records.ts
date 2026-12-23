@@ -15,6 +15,7 @@ import {
   isShelfItem,
   listUriFor,
   shelfListRkey,
+  type ListType,
 } from "../lists.ts";
 import type { WorkDetail } from "./tmdb.ts";
 import {
@@ -29,11 +30,8 @@ export const WATCH_COLLECTION = "at.stim.tv.log";
 export { IMPORT_TAG };
 export const WRITE_BATCH = 200;
 
-// The shelf lists the import writes into: TV only.
-export type ListType =
-  | "currently_watching_tv_shows"
-  | "watched_tv_shows"
-  | "tv_show_watchlist";
+// The shelf lists the import writes into: TV only (../lists.ts ListType).
+export type { ListType };
 
 export interface RepoRecord {
   uri: string;

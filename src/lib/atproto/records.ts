@@ -27,6 +27,7 @@ import {
   shelfItemRkey,
   shelfListRkey,
 } from "@/lib/lists";
+import type { ListType } from "@/lib/lists";
 import { ensureOwnLists, isKnownCopied, readListRecords } from "@/lib/atproto/listCopy";
 import { spaceMemberDids } from "@/lib/atproto/spaces";
 import {
@@ -58,11 +59,8 @@ const WRITE_BATCH = 200;
 // "Watched" state is which shelf a show's item sits on (as Popfeed models
 // it; there is no status field). A show logged per-episode is "currently
 // watching", a show logged whole is "watched". tvlog is TV only
-// (src/lib/mediaType.ts).
-export type ListType =
-  | "currently_watching_tv_shows"
-  | "watched_tv_shows"
-  | "tv_show_watchlist";
+// (src/lib/mediaType.ts). The shelf type is src/lib/lists.ts ListType.
+export type { ListType };
 
 function targetListType(isPerEpisode: boolean): ListType {
   return isPerEpisode ? "currently_watching_tv_shows" : "watched_tv_shows";
