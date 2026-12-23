@@ -96,12 +96,12 @@ export function useShowSearch(input: string, { endpoint, top = false }: { endpoi
       inflight.current?.abort();
       return;
     }
+    // Every keystroke restarts the wait (a space too, though "the " folds
+    // to "the"): the request goes for what is typed once typing pauses.
     const q = input.trim();
     const id = setTimeout(() => run(q, key, false), DELAY_MS);
     return () => clearTimeout(id);
-    // `input` changes with `folded`; only the folded text decides.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, run]);
+  }, [input, folded, key, run]);
 
   const loadPeople = useCallback(() => {
     if (folded) run(input.trim(), key, true);
