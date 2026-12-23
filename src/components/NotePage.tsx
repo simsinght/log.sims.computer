@@ -13,6 +13,7 @@ import { useNoteChoice } from "@/components/NoteVisibility";
 import { NoteThread } from "@/components/NoteReplies";
 import { noteControlsEnd } from "@/components/ui/noteControls";
 import { initials } from "@/lib/format";
+import { formatCoarse } from "@/lib/watchDate";
 import { episodeHref, noteHref, personTagHistoryHref, profileHref, seasonHref, showHref, tagHistoryHref } from "@/lib/routes";
 import type { NotePageData } from "@/lib/notePage";
 import { isOwnTag } from "@/lib/tags";
@@ -312,17 +313,15 @@ function NoteTags({ tags, hrefFor }: { tags?: string[]; hrefFor: ((tag: string) 
 /**
  * "Watched Dec 11, 2026" / "Rewatched …", as much as the log knows: a
  * month ("Watched December 2026"), a year ("Watched 2026"), or nothing
- * ("Watched"). The day is placed in the viewer's timezone once mounted (the
- * server renders UTC first, as WatchDate does).
+ * ("Watched"). A month or year is read without a timezone (coarsePeriod),
+ * so the server's render is already final; a day is placed in the viewer's
+ * timezone once mounted (the server renders UTC first, as WatchDate does).
  */
 function WatchedLine({ iso, precision, rewatch }: { iso: string | null; precision: "day" | "month" | "year" | null; rewatch: boolean }) {
   const format = (timeZone?: string) => {
     const d = iso ? new Date(iso) : null;
-    if (!d || Number.isNaN(d.getTime())) return "";
-    // A coarse date is stored as its period's local start (src/lib/watchDate.ts),
-    // so it is read in the viewer's zone, as everywhere else.
-    if (precision === "year") return String(timeZone ? Number(d.toLocaleDateString("en-US", { year: "numeric", timeZone })) : d.getFullYear());
-    if (precision === "month") return d.toLocaleDateString("en-US", { month: "long", year: "numeric", ...(timeZone ? { timeZone } : {}) });
+    if (!iso || !d || Number.isNaN(d.getTime())) return "";
+    if (precision === "year" || precision === "month") return formatCoarse(iso, precision, "long");
     return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", ...(timeZone ? { timeZone } : {}) });
   };
   const [when, setWhen] = useState(() => format("UTC"));

@@ -173,3 +173,37 @@ export function airDateNoon(raw: string | null | undefined, now: Date = new Date
   if (raw > localDateKey(now)) return null;
   return date;
 }
+
+// Every zone's offset is within UTC-12..UTC+14, so a period's local start
+// is within 14 h before and 12 h after its UTC start.
+const MAX_EAST_MS = 14 * 60 * 60 * 1000;
+
+/**
+ * The year and month (1-12) a year- or month-precision log was logged in,
+ * read the same way on the server and the client, with no timezone: the
+ * stored instant is its period's start in the logger's zone (UTC-12 to
+ * UTC+14), so 14 h later is always inside that period in UTC (Jan 1 00:00 in
+ * Tokyo, 2018-12-31T15:00Z, reads as 2019). It matches the viewer's local
+ * reading whenever the viewer is in the logger's zone, and gives the
+ * logger's period otherwise. Day precision can't be read this way (a day is
+ * shorter than the 26 h the offsets span). null for an unparseable date.
+ */
+export function coarsePeriod(watchedAt: string): { year: number; month: number } | null {
+  const t = Date.parse(watchedAt);
+  if (Number.isNaN(t)) return null;
+  const d = new Date(t + MAX_EAST_MS);
+  return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1 };
+}
+
+/**
+ * A year- or month-precision log's period in words, from coarsePeriod (so
+ * the same on the server and the client): "2019", or "Mar 2019" ("March
+ * 2019" with `month: "long"`). "" for an unparseable date.
+ */
+export function formatCoarse(watchedAt: string, precision: "year" | "month", month: "short" | "long" = "short"): string {
+  const p = coarsePeriod(watchedAt);
+  if (!p) return "";
+  if (precision === "year") return String(p.year);
+  return new Date(Date.UTC(p.year, p.month - 1, 15)).toLocaleDateString("en-US", { month, year: "numeric", timeZone: "UTC" });
+}
+

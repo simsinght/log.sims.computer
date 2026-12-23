@@ -4,6 +4,8 @@
 // the exact pure functions the app uses. Run: node scripts/watch-date-check.mjs
 import {
   airDateNoon,
+  coarsePeriod,
+  formatCoarse,
   earlierWhen,
   formatWatchWhen,
   isTimed,
@@ -121,6 +123,28 @@ eq("groups: string dateOf unchanged", groupByTimeBucket([{ a: iso(2026, 11, 6, 9
   eq("air: Feb 29 of a leap year", noonOf("2024-02-29"), ["2024-02-29", 12]);
   eq("air: malformed / missing -> null", [airDateNoon("2019-3-5", evening), airDateNoon("", evening), airDateNoon(null, evening), airDateNoon(undefined, evening)], [null, null, null, null]);
   eq("localDateKey: the local day, not UTC's", localDateKey(evening), "2026-12-23");
+}
+
+// --- coarse periods read without a timezone (the note page) -------------
+{
+  // Each zone's Jan 1 / Mar 1 00:00 as the instant the app writes.
+  const starts = {
+    "Pacific/Kiritimati (+14)": ["2018-12-31T10:00:00.000Z", "2019-02-28T10:00:00.000Z"],
+    "Asia/Tokyo (+9)": ["2018-12-31T15:00:00.000Z", "2019-02-28T15:00:00.000Z"],
+    "UTC": ["2019-01-01T00:00:00.000Z", "2019-03-01T00:00:00.000Z"],
+    "America/Los_Angeles (-8)": ["2019-01-01T08:00:00.000Z", "2019-03-01T08:00:00.000Z"],
+    "Pacific/Honolulu (-10)": ["2019-01-01T10:00:00.000Z", "2019-03-01T10:00:00.000Z"],
+    "Etc/GMT+12 (-12)": ["2019-01-01T12:00:00.000Z", "2019-03-01T12:00:00.000Z"],
+  };
+  for (const [zone, [jan1, mar1]] of Object.entries(starts)) {
+    eq(`coarse: year logged in ${zone}`, formatCoarse(jan1, "year"), "2019");
+    eq(`coarse: month logged in ${zone}`, [formatCoarse(mar1, "month"), formatCoarse(mar1, "month", "long")], ["Mar 2019", "March 2019"]);
+  }
+  eq("coarse: period parts", coarsePeriod("2018-12-31T15:00:00.000Z"), { year: 2019, month: 1 });
+  eq("coarse: unparseable -> empty", [coarsePeriod("nope"), formatCoarse("", "year")], [null, ""]);
+  // Same zone as the logger (TZ above is Los Angeles): the local reading agrees.
+  const la = toWatchWhen(new Date(2019, 2, 17, 23, 30), "month");
+  eq("coarse: matches formatWatchWhen in the logger's zone", formatCoarse(la.watchedAt, "month"), formatWatchWhen(la, String));
 }
 
 console.log(failed ? `\n${failed} FAILED` : "\nall passed");
