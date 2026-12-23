@@ -219,10 +219,6 @@ export function needsSpacesClient(mode: DiaryMode): boolean {
 
 const processCache = singleton("__tvlogDiaryModes", () => new Map<string, CachedMode>());
 
-export function cachedModeFor(did: string): CachedMode | undefined {
-  return processCache.get(did);
-}
-
 /** Records a good answer (after a read, or after the app wrote the record). */
 export function rememberMode(did: string, mode: CachedMode): void {
   const prev = processCache.get(did);

@@ -11,8 +11,7 @@
  * Writes go through ./write (budget, metrics, appview write-through).
  */
 import type { Agent } from "@atproto/api";
-import { PUBLIC_REPO, deleteRecord, getRecord, listRecords, putRecord } from "./write.ts";
-import { rkeyFromUri } from "./writeObserver.ts";
+import { PUBLIC_REPO, deleteRecord, getRecord, putRecord } from "./write.ts";
 import { grantedScope } from "./listCopy.ts";
 import { ReauthRequiredError, scopeCanRate } from "./scopes.ts";
 import {
@@ -24,10 +23,6 @@ import {
   type RatingInput,
   type RatingSubject,
 } from "../ratings.ts";
-
-// The PDS walk (readers' fallback before the index holds the account's
-// ratings): 50 pages of 100 bounds a hostile repo.
-const MAX_PAGES = 50;
 
 /**
  * Whether this session may write ratings. App-password sessions can write
@@ -81,18 +76,3 @@ export async function deleteRating(agent: Agent, did: string, subject: RatingSub
   return { rkey };
 }
 
-/** Every usable rating in the account's public repo (unordered). */
-export async function listRatings(agent: Agent, did: string): Promise<Rating[]> {
-  const out: Rating[] = [];
-  let cursor: string | undefined;
-  for (let page = 0; page < MAX_PAGES; page++) {
-    const res = await listRecords(agent, PUBLIC_REPO, { repo: did, collection: RATING_COLLECTION, limit: 100, cursor });
-    for (const r of res.records) {
-      const rating = toRating(rkeyFromUri(r.uri), r.value);
-      if (rating) out.push(rating);
-    }
-    cursor = res.cursor;
-    if (!cursor || res.records.length === 0) break;
-  }
-  return out;
-}

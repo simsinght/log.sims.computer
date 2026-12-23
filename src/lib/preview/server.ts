@@ -54,11 +54,6 @@ function imageCache(): ImageCache {
   });
 }
 
-/** Non-sensitive state for /api/healthz-style reporting. */
-export function previewCacheStats() {
-  return { ...imageCache().stats(), ...previewBudget().state() };
-}
-
 let defaultCard: Uint8Array | null = null;
 function defaultCardBytes(): Uint8Array {
   defaultCard ??= fs.readFileSync(path.join(process.cwd(), "public/og/tvlog-card.png"));

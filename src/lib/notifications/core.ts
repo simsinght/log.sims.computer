@@ -22,8 +22,6 @@
  */
 export type NotificationKind = "follow" | "like" | "reply";
 
-export const NOTIFICATION_KINDS: readonly NotificationKind[] = ["follow", "like", "reply"];
-
 export const NOTIFY_LIMITS = {
   /** Kept this long, then dropped (seen or not). */
   retentionMs: 90 * 24 * 60 * 60_000,
