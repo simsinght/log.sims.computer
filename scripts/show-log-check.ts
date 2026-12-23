@@ -318,7 +318,7 @@ console.log("the show sheet's rules (source)");
   check("Save and the record follow ratingSheetSave (stars never needed)", /ratingSheetSave\(\{ stars: rating, review, dateChanged, marks, willMark, starsRemoved \}\)/.test(sheet) && /if \(!putsRecord\) \{/.test(sheet));
   check("a date counts as changed only when set or changed here", /const dateChanged = dateTouched && finishedKey !== initialFinishedKey;/.test(sheet));
   check("stars are sent only when there are some", /\.\.\.\(rating \? \{ rating \} : \{\}\)/.test(sheet));
-  const slider = fs.readFileSync(new URL("../src/components/ui/SeasonSlider.tsx", import.meta.url), "utf8");
+  const slider = fs.readFileSync(new URL("../src/components/SeasonSlider.tsx", import.meta.url), "utf8");
   check("closed, a chosen season keeps its value and count line (only the slider hides)", /\{markingValueLabel\(stop, labels\)\}/.test(marking) && /\{!open && stop !== null && line && \(/.test(marking) && !/if \(!open \|\| stuck/.test(marking));
   check("numbers never move: the lens (no text) and every number share one slot per season, ending at the cell's right edge; the chosen number only changes colour", /data-season-slider-thumb\s*\/>/.test(slider) && /const slotLeft = \(stop: number\) => `max\(0px, calc\(\$\{pct\(stop\)\}% - \$\{thumbW\}\)\)`;/.test(slider) && /style=\{\{ left: slotLeft\(value\), width: thumbW \}\}/.test(slider) && /style=\{\{ left: slotLeft\(stop\), width: thumbW \}\}/.test(slider) && /chosen \? "text-black"/.test(slider));
   check("the row's value and count line use tabular numerals", /truncate tabular-nums" data-show-marking-value/.test(marking) && (marking.match(/text-xs tabular-nums text-gray-500/g) ?? []).length === 2 && /min-h-\[1\.5rem\] pt-2/.test(marking));

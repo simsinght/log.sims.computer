@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { Favorite, FavoriteKind } from "@/lib/favorites";
-import { favoriteLink } from "@/components/favoriteItem";
+import { favoriteLink } from "@/lib/favoriteLink";
 import { FavoritesGrid } from "@/components/ProfileRows";
 import { ReorderList, type ReorderItem } from "@/components/ReorderList";
 import TitleSwitch, { type SwitchOption } from "@/components/TitleSwitch";

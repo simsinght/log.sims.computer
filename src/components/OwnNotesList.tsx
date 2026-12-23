@@ -12,7 +12,7 @@ import {
   useKeepPage,
   useKeepScroll,
   useRestoreDecision,
-} from "@/lib/useHistorySnapshot";
+} from "@/lib/client/useHistorySnapshot";
 import type { ListPart } from "@/lib/historySnapshot";
 import type { OwnNoteEntry, OwnNotesPage } from "@/lib/ownNotes";
 import type { NotesFilter } from "@/lib/ownNotesCore";

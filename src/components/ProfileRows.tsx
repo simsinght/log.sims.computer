@@ -5,7 +5,7 @@ import type { RecentSeason } from "@/lib/recentWatches";
 import type { WatchlistShow } from "@/lib/atproto/records";
 import { favoriteKind, favoriteRowKind, type Favorite } from "@/lib/favorites";
 import { seasonHref, showHref } from "@/lib/routes";
-import { favoriteLink } from "@/components/favoriteItem";
+import { favoriteLink } from "@/lib/favoriteLink";
 import { sectionHeading } from "@/components/ui/headings";
 import { Poster } from "@/components/ui/Poster";
 

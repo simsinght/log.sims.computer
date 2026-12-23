@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useState } from "react";
-import SeasonSlider from "@/components/ui/SeasonSlider";
+import SeasonSlider from "@/components/SeasonSlider";
 import { ChevronDownIcon } from "@/components/ui/icons/ChevronDownIcon";
 import { apiFetch, readJson } from "@/lib/client/apiFetch";
 import type { WatchPrecision } from "@/lib/watchDate";
@@ -21,7 +21,7 @@ export interface MarkPlan {
 /**
  * The show rating sheet's opt-in episode marking (RatingSheet, shows only):
  * one row, "Mark seasons watched", closed when the sheet opens. Opened, it
- * shows the season slider (src/components/ui/SeasonSlider.tsx) with the
+ * shows the season slider (src/components/SeasonSlider.tsx) with the
  * seasons already watched filled and nothing chosen, and the count line.
  * The date is the sheet's one Watch date row (`when`, null when not set).
  * Only a chosen season and a date make a plan (onPlan): a date alone, even

@@ -5,7 +5,7 @@ import HistoryList, { HistorySkeleton } from "@/components/HistoryList";
 import HistoryTitle from "@/components/HistoryTitle";
 import HistoryControls from "@/components/HistoryControls";
 import { HistoryPanels, HistoryViewProvider } from "@/components/HistoryView";
-import { RestoreContext, peekRestore } from "@/lib/useHistorySnapshot";
+import { RestoreContext, peekRestore } from "@/lib/client/useHistorySnapshot";
 
 /**
  * history/loading.tsx's content. Going back to /history after the router

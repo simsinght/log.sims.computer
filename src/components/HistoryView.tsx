@@ -10,7 +10,7 @@ import {
   useKeepPage,
   useKeepScroll,
   useRestoreDecision,
-} from "@/lib/useHistorySnapshot";
+} from "@/lib/client/useHistorySnapshot";
 
 export type HistoryViewName = "episodes" | "seasons" | "shows";
 const OWN_API = "/api/history";

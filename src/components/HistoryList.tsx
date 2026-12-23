@@ -12,7 +12,7 @@ import { UNDATED_LABEL, groupByTimeBucket } from "@/lib/timeBuckets";
 import { useHistoryView } from "@/components/HistoryView";
 import { smallSectionHeading } from "@/components/ui/headings";
 import { FilterStatus, PagedEmpty, PagedRows, listTop, useKeptPages, usePagedLoad } from "@/components/HistoryPaging";
-import { useRestoredList } from "@/lib/useHistorySnapshot";
+import { useRestoredList } from "@/lib/client/useHistorySnapshot";
 
 // Newest watchedAt first; undated logs ("" — date unknown) sort last. PDS pages arrive in rkey (creation-time) order, so a
 // backdated log or an imported watch on a later page can belong above rows

@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
-import { useActorTypeahead, type Suggestion } from "@/lib/useActorTypeahead";
+import { useActorTypeahead, type Suggestion } from "@/lib/client/useActorTypeahead";
 
 // The sign-in field with account suggestions. As a handle is typed, Bluesky's
 // public, unauthenticated actor typeahead (CORS-open, so the browser calls it
-// directly and no tvlog server is involved; src/lib/useActorTypeahead.ts)
+// directly and no tvlog server is involved; src/lib/client/useActorTypeahead.ts)
 // suggests matching accounts, on tvlog or not; picking
 // one hands its handle to onPick, which signs in with it. DIDs, URLs and
 // anything under 2 characters get no suggestions, and every failure is silent:

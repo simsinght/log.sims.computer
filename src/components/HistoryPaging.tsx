@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { revalidateRows, sameJson, type ListPart, type SnapshotStore, type SnapshotView } from "@/lib/historySnapshot";
-import { swapKeepingPlace, useKeepList, useRevalidateRestored } from "@/lib/useHistorySnapshot";
+import { swapKeepingPlace, useKeepList, useRevalidateRestored } from "@/lib/client/useHistorySnapshot";
 
 // What /history's views (Episodes: HistoryList; Shows and Seasons:
 // HistoryShows) share: the paged fetch, the status line over the rows, the

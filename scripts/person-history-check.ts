@@ -168,7 +168,7 @@ console.log("wiring");
 
 console.log("saved place: keyed by whose history");
 {
-  const U = await import("../src/lib/useHistorySnapshot.ts");
+  const U = await import("../src/lib/client/useHistorySnapshot.ts");
   const own = U.historySnapshotsFor(null);
   check("your own history keeps History's store", own === U.historySnapshots);
   own.begin("did:plc:viewer", "/history");
@@ -181,7 +181,7 @@ console.log("saved place: keyed by whose history");
   check("a different person, a different store", U.historySnapshotsFor("/api/profile/did:plc:other/history") !== theirs);
   const view = code("src/components/HistoryView.tsx");
   check("the provider picks the store by its API base and hands it to every hook", /historySnapshotsFor\(api === OWN_API \? null : api\)/.test(view) && /useRestoreDecision\(account, store\)/.test(view) && /<SnapshotStoreContext\.Provider value=\{store\}>/.test(view));
-  const hooks = code("src/lib/useHistorySnapshot.ts");
+  const hooks = code("src/lib/client/useHistorySnapshot.ts");
   check("useKeepList / useKeepPage / useKeepScroll default to the provided store", (hooks.match(/const store = given \?\? ctx;/g) ?? []).length === 3);
 }
 

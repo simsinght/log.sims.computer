@@ -16,7 +16,7 @@ import { watchRangeLines } from "@/lib/watchRange";
 import type { WatchPrecision } from "@/lib/watchDate";
 import { useHistoryView } from "@/components/HistoryView";
 import { FilterStatus, PagedEmpty, PagedRows, listTop, useKeptPages, usePagedLoad } from "@/components/HistoryPaging";
-import { useRestoredList } from "@/lib/useHistorySnapshot";
+import { useRestoredList } from "@/lib/client/useHistorySnapshot";
 import { seasonRepeatsShow } from "@/lib/seasonTitle";
 import { smallSectionHeading } from "@/components/ui/headings";
 import { Poster, THUMB_POSTER_BOX } from "@/components/ui/Poster";
