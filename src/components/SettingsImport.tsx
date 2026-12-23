@@ -11,6 +11,7 @@ import {
   sectionClass,
   textButtonClass,
 } from "@/components/settingsStyles";
+import { signInAgainHref } from "@/lib/routes";
 
 interface Summary {
   eventsFound: number;
@@ -209,11 +210,6 @@ function hasRatingWork(s: Summary | null): boolean {
 // after it): the preview offers "Sign in again" first.
 function needsRatingSignIn(s: Summary | null): boolean {
   return Boolean(s?.ratings && s.ratings.needSignIn > 0);
-}
-
-// The sign-in for this account, back to Settings' import (its waiting preview).
-function signInAgainHref(did: string): string {
-  return `/api/auth/login?handle=${encodeURIComponent(did)}&next=${encodeURIComponent("/settings")}`;
 }
 
 function hasListWork(s: Summary | null): boolean {
@@ -567,7 +563,7 @@ export default function ImportSection({ sampleEnabled, did }: { sampleEnabled: b
                     again first. The preview (and the uploaded export) waits on
                     the server; back here, it shows the ratings and one tap
                     imports them. Importing now would leave them out. */}
-                <a href={signInAgainHref(did)} className={primaryClass} data-import-signin>
+                <a href={signInAgainHref(did, "/settings")} className={primaryClass} data-import-signin>
                   Sign in again
                 </a>
                 {(hasOtherWork(summary) || hasListWork(summary)) && (

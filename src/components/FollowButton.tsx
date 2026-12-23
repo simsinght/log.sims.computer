@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { apiFetch, readJson } from "@/lib/client/apiFetch";
+import { signInAgainHref } from "@/lib/routes";
 
 // After "Sign in again": which profile's Follow to finish once back here.
 // Session storage, never the URL (a link must not be able to make anyone
@@ -119,7 +120,7 @@ export default function FollowButton({
       // the follow then just isn't finished automatically
     }
     const next = window.location.pathname + window.location.search;
-    window.location.href = `/api/auth/login?handle=${encodeURIComponent(viewer)}&next=${encodeURIComponent(next)}`;
+    window.location.href = signInAgainHref(viewer, next);
   }
 
   // Two states; a mutual follow shows as Following plus the quiet "Follows you".

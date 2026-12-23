@@ -6,6 +6,7 @@ import { showToast } from "@/components/Toaster";
 import { favoriteRkey, type FavoriteSubject } from "@/lib/favorites";
 import { HeartIcon } from "@/components/ui/icons/HeartIcon";
 import { apiFetch, readJson } from "@/lib/client/apiFetch";
+import { signInAgainHref } from "@/lib/routes";
 
 // After "Sign in again" (a session from before seasons and episodes had
 // their own collections): which favorite to finish once back. Session
@@ -84,7 +85,7 @@ export default function FavoriteButton({
               // the favorite then just isn't finished automatically
             }
             const back = window.location.pathname + window.location.search;
-            window.location.href = `/api/auth/login?handle=${encodeURIComponent(did)}&next=${encodeURIComponent(back)}`;
+            window.location.href = signInAgainHref(did, back);
           },
         });
         return;

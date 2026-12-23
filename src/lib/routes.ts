@@ -113,3 +113,12 @@ export function notesHref(
   const qs = p.toString();
   return `/show/${tmdbId}/notes${qs ? `?${qs}` : ""}`;
 }
+
+/**
+ * Sign in again as `actor` (a handle or DID) for a wider grant, back to
+ * `next` afterwards: the reauth links of the follow, like, reply, favorite,
+ * rating and import controls and the global ReauthPrompt.
+ */
+export function signInAgainHref(actor: string, next: string): string {
+  return `/api/auth/login?handle=${encodeURIComponent(actor)}&next=${encodeURIComponent(next)}`;
+}

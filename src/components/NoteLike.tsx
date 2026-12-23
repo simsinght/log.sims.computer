@@ -11,7 +11,7 @@ import { showToast } from "@/components/Toaster";
 import { startFriendsGrant } from "@/components/NoteVisibility";
 import { apiFetch, readJson } from "@/lib/client/apiFetch";
 import { initials } from "@/lib/format";
-import { profileHref } from "@/lib/routes";
+import { profileHref, signInAgainHref } from "@/lib/routes";
 import type { LikeView, NoteAudience } from "@/lib/likes";
 
 /** What a note row hands the heart (src/lib/likes.ts likeView, plus the note). */
@@ -99,7 +99,7 @@ export default function NoteLike({ author, rkey, audience, view, viewer, label }
   function startSignIn() {
     if (signIn === "friends") return startFriendsGrant();
     const next = window.location.pathname + window.location.search;
-    window.location.href = `/api/auth/login?handle=${encodeURIComponent(viewer)}&next=${encodeURIComponent(next)}`;
+    window.location.href = signInAgainHref(viewer, next);
   }
 
   return (

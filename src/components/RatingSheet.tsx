@@ -18,6 +18,7 @@ import { toWatchWhen, type WatchPrecision } from "@/lib/watchDate";
 import ShowMarking, { type MarkPlan } from "@/components/ShowMarking";
 import DatePickerActions from "@/components/DatePickerActions";
 import { plural } from "@/lib/format";
+import { signInAgainHref } from "@/lib/routes";
 
 /** A rating as the pages hand it to the sheet (plain, serialisable). */
 export interface RatingValue {
@@ -284,7 +285,7 @@ export default function RatingSheet({
       // the draft then just isn't brought back
     }
     const back = window.location.pathname + window.location.search;
-    window.location.href = `/api/auth/login?handle=${encodeURIComponent(did)}&next=${encodeURIComponent(back)}`;
+    window.location.href = signInAgainHref(did, back);
   }
 
   // Marks the show's episodes (the plan, or a shelf repair); the count

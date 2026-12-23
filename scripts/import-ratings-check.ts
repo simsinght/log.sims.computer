@@ -350,7 +350,7 @@ console.log("a sign-in without the rating grant: ratings skipped, the rest impor
   const start = fs.readFileSync(new URL("../src/app/api/import/start/route.ts", import.meta.url), "utf8");
   check("the status read and the start refresh a waiting preview's ratings", /await refreshPreparedRatings\(agent, agent\.did\)/.test(status) && /await refreshPreparedRatings\(agent, agent\.did\)/.test(start) && /needSignIn > 0/.test(job) && /sessionCanRate\(agent\)/.test(job));
   const settings = fs.readFileSync(new URL("../src/components/SettingsImport.tsx", import.meta.url), "utf8");
-  check("Settings: a preview whose ratings need a sign-in offers Sign in again first, back to Settings", /needsRatingSignIn\(summary\) \?/.test(settings) && /data-import-signin/.test(settings) && /next=\$\{encodeURIComponent\("\/settings"\)\}/.test(settings) && /Import without ratings/.test(settings));
+  check("Settings: a preview whose ratings need a sign-in offers Sign in again first, back to Settings", /needsRatingSignIn\(summary\) \?/.test(settings) && /data-import-signin/.test(settings) && /signInAgainHref\(did, "\/settings"\)/.test(settings) && /Import without ratings/.test(settings));
 }
 
 console.log("a lost ratings batch: the next pass writes it once");

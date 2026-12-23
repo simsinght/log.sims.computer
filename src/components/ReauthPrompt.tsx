@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
+import { signInAgainHref } from "@/lib/routes";
 
 // Mirrors src/lib/apiErrors.ts REAUTH_HEADER (that module is server-side).
 const REAUTH_HEADER = "x-tvlog-reauth";
@@ -58,7 +59,7 @@ export default function ReauthPrompt({ did }: { did: string }) {
 
   const next =
     typeof window !== "undefined" ? window.location.pathname + window.location.search : pathname;
-  const href = `/api/auth/login?handle=${encodeURIComponent(did)}&next=${encodeURIComponent(next)}`;
+  const href = signInAgainHref(did, next);
 
   function later() {
     try {

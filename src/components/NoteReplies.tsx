@@ -9,7 +9,7 @@ import { apiFetch, readJson } from "@/lib/client/apiFetch";
 import { useKeyboardLift } from "@/lib/client/useKeyboardLift";
 import { initials, shortAgo } from "@/lib/format";
 import { MoreIcon } from "@/components/ui/icons/MoreIcon";
-import { profileHref } from "@/lib/routes";
+import { profileHref, signInAgainHref } from "@/lib/routes";
 import type { NoteAudience } from "@/lib/likes";
 import type { ReplyItem } from "@/lib/repliesServer";
 
@@ -324,7 +324,7 @@ function Composer({
   function startSignIn() {
     if (signIn === "friends") return startFriendsGrant();
     const next = window.location.pathname + window.location.search;
-    window.location.href = `/api/auth/login?handle=${encodeURIComponent(viewer)}&next=${encodeURIComponent(next)}`;
+    window.location.href = signInAgainHref(viewer, next);
   }
 
   return (
