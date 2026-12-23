@@ -62,8 +62,40 @@ console.log("which episodes, and the slider's numbers");
   check("no seasons: stop 0", L.clampStop(3, []) === 0);
   check("marks: up to the stop", L.toMark(counts, 1) === 0 && L.toMark(counts, 2) === 1 && L.toMark(counts, 3) === 3);
   check("cost: a create each plus the shelf update; nothing for none", L.markCost(304) === 2 + 304 * 3 && L.markCost(0) === 0);
-  check("aired seasons from the show detail", L.airedSeasonNumbers({ seasons: [{ seasonNumber: 0 }, { seasonNumber: 2 }, { seasonNumber: 1 }, { seasonNumber: 3 }], lastAired: { season: 2 } }).join() === "1,2");
-  check("nothing aired: no seasons", L.airedSeasonNumbers({ seasons: [{ seasonNumber: 1 }], lastAired: null }).length === 0);
+  check("aired seasons from the show detail", L.airedSeasonNumbers({ seasons: [{ seasonNumber: 0 }, { seasonNumber: 2 }, { seasonNumber: 1 }, { seasonNumber: 3 }], lastAired: { season: 2 } }, today).join() === "1,2");
+  check("nothing aired: no seasons", L.airedSeasonNumbers({ seasons: [{ seasonNumber: 1 }], lastAired: null }, today).length === 0);
+}
+
+console.log("aired seasons when specials air too");
+{
+  const today = "2026-12-21";
+  const sn = (seasonNumber: number, airDate: string | null) => ({ seasonNumber, airDate });
+  // Seasons 1 and 2 aired, season 3 announced with its episodes listed and a
+  // premiere next year; specials (season 0, sorted last as tmdb.ts does).
+  const seasons = [sn(1, "2020-01-01"), sn(2, "2022-01-01"), sn(3, "2027-02-01"), sn(0, "2019-06-01")];
+  const aired = (lastAired: { season: number } | null, nextToAir: { season: number; episode: number } | null = null, list = seasons) =>
+    L.airedSeasonNumbers({ seasons: list, lastAired, nextToAir }, today).join();
+  check("a special aired last: the regular seasons that premiered", aired({ season: 0 }) === "1,2", aired({ season: 0 }));
+  check("a special aired between seasons (newest aired is regular): up to it", aired({ season: 2 }) === "1,2" && aired({ season: 1 }) === "1");
+  check("an unaired final season (episodes listed, premiere ahead): never offered", aired({ season: 2 }, { season: 3, episode: 1 }) === "1,2" && aired({ season: 0 }, { season: 3, episode: 1 }) === "1,2");
+  check("only specials aired: no regular season", aired({ season: 0 }, null, [sn(1, "2027-02-01"), sn(0, "2026-11-01")]) === "" && aired({ season: 0 }, null, [sn(1, null), sn(0, "2026-11-01")]) === "");
+  check("a special last, no premiere dates: the next episode says (ep 1: the seasons before; later: its season too)",
+    aired({ season: 0 }, { season: 3, episode: 1 }, [sn(1, null), sn(2, null), sn(3, null)]) === "1,2" &&
+    aired({ season: 0 }, { season: 2, episode: 4 }, [sn(1, null), sn(2, null), sn(3, null)]) === "1,2");
+  check("a special last: an undated season before a premiered one counts", aired({ season: 0 }, null, [sn(1, null), sn(2, "2022-01-01"), sn(3, "2027-02-01")]) === "1,2");
+  // The show page's Review: fully watched over exactly those seasons.
+  const ep = (n: number, airDate: string | null) => ({ episodeNumber: n, airDate, tmdbId: null });
+  const bySeason: Record<number, { episodeNumber: number; airDate: string | null; tmdbId: null }[]> = {
+    1: [ep(1, "2020-01-01"), ep(2, "2020-01-08")],
+    2: [ep(1, "2022-01-01"), ep(2, "2022-01-08")],
+    3: [ep(1, "2027-02-01"), ep(2, "2027-02-08")],
+  };
+  const read = L.airedSeasonNumbers({ seasons, lastAired: { season: 0 }, nextToAir: null }, today).map((s) => ({ season: s, episodes: bySeason[s] }));
+  const all = new Set(["1-1", "1-2", "2-1", "2-2"]);
+  check("a special aired last: every aired regular episode logged is fully watched", L.fullyWatched(read, all, today));
+  check("…and one missing is not", !L.fullyWatched(read, new Set(["1-1", "1-2", "2-1"]), today));
+  const counts = L.seasonCounts(read, new Set(["1-1", "1-2"]), today);
+  check("…and the slider offers (and marks) seasons 1-2 only", counts.map((c) => c.season).join() === "1,2" && L.toMark(counts, 2) === 2);
 }
 
 // --- an in-memory PDS behind a fake agent ------------------------------------

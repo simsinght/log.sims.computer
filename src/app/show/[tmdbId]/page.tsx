@@ -169,7 +169,7 @@ export default async function ShowPage({
         subtitle={show.year}
         initial={rating}
         favorite={favorites.has(favoriteRkey(showSubject))}
-        marking={{ seasonLabels: airedSeasonNumbers(show), lastAirDate: show.lastAiredDate }}
+        marking={{ seasonLabels: airedSeasonNumbers(show, todayIso()), lastAirDate: show.lastAiredDate }}
         done={done}
       />
     </>

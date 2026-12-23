@@ -23,7 +23,7 @@ export async function showFullyWatched(
   if (!mayBeFullyWatched(show, keys)) return false;
   try {
     const seasons: SeasonEpisodes[] = [];
-    for (const s of airedSeasonNumbers(show)) {
+    for (const s of airedSeasonNumbers(show, today)) {
       const eps = await getSeasonEpisodes(show.tmdbId, s);
       seasons.push({ season: s, episodes: eps.map((e) => ({ episodeNumber: e.episodeNumber, airDate: e.airDate, tmdbId: e.tmdbId })) });
     }

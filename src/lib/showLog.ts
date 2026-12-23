@@ -122,11 +122,6 @@ export function markCost(episodes: number, points = { create: 3, update: 2 }): n
 }
 
 /**
- * The aired regular seasons' numbers, from the show detail alone (the
- * sheet's slider before its counts arrive; the counts replace it): every
- * season from 1 up to the one TMDB's newest aired episode is in.
- */
-/**
  * The "Mark seasons watched" row's value for a chosen stop (1-based on the
  * slider): "All seasons" on the slider's last cell, else "Up to Season N".
  */
@@ -134,14 +129,47 @@ export function markingValueLabel(stop: number, labels: readonly number[]): stri
   return stop === labels.length ? "All seasons" : `Up to Season ${labels[stop - 1]}`;
 }
 
-export function airedSeasonNumbers(show: {
-  seasons: { seasonNumber: number }[];
-  lastAired: { season: number } | null;
-}): number[] {
-  const last = show.lastAired?.season ?? 0;
-  return show.seasons
+/**
+ * The aired regular seasons' numbers, from the show detail alone (the
+ * sheet's slider before its counts arrive, the season reads of the show
+ * page's fully-watched check, and the season list's aired counts):
+ *  - nothing aired (no last aired episode): none;
+ *  - TMDB's newest aired episode in a regular season N: every listed
+ *    regular season from 1 to N (a later one has not started);
+ *  - newest aired episode a special (season 0; it says nothing about the
+ *    regular seasons): every listed regular season up to the newest one
+ *    known to have started, by its premiere date (TMDB's season air_date,
+ *    the first episode's) on or before `today`, or by the next scheduled
+ *    episode (next_episode_to_air: episode 1 of season N means 1 to N-1
+ *    aired; a later episode, 1 to N). A season with no premiere date before
+ *    one that started still counts; one after doesn't.
+ * An announced season with episodes listed but not yet premiered is never
+ * included. Episode-level air dates still decide what counts as aired
+ * (seasonCounts): this only picks which seasons to read and offer.
+ */
+export function airedSeasonNumbers(
+  show: {
+    seasons: { seasonNumber: number; airDate?: string | null }[];
+    lastAired: { season: number } | null;
+    nextToAir?: { season: number; episode: number } | null;
+  },
+  today: string,
+): number[] {
+  const last = show.lastAired;
+  if (!last) return [];
+  const regular = show.seasons.filter((s) => s.seasonNumber >= 1);
+  let newest = last.season;
+  if (newest < 1) {
+    newest = 0;
+    for (const s of regular) {
+      if (s.airDate && s.airDate <= today) newest = Math.max(newest, s.seasonNumber);
+    }
+    const next = show.nextToAir;
+    if (next && next.season >= 1) newest = Math.max(newest, next.episode > 1 ? next.season : next.season - 1);
+  }
+  return regular
     .map((s) => s.seasonNumber)
-    .filter((n) => n >= 1 && n <= last)
+    .filter((n) => n <= newest)
     .sort((a, b) => a - b);
 }
 
