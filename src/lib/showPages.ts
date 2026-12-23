@@ -1,3 +1,4 @@
+import { airedToday } from "@/lib/airedToday";
 import {
   tmdbImageUrl,
   type ShowDetail,
@@ -45,6 +46,7 @@ export function seasonEpisodeCounts(
   return counts;
 }
 
+/** The server's "today" for aired decisions (src/lib/airedToday.ts). */
 export function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
+  return airedToday();
 }

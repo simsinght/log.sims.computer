@@ -10,6 +10,7 @@ import {
   type WriteDestination,
 } from "@/lib/atproto/write";
 import { isTvMediaType } from "@/lib/mediaType";
+import { airedToday } from "@/lib/airedToday";
 import {
   getSeasonEpisodes,
   getShowDetail,
@@ -242,7 +243,7 @@ export async function watchingFrom(
   // (show page, profile, watchlist) still sees them as before.
   const shown = shownInNextUp(items);
   const recent = recentInProgress(shown, lastWatched, nowMs);
-  const today = new Date(nowMs).toISOString().slice(0, 10);
+  const today = airedToday(nowMs);
   const candidates = nextUpCandidates<CurrentlyWatchingItem>(recent, lastWatched, shownInNextUp(recentAdds), nowMs);
   const toCard = async (item: CurrentlyWatchingItem, fromWatchlist: boolean) => {
     const computed = await computeNext(item, today, fromWatchlist);

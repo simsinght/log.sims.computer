@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { airedToday } from "@/lib/airedToday";
 import { parseNewWhen } from "@/lib/watchEdit";
 import { errorJson, readJsonObject, trimmedString, withAuth } from "@/lib/route";
 import { getSession } from "@/lib/session";
@@ -140,7 +141,7 @@ export const POST = withAuth(async (agent, request) => {
           .filter((n) => n >= 1 && n <= season)
           .sort((a, b) => a - b);
 
-    const today = new Date().toISOString().slice(0, 10);
+    const today = airedToday();
     const fetched: SeasonEpisodes[] = [];
     for (const s of seasonNumbers) {
       const episodes = await getSeasonEpisodes(tmdbId, s);

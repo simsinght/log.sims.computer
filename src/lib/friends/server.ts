@@ -53,6 +53,7 @@ import { inRoot } from "@/lib/rootContext";
 import { singleton } from "@/lib/singleton";
 import { friendsEnabled, jetstreamHosts, relayUrl } from "@/lib/config";
 import { handleAsName } from "@/lib/displayName";
+import { airedToday } from "@/lib/airedToday";
 
 const FETCH_TIMEOUT_MS = 8_000;
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -339,7 +340,7 @@ function decorate<T extends FriendsItem>(items: T[], deadline: number): Promise<
   });
   const shows = new Map(ids.map((id, i) => [id, showP[i]] as const));
   const eps = new Map(seasons.map((k, i) => [k, seasonP[i]] as const));
-  const today = new Date().toISOString().slice(0, 10);
+  const today = airedToday();
   // Per show: its finished seasons, from the show and the listings already
   // fetched here (no other reads; each bounded by `deadline`).
   const done = new Map<number, Promise<ShowDone | null>>();
