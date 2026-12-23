@@ -107,7 +107,6 @@ async function assertSpacesUsable(
     }
     if (!capable) {
       console.error("[spaces] allowlisted account: spaces unavailable; failing closed", {
-        did: ownerDid,
         definitive,
         ...errFields(error),
       });
@@ -192,7 +191,6 @@ export async function resolveRouting(
     }
   } catch (err) {
     console.error("[spaces] watchlist existence probe failed; routing public", {
-      did: ownerDid,
       ...errFields(err),
     });
     watchlist = { mode: "public" };

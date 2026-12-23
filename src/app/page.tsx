@@ -68,7 +68,6 @@ export default async function Home({
     watching = await readWatching(agent, routing);
   } catch (err) {
     console.error("[home] watching failed; rendering empty", {
-      did: agent.did,
       ...errFields(err),
     });
     watching = { shows: [], inProgressCount: 0, recentCount: 0 };

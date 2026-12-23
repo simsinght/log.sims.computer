@@ -344,7 +344,6 @@ async function deleteWatch(
     return NextResponse.json({ unwatched });
   } catch (err) {
     console.error("[log/watch] shelf update after delete failed", {
-      did,
       tmdbId,
       season,
       episode,

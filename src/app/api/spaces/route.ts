@@ -69,7 +69,6 @@ export const GET = withAuth(async (agent) => {
     // rather than looking identical to a genuine unsupported account.
     if (probeError !== undefined) {
       console.error("[spaces] capability probe: not capable", {
-        did: agent.did,
         ...errFields(probeError),
       });
       return NextResponse.json({ capable: false, probe: errFields(probeError) });
@@ -87,7 +86,6 @@ export const GET = withAuth(async (agent) => {
     return NextResponse.json({ capable: true, spaces });
   } catch (err) {
     console.error("[spaces] getAppSpaces failed", {
-      did: agent.did,
       ...errFields(err),
     });
     return upstreamError(err);
@@ -102,7 +100,6 @@ export const POST = withAuth(async (agent, request) => {
   if (!capable) {
     if (probeError !== undefined) {
       console.error("[spaces] capability probe: not capable", {
-        did: agent.did,
         ...errFields(probeError),
       });
     }
@@ -170,7 +167,6 @@ export const POST = withAuth(async (agent, request) => {
     return errorJson("Unknown action");
   } catch (err) {
     console.error("[spaces] mutation failed", {
-      did: agent.did,
       action,
       ...errFields(err),
     });

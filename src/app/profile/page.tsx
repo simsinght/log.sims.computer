@@ -48,7 +48,6 @@ async function Recent({ agent, session }: { agent: Agent & { did: string }; sess
     seasons = await recentSeasons(agent, routing, ROW_LIMIT);
   } catch (err) {
     console.error("[profile] recent watches failed; rendering empty", {
-      did: agent.did,
       ...errFields(err),
     });
   }
@@ -62,7 +61,6 @@ async function Watchlist({ agent, session }: { agent: Agent & { did: string }; s
     shows = await watchlist(agent, routing);
   } catch (err) {
     console.error("[profile] watchlist failed; rendering empty", {
-      did: agent.did,
       ...errFields(err),
     });
   }
@@ -81,7 +79,6 @@ async function Favorites({ agent }: { agent: Agent & { did: string } }) {
     items = [...s.show.items, ...s.season.items, ...s.episode.items];
   } catch (err) {
     console.error("[profile] favorites failed; rendering none", {
-      did: agent.did,
       ...errFields(err),
     });
   }
@@ -98,7 +95,6 @@ async function Lists({ agent }: { agent: Agent & { did: string } }) {
     lists = await customLists(agent);
   } catch (err) {
     console.error("[profile] lists failed; rendering none", {
-      did: agent.did,
       ...errFields(err),
     });
   }

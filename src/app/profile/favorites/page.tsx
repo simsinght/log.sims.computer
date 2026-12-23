@@ -28,7 +28,7 @@ export default async function OwnFavoritesPage({
     data = await favoritesPageData(got, kindsOf(totals, kindParam(sp)).shown, limits, expandParam(sp));
   } catch (err) {
     failed = true;
-    console.error("[profile/favorites] read failed", { did: agent.did, ...errFields(err) });
+    console.error("[profile/favorites] read failed", { ...errFields(err) });
   }
   return (
     <Page>

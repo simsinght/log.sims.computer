@@ -57,7 +57,6 @@ async function FirstPage({
     );
   } catch (err) {
     console.error("[history] first page failed; rendering error line", {
-      did: agent.did,
       ...errFields(err),
     });
     return (

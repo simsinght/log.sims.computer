@@ -25,7 +25,6 @@ export const GET = withAuth(async (agent) => {
     );
   } catch (err) {
     console.error("[history] tags failed", {
-      did: agent.did,
       ...errFields(err),
     });
     return upstreamError(err);

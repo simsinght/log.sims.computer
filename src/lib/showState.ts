@@ -42,7 +42,6 @@ export async function getShowWatchState(
       (all) => showFavoriteKeys(all, tmdbId),
       (err) => {
         console.error(`[${area}] favorites read failed; rendering none`, {
-          did,
           tmdbId,
           ...errFields(err),
         });
@@ -64,7 +63,6 @@ export async function getShowWatchState(
     };
   } catch (err) {
     console.error(`[${area}] show state read failed; rendering unwatched`, {
-      did,
       tmdbId,
       ...errFields(err),
     });

@@ -41,7 +41,7 @@ export const GET = withAuth(async (agent, request) => {
       headers: { "Cache-Control": "private, no-store" },
     });
   } catch (err) {
-    console.error("[history] page failed", { did: agent.did, ...errFields(err) });
+    console.error("[history] page failed", { ...errFields(err) });
     return upstreamError(err);
   }
 });

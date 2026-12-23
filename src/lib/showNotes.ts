@@ -19,16 +19,13 @@ export async function getShowDiaryWatches(
   tmdbId: number,
   area: string,
 ): Promise<EpisodeWatch[]> {
-  let did: string | undefined;
   try {
     const agent = await getAuthedAgent();
-    did = agent?.did;
     if (!hasDid(agent)) return [];
     const routing = await resolveRouting(agent, await getSession());
     return await showDiaryWatches(agent, routing, tmdbId);
   } catch (err) {
     console.error(`[${area}] diary notes read failed; rendering without notes`, {
-      did,
       tmdbId,
       ...errFields(err),
     });

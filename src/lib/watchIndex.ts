@@ -192,7 +192,6 @@ async function allWatches(
     // Serve what we have; refresh behind it. A failure keeps the old index.
     build(entry, agent, did, dest).catch((err) => {
       console.error("[watchIndex] background refresh failed; keeping old index", {
-        did,
         message: err instanceof Error ? err.message : String(err),
       });
     });
