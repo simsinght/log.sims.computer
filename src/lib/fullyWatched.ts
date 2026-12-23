@@ -10,7 +10,7 @@ import { getSeasonEpisodes, type ShowDetail } from "@/lib/tmdb";
 import { airedSeasonNumbers, fullyWatched, mayBeFullyWatched, type SeasonEpisodes } from "@/lib/showLog";
 import { errName } from "@/lib/errors";
 
-export function watchedKeys(watched: readonly { seasonNumber: number; episodeNumber: number }[]): Set<string> {
+function watchedKeys(watched: readonly { seasonNumber: number; episodeNumber: number }[]): Set<string> {
   return new Set(watched.map((w) => `${w.seasonNumber}-${w.episodeNumber}`));
 }
 

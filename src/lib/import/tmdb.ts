@@ -73,7 +73,7 @@ export function getCachedDetail(id: number): WorkDetail | null {
   return detailCache.get(id) ?? null;
 }
 
-export async function getWorkDetail(id: number): Promise<WorkDetail | null> {
+async function getWorkDetail(id: number): Promise<WorkDetail | null> {
   if (detailCache.has(id)) return detailCache.get(id) ?? null;
 
   let detail: WorkDetail | null = null;

@@ -205,7 +205,7 @@ const S = singleton("__tvlogPeople", () => ({
  * that to /profile). `slow-down` when a guest is out of profile reads,
  * `unavailable` when their PDS couldn't be read.
  */
-export async function personData(did: string): Promise<{ ok: true; data: PersonData } | { ok: false; reason: "slow-down" | "unavailable" }> {
+async function personData(did: string): Promise<{ ok: true; data: PersonData } | { ok: false; reason: "slow-down" | "unavailable" }> {
   const hit = S.cache.get(did);
   if (hit) return { ok: true, data: hit };
   const indexed = fromIndex(did);

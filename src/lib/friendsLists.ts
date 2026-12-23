@@ -63,7 +63,7 @@ function k(viewer: string, author: string): string {
 }
 
 /** Whether viewer and author follow each other on tvlog (the index); false without one. */
-export function isTvMutual(viewer: string, author: string): boolean {
+function isTvMutual(viewer: string, author: string): boolean {
   if (!viewer || !author || viewer === author) return false;
   try {
     return getStore()?.tvMutual(viewer, author) ?? false;

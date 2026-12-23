@@ -28,7 +28,7 @@ const CHECKED_TTL_MS = 10 * 60_000;
 const checked = singleton("__tvlogPrivateSpaceChecked", () => ttlCache<string, true>({ ttlMs: CHECKED_TTL_MS }));
 
 /** Whether this write would put the note in the diary space. */
-export function wantsPrivate(
+function wantsPrivate(
   notes: NotesRoute,
   diary: WriteDestination,
   visibility: NoteVisibilityChoice | undefined,

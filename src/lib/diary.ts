@@ -60,7 +60,7 @@ async function resolveTitles(
 
 // Flat diary entries, newest watchedAt first, with titles resolved. Entries
 // with no watchedAt (watched, date unknown) come last.
-export async function listDiaryEntries(
+async function listDiaryEntries(
   agent: Agent,
   did: string,
   limit = 50,

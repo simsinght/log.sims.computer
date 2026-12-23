@@ -60,7 +60,7 @@ function dayLabel(d: Date, now: Date, ago: number): string {
   });
 }
 
-export function timeBucket(d: Date, now: Date): TimeBucket {
+function timeBucket(d: Date, now: Date): TimeBucket {
   const ago = daysAgo(d, now);
   // A watch stamped in the future (clock skew) files under today.
   if (ago < DAILY_DAYS) {
@@ -124,7 +124,7 @@ export function timeBucket(d: Date, now: Date): TimeBucket {
  * ordered after every other heading of that year. Either shares the regular
  * month / year heading when there is one (same key).
  */
-export function coarseTimeBucket(
+function coarseTimeBucket(
   d: Date,
   precision: WatchPrecision | undefined,
   now: Date,
@@ -156,7 +156,7 @@ export function coarseTimeBucket(
  * A row's right-hand text: the time inside a day bucket ("11:28 PM"), the
  * date elsewhere ("Nov 12", "Nov 12, 2024" for another year).
  */
-export function rowStamp(d: Date, bucket: TimeBucket, now: Date): string {
+function rowStamp(d: Date, bucket: TimeBucket, now: Date): string {
   if (bucket.kind === "day") {
     return d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
   }
@@ -175,7 +175,7 @@ function shortDate(d: Date, now: Date): string {
  * rowStamp for a log of any precision: a day-precision log shows its date
  * (never a time), month "Mar 2019", year "2019".
  */
-export function rowStampFor(w: WatchWhen, bucket: TimeBucket, now: Date): string {
+function rowStampFor(w: WatchWhen, bucket: TimeBucket, now: Date): string {
   return formatWatchWhen(
     w,
     (d) => rowStamp(d, bucket, now),

@@ -19,7 +19,7 @@ const MAX_PAGES = 10;
  * anything; a token whose scope can't be read is let through (the PDS
  * decides, and a refusal for scope is turned into the same answer).
  */
-export async function sessionCanFollow(agent: Agent): Promise<boolean> {
+async function sessionCanFollow(agent: Agent): Promise<boolean> {
   const scope = await grantedScope(agent);
   if (scope === undefined || scope === null) return true;
   return scopeCanFollow(scope);
