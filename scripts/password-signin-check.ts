@@ -7,7 +7,10 @@
  * Run: node scripts/password-signin-check.ts
  */
 import fs from "node:fs";
-import { PASSWORD_SIGNIN_KEY_MIN, passwordSignInAllowed } from "../src/lib/debugRoutes.ts";
+import "./app-loader.ts";
+
+// After the loader: debugRoutes.ts imports "server-only".
+const { PASSWORD_SIGNIN_KEY_MIN, passwordSignInAllowed } = await import("../src/lib/debugRoutes.ts");
 
 let failures = 0;
 function check(name: string, cond: boolean, detail?: unknown): void {

@@ -6,13 +6,16 @@
  * provides a secret. No network. Run: node scripts/session-secret-check.ts
  */
 import fs from "node:fs";
-import {
+import "./app-loader.ts";
+
+// After the loader: sessionOptions.ts imports "server-only".
+const {
   MIN_SESSION_SECRET_LENGTH,
   isProductionRuntime,
   sessionOptions,
   sessionPassword,
   sessionSecretProblem,
-} from "../src/lib/sessionOptions.ts";
+} = await import("../src/lib/sessionOptions.ts");
 
 let failures = 0;
 function check(name: string, cond: boolean, detail?: unknown): void {

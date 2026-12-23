@@ -8,7 +8,10 @@
  * getSession answers; {} otherwise).
  * TMDB stays off the disk (TVLOG_TMDB_CACHE=off) with a dummy key; a check
  * stubs fetch itself. A guest's TMDB allowance (takeGuestLookup) always
- * admits unless a check sets globalThis.__tvlogGuestLookup. Import it first: `import "./app-loader.ts";`.
+ * admits unless a check sets globalThis.__tvlogGuestLookup. "server-only" (a
+ * Next alias, not a package) resolves to an empty module. Import it first,
+ * then the app's modules with `await import(...)` (static imports are linked
+ * before the hook is registered): `import "./app-loader.ts";`.
  */
 import { register } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -21,6 +24,9 @@ delete process.env.TVLOG_DATA_DIR;
 
 const stub = (src: string) => `data:text/javascript,${encodeURIComponent(src)}`;
 const STUBS: Record<string, string> = {
+  // Next aliases it per bundle layer (empty on the server, a throw in client
+  // code); under plain Node it is not a package, so it is empty here.
+  "server-only": stub(``),
   "@/lib/session": stub(`export async function getSession() { return globalThis.__tvlogFakeSession ?? {}; }`),
   "@/lib/atproto/agent": stub(
     `export async function getAuthedAgent() { return globalThis.__tvlogFakeAgent ?? null; }`,

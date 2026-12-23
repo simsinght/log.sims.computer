@@ -7,8 +7,13 @@
  * (.aviator/scripts/preview-setup.sh). Off, they answer 404 as if absent.
  * test-login and the sample import also need ATP_TEST_HANDLE and
  * ATP_TEST_APP_PASSWORD (never set in production). No "@/" imports, so the
- * middleware and scripts/debug-routes-check.ts can load it.
+ * middleware and scripts/debug-routes-check.ts (behind scripts/app-loader.ts,
+ * for "server-only") can load it.
  */
+// ATP_TEST_APP_PASSWORD: a build error if a client module ever imports this
+// (Next aliases "server-only"; scripts/app-loader.ts stubs it for the checks).
+import "server-only";
+
 type Env = Record<string, string | undefined>;
 
 export function debugRoutesEnabled(env: Env = process.env): boolean {

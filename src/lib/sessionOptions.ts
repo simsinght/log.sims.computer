@@ -1,10 +1,13 @@
+// The session secret: a build error if a client module ever imports this
+// (Next aliases "server-only"; scripts/app-loader.ts stubs it for the checks).
+import "server-only";
 import type { SessionOptions } from "iron-session";
 import { isProduction } from "./config.ts";
 
 // Kept free of next/headers so middleware can import it too: the middleware
 // unseals the same cookie with the same password the route handlers use.
 // No "@/" imports, so scripts/session-secret-check.ts loads it under Node's
-// strip-types.
+// strip-types (behind scripts/app-loader.ts, for "server-only").
 
 export const SESSION_COOKIE = "log_sims_session";
 

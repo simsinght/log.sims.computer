@@ -7,7 +7,10 @@
  * Run: node scripts/debug-routes-check.ts
  */
 import fs from "node:fs";
-import { debugRoutesEnabled, testLoginCredentials } from "../src/lib/debugRoutes.ts";
+import "./app-loader.ts";
+
+// After the loader: debugRoutes.ts imports "server-only".
+const { debugRoutesEnabled, testLoginCredentials } = await import("../src/lib/debugRoutes.ts");
 
 let failures = 0;
 function check(name: string, cond: boolean, detail?: unknown): void {
