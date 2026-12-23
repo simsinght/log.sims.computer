@@ -10,6 +10,9 @@ import { planFor } from "@/lib/appview/backfill";
 import { readinessFor } from "@/lib/appview/readers";
 import { runAb } from "@/lib/appview/ab";
 import { indexedWatchRkeys } from "@/lib/watchIndex";
+import { createTokenBuckets } from "@/lib/tiers/bucket";
+import { SLOW_DOWN_MESSAGE } from "@/lib/tiers/messages";
+import { singleton } from "@/lib/singleton";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -23,7 +26,23 @@ export const dynamic = "force-dynamic";
  * ?detail=1 adds the first differing keys — ids only). Counts, hashes and ids
  * only — never record contents. POST re-runs the caller's backfill
  * (read-only on the PDS). ?wait=1 waits for a running backfill first.
+ *
+ * The two requests that read the caller's whole PDS (POST's backfill, and
+ * ?live=1's scan of up to 500 pages per collection) share one per-account
+ * token bucket, HEAVY_PER_MINUTE a minute (a burst of as many); past it, the
+ * members search's 429 (SLOW_DOWN_MESSAGE, Retry-After in seconds). Nothing
+ * in the app calls this route; it is for checking an account by hand, which
+ * never needs more. A GET without live=1 is not limited.
  */
+// Not exported: a route module may export only what Next knows.
+const HEAVY_PER_MINUTE = 3;
+
+function heavyBuckets() {
+  return singleton("__tvlogAppviewStatusHeavy", () =>
+    createTokenBuckets({ capacity: HEAVY_PER_MINUTE, perMinute: HEAVY_PER_MINUTE }),
+  );
+}
+
 export const GET = withAuth((agent, request) => handle(agent, request, false));
 
 export const POST = withAuth((agent, request) => handle(agent, request, true));
@@ -35,6 +54,12 @@ function hash(lines: string[]): string {
 async function handle(agent: AuthedAgent, request: NextRequest, force: boolean) {
   const did = agent.did;
   const params = request.nextUrl.searchParams;
+  if ((force || params.get("live") === "1") && !heavyBuckets().take(did)) {
+    return NextResponse.json(
+      { error: SLOW_DOWN_MESSAGE },
+      { status: 429, headers: { "Retry-After": String(Math.ceil(heavyBuckets().retryAfterMs(did) / 1000)) } },
+    );
+  }
   try {
     const routing = await resolveRouting(agent, await getSession());
     const store = getStore();
