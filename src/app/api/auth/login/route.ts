@@ -216,7 +216,10 @@ export async function POST(request: NextRequest) {
   let next: string | null = null;
   const contentType = request.headers.get("content-type") ?? "";
   if (contentType.includes("application/json")) {
-    const body = await request.json().catch(() => ({}));
+    // A body that isn't a JSON object (malformed, null, a string, an array)
+    // carries no handle: the same "missing" answer as an empty one.
+    const parsed: unknown = await request.json().catch(() => null);
+    const body = typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
     identifier = typeof body.handle === "string" ? body.handle : null;
     next = typeof body.next === "string" ? body.next : null;
   } else {
