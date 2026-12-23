@@ -368,11 +368,17 @@ export default function ImportSection({ sampleEnabled, did }: { sampleEnabled: b
   }, [startPolling]);
 
   // Resume view if an import is already running when the page loads.
+  // Offline or unreadable: the section stays as with no import running.
   useEffect(() => {
     void (async () => {
-      const res = await fetch("/api/import/status");
-      if (!res.ok) return;
-      const data = (await res.json()) as Status;
+      let data: Status;
+      try {
+        const res = await fetch("/api/import/status");
+        if (!res.ok) return;
+        data = (await res.json()) as Status;
+      } catch {
+        return;
+      }
       if (
         data.phase === "parsing" ||
         data.phase === "queued" ||

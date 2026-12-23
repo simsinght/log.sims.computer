@@ -222,6 +222,7 @@ export default function SpacesSection() {
   const [retrying, setRetrying] = useState(false);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
+  const [reauthError, setReauthError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -285,7 +286,14 @@ export default function SpacesSection() {
   }
 
   async function onReauth() {
-    await fetch("/api/auth/logout", { method: "POST" });
+    setReauthError(null);
+    try {
+      const res = await fetch("/api/auth/logout", { method: "POST" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    } catch {
+      setReauthError("Couldn't sign out. Check your connection and try again.");
+      return;
+    }
     window.location.href = "/";
   }
 
@@ -321,6 +329,7 @@ export default function SpacesSection() {
         <button onClick={() => void onReauth()} className={textButtonClass}>
           Sign out
         </button>
+        {reauthError && <p className={errorClass}>{reauthError}</p>}
       </SpacesShell>
     );
   }

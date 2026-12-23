@@ -252,13 +252,24 @@ function AccountSection({
   blueskyName: string | null;
 }) {
   const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState<string | null>(null);
   async function onSignOut() {
     setSigningOut(true);
+    setSignOutError(null);
+    try {
+      const res = await fetch("/api/auth/logout", { method: "POST" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    } catch {
+      // Still signed in (offline, or the server never answered): keep the
+      // drafts and say so.
+      setSignOutError("Couldn't sign out. Check your connection and try again.");
+      setSigningOut(false);
+      return;
+    }
     // Log sheet drafts are this device's copy of unsent writing: signing out
-    // removes them (@/lib/logDraft).
+    // removes them (@/lib/logDraft), once it has happened.
     const store = draftStore();
     if (store) clearAllDrafts(store);
-    await fetch("/api/auth/logout", { method: "POST" });
     window.location.href = "/";
   }
   return (
@@ -274,6 +285,7 @@ function AccountSection({
           {signingOut ? "Signing out…" : "Sign out"}
         </button>
       </div>
+      {signOutError && <p className={`mt-2 ${errorClass}`}>{signOutError}</p>}
       <DisplayNameField initial={displayName} placeholder={blueskyName || handle} />
       {/* A public diary says nothing here: the Notes section below covers
           what is public. A whole diary in a space has no Notes section. */}

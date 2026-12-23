@@ -10,8 +10,9 @@
 //   - Saved pages belong to one account. The middleware stamps signed-in
 //     responses with an opaque account key (x-tvlog-acct) and the build id
 //     (x-tvlog-build); only stamped responses are saved, into caches named
-//     after the account. Sign-out (seen as POST /api/auth/logout, or told by
-//     the page) or a different account wipes every per-account cache.
+//     after the account. Sign-out (seen as POST /api/auth/logout reaching
+//     the server, or told by the page) or a different account wipes every
+//     per-account cache.
 //   - The one exception to network-first is the home ("/", the PWA's start
 //     URL): a saved copy of it opens at once when it is at most
 //     HOME_MAX_AGE_MS old, from the current build, for the current account,
@@ -466,8 +467,13 @@ async function handleWrite(event) {
   const req = event.request;
   const url = new URL(req.url);
   if (url.pathname === "/api/auth/logout") {
-    event.waitUntil(setAccount(null));
-    return fetch(req);
+    // Wiped once the request reached the server (any answer: the session may
+    // be gone), before the page sees it and leaves. One that could not be
+    // sent fails as a network error and wipes nothing: still signed in, the
+    // page says so and the saved pages stay.
+    const res = await fetch(req);
+    await setAccount(null);
+    return res;
   }
   const offline = () => {
     markFailure();

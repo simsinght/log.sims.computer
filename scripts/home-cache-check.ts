@@ -376,6 +376,21 @@ console.log("never early");
   const w = await primed();
   w.advance(MIN);
   w.setRespond(() => "fail");
+  const out = await w.write("/api/auth/logout").then(
+    (r) => r,
+    (e: unknown) => e,
+  );
+  await w.settle();
+  check("sign-out that can't be sent: a network error to the page", out instanceof TypeError, out);
+  check("...no 'not saved' toast", w.posted.length === 0, w.posted);
+  w.setRespond(() => page(ACCT_A, "home v2"));
+  const res = await w.navigate("/");
+  check("...still signed in: the saved home stays and opens early", isEarly(res) && (await res!.text()) === "home v1");
+}
+{
+  const w = await primed();
+  w.advance(MIN);
+  w.setRespond(() => "fail");
   await w.navigate("/history"); // the server looks down now
   await w.settle();
   const res = await w.navigate("/");
