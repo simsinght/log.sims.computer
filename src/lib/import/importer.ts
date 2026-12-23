@@ -44,6 +44,9 @@ import {
   TRAKT_SERVICE,
   rkeyOf,
   shelfItemRkey,
+  WATCHED_LIST_TYPE,
+  WATCHING_LIST_TYPE,
+  WATCHLIST_LIST_TYPE,
 } from "../lists.ts";
 import { ensureOwnLists, readListRecords } from "../atproto/listCopy.ts";
 import { sessionCanRate } from "../atproto/ratings.ts";
@@ -579,10 +582,10 @@ export function planListTypes(plan: Pick<ImportPlan, "counts" | "watchlistToCrea
   const c = plan.counts;
   const out = new Set<ListType>();
   if (c.shows > 0) {
-    out.add("currently_watching_tv_shows");
-    out.add("watched_tv_shows");
+    out.add(WATCHING_LIST_TYPE);
+    out.add(WATCHED_LIST_TYPE);
   }
-  if (plan.watchlistToCreate.length > 0) out.add("tv_show_watchlist");
+  if (plan.watchlistToCreate.length > 0) out.add(WATCHLIST_LIST_TYPE);
   return out;
 }
 
@@ -861,8 +864,8 @@ export async function executeImport(
       // season doesn't mean the new one was watched; moved, the show would sit
       // caught up in Currently Watching, on no list the owner looks at). Any
       // other show goes where its episodes say (targetListType), as before.
-      const keepWatchlist = existing?.value.listType === "tv_show_watchlist";
-      const listType: ListType = keepWatchlist ? "tv_show_watchlist" : targetListType(g, detail);
+      const keepWatchlist = existing?.value.listType === WATCHLIST_LIST_TYPE;
+      const listType: ListType = keepWatchlist ? WATCHLIST_LIST_TYPE : targetListType(g, detail);
       const listUri =
         keepWatchlist && typeof existing.value.listUri === "string"
           ? existing.value.listUri
@@ -1010,7 +1013,7 @@ export async function executeImport(
       for (const entry of watchlistToCreate) {
         const g = watchlistGroup(entry);
         const detail = getCachedDetail(g.tmdbId);
-        const listType: ListType = "tv_show_watchlist";
+        const listType: ListType = WATCHLIST_LIST_TYPE;
         const listUri = ensureList(did, listType);
         try {
           const value = buildListItemValue(

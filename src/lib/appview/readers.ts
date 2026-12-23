@@ -85,6 +85,8 @@ import {
   type CustomListDetail,
   type ListMembership,
   type ListRecordIn,
+  WATCHING_LIST_TYPE,
+  WATCHLIST_LIST_TYPE,
 } from "@/lib/lists";
 import { customListOf, customListsOf, membershipsOf, type HomeRecords } from "@/lib/listHomes";
 import type { OrderSource } from "@/lib/atproto/order";
@@ -1002,8 +1004,8 @@ export function watchingInputsFromIndex(store: Store, did: string, nowMs: number
   // Currently Watching plus the watchlist (a watchlisted show with watched
   // episodes is in progress too: toCurrentlyWatching picks), merged back
   // into listRecords order (newest rkey first) as the PDS scan meets them.
-  const watchlist = store.listItemRecords(did, { listType: "tv_show_watchlist" });
-  const items = [...store.listItemRecords(did, { listType: "currently_watching_tv_shows" }), ...watchlist].sort((a, b) =>
+  const watchlist = store.listItemRecords(did, { listType: WATCHLIST_LIST_TYPE });
+  const items = [...store.listItemRecords(did, { listType: WATCHING_LIST_TYPE }), ...watchlist].sort((a, b) =>
     a.rkey < b.rkey ? 1 : a.rkey > b.rkey ? -1 : 0,
   );
   // Recent watchlist adds come from the same rows: no extra query.
@@ -1035,7 +1037,7 @@ export async function watchlist(agent: Caller, routing: RecordRouting): Promise<
 }
 
 export function watchlistFromIndex(store: Store, did: string): WatchlistShow[] {
-  return toWatchlistShows(store.listItemRecords(did, { listType: "tv_show_watchlist" }));
+  return toWatchlistShows(store.listItemRecords(did, { listType: WATCHLIST_LIST_TYPE }));
 }
 
 /** For /api/appview/status: the caller's readiness, as the readers see it. */

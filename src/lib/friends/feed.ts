@@ -13,6 +13,7 @@
  */
 import { handleAsName } from "../displayName.ts";
 import { aired } from "../showLog.ts";
+import { WATCHLIST_LIST_TYPE } from "../lists.ts";
 
 export const NETWORK_COLLECTION = "at.stim.tv.log";
 
@@ -813,8 +814,8 @@ export const FAVORITE_COLLECTION_NSIDS = [
 /** Every collection that makes Activity events. */
 export const EVENT_COLLECTION_NSIDS: readonly string[] = [...FAVORITE_COLLECTION_NSIDS, "at.stim.tv.listItem"];
 export const LIST_ITEM_COLLECTION_NSID = "at.stim.tv.listItem";
-/** The public Watchlist shelf's listType (never custom or friends/private lists). */
-export const WATCHLIST_LIST_TYPE = "tv_show_watchlist";
+/** The public Watchlist shelf's listType (never custom or friends/private lists): ../lists.ts. */
+export { WATCHLIST_LIST_TYPE };
 
 /**
  * An event is kept only when its own date (createdAt / addedAt) is this

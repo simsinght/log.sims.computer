@@ -28,6 +28,7 @@
 // fork it. Its one import (../singleton.ts) has none of its own, so it can be
 // checked standalone.
 import { singleton } from "../singleton.ts";
+import { WATCHED_LIST_TYPE, WATCHING_LIST_TYPE, WATCHLIST_LIST_TYPE } from "../lists.ts";
 
 const LIST_ITEMS_TTL_MS = 60 * 1000;
 const LIST_ITEMS_MAX_ACCOUNTS = 50;
@@ -46,12 +47,12 @@ function listItemsKey(did: string): string {
   return `${did}|public`;
 }
 
-const CACHED_LIST_TYPES = new Set(["tv_show_watchlist", "currently_watching_tv_shows"]);
+const CACHED_LIST_TYPES = new Set([WATCHLIST_LIST_TYPE, WATCHING_LIST_TYPE]);
 
 function slimListItem(value: Record<string, unknown>): SlimItem | null {
   // Watched Shows: only which show it is, for the home's Discover row to
   // leave out (records.shelvedTvIds). The two readers above skip it.
-  if (value.listType === "watched_tv_shows") {
+  if (value.listType === WATCHED_LIST_TYPE) {
     return {
       value: {
         listType: value.listType,

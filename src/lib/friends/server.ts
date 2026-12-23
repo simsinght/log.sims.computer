@@ -44,6 +44,7 @@ import {
   type FriendProfile,
 } from "./feed";
 import { FOLLOW_COLLECTION } from "@/lib/follows";
+import { WATCHED_LIST_TYPE, WATCHING_LIST_TYPE } from "@/lib/lists";
 import { LIKE_COLLECTION } from "@/lib/likes";
 import { REPLY_COLLECTION } from "@/lib/replies";
 import { guardedGetJson, vetUrl } from "@/lib/net/safeFetch";
@@ -267,7 +268,7 @@ export interface ItemArt {
 }
 
 /** The shelves a log updates (records.ts targetListType); their watchedEpisodes are the person's progress. */
-const SHELF_TYPES = new Set(["currently_watching_tv_shows", "watched_tv_shows"]);
+const SHELF_TYPES = new Set([WATCHING_LIST_TYPE, WATCHED_LIST_TYPE]);
 
 /**
  * Of `done`'s finished seasons, the ones `did` has watched every episode of,

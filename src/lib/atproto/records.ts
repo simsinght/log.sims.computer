@@ -26,8 +26,11 @@ import {
   listUriFor,
   shelfItemRkey,
   shelfListRkey,
+  WATCHED_LIST_TYPE,
+  WATCHING_LIST_TYPE,
+  WATCHLIST_LIST_TYPE,
+  type ListType,
 } from "@/lib/lists";
-import type { ListType } from "@/lib/lists";
 import { ensureOwnLists, isKnownCopied, readListRecords } from "@/lib/atproto/listCopy";
 import { spaceMemberDids } from "@/lib/atproto/spaces";
 import {
@@ -63,7 +66,7 @@ const WRITE_BATCH = 200;
 export type { ListType };
 
 function targetListType(isPerEpisode: boolean): ListType {
-  return isPerEpisode ? "currently_watching_tv_shows" : "watched_tv_shows";
+  return isPerEpisode ? WATCHING_LIST_TYPE : WATCHED_LIST_TYPE;
 }
 
 interface StrongRef {
@@ -578,7 +581,7 @@ export async function listCurrentlyWatchingAndShelved(
     items: toCurrentlyWatching(all),
     recentAdds: toRecentWatchlistAdds(all, addsSinceMs),
     shelvedIds: shelvedTvIds(all),
-    hasWatchlist: all.some((i) => i.value.listType === "tv_show_watchlist" && isTvShowItem(i.value)),
+    hasWatchlist: all.some((i) => i.value.listType === WATCHLIST_LIST_TYPE && isTvShowItem(i.value)),
   };
 }
 
@@ -603,8 +606,8 @@ export function shelvedTvIds(items: { value: Record<string, unknown> }[]): numbe
  */
 export function isInProgressItem(value: Record<string, unknown>): boolean {
   if (!isTvShowItem(value)) return false;
-  if (value.listType === "currently_watching_tv_shows") return true;
-  return value.listType === "tv_show_watchlist" && watchedEpisodesOf(value).length > 0;
+  if (value.listType === WATCHING_LIST_TYPE) return true;
+  return value.listType === WATCHLIST_LIST_TYPE && watchedEpisodesOf(value).length > 0;
 }
 
 // A listItem's well-formed watchedEpisodes.
@@ -633,7 +636,7 @@ export function toRecentWatchlistAdds(
 ): WatchlistAdd[] {
   const out: WatchlistAdd[] = [];
   for (const { value } of items) {
-    if (value.listType !== "tv_show_watchlist" || !isTvShowItem(value)) continue;
+    if (value.listType !== WATCHLIST_LIST_TYPE || !isTvShowItem(value)) continue;
     const addedMs = typeof value.addedAt === "string" ? Date.parse(value.addedAt) : NaN;
     if (!Number.isFinite(addedMs) || addedMs < sinceMs) continue;
     const identifiers = value.identifiers as Record<string, unknown> | undefined;
@@ -711,9 +714,9 @@ export function showStateOf(listType: unknown, watchedCount: number): ShowListSt
 }
 
 function stateFromListType(listType: unknown): ShowListState {
-  return listType === "tv_show_watchlist"
+  return listType === WATCHLIST_LIST_TYPE
     ? "watchlist"
-    : listType === "watched_tv_shows"
+    : listType === WATCHED_LIST_TYPE
       ? "watched"
       : "watching";
 }
@@ -802,8 +805,8 @@ export async function addToWatchlist(
   await ensureOwnLists(agent, did);
   const existing = await findWorkItem(agent, did, input.tmdbId);
   if (existing) {
-    if (existing.value.listType === "currently_watching_tv_shows") {
-      const ref = await moveListItem(agent, did, existing, "tv_show_watchlist", new Date().toISOString(), true);
+    if (existing.value.listType === WATCHING_LIST_TYPE) {
+      const ref = await moveListItem(agent, did, existing, WATCHLIST_LIST_TYPE, new Date().toISOString(), true);
       return { ref, state: "watchlist" };
     }
     return {
@@ -812,7 +815,7 @@ export async function addToWatchlist(
     };
   }
 
-  const listUri = ensureList(did, "tv_show_watchlist");
+  const listUri = ensureList(did, WATCHLIST_LIST_TYPE);
   const detail = await getWorkDetail(TV, input.tmdbId);
   const display = buildDisplayFields(detail, input.title);
 
@@ -821,7 +824,7 @@ export async function addToWatchlist(
     ...display,
     creativeWorkType: TV_SHOW_WORK_TYPE,
     listUri,
-    listType: "tv_show_watchlist",
+    listType: WATCHLIST_LIST_TYPE,
     addedAt: new Date().toISOString(),
   };
   try {
@@ -869,10 +872,10 @@ export async function removeFromWatchlist(
   }
 
   await ensureOwnLists(agent, did);
-  const existing = await findWorkItem(agent, did, tmdbId, "tv_show_watchlist");
+  const existing = await findWorkItem(agent, did, tmdbId, WATCHLIST_LIST_TYPE);
   if (!existing) return { removed: false, state: "none" };
   if (toShowListItem(existing).watchedEpisodes.length > 0) {
-    await moveListItem(agent, did, existing, "currently_watching_tv_shows");
+    await moveListItem(agent, did, existing, WATCHING_LIST_TYPE);
     return { removed: true, state: "watching" };
   }
   const rkey = existing.uri.split("/").pop() as string;
@@ -952,7 +955,7 @@ export function toWatchlistShows(
 ): WatchlistShow[] {
   const out: WatchlistShow[] = [];
   for (const { value } of items) {
-    if (value.listType !== "tv_show_watchlist" || !isTvShowItem(value)) continue;
+    if (value.listType !== WATCHLIST_LIST_TYPE || !isTvShowItem(value)) continue;
 
     const identifiers = value.identifiers as
       | Record<string, unknown>

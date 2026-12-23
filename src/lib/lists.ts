@@ -65,23 +65,26 @@ export const CUSTOM_LIST_TYPE = "default";
  * A built-in TV shelf's listType. "Watched" state is which shelf a show's
  * item sits on (there is no status field).
  */
+export const WATCHING_LIST_TYPE = "currently_watching_tv_shows";
+export const WATCHED_LIST_TYPE = "watched_tv_shows";
+export const WATCHLIST_LIST_TYPE = "tv_show_watchlist";
 export type ListType =
-  | "currently_watching_tv_shows"
-  | "watched_tv_shows"
-  | "tv_show_watchlist";
+  | typeof WATCHING_LIST_TYPE
+  | typeof WATCHED_LIST_TYPE
+  | typeof WATCHLIST_LIST_TYPE;
 
 /** The built-in TV shelves (ListType). */
 export const SHELF_LIST_TYPES: readonly string[] = [
-  "currently_watching_tv_shows",
-  "watched_tv_shows",
-  "tv_show_watchlist",
+  WATCHING_LIST_TYPE,
+  WATCHED_LIST_TYPE,
+  WATCHLIST_LIST_TYPE,
 ];
 
 /** Each shelf's name. */
 export const SHELF_NAMES: Record<string, string> = {
-  currently_watching_tv_shows: "Currently Watching",
-  watched_tv_shows: "Watched Shows",
-  tv_show_watchlist: "TV Watchlist",
+  [WATCHING_LIST_TYPE]: "Currently Watching",
+  [WATCHED_LIST_TYPE]: "Watched Shows",
+  [WATCHLIST_LIST_TYPE]: "TV Watchlist",
 };
 
 // Limits. The name cap is the lexicon's own (at.stim.tv.list name

@@ -14,6 +14,7 @@ import type { Agent } from "@atproto/api";
 import type { RecordRouting } from "@/lib/atproto/routing";
 import { listWatchPage, toWatchRecord, WATCH_COLLECTION, type WatchRecord } from "@/lib/atproto/records";
 import type { Store } from "./store";
+import { SHELF_LIST_TYPES, WATCHLIST_LIST_TYPE } from "@/lib/lists";
 import { getAllWatches } from "@/lib/watchIndex";
 import { getHistoryShowsPage, type HistoryShow, type HistoryShowsPage } from "@/lib/historyShows";
 import { getHistorySeasonsPage, type HistorySeason } from "@/lib/historySeasons";
@@ -327,7 +328,7 @@ export async function abLists(agent: Caller, routing: RecordRouting, store: Stor
  */
 export async function abWriteLocate(agent: Caller, _routing: RecordRouting, store: Store, detail: boolean) {
   const did = agent.did;
-  const types = ["currently_watching_tv_shows", "watched_tv_shows", "tv_show_watchlist"];
+  const types = SHELF_LIST_TYPES;
   const scannedLists = await listAllRecords(agent, did, LIST_COLLECTION);
   const idxLists = store.listRecordsRaw(did);
   const lists = compareLines(
@@ -337,7 +338,7 @@ export async function abWriteLocate(agent: Caller, _routing: RecordRouting, stor
   );
   const scannedItems = await listAllRecords(agent, did, LIST_ITEM_COLLECTION);
   const onWatchlist = (v: Record<string, unknown>, id: string) =>
-    matchesWork(v, id) && v.listType === "tv_show_watchlist";
+    matchesWork(v, id) && v.listType === WATCHLIST_LIST_TYPE;
   const ids = [...new Set(store.listItemRecords(did, {}).map((r) => {
     const i = r.value.identifiers as Record<string, unknown> | undefined;
     return String(i?.tmdbId ?? i?.tmdbTvSeriesId ?? "");

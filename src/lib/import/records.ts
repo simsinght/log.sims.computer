@@ -15,6 +15,8 @@ import {
   isShelfItem,
   listUriFor,
   shelfListRkey,
+  WATCHED_LIST_TYPE,
+  WATCHING_LIST_TYPE,
   type ListType,
 } from "../lists.ts";
 import type { WorkDetail } from "./tmdb.ts";
@@ -112,11 +114,11 @@ export function targetListType(
   detail: WorkDetail | null,
 ): ListType {
   const total = detail?.numberOfEpisodes ?? null;
-  if (total === null) return "currently_watching_tv_shows";
+  if (total === null) return WATCHING_LIST_TYPE;
   let regular = 0;
   for (const e of g.episodes.values()) if (e.seasonNumber >= 1) regular++;
-  if (regular >= total) return "watched_tv_shows";
-  return "currently_watching_tv_shows";
+  if (regular >= total) return WATCHED_LIST_TYPE;
+  return WATCHING_LIST_TYPE;
 }
 
 /**
