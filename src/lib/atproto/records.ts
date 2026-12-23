@@ -48,7 +48,8 @@ export { LIST_COLLECTION, LIST_ITEM_COLLECTION };
 export const WATCH_COLLECTION = "at.stim.tv.log";
 // The shared-watchlist space's record type. A lightweight per-show entry —
 // written into each member's own space-repo, no list/blob machinery.
-// Spaces don't validate lexicons, so this ships without a lexicon file.
+// Spaces don't validate lexicons; its lexicon (lexicons/at.stim.tv.watchlistItem.json)
+// documents the shape.
 export const WATCHLIST_ITEM_COLLECTION = "at.stim.tv.watchlistItem";
 
 // applyWrites accepts up to 200 operations per request.

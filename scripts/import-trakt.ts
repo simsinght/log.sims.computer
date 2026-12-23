@@ -2,13 +2,13 @@
  * Trakt history importer (CLI).
  *
  * Reads an official Trakt export (zip or already-extracted directory) and writes
- * the watch history into the owner's PDS as Popfeed + at.stim.tv records:
- *   - one social.popfeed.feed.listItem per show, carrying all watched
+ * the watch history into the owner's PDS as at.stim.tv records:
+ *   - one at.stim.tv.listItem per show on its shelf, carrying all watched
  *     episodes and the TMDB-derived display fields,
  *   - one at.stim.tv.log diary entry per play event, and
- *   - one social.popfeed.feed.listItem per watchlist show, and
- *   - each custom Trakt list that holds a show as a tvlog custom list (a
- *     social.popfeed.feed.list + one listItem per show; src/lib/lists.ts).
+ *   - one at.stim.tv.listItem per watchlist show, and
+ *   - each custom Trakt list that holds a show as a tvlog custom list (an
+ *     at.stim.tv.list + one listItem per show; src/lib/lists.ts).
  *     --lists-only writes just those.
  *   - one at.stim.tv.rating per show or season rating the account doesn't
  *     have yet (key <tmdbId> or <tmdbId>-s<season>; an existing rating is
@@ -18,7 +18,7 @@
  * always left out (and counted).
  *
  * Run: node scripts/import-trakt.ts <zip-or-dir> --handle <h> --password <p> [flags]
- * (Node 25's native TS type-stripping runs this directly.)
+ * (Node's native TS type stripping, on by default from 22.18, runs this directly.)
  *
  * The reusable core — zip parsing, event extraction, idempotency filtering, and
  * the batched/rate-limited write phases — lives in src/lib/import/ and is shared
