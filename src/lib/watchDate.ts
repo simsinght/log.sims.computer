@@ -150,3 +150,26 @@ export function earlierWhen<T extends WatchWhen>(a: T, b: T): T {
   if (Number.isNaN(tb)) return b;
   return tb < ta ? b : a;
 }
+
+/** `d`'s local calendar day as "YYYY-MM-DD". */
+export function localDateKey(d: Date): string {
+  const month = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${d.getFullYear()}-${month}-${day}`;
+}
+
+/**
+ * A TMDB air date ("YYYY-MM-DD") as that day's local noon, the date pickers'
+ * "Air date" (log sheet and rating sheet): null when it is missing,
+ * malformed, not a real day (2025-02-30 doesn't roll over into March), or
+ * after the viewer's local today (`now`), so a watch is never dated in the
+ * future.
+ */
+export function airDateNoon(raw: string | null | undefined, now: Date = new Date()): Date | null {
+  const m = raw ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw) : null;
+  if (!m || !raw) return null;
+  const date = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0, 0);
+  if (localDateKey(date) !== raw) return null;
+  if (raw > localDateKey(now)) return null;
+  return date;
+}

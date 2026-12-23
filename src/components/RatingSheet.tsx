@@ -14,7 +14,7 @@ import { ChevronDownIcon } from "@/components/ui/icons/ChevronDownIcon";
 import { apiFetch, readJson } from "@/lib/client/apiFetch";
 import { dateRowLabel } from "@/lib/dateRowLabel";
 import { MAX_REVIEW_GRAPHEMES, ratingRkey, ratingSheetSave, starsLabel, type RatingSubject } from "@/lib/ratings";
-import { toWatchWhen, type WatchPrecision } from "@/lib/watchDate";
+import { airDateNoon, toWatchWhen, type WatchPrecision } from "@/lib/watchDate";
 import ShowMarking, { type MarkPlan } from "@/components/ShowMarking";
 import DatePickerActions from "@/components/DatePickerActions";
 import { plural } from "@/lib/format";
@@ -44,12 +44,6 @@ const REVIEW_COUNT_FROM = MAX_REVIEW_GRAPHEMES - 100;
 
 function graphemes(s: string): number {
   return Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(s)).length;
-}
-
-// An air date (YYYY-MM-DD) as a local noon, or null.
-function airDateNoon(raw: string | null | undefined): Date | null {
-  const m = raw ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw) : null;
-  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12) : null;
 }
 
 // The picker's wheels for a stored date: its own value, else this month.

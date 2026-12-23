@@ -3,9 +3,11 @@
 // /history groups and stamps coarse logs (src/lib/timeBuckets.ts). Imports
 // the exact pure functions the app uses. Run: node scripts/watch-date-check.mjs
 import {
+  airDateNoon,
   earlierWhen,
   formatWatchWhen,
   isTimed,
+  localDateKey,
   periodStart,
   readPrecision,
   toWatchWhen,
@@ -103,6 +105,23 @@ eq("groups: headings and stamps", shape, [
 }
 // Plain strings still work (dateOf returning watchedAt only).
 eq("groups: string dateOf unchanged", groupByTimeBucket([{ a: iso(2026, 11, 6, 9) }], (r) => r.a, NOW).map((g) => g.bucket.label), ["Today"]);
+
+// --- air dates: the date pickers' "Air date" (log sheet and rating sheet) ---
+{
+  const evening = new Date(2026, 11, 23, 20); // Dec 23 2026, 8 PM Pacific = Dec 24 UTC
+  const noonOf = (raw, now = evening) => {
+    const d = airDateNoon(raw, now);
+    return d && [localDateKey(d), d.getHours()];
+  };
+  eq("air: a past day -> its local noon", noonOf("2019-03-05"), ["2019-03-05", 12]);
+  eq("air: today (local) -> accepted", noonOf("2026-12-23"), ["2026-12-23", 12]);
+  eq("air: tomorrow local (today in UTC) -> null", noonOf("2026-12-24"), null);
+  eq("air: Feb 30 doesn't roll over -> null", noonOf("2025-02-30"), null);
+  eq("air: month 13 -> null", noonOf("2025-13-01"), null);
+  eq("air: Feb 29 of a leap year", noonOf("2024-02-29"), ["2024-02-29", 12]);
+  eq("air: malformed / missing -> null", [airDateNoon("2019-3-5", evening), airDateNoon("", evening), airDateNoon(null, evening), airDateNoon(undefined, evening)], [null, null, null, null]);
+  eq("localDateKey: the local day, not UTC's", localDateKey(evening), "2026-12-23");
+}
 
 console.log(failed ? `\n${failed} FAILED` : "\nall passed");
 process.exit(failed ? 1 : 0);

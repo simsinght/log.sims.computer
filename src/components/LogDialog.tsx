@@ -17,6 +17,7 @@ import {
 import { hasEarlierUnwatched, type EpisodeRef } from "@/lib/nextEpisode";
 import { Sheet, SheetClose } from "@/components/ui/Sheet";
 import {
+  airDateNoon,
   formatWatchWhen,
   periodStart,
   toWatchWhen,
@@ -91,23 +92,6 @@ function todayNoon(): Date {
     0,
     0,
   );
-}
-
-function localDateKey(date: Date): string {
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${date.getFullYear()}-${month}-${day}`;
-}
-
-// A YYYY-MM-DD air date as a local-noon Date, or null when it is missing,
-// malformed, or still in the future.
-function airDateNoon(raw: string | null | undefined): Date | null {
-  if (!raw || !/^\d{4}-\d{2}-\d{2}$/.test(raw)) return null;
-  const [year, month, day] = raw.split("-").map(Number);
-  const date = new Date(year, month - 1, day, 12, 0, 0, 0);
-  if (localDateKey(date) !== raw) return null;
-  if (raw > localDateKey(new Date())) return null;
-  return date;
 }
 
 const DRAG_START_PX = 8;
