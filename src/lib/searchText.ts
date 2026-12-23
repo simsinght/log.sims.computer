@@ -21,10 +21,10 @@ export function foldText(s: string): string {
 export function matchesAllWords(text: string, query: string): boolean {
   const words = foldText(query).split(" ").filter(Boolean);
   if (words.length === 0) return false;
-  const hay = foldText(text).split(" ").filter(Boolean);
-  // CJK titles have no spaces: fall back to a substring test.
   const flat = foldText(text);
-  return words.every((w) => hay.some((h) => h.startsWith(w)) || flat.includes(w));
+  const hay = flat.split(" ").filter(Boolean);
+  // CJK and other unspaced scripts: a substring test for those words only.
+  return words.every((w) => hay.some((h) => h.startsWith(w)) || (!/^[\p{Script=Latin}\p{N}]+$/u.test(w) && flat.includes(w)));
 }
 
 /** Optimal string alignment distance (Levenshtein plus adjacent swaps), capped. */

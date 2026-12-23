@@ -126,9 +126,12 @@ export default function SearchTopHitB({ endpoint, contextUrl, onClose }: { endpo
 }
 
 function ShowTop({ show, own, top, m }: { show: RowShow; own: OwnShow | undefined; top: TopHit | null; m: SearchModel }) {
-  const facts = top
-    ? [top.span, top.seasons ? `${top.seasons} season${top.seasons === 1 ? "" : "s"}` : null, top.status].filter(Boolean).join(" · ")
-    : contextLine(show);
+  // With the show's detail: "2022– · US" over "4 seasons · Returning".
+  const where = contextLine({ ...show, year: null });
+  const facts = top ? [top.span, where].filter(Boolean).join(" · ") : contextLine(show);
+  const more = top
+    ? [top.seasons ? `${top.seasons} season${top.seasons === 1 ? "" : "s"}` : null, top.status].filter(Boolean).join(" · ")
+    : "";
   const onList = own?.state === "watchlist";
   return (
     <div className="flex items-start gap-4 pb-2">
@@ -139,7 +142,7 @@ function ShowTop({ show, own, top, m }: { show: RowShow; own: OwnShow | undefine
         <Link href={showHref(show.tmdbId)} prefetch={false} onClick={() => m.open(show)} className="block outline-none">
           <h2 className="text-xl font-semibold leading-tight tracking-tight text-gray-100">{show.title}</h2>
           {facts && <p className="mt-1 text-sm text-gray-400">{facts}</p>}
-          {top && contextLine({ ...show, year: null }) && <p className="mt-0.5 text-sm text-gray-500">{contextLine({ ...show, year: null })}</p>}
+          {more && <p className="mt-0.5 text-sm text-gray-500">{more}</p>}
           {show.originalTitle && <p className="mt-0.5 truncate text-sm text-gray-600">{show.originalTitle}</p>}
         </Link>
         <div className="mt-3 flex items-center gap-3">

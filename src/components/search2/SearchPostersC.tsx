@@ -127,7 +127,7 @@ export default function SearchPostersC({ endpoint, contextUrl, onClose }: { endp
 function StateBadge({ own }: { own: OwnShow }) {
   const Icon = own.state === "watched" ? SmallCheckIcon : own.state === "watching" ? TvIcon : null;
   return (
-    <span aria-label={own.state} className="glass-on-image absolute bottom-1.5 right-1.5 flex h-7 w-7 items-center justify-center rounded-full text-white">
+    <span aria-label={own.state} className="glass-on-image absolute bottom-1.5 right-1.5 flex h-7 w-7 bg-black/40 items-center justify-center rounded-full text-white">
       {Icon ? <Icon className="h-4 w-4" strokeWidth={2} /> : <BookmarkIcon filled className="h-3.5 w-3.5" />}
     </span>
   );
