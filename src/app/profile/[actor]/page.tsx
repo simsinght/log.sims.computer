@@ -72,7 +72,7 @@ async function Follow({ agent, actor, name }: { agent: Awaited<ReturnType<typeof
 // the Follow chip.)
 // Following: the index when it holds them, else one bounded read of their
 // follows (absent when that fails). Followers: the index (see
-// docs/architecture.md: who can be missing).
+// docs/activity.md, "Follows on the network feed": who can be missing).
 async function Counts({ actor, canonical }: { actor: Actor; canonical: string }) {
   const following = await theirFollowing(actor.did);
   const href = personFollowingHref(canonical);

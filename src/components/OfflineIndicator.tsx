@@ -6,7 +6,7 @@ import { showToast } from "@/components/Toaster";
 import { refreshWouldDisturb } from "@/lib/client/notifyStamp";
 
 // The service worker answers from a saved copy only when the server can't be
-// reached (docs/architecture.md "Offline"). This slim line says so, with the
+// reached (docs/client.md "Offline"). This slim line says so, with the
 // time the copy was saved, and clears once a page comes from the server again.
 // It also turns the worker's "write couldn't be sent" signal into a toast,
 // and acts on its word about a page it opened from a saved copy (the own

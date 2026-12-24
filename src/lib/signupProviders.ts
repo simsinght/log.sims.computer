@@ -8,7 +8,7 @@
  * lists "create" in prompt_values_supported, and a pushed authorization
  * request with prompt=create and tvlog's scopes was accepted. Before adding a
  * host, check the same (scripts/signup-providers-check.ts checks the shape;
- * the network checks are by hand, see docs/architecture.md "Create an
+ * the network checks are by hand, see docs/auth.md "Create an
  * account").
  *
  * - `host`: the PDS or entryway the authorization request goes to (as a

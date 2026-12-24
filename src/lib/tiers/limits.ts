@@ -6,7 +6,7 @@
  *
  * Friends: accounts the owner follows on Bluesky, plus friends.json `allow`,
  * minus `deny`; the owner always. Everyone else is a guest. See
- * docs/architecture.md → Friends and guests.
+ * docs/auth.md → Friends and guests.
  *
  * Erasable TS; its one import (../config.ts) has none of its own:
  * scripts/tiers-check.mjs loads it under Node's native type-stripping.

@@ -222,8 +222,8 @@ export async function ownNotesHere(
 
 /**
  * "Watched by" (the avatar stack beside the title on show and episode
- * pages) is held back for now: off, nothing renders and its query never
- * runs. One line to bring it back.
+ * pages): on. One line to hold it back: false, and nothing renders and its
+ * query never runs.
  */
 export const WATCHED_BY_ENABLED = true;
 

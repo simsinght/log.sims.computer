@@ -47,12 +47,12 @@ function positionOf(c: { season: number; episode: number } | undefined) {
 }
 
 /**
- * Two scopes over the same write path:
+ * Three scopes over the same write path:
  *  - "before" (default): every aired, unwatched episode of the show before
  *    the target (season, episode), specials never; the log sheet's "Catch up".
  *  - "season": every aired, unwatched episode of `season` (no `episode`);
- *    the rating sheet's "Mark remaining episodes watched", dated with the
- *    finished date (or undated).
+ *    the season sheet (RatingSheet) when saved with a finished date, dated
+ *    with that date and its precision.
  *  - "through": every aired, unwatched episode of the regular seasons 1 to
  *    `season` (no `episode`); the show rating sheet's "Mark seasons
  *    watched" (src/lib/showLog.ts), all at one date. Its dry run also

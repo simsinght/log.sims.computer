@@ -35,7 +35,7 @@ async function sessionDid(request: NextRequest): Promise<string | null> {
 
 // Signed-in responses carry the account key and build id, which the service
 // worker needs to save the page for offline use under the right account
-// (docs/architecture.md "Offline"). Responses without them are never saved.
+// (docs/client.md "Offline"). Responses without them are never saved.
 async function stampOffline(res: NextResponse, did: string): Promise<NextResponse> {
   res.headers.set(ACCOUNT_HEADER, await accountKey(did));
   res.headers.set(BUILD_HEADER, BUILD_ID);

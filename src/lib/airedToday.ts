@@ -14,7 +14,7 @@
  * zone: the date pickers' "Air date" is never after the local today
  * (watchDate.airDateNoon), so an episode the server already counts as aired
  * may not offer its air date for a few hours, but no watch is ever dated in
- * the future. See docs/architecture.md (Invariants, "Today").
+ * the future. See docs/decisions.md ("Today" is the server's UTC date).
  *
  * Pure, no imports.
  */

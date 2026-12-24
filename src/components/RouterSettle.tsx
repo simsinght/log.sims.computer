@@ -32,7 +32,7 @@ function here(): string {
  * the scroll on back/forward.
  *
  * 1. router.refresh() (every write, so the client router cache drops stale
- *    pages; docs/architecture.md "Client reuse") and going back to a page
+ *    pages; docs/client.md "Client reuse") and going back to a page
  *    whose payload is fetched again both render the page anew inside a
  *    transition. With the React build this Next ships (19.2 canary), that
  *    transition can suspend on a streamed chunk (a page's Notes sections, a

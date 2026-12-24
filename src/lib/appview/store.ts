@@ -30,7 +30,7 @@
  * Driver: Node's built-in `node:sqlite` (DatabaseSync). Loaded through
  * process.getBuiltinModule so neither the Next bundler nor the importer CLI has
  * to know about it, and nothing native has to build in the Docker image (see
- * docs/architecture.md → Appview for the comparison with better-sqlite3).
+ * docs/appview.md for the comparison with better-sqlite3).
  * Synchronous: every call is short and the app is a single process.
  *
  * The file holds users' record contents, including private diary notes. It is
@@ -244,7 +244,7 @@ const MIGRATIONS: string[] = [
   // 5: the Friends row (src/lib/friends). Public at.stim.tv.log records of
   // ANY account, from a collection-only Jetstream feed plus small PDS
   // catch-ups — lean rows only (no note, no tags, no raw JSON), and only the
-  // logs the row can show (TV, not an import/backfill, under 180 days; see
+  // logs the row can show (TV, not an import/backfill, under 30 days; see
   // src/lib/friends/feed.ts). Kept apart from records/watches, which hold
   // signed-in accounts' full diaries; nothing here is read by those readers.
   `

@@ -1,6 +1,6 @@
 // tvlog service worker: installability, an offline floor, and read-only saved
 // copies of recently visited pages for when the server can't be reached.
-// Design and rules: docs/architecture.md "Offline". In short:
+// Design and rules: docs/client.md "Offline". In short:
 //
 //   - Online behaviour is unchanged: pages and payloads are network-first and
 //     the network answer always wins when it arrives. A saved copy is served

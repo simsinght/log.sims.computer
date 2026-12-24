@@ -1,6 +1,6 @@
 /**
  * Offline checks for opening the home from its saved copy
- * (public/sw.js "The home opens from its saved copy", docs/architecture.md
+ * (public/sw.js "The home opens from its saved copy", docs/client.md
  * "Offline"), with the real worker script run in a VM against fake caches,
  * clients and fetch:
  *  - a saved home younger than 5 minutes opens at once, with no request;
