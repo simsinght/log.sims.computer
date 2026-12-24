@@ -137,3 +137,6 @@ from Popfeed's records to `at.stim.tv.list` / `.listItem`
   portal/reverse-proxy rule, not in the app.
 - The import flow shells out to `unzip -p` at runtime — any new image recipe
   must keep `unzip` installed.
+
+**Cloudflare and signed-out pages.** Signed-out preview pages (shows, profiles, public notes) are marked `public, s-maxage=60, stale-while-revalidate=300`. Cloudflare doesn't cache HTML by default, so this is inert until a Cache Rule makes those paths eligible. If one is added, it must **bypass the cache when the `log_sims_session` cookie is present**. Cloudflare ignores `Vary: Cookie`, and without the bypass a signed-in visitor could be served the signed-out page from the cache. That would be a wrong page, not a leak: signed-in responses are `private, no-store` and never stored.
+

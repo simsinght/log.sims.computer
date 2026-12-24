@@ -18,8 +18,8 @@ import {
   getShowDetailForPreview,
   tmdbImageUrl,
 } from "@/lib/tmdb";
-import { actorCached, parseActor, resolveActor } from "@/lib/social/actor";
 import { indexedDisplayName } from "@/lib/displayNameServer";
+import { publicActor } from "@/lib/signedOutActor";
 import { count } from "@/lib/metrics/counters";
 import { singleton } from "@/lib/singleton";
 import { ttlCache } from "@/lib/ttlCache";
@@ -152,12 +152,12 @@ async function personPreview(personId: number): Promise<PreviewData | null> {
 }
 
 async function profilePreview(input: string): Promise<PreviewData | null> {
-  const actor = parseActor(input);
-  if (!actor) return null;
-  if (!actorCached(actor)) admit.admit();
-  const a = await resolveActor(actor);
+  // The index only (src/lib/signedOut.ts publicActor): a handle is never
+  // resolved on the network for a signed-out request, so an account tvlog
+  // doesn't index gets the generic card, the same as one that doesn't exist.
+  const a = publicActor(input);
   if (!a) return null;
-  const text = profileText({ name: indexedDisplayName(a.did) ?? a.displayName, handle: a.handle });
+  const text = profileText({ name: a.name, handle: a.handle });
   if (!text) return null;
   const { backdrop, favorites } = await posterRow(a.did);
   return {
@@ -228,6 +228,9 @@ export function loadPreview(t: PreviewTarget | ImageTarget): Promise<PreviewData
   // never remembered as missing: a note made public, edited or made
   // non-public shows (or stops showing) at once.
   if (t.kind === "note") return notePreview(t.author, t.rkey, "v" in t ? t.v : undefined).catch(() => null);
+  // Profiles: the index only (cheap), so never remembered as missing either:
+  // an account tvlog starts indexing previews at once.
+  if (t.kind === "profile") return profilePreview("did" in t ? t.did : t.actor).catch(() => null);
   return remembered(keyOf(t), () => {
     switch (t.kind) {
       case "show":
@@ -238,8 +241,6 @@ export function loadPreview(t: PreviewTarget | ImageTarget): Promise<PreviewData
         return episodePreview(t.showId, t.season, t.episode);
       case "person":
         return personPreview(t.personId);
-      case "profile":
-        return profilePreview("did" in t ? t.did : t.actor);
     }
   });
 }
