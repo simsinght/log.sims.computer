@@ -1,16 +1,11 @@
 # Architecture
 
-This page goes from the whole system to the details in three levels. Level 0 is one picture; Level 1 has a section per part with its own small diagram; Level 2 is a list of deep-dive pages. You can stop after any level.
-
 ## Level 0: the whole system
 
-```mermaid
-flowchart LR
-  PH["Phone<br/>(installed web app)"] <-->|"pages, API calls<br/>same origin"| SV["tvlog server<br/>(Next.js + SQLite index)"]
-  SV <-->|"OAuth; read and write<br/>at.stim.tv.* records"| PDS[("Your atproto account<br/>(PDS)")]
-  SV -->|"titles, posters, air dates<br/>(cached)"| TM[("TMDB")]
-  NET["atproto network<br/>(Jetstream, friends' PDSes,<br/>Bluesky AppView)"] -->|"live commits, profiles"| SV
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./overview-dark.svg">
+  <img src="./overview-light.svg" width="900" alt="The phone (installed web app) talks to the tvlog server, same origin. The server reads and writes at.stim.tv records in your atproto account (PDS) over OAuth, gets titles, posters and air dates from TMDB (cached), and receives live commits and profiles from the atproto network (Jetstream, friends' PDSes, Bluesky).">
+</picture>
 
 tvlog is one Next.js server that is both the web app and its backend. Everything you log is written as `at.stim.tv.*` records to **your own atproto account** (your PDS, the server that hosts your account), which is the source of truth: if tvlog disappeared, the records would still be there. The server keeps only derived and operational data: a SQLite index of signed-in accounts' records (the **appview**) for fast pages, sign-in tokens, and caches. TV metadata comes from **TMDB** through a server-side cache, and what friends are watching arrives from the atproto network's **Jetstream** (a public stream of record changes).
 

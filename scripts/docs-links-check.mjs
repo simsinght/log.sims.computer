@@ -1,6 +1,6 @@
 /**
  * Offline checks for the docs (README.md and docs/**.md): every relative link
- * points at a file that exists, every #anchor names a heading in its target
+ * (and HTML image src / srcset) points at a file that exists, every #anchor names a heading in its target
  * (GitHub's slug rule), every ```mermaid block starts with a diagram type
  * GitHub renders, and no doc prints the owner's DID (read from the default in
  * src/lib/tiers/limits.ts; docs say "the owner's DID"). No network.
@@ -60,8 +60,12 @@ const broken = [];
 let links = 0;
 for (const file of docs) {
   const text = fs.readFileSync(file, "utf8");
-  for (const m of prose(text).matchAll(/\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g)) {
-    const href = m[1];
+  const hrefs = [
+    ...[...prose(text).matchAll(/\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g)].map((m) => m[1]),
+    // HTML images (a <picture> with light and dark sources).
+    ...[...text.replace(/^```[\s\S]*?^```/gm, "").matchAll(/\b(?:src|srcset)="([^"]+)"/g)].map((m) => m[1]),
+  ];
+  for (const href of hrefs) {
     if (/^(https?:|mailto:)/.test(href)) continue;
     links++;
     const [target, anchor] = href.split("#");

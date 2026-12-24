@@ -25,7 +25,7 @@ Some checks compare documentation with code and fail when they drift:
 
 - `config-docs-check.ts`: every environment variable the code reads is a row in [config.md](./config.md), every row is still read, `process.env` is read only in `src/lib/config.ts` and its listed exceptions, and the README links the table.
 - `tmdb-credit-check.ts`: the README carries the TMDB attribution sentence exactly as Settings does.
-- `docs-links-check.mjs`: every relative link and `#anchor` in `README.md` and `docs/` resolves, every Mermaid block starts with a known diagram type, and no doc prints the owner's DID.
+- `docs-links-check.mjs`: every relative link, `#anchor` and HTML image source in `README.md` and `docs/` resolves, every Mermaid block starts with a known diagram type, and no doc prints the owner's DID.
 
 ## CI
 
