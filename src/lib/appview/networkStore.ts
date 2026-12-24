@@ -264,7 +264,7 @@ export function networkStore(q: Q, tx: Tx) {
     friendsCandidates(viewer: string, minCreatedMs: number, limit: number): FriendLog[] {
       return (
         q(
-          `SELECT l.did, l.rkey, l.tmdb_id, l.season, l.episode, l.created_ms
+          `SELECT l.did, l.rkey, l.tmdb_id, l.season, l.episode, l.watched_ms, l.created_ms
            FROM follows f CROSS JOIN network_logs l ON l.did = f.did
            WHERE f.viewer = ? AND f.did != ? AND l.created_ms >= ?
            ORDER BY l.created_ms DESC, l.rkey DESC
@@ -275,6 +275,7 @@ export function networkStore(q: Q, tx: Tx) {
           tmdb_id: number;
           season: number;
           episode: number;
+          watched_ms: number;
           created_ms: number;
         }[]
       ).map((r) => ({
@@ -283,6 +284,7 @@ export function networkStore(q: Q, tx: Tx) {
         tmdbId: r.tmdb_id,
         season: r.season,
         episode: r.episode,
+        watchedMs: r.watched_ms,
         createdMs: r.created_ms,
       }));
     },

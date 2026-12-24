@@ -27,6 +27,7 @@ import { createFriends, type Friends, type RowItem, type Suggestion } from "./co
 import {
   FRIENDS_MAX,
   runLabel,
+  isBinge,
   showDone,
   imageChoices,
   mergeRowCards,
@@ -446,7 +447,8 @@ export async function friendsRowFor(viewer: string, waitMs: number = FRIENDS_WAI
       void _members;
       void _alt;
       void _done;
-      return { ...rest, runLabel: label };
+      // A binge, when the card has no finishing label to show instead (isBinge; members carry watchedAt).
+      return { ...rest, runLabel: label, binge: isBinge(c.members ?? []) };
     });
   } catch (err) {
     console.warn("[friends] row failed; leaving it out", { error: (err as { name?: string })?.name ?? "unknown" });
@@ -520,7 +522,7 @@ async function subjectsArt(subjects: { tmdbId: number; season: number | null; ep
 
 /** A home row card: a (collapsed) log with its glyphs, or a (collapsed) favorite. */
 export type HomeRowItem =
-  | ({ kind: "log"; flags: Glyphs; /** The run's whole-show / whole-season label ("Finished", "Season 2", "Seasons 1–3"), else null ("8 eps"). */ runLabel?: string | null } & FriendsRowItem)
+  | ({ kind: "log"; flags: Glyphs; /** The run's whole-show / whole-season label ("Finished", "Season 2", "Seasons 1–3"), else null ("8 eps"). */ runLabel?: string | null; /** The run is a binge ("Binged 8 eps"). */ binge?: boolean } & FriendsRowItem)
   | {
       kind: "favorite";
       did: string;

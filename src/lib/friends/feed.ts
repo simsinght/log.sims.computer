@@ -174,6 +174,8 @@ export interface FriendLog {
   tmdbId: number;
   season: number;
   episode: number;
+  /** When it was watched (the record's watchedAt), when the query has it. */
+  watchedMs?: number;
   createdMs: number;
 }
 
@@ -189,8 +191,10 @@ export interface FriendsItem {
   createdMs: number;
   /** Stable key for React. */
   key: string;
+  /** watchedAt of the newest log in the item, when known. */
+  watchedMs?: number;
   /** The logs the item stands for, newest first (/activity's notes). */
-  members?: { rkey: string; season: number; episode: number }[];
+  members?: { rkey: string; season: number; episode: number; watchedMs?: number }[];
 }
 
 /**
@@ -214,7 +218,7 @@ export function collapseFriendsItems(
     if (cur && !cur.closed && cur.item.tmdbId === l.tmdbId && cur.item.createdMs - l.createdMs <= span) {
       cur.eps.add(`${l.season}:${l.episode}`);
       cur.item.episodes = cur.eps.size;
-      cur.item.members?.push({ rkey: l.rkey, season: l.season, episode: l.episode });
+      cur.item.members?.push({ rkey: l.rkey, season: l.season, episode: l.episode, watchedMs: l.watchedMs });
       continue;
     }
     if (items.length >= max) {
@@ -229,8 +233,9 @@ export function collapseFriendsItems(
       episode: l.episode,
       episodes: 1,
       createdMs: l.createdMs,
+      watchedMs: l.watchedMs,
       key: `${l.did}/${l.rkey}`,
-      members: [{ rkey: l.rkey, season: l.season, episode: l.episode }],
+      members: [{ rkey: l.rkey, season: l.season, episode: l.episode, watchedMs: l.watchedMs }],
     };
     items.push(item);
     open.set(l.did, { item, eps: new Set([`${l.season}:${l.episode}`]), closed: false });
@@ -372,9 +377,31 @@ export function activityAnchor(key: string): string {
  * ("Finished", "Season 2", "Seasons 1–3"; runLabel) when it did (the prefix
  * before the title).
  */
-export function friendsWhat(item: Pick<FriendsItem, "season" | "episode" | "episodes"> & { runLabel?: string | null }): string {
+export function friendsWhat(
+  item: Pick<FriendsItem, "season" | "episode" | "episodes"> & { runLabel?: string | null; binge?: boolean },
+): string {
   if (item.runLabel) return item.runLabel;
-  return item.episodes > 1 ? `${item.episodes} eps` : `S${item.season}E${item.episode}`;
+  if (item.episodes > 1) return item.binge ? `Binged ${item.episodes} eps` : `${item.episodes} eps`;
+  return `S${item.season}E${item.episode}`;
+}
+
+// --- binges -------------------------------------------------------------------------
+
+/** Distinct episodes of one show in one unit for it to count as a binge. */
+export const BINGE_MIN = 4;
+
+/**
+ * A unit's logs are a binge: at least BINGE_MIN distinct episodes (an
+ * episode logged twice counts once), and not one shared watch moment for
+ * all of them. Logs that all carry the same watchedAt were marked together
+ * (a season or a whole show marked at once, "catch up to here", a date
+ * picked once for many), which says nothing about a sitting, so they don't
+ * count. Only logs with a known watch time count (every indexed log has one).
+ */
+export function isBinge(logs: readonly { season?: number; episode?: number; watchedMs?: number }[], min: number = BINGE_MIN): boolean {
+  const timed = logs.filter((l) => typeof l.watchedMs === "number");
+  if (new Set(timed.map((l) => `${l.season}:${l.episode}`)).size < min) return false;
+  return new Set(timed.map((l) => l.watchedMs)).size > 1;
 }
 
 // --- whole seasons and shows ------------------------------------------------------
@@ -557,6 +584,8 @@ export interface FoldItem {
   /** The person's fully watched finished seasons of the show (their shelf), null = unknown. */
   personDone?: number[] | null;
   notes?: readonly unknown[];
+  /** When the log was watched (watchedAt), when known (isBinge). */
+  watchedMs?: number;
 }
 
 /** /activity's units for one person's stretch of items. */
@@ -572,6 +601,8 @@ export type ActivityUnit<T> =
       logs: T[];
       finished: { show: boolean; seasons: number[] };
       text: string;
+      /** The run is a binge (isBinge): the line says "Binged 5 episodes". */
+      binge: boolean;
       /**
        * What the person favorited of this show right next to the run
        * (mergeFavorites): the show, seasons of it, episodes among the run's
@@ -599,10 +630,13 @@ export function unitLine(
   finished: { show: boolean; seasons: readonly number[] },
   logs: readonly unknown[],
   wording: "a" | "b" = "a",
+  binge = false,
 ): string {
   const what = finishedText(finished, wording);
   const count = `${logs.length} episode${logs.length === 1 ? "" : "s"}`;
-  return what ? `${what} \u00b7 ${count}` : count;
+  // A binge says so where the count is: "Binged 5 episodes", "Finished Season 4 · binged 6 episodes".
+  const counted = binge ? `${what ? "binged" : "Binged"} ${count}` : count;
+  return what ? `${what} \u00b7 ${counted}` : counted;
 }
 
 /**
@@ -647,12 +681,14 @@ export function activityUnits<T extends FoldItem>(items: readonly T[], wording: 
     const done = logs.find((l) => l.showDone)?.showDone ?? null;
     const person = logs.find((l) => l.personDone !== undefined)?.personDone ?? null;
     const finished = finishedInRun(logs, done, person);
+    const binge = isBinge(logs);
     out.push({
       type: "run",
       key: first.key,
       logs,
       finished,
-      text: unitLine(finished, logs, wording),
+      binge,
+      text: unitLine(finished, logs, wording, binge),
       favorite: null,
       absorbed: [],
     });
