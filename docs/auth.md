@@ -72,7 +72,7 @@ flowchart LR
 
 ## Friends and guests
 
-Anyone with an atproto account can sign in. **Friends** get everything; **guests** (everyone else) get the same app with the expensive parts throttled, so a link going around can't swamp the NAS or the shared TMDB key.
+Anyone with an atproto account can sign in. **Friends** get everything; **guests** (everyone else) get the same app with the expensive parts throttled, so a link going around can't swamp the server or the shared TMDB key.
 
 ```mermaid
 flowchart LR

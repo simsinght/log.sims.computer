@@ -61,7 +61,7 @@ The network index behind the Activity row keeps only what the row can show (`der
 
 ## Strangers' hosts go through the SSRF guard
 
-The server runs on a home network, and a DID document, PDS or authorization server is chosen by whoever signs in or is looked up. Every request to such a host goes through `src/lib/net/safeFetch.ts`: https on the default port, the name resolved once and every address checked to be public (no loopback, private, CGNAT, link-local or local names), the connection pinned to that address, no redirects, a timeout and a size cap. Fixed hosts (TMDB, `plc.directory`, `bsky.social`, `public.api.bsky.app`, the relay) use plain `fetch` with a timeout.
+The server may sit on a private network next to other machines, and a DID document, PDS or authorization server is chosen by whoever signs in or is looked up. Every request to such a host goes through `src/lib/net/safeFetch.ts`: https on the default port, the name resolved once and every address checked to be public (no loopback, private, CGNAT, link-local or local names), the connection pinned to that address, no redirects, a timeout and a size cap. Fixed hosts (TMDB, `plc.directory`, `bsky.social`, `public.api.bsky.app`, the relay) use plain `fetch` with a timeout.
 
 ## Same origin only
 

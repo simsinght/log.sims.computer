@@ -59,7 +59,7 @@ The home only; `src/components/PullToRefresh.tsx`, rules in `src/lib/client/pull
 
 ## Offline
 
-When the server can't be reached (NAS down, no signal), the installed app still opens and shows recently visited pages, read-only, marked as a saved copy. All of it lives in `public/sw.js` (production builds only).
+When the server can't be reached (server down, no signal), the installed app still opens and shows recently visited pages, read-only, marked as a saved copy. All of it lives in `public/sw.js` (production builds only).
 
 ```mermaid
 flowchart LR
@@ -74,7 +74,7 @@ flowchart LR
 | Request | Strategy | Saved when |
 | --- | --- | --- |
 | Home document (`/`, no query: the PWA's start URL) | saved copy at once when it is the current account's, from the current build, requested after this device's last write (any non-GET but a dry run) and at most 3 days old — see "Opening the home" below; otherwise the row below | as below, plus `x-tvlog-sent-at` (when its request was sent) |
-| Page navigation (HTML) | network first; saved copy on network error, gateway status (502/504/52x/530 — Cloudflare while the NAS is down) or, when a saved copy exists, after 4 s; otherwise `/offline.html` (which lists saved pages) | 200 `text/html`, not redirected, carries `x-tvlog-acct`, not `/login` |
+| Page navigation (HTML) | network first; saved copy on network error, gateway status (502/504/52x/530 — what Cloudflare answers while the origin is down) or, when a saved copy exists, after 4 s; otherwise `/offline.html` (which lists saved pages) | 200 `text/html`, not redirected, carries `x-tvlog-acct`, not `/login` |
 | RSC payload (`RSC: 1`, client navigation / `router.refresh()`) | network first, no timeout unless the server failed in the last 30 s (then 2.5 s); saved payload on failure; none saved → network error, which makes Next do a full document load that the row above answers | 200 `text/x-component` with `x-tvlog-acct`; keyed by the full URL (`_rsc` is Next's hash of the router-state headers, so a URL match is an exact match); one cache per build |
 | Prefetch (`Next-Router-Prefetch`) | not touched | never |
 | `/_next/static/**` | cache first (content-hashed) | 200; tagged with the build that last used it; current + previous build kept |

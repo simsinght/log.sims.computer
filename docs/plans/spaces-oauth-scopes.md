@@ -31,7 +31,7 @@ repo path.
    by (a) DNS TXT lookup `_lexicon.tv.stim.at` → `did=<authority-did>`,
    (b) fetching `at://<did>/com.atproto.lexicon.schema/at.stim.tv.permissions`
    via `com.atproto.sync.getRecord` **with commit-signature verification**, (c)
-   requiring `defs.main.type === "permission-set"`. Sim needs: one TXT record,
+   requiring `defs.main.type === "permission-set"`. The owner needs: one TXT record,
    plus `com.atproto.lexicon.schema` records (rkey = the NSID) published to the
    authority DID's repo. **A normal bsky.social account is fine** as the
    authority — the resolver only needs a signed, sync-fetchable record.
@@ -54,7 +54,7 @@ repo path.
 5. **Migration.** Use **two OAuth clients** (two client-metadata URLs), routed
    by resolved PDS at login: the existing one stays `atproto transition:generic`
    for bsky.social (zero regression), a new one declares the spaces scope for
-   `pds.sims.computer`. Publish lexicons + TXT **before** any spaces login (an
+   the owner's PDS. Publish lexicons + TXT **before** any spaces login (an
    unresolvable permission set hard-fails the authorization request).
 
 ---
@@ -230,7 +230,7 @@ dance, and the OAuth grant that unlocks that dance is a whole-space
 Because the fetch is `sync.getRecord` + commit-signature verification, the
 authority repo must be a genuine, signed repo — **which any bsky.social account
 is**. (Since the 2026-12-01 rename the lexicons live on a dedicated account,
-`lexicons.pds.sims.computer` = `did:plc:ah4kfdx2x66p6acwoxm7s4ok`; originally
+the lexicons account; originally
 The owner's bsky.social account hosted the old
 `computer.sims.log.*` ones — see docs/lexicons.md §6.) The schema records
 are ordinary records written with a normal repo write (Bulletin's publisher
@@ -258,12 +258,12 @@ token issuance `buildTokenScope` only needs the `space` type lexicon for *bare*
 `space:` scopes without collections; our set carries explicit collections, so
 issuance itself wouldn't need them — but the consent page does, so publish them.)
 
-### What Sim needs, concretely
+### What the owner needs, concretely
 
 - **DNS**: `_lexicon.tv.stim.at` TXT →
-  `did=did:plc:ah4kfdx2x66p6acwoxm7s4ok` (single `did=` line only — the resolver
+  `did=<lexicons-account-DID>` (single `did=` line only — the resolver
   rejects multiple).
-- **Records** in `did:plc:ah4kfdx2x66p6acwoxm7s4ok`'s repo, collection
+- **Records** in `<lexicons-account-DID>`'s repo, collection
   `com.atproto.lexicon.schema`, rkey = the NSID, value = the lexicon doc:
   - `at.stim.tv.permissions` (the permission set)
   - `at.stim.tv.diary` (space type)
@@ -457,7 +457,7 @@ collection actually written into that space).
 
 ### Non-space permissions, if spike accounts also write the public shelf
 
-The permission set only grants space access. If a `pds.sims.computer` account
+The permission set only grants space access. If an account on the owner's PDS
 also creates public popfeed lists and uploads list images (the public "shelf"),
 its OAuth token needs the granular equivalents of what `transition:generic`
 covers on bsky.social — add to the **spaces client** scope string (not the set):
@@ -502,7 +502,7 @@ exotic declared scopes is unconfirmed, the safe design is two clients:
   ```
 
 At login, resolve the account's PDS first (there is already
-`resolveIdentity(...).pdsUrl`), then pick the client: `pds.sims.computer` →
+`resolveIdentity(...).pdsUrl`), then pick the client: the owner's PDS →
 spaces client; everything else → legacy client. Both call `authorize()`
 normally; no per-call `scope` override is required (each client's declared scope
 is already the right one). Keep two entries in `stateStore`/`sessionStore`
@@ -519,7 +519,7 @@ Do not ship this without that confirmation.
 ### What breaks for existing sessions
 
 - Existing bsky.social sessions: **nothing** (legacy client untouched).
-- Any currently signed-in `pds.sims.computer` OAuth session: still holds a
+- Any currently signed-in OAuth session on the owner's PDS: still holds a
   `transition:generic` token → still cannot reach spaces. Those users must
   re-authorize through the spaces client to obtain a token carrying the space
   grants. (App-password/full-access script sessions are unaffected — they were
@@ -529,12 +529,12 @@ Do not ship this without that confirmation.
 
 1. **Author lexicons** (docs-only here; real files later): the three JSON docs
    above (`at.stim.tv.permissions`, `.diary`, `.watchlist`).
-2. **Publish records** to `did:plc:ah4kfdx2x66p6acwoxm7s4ok` (the
-   `lexicons.pds.sims.computer` repo), collection `com.atproto.lexicon.schema`, rkey = each NSID (Bulletin's
+2. **Publish records** to `<lexicons-account-DID>` (the
+   lexicons account's repo), collection `com.atproto.lexicon.schema`, rkey = each NSID (Bulletin's
    `lib/lexicon-publisher.ts` is a working template — `putRecord` per doc).
-3. **DNS TXT** `_lexicon.tv.stim.at` → `did=did:plc:ah4kfdx2x66p6acwoxm7s4ok`
+3. **DNS TXT** `_lexicon.tv.stim.at` → `did=<lexicons-account-DID>`
    (single `did=` line). Verify with `dig +short TXT _lexicon.tv.stim.at`
-   and by resolving `at://did:plc:ah4kfdx2x66p6acwoxm7s4ok/com.atproto.lexicon.schema/at.stim.tv.permissions`
+   and by resolving `at://<lexicons-account-DID>/com.atproto.lexicon.schema/at.stim.tv.permissions`
    via `com.atproto.sync.getRecord`.
 4. **Scope change** — add the spaces client (new metadata route + second
    `NodeOAuthClient`) and PDS-based routing at login. Leave the legacy client
@@ -545,7 +545,7 @@ Do not ship this without that confirmation.
      `invalid_scope` if the permission set can't be resolved
      (`request-manager.js:188-200`), and again at token issuance
      (`token-manager.js:68`).
-   - *sandbox happy path*: login on `pds.sims.computer` via the spaces client →
+   - *sandbox happy path*: login on the owner's PDS via the spaces client →
      consent screen renders the set + space declarations → token carries the
      resolved space scopes → `detectSpacesCapability` true → diary create/read
      (self), shared-watchlist create/read (self + cross-member via
@@ -553,7 +553,7 @@ Do not ship this without that confirmation.
    - *bsky.social regression*: login on bsky.social via the legacy client →
      identical to today; public shelf + blob + `at.stim.tv.log` public
      writes all work; spaces stay disabled.
-   - *negative*: a `pds.sims.computer` account still holding an old
+   - *negative*: an account on the owner's PDS still holding an old
      `transition:generic` token is refused on `com.atproto.space.*` (proves the
      re-authorize requirement).
 
@@ -570,7 +570,7 @@ Do not ship this without that confirmation.
 - **Does the alpha OAuth token actually satisfy `getDelegationToken`
   end-to-end?** The code path says yes (OAuth branch ignores the `ACCESS_FULL`
   AuthScope gate and enforces only the granular `action:read`), but this was
-  read from source, not exercised against `pds.sims.computer` with a real OAuth
+  read from source, not exercised against the owner's PDS with a real OAuth
   token. Worth a live check once the spaces client exists.
 - **Whether spike accounts write the public shelf.** Determines if the spaces
   client needs the `repo:`/`blob:` tokens. The write seam supports both; the
@@ -602,9 +602,9 @@ explicit form), so Friends and Private notes work from the first sign-in.
 **What the servers do (tested 12 Dec 2026).**
 
 - The full grant is accepted at the pushed authorization request (PAR) by
-  bsky.social, pds.sims.computer, blacksky.app, eurosky.social and
+  bsky.social, the owner's PDS, blacksky.app, eurosky.social and
   selfhosted.social.
-- **bsky.social is confirmed.** simtest.bsky.social completed the full grant
+- **bsky.social is confirmed.** The test account completed the full grant
   end to end with a loopback client: consent, token, three refreshes. The
   token carried the `space:at.stim.tv.diary`, `space:at.stim.tv.friends` and
   `space:at.stim.tv.watchlist` grants and the `repo?collection=…` grant.
@@ -614,10 +614,10 @@ explicit form), so Friends and Private notes work from the first sign-in.
   - "tvlog: Log what you watch, and keep your watchlist, lists, favorites,
     follows, likes, replies and settings"
 
-  pds.sims.computer shows the same two lines (probe B).
+  the owner's PDS shows the same two lines (probe B).
 - **An unresolvable permission set fails at PAR, before anyone leaves tvlog.**
   The error is `400 invalid_scope`: "Unable to resolve Lexicon schema <nsid>"
-  on bsky.social, pds.sims.computer, eurosky.social and selfhosted.social, and
+  on bsky.social, the owner's PDS, eurosky.social and selfhosted.social, and
   "Unable to retrieve permission sets" on blacksky.app. No tested server
   accepted the request and then dead-ended on its own page.
 

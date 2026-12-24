@@ -1,17 +1,17 @@
 # Operations
 
-How the production instance runs, what it reports about itself, and how it stays inside its upstreams' limits. The instance is one Docker container on a home NAS behind Cloudflare, with a data volume for sign-ins, the index and caches. Every environment variable is in [config.md](./config.md); running your own instance is [self-hosting.md](./self-hosting.md).
+How the production instance runs, what it reports about itself, and how it stays inside its upstreams' limits. The instance is one Docker container behind a reverse proxy and a caching CDN (the public instance uses Cloudflare), with a data volume for sign-ins, the index and caches. Every environment variable is in [config.md](./config.md); running your own instance is [self-hosting.md](./self-hosting.md).
 
 ```mermaid
 flowchart LR
-  CF["Cloudflare<br/>(proxied DNS, TLS)"] --> RP["reverse proxy<br/>on the NAS"]
+  CF["CDN<br/>(proxied DNS, TLS)"] --> RP["reverse proxy"]
   RP --> C["tvlog container<br/>:3000, user node"]
   C --> V[("tvlog-data volume<br/>/data")]
 ```
 
 ## The container
 
-- **Image**: `infra/Dockerfile`, three `node:22-slim` stages (deps, build, runner). Next's standalone output, `unzip` installed for the import, runs as the non-root `node` user (uid 1000) on port 3000. Build with `--build-arg GIT_SHA=$(git rev-parse --short HEAD)` (for the NAS from a Mac: `docker buildx build --platform linux/amd64 …`); `/api/healthz` reports it as `build.commit`, else "unknown".
+- **Image**: `infra/Dockerfile`, three `node:22-slim` stages (deps, build, runner). Next's standalone output, `unzip` installed for the import, runs as the non-root `node` user (uid 1000) on port 3000. Build with `--build-arg GIT_SHA=$(git rev-parse --short HEAD)` (for an amd64 host from an arm64 machine: `docker buildx build --platform linux/amd64 …`); `/api/healthz` reports it as `build.commit`, else "unknown".
 - **Runtime**: `infra/compose.yaml`: `env_file: .env` (mode 600) next to it, `TVLOG_DATA_DIR=/data` on the named volume `tvlog-data`, port 3000, `restart: unless-stopped` (which also starts it on boot). The `.env` holds `TVLOG_HOSTS`, `BASE_URL`, `SESSION_SECRET`, `TMDB_API_KEY` and optionally `TVLOG_METRICS_TOKEN`. Host-specific build and delivery scripts are kept out of the repository.
 - **Hosts**: `TVLOG_HOSTS` lists every public origin, **primary first**. Stored sign-ins from before multi-host belong to the primary and an unknown host is answered as it, so the primary must stay first. Unset, it falls back to `BASE_URL` (one host). See [auth: hosts](./auth.md#hosts).
 - **Session secret**: without a 32+ character `SESSION_SECRET` a production server refuses to start (`src/lib/sessionOptions.ts`, checked in `src/instrumentation.ts`): the log says `[startup] FATAL: SESSION_SECRET …`, the container exits, and `restart: unless-stopped` shows it restarting. Only `next dev` and the offline checks fall back to a dev constant (it is in the public source). The image build doesn't need it.
@@ -22,7 +22,7 @@ flowchart LR
 ## Updating
 
 1. Build and tag the image from the commit (`:latest` plus the short sha).
-2. Deliver it to the NAS (a registry push and `docker compose pull`, or `docker save | gzip`, copy, `docker load`).
+2. Deliver it to the host (a registry push and `docker compose pull`, or `docker save | gzip`, copy, `docker load`).
 3. `docker compose up -d` in the project directory (recreates the container on a new image).
 
 Sign-ins survive restarts and redeploys as long as the volume does (the session cookie lasts 400 days). Without `TVLOG_DATA_DIR` every restart signs everyone out: the OAuth sessions are in memory and the signing key is regenerated. In-flight logins (the OAuth state, a few minutes) are in memory either way. TMDB responses and optimized images are on the volume too, so a new container starts warm. A confirmed import survives a deploy and resumes by itself ([imports](./imports.md#durable-imports)). The appview migrates its schema on start ([appview](./appview.md#schema-and-migrations)).
@@ -31,8 +31,8 @@ Some releases need an order (publish lexicons, then deploy, sometimes a flag aft
 
 ## Adding a domain
 
-1. **DNS**: a proxied Cloudflare record for the name.
-2. **Proxy and certificate**: a reverse-proxy rule for the name to the container's port 3000, with a certificate for it (or Cloudflare's edge certificate in front). The proxy must pass the original host (`Host` or `X-Forwarded-Host`); a request whose host isn't listed is answered as the primary, so a misconfigured proxy shows up as sign-in bouncing to the primary host.
+1. **DNS**: a record for the name, proxied through the CDN.
+2. **Proxy and certificate**: a reverse-proxy rule for the name to the container's port 3000, with a certificate for it (or the CDN's edge certificate in front). The proxy must pass the original host (`Host` or `X-Forwarded-Host`); a request whose host isn't listed is answered as the primary, so a misconfigured proxy shows up as sign-in bouncing to the primary host.
 3. **Env**: append the origin to `TVLOG_HOSTS` and recreate the container. Check: `curl https://<name>/api/auth/client-metadata.json` shows `client_id` and `redirect_uris` on `<name>`, and `/api/healthz` reports the new `hosts` count.
 4. **Each domain is a separate OAuth client**: users approve tvlog once per domain, and a sign-in on one domain doesn't carry to another (cookies are per host). Installed PWAs are per domain too. Data is the same everywhere.
 5. **Removing a domain** later signs out, at their next token refresh, the people whose newest sign-in was made through it.
@@ -41,12 +41,11 @@ Some releases need an order (publish lexicons, then deploy, sometimes a flag aft
 
 `GET /api/healthz` (public, no session) answers `ok`, `sessions` (`"durable"` or `"memory"`), `appview`, `tmdbCache`, `tiers`, `resources`, `friends`, `friendsNotes`, `hosts` (a count) and `build` (`{ commit, id }`): states, counts and durations only, never a DID, handle or title. The sections are described where their subsystem is: [appview](./appview.md#what-is-indexed), [TMDB](./tmdb.md#tmdb-cache), [tiers](./auth.md#friends-and-guests), [Activity](./activity.md#network-log-index-the-activity-row), [metrics](#resource-metrics) below.
 
-## Gotchas learned the hard way (Synology)
+## Gotchas
 
-- A plain non-interactive ssh session gets a PATH **without** `/usr/local/bin`, where Container Manager's `docker` lives, so it looks "not installed". The ssh user also can't reach the docker socket; daemon operations need interactive `sudo`.
-- DSM's sshd has SFTP disabled: copy files with `scp -O`.
-- Synology's nginx layers can ship a small `client_max_body_size`: if Trakt zip uploads to `/api/import` answer 413, raise the body-size limit on the reverse-proxy rule, not in the app.
+- Reverse proxies often ship a small request-body limit: if Trakt zip uploads to `/api/import` answer 413, raise the body-size limit on the proxy rule, not in the app. The app itself accepts request bodies up to 100 MB (`next.config.ts`), matching Cloudflare's upload ceiling.
 - The import shells out to `unzip -p` at runtime: any new image recipe must keep `unzip` installed.
+- `/sw.js` is served `no-cache, no-store`, so no CDN cache can pin an old service worker; don't add a cache rule that overrides it.
 
 ## PDS rate limits
 
