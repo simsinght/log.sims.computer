@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { isProduction } from "@/lib/config";
+import { kbDebugReadout } from "@/lib/client/kbDebug";
 
 // After focus leaves the fields, the longest a sheet waits for the
 // keyboard to report itself gone before settling anyway.
@@ -40,6 +40,7 @@ export function useSheetKeyboard(panelRef: RefObject<HTMLDivElement | null>): {
   // `leaving`: focus has left the fields: the keyboard is going (or gone,
   // not yet reported). The sheet is already laid out for no keyboard then.
   const [keyboard, setKeyboard] = useState<SheetKeyboard | null>(null);
+  const debugRef = useRef<ReturnType<typeof kbDebugReadout>>(null);
   useEffect(() => {
     const vv = window.visualViewport;
     if (!vv) return;
@@ -59,15 +60,11 @@ export function useSheetKeyboard(panelRef: RefObject<HTMLDivElement | null>): {
     // (late, often several during the slide); hence the frame-by-frame
     // watch after blur and the timeout if they never come.
     const session = { on: false, zeroFrames: 0, leftAt: 0 };
-    // Development only, `?kbdebug` in the URL: a live readout of the raw
-    // numbers, to see on a phone which signal lags after the keyboard goes.
-    const debug =
-      !isProduction() && new URLSearchParams(window.location.search).has("kbdebug")
-        ? Object.assign(document.body.appendChild(document.createElement("pre")), {
-            style:
-              "position:fixed;top:env(safe-area-inset-top);left:4px;z-index:200;margin:0;padding:4px;font:10px/1.3 monospace;color:#9f9;background:rgba(0,0,0,.75);pointer-events:none",
-          })
-        : null;
+    // `?kbdebug=1|2` (any build): a live readout of the raw numbers in the
+    // panel, to see on a phone what the keyboard does (src/lib/client/kbDebug.ts).
+    const debugPanel = panelRef.current;
+    const debug = kbDebugReadout(debugPanel);
+    debugRef.current = debug;
     const measure = () => {
       frame = 0;
       // Pinch-zoomed: leave it where it is rather than chase the zoom.
@@ -85,9 +82,14 @@ export function useSheetKeyboard(panelRef: RefObject<HTMLDivElement | null>): {
       const inset = Math.max(0, Math.round(window.innerHeight - (vv.height + vv.offsetTop)));
       const resized = Math.max(0, Math.round(fullHeight - window.innerHeight));
       const visible = Math.round(vv.height);
-      if (debug) {
-        debug.textContent = `innerH ${window.innerHeight} full ${fullHeight}\nvv.h ${vv.height.toFixed(1)} vv.top ${vv.offsetTop.toFixed(1)}\ninset ${inset} resized ${resized} typing ${t}\nsession ${session.on} since blur ${session.leftAt ? Math.round(performance.now() - session.leftAt) : "-"}ms`;
-      }
+      debug?.({
+        inset,
+        resized,
+        fullHeight,
+        typing: t,
+        session: session.on || (t && inset + resized > 120),
+        sinceBlur: session.leftAt ? `${Math.round(performance.now() - session.leftAt)}ms` : "-",
+      });
       if (!session.on) {
         if (!(t && inset + resized > 120)) {
           setKeyboard(null);
@@ -147,7 +149,7 @@ export function useSheetKeyboard(panelRef: RefObject<HTMLDivElement | null>): {
       window.removeEventListener("resize", onWindowResize);
       window.removeEventListener("focusin", schedule);
       window.removeEventListener("focusout", schedule);
-      debug?.remove();
+      debugPanel?.querySelector(":scope > pre[data-kbdebug]")?.remove();
     };
   }, [panelRef]);
 
@@ -206,5 +208,7 @@ export function useSheetKeyboard(panelRef: RefObject<HTMLDivElement | null>): {
     panel.style.paddingBottom = `${keyboard.inset + below}px`;
     panel.style.maxHeight = `${keyboard.visible + keyboard.inset + below - 8}px`;
   }, [keyboard, panelRef]);
+  // The debug readout again once the panel has its new layout.
+  useLayoutEffect(() => debugRef.current?.(), [keyboard]);
   return { keyboard, keyboardUp };
 }

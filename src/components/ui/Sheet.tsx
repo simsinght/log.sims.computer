@@ -1,7 +1,11 @@
 "use client";
 
-import { useEffect, type HTMLAttributes, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, type HTMLAttributes, type ReactNode, type RefObject } from "react";
 import { useScrollLock } from "@/lib/useScrollLock";
+import { kbDebugColours } from "@/lib/client/kbDebug";
+
+// Open sheets (nested ones count once each), for `html.sheet-open`.
+let openSheets = 0;
 
 /**
  * The bottom sheet shell shared by the log sheet, "Add to list" and the
@@ -37,6 +41,21 @@ export function Sheet({
   children: ReactNode;
 }) {
   useScrollLock(true, panelRef);
+
+  // While a sheet is open, <html> carries `sheet-open`: on phones <body> is
+  // then the sheet's grey, which is what iOS Safari shows behind its
+  // keyboard and bars (globals.css). `?kbdebug=1` swaps in loud diagnostic
+  // colours.
+  useLayoutEffect(() => {
+    openSheets += 1;
+    document.documentElement.classList.add("sheet-open");
+    const undoDebug = kbDebugColours();
+    return () => {
+      undoDebug();
+      openSheets -= 1;
+      if (openSheets === 0) document.documentElement.classList.remove("sheet-open");
+    };
+  }, []);
 
   useEffect(() => {
     // On window, not document: React's root container is `document`, so a
