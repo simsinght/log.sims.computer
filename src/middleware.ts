@@ -8,6 +8,15 @@ import { debugRoutesEnabled } from "@/lib/debugRoutes";
 import { PREVIEW_PREFIX, previewTargetForPath } from "@/lib/preview/targets";
 import { linkPreviewsOff } from "@/lib/config";
 import { count } from "@/lib/metrics/counters";
+import { takeSignedOutImage, takeSignedOutRender } from "@/lib/signedOutLimit";
+
+// Signed-out preview shells (show, season, episode, person, profile, note):
+// never stored anywhere, like the signed-in pages at the same URLs. A public
+// / stale-while-revalidate answer let a browser hand the signed-out page back
+// after sign-in (Chromium through the service worker's fetch), Next drops a
+// middleware Vary (app pages set their own), and Cloudflare caches paths
+// ending in a file extension (a handle like name.zip) whatever the type.
+export const SIGNED_OUT_CACHE = "no-store";
 
 // Default-deny gate: everything except the public allowlist in
 // @/lib/authGate needs a session cookie that unseals with the server's
@@ -94,6 +103,19 @@ export async function middleware(request: NextRequest) {
     return stampOffline(NextResponse.next({ request: { headers } }), did);
   }
 
+  // The image optimizer for a signed-out visitor: the read-only pages'
+  // posters, stills and avatars (next.config.ts allows only TMDB and
+  // cdn.bsky.app images; optimized copies are cached on disk and marked
+  // cacheable for a month, so Cloudflare answers repeats). Limited per
+  // address on its own allowance.
+  if (pathname === "/_next/image" && (request.method === "GET" || request.method === "HEAD")) {
+    if (!takeSignedOutImage(request.headers)) {
+      count("signedOut.limited");
+      return new NextResponse(null, { status: 429, headers: { "Retry-After": "30", "Cache-Control": "no-store" } });
+    }
+    return NextResponse.next();
+  }
+
   // A shareable page (a show, season, episode, person or profile) asked for
   // without a session — a link-preview crawler, or someone who tapped a
   // shared link: its preview shell (src/app/preview), public data only, with
@@ -105,11 +127,24 @@ export async function middleware(request: NextRequest) {
     !linkPreviewsOff() &&
     previewTargetForPath(pathname)
   ) {
+    // Signed-out renders are limited per address (nothing caches them).
+    if (!takeSignedOutRender(request.headers)) {
+      count("signedOut.limited");
+      return new NextResponse("Slow down a little, try again in a minute.", {
+        status: 429,
+        headers: { "Retry-After": "30", "Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8" },
+      });
+    }
     count("preview.shells");
     // Same-origin rewrite. (Run the server with HOSTNAME=0.0.0.0, as the
     // container does: with 127.0.0.1 Next's own URL normalising makes any
     // middleware rewrite look cross-origin and it is proxied instead.)
-    return NextResponse.rewrite(new URL(`${PREVIEW_PREFIX}${pathname}`, request.url));
+    const res = NextResponse.rewrite(new URL(`${PREVIEW_PREFIX}${pathname}`, request.url));
+    // Not stored by any cache (SIGNED_OUT_CACHE); the per-address limit
+    // above is what bounds repeat renders.
+    res.headers.set("Cache-Control", SIGNED_OUT_CACHE);
+    res.headers.set("X-Robots-Tag", "noindex, nofollow");
+    return res;
   }
 
   // Data and the image optimizer answer 401 rather than an HTML redirect.

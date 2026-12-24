@@ -207,6 +207,15 @@ export const COUNTERS = [
   "preview.profileCardsPlain", // ... with no posters (not in the index, nothing public, all failed)
   "preview.noteLookups", // a public note's preview read (index + caches only)
   "preview.noteTmdbMisses", // ... drawn without its show: not in the TMDB cache
+  // Signed-out pages (src/lib/signedOut.ts, src/app/preview): full renders
+  // by kind, the generic shell instead (unknown, not indexed, not public),
+  // shows left out because the TMDB cache didn't hold them, and requests
+  // refused by the per-address limit. Counts only.
+  "signedOut.notes",
+  "signedOut.profiles",
+  "signedOut.generic",
+  "signedOut.tmdbMisses",
+  "signedOut.limited",
   // PDS record traffic (src/lib/atproto/write.ts, writeBudget.ts)
   "pds.read.bsky",
   "pds.read.other",

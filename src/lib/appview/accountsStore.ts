@@ -67,6 +67,12 @@ export function accountsStore(q: Q) {
       return r ? toAccount(r) : null;
     },
 
+    /** The indexed account with this handle (lower case), or null. Signed-out pages resolve handles only here. */
+    accountByHandle(handle: string): AccountRow | null {
+      const r = q("SELECT * FROM accounts WHERE handle = ? LIMIT 1").get(handle);
+      return r ? toAccount(r) : null;
+    },
+
     listAccounts(): AccountRow[] {
       return q("SELECT * FROM accounts ORDER BY did").all().map(toAccount);
     },

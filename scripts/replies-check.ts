@@ -490,7 +490,10 @@ console.log("wiring (source)");
   {
     const v = src("src/components/NotePage.tsx");
     const at = (needle: string) => v.indexOf(needle);
-    check("note page order: still, author, what it is on, watched, note text, tags, actions (tags never above the author)", at("data-note-art") < at("profileHref(note.author") && at("profileHref(note.author") < at("data-note-episode") && at("data-note-episode") < at("data-note-watched") && at("data-note-watched") < at("data-note-text") && at("data-note-text") < at("<NoteTags") && at("<NoteTags") < at("data-note-edit\n"));
+    // The head (still, author, what it is on, watched) is NoteHead, shared with the signed-out page.
+    const head = v.slice(v.indexOf("export function NoteHead"));
+    const hat = (needle: string) => head.indexOf(needle);
+    check("note page order: still, author, what it is on, watched, note text, tags, actions (tags never above the author)", hat("data-note-art") < hat("profileHref(note.author") && hat("profileHref(note.author") < hat("data-note-episode") && hat("data-note-episode") < hat("data-note-watched") && at("<NoteHead note={note}") < at("data-note-text") && at("data-note-text") < at("<NoteTags") && at("<NoteTags") < at("data-note-edit\n"));
     check("note page header: the still in a fixed 16:9 box (no shift), the poster beside the block, a precision-aware watched line", /data-note-art/.test(v) && /aspect-video/.test(v) && /data-note-poster/.test(v) && /aspect-\[2\/3\]/.test(v) && /\{rewatch \? "Rewatched" : "Watched"\}/.test(v) && /precision === "month"/.test(v) && /stillUrl: tmdbImageUrl\(ep\?\.stillPath/.test(src("src/lib/notePage.ts")));
     check("note page: the episode's name is the title (text-xl); \"S2E4\" (or \"Season 2\") is small grey meta with the show above it", /data-note-episode-code/.test(v) && /\{note\.episodeTitle \?\? `Episode \$\{note\.episode\}`\}/.test(v) && /text-xl font-bold leading-snug/.test(v) && !/text-2xl/.test(v) && /episodeTitle: ep\?\.name/.test(src("src/lib/notePage.ts")));
     check("note page poster: the season's for an episode or season note (when TMDB has one), else the show's", /resolved\.season !== null\s*\?\s*\(show\?\.seasons\.find/.test(src("src/lib/notePage.ts")) && /tmdbImageUrl\(seasonPoster \?\? show\?\.posterPath/.test(src("src/lib/notePage.ts")));
