@@ -111,10 +111,8 @@ erDiagram
   records ||--o| list_items : "derived (listItem)"
   list_items ||--o{ list_item_episodes : has
   records ||--o| lists : "derived (list)"
-  accounts ||--o{ favorites : has
-  accounts ||--o{ tv_follows : "follows (at.stim.tv.follow)"
-  accounts ||--o{ ratings : has
-  accounts ||--o{ private_notes : "owner only"
 ```
+
+The diagram shows the core: every record kept raw, and the diary and list tables derived from it. `favorites`, `tv_follows`, `ratings` and `private_notes` are keyed by the account's DID in the same way.
 
 Adding a migration: append a step to `MIGRATIONS` (never edit an old one), keep it one transaction, and if it changes what rows mean, make accounts re-read (v6 and v8 clear `last_reconcile_at`). A deleted `appview.sqlite` is simply rebuilt by backfills on each account's next visit.

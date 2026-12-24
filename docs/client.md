@@ -9,12 +9,12 @@ sequenceDiagram
   participant SW as Service worker
   participant S as tvlog server
   U->>C: tap a link
-  C->>C: dim the link, start the push (empty panel slides in)
+  Note over C: dim the link, start the push (empty panel slides in)
   C->>SW: RSC request for the new page
   SW->>S: network first
   S-->>SW: payload (stamped x-tvlog-acct)
   SW-->>C: payload (saved for offline)
-  C->>C: hold the skeleton up to 700 ms, commit the page into the slide
+  Note over C: hold the skeleton up to 700 ms, commit the page into the slide
 ```
 
 ## The two log sheets
@@ -65,8 +65,8 @@ When the server can't be reached (NAS down, no signal), the installed app still 
 flowchart LR
   PAGE["page / client nav"] --> SW["service worker"]
   SW -->|"network first"| SRV["tvlog server"]
-  SW -.->|"only if unreachable"| SAVED[("saved copies<br/>(per account)")]
-  SRV -->|"200 + x-tvlog-acct"| SAVED
+  SW -.->|"read, only if unreachable"| SAVED[("saved copies<br/>(per account)")]
+  SRV -->|"200 + x-tvlog-acct:<br/>saved by the worker"| SAVED
 ```
 
 **Rules.**

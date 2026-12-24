@@ -29,14 +29,15 @@ sequenceDiagram
   participant PDS as your PDS
   participant TC as TMDB cache
   P->>M: GET /show/1396
-  M->>M: unseal the session cookie (signed out: preview or sign-in)
-  M->>Pg: render, response stamped x-tvlog-acct
-  Pg->>Pg: getAuthedAgent: restore the OAuth session
-  Pg->>I: readers.ts: is the index ready for this account?
+  Note over M: session cookie names the account
+  M->>Pg: pass on (response stamped x-tvlog-acct)
+  Note over Pg: getAuthedAgent restores the OAuth session
+  Pg->>I: readers.ts: index ready for this account?
   alt ready
     I-->>Pg: shelf item, logs, favorites
   else not ready
     Pg->>PDS: getRecord / listRecords
+    PDS-->>Pg: records
   end
   Pg->>TC: getShowDetail (memory, disk, then TMDB)
   Pg-->>P: HTML / RSC payload
@@ -56,18 +57,14 @@ sequenceDiagram
   participant PDS as your PDS
   participant I as appview index
   S->>R: tmdbId, season, episode, date, tags, note
-  R->>R: TV only, budget check, routing
-  opt Friends or Private note
-    R->>W: put at.stim.tv.note in the space (first)
-    W->>PDS: putRecord
+  Note over R: TV only, budget check, routing
+  loop note (Friends or Private only), then shelf item, then log
+    R->>W: write one record
+    W->>PDS: putRecord / createRecord
+    W->>I: write-through
   end
-  R->>W: shelf item at key = tmdbId, episode appended
-  W->>PDS: createRecord / putRecord
-  R->>W: at.stim.tv.log
-  W->>PDS: createRecord
-  W->>I: write-through after each write
   R-->>S: ok
-  S->>S: router.refresh()
+  Note over S: the caller runs router.refresh()
 ```
 
 The route is `src/app/api/log/route.ts`; the seam `src/lib/atproto/write.ts` reports each write to `src/lib/appview/writeObserver.ts`. Jetstream later delivers the same commit and it is a no-op. More: [records](./records.md), [notes](./notes.md), [rate limits](./operations.md#pds-rate-limits), [the log sheets](./client.md#the-two-log-sheets).
@@ -106,7 +103,7 @@ In the installed app a service worker (`public/sw.js`) answers navigations netwo
 flowchart LR
   PG["page or client navigation"] --> SW["service worker"]
   SW -->|"network first"| SRV["tvlog server"]
-  SW -.->|"only if unreachable"| SAVED[("saved copies<br/>per account")]
+  SW -.->|"read, only if unreachable"| SAVED[("saved copies<br/>per account")]
 ```
 
 Writes always need the server; offline they answer 503 "You're offline — not saved". More: [client: offline](./client.md#offline).
@@ -146,21 +143,3 @@ The whole list: [self-hosting: the data directory](./self-hosting.md#the-data-di
 | [access-patterns.md](./access-patterns.md) | Per page: what reaches the PDS and TMDB, with measurements |
 | [badges.md](./badges.md) | What counts as "binged" and "as it aired" |
 | [ideas.md](./ideas.md), [plans/](./plans/) | Ideas for later, and design notes from earlier rounds (historical) |
-
-## Where the old sections went
-
-Code comments refer to sections of an earlier, single architecture page. They now live here:
-
-| Old section | Now |
-| --- | --- |
-| Invariants: same-origin, "Today", single process, SSRF guard | [decisions.md](./decisions.md) |
-| Invariants: OAuth, scopes, sign-in state; Create an account; Hosts; Friends and guests | [auth.md](./auth.md) |
-| Invariants: press feedback, page push, navigation hold, client reuse, back to /history; Offline | [client.md](./client.md) |
-| Appview; Readers and readiness | [appview.md](./appview.md) |
-| Private notes, Friends-only notes, Notes and "Watched by", Your notes, Likes, Replies | [notes.md](./notes.md) |
-| Network log index (the Activity row), Profiles and follows, Search scopes, Notifications, Discover | [activity.md](./activity.md) |
-| Favorites, Ratings, Custom lists | [shelves-and-lists.md](./shelves-and-lists.md) |
-| Trakt import, Durable imports | [imports.md](./imports.md) |
-| TMDB cache | [tmdb.md](./tmdb.md) |
-| Link previews, icons, iOS launch images | [link-previews.md](./link-previews.md), [client.md](./client.md#ios-launch-images) |
-| PDS rate limits, Resource metrics; deploy.md | [operations.md](./operations.md) |

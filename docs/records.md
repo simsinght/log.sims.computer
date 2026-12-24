@@ -9,7 +9,6 @@ erDiagram
   LOG ||--o| NOTE : "same record key (Friends or Private note)"
   LOG ||--o{ LIKE : "subject strongRef"
   LOG ||--o{ REPLY : "subject strongRef"
-  SETTINGS ||--o{ LOG : "says where diary and notes live"
   LIST {
     string listType "shelf type or default"
     string name
@@ -32,27 +31,13 @@ erDiagram
     string rkey "the log's key"
     string text
   }
-  FAVORITE {
-    string rkey "tmdbId, tmdbId-sN, tmdbId-sNeM"
-  }
-  RATING {
-    string rkey "tmdbId or tmdbId-sN"
-    int rating "1-10, optional"
-    datetime finishedAt "optional"
-    string review "optional"
-  }
-  FOLLOW {
-    string rkey "subject DID"
-  }
-  SETTINGS {
-    string rkey "self"
-    string diaryLocation
-    string noteVisibility
-    string displayName
+  REPLY {
+    string rkey "TID"
+    string text
   }
 ```
 
-Favorites, ratings and follows don't point at other records: they name a show, season or person directly (TMDB id or DID), and their record key is derived from that subject. The shared-watchlist record `at.stim.tv.watchlistItem` lives only in a shared watchlist space and is left out of the picture.
+Favorites, ratings and follows aren't in the picture because they don't point at other records: they name a show, season or person directly (TMDB id or DID), and their record key is derived from that subject. The settings record (`self`) says where the diary and notes live. All of them are in the table below. The shared-watchlist record `at.stim.tv.watchlistItem` lives only in a shared watchlist space and is left out of the picture.
 
 | Collection | One per | Record key | Where |
 | --- | --- | --- | --- |

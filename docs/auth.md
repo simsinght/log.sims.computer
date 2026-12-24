@@ -8,14 +8,14 @@ sequenceDiagram
   participant T as tvlog
   participant AS as User's authorization server
   B->>T: GET /api/auth/login?handle=...
-  T->>T: resolve handle to DID and PDS, check the guest ceiling
+  Note over T: resolve handle to DID and PDS, check the guest ceiling
   T->>AS: pushed authorization request (scopes: at.stim.tv.* only)
   T-->>B: redirect to the consent screen
   B->>AS: approve
   AS-->>B: redirect to /api/auth/callback?code=...
   B->>T: GET /api/auth/callback
   T->>AS: exchange the code (DPoP, signed client assertion)
-  T->>T: store tokens in oauth-sessions.json, seal the DID in the cookie
+  Note over T: store tokens in oauth-sessions.json, seal the DID in the cookie
   T-->>B: redirect back to the page (a first sign-in then sees /welcome)
 ```
 
@@ -38,10 +38,9 @@ tvlog hosts no accounts. `/login`'s quiet **Create an account** opens a bottom s
 
 ```mermaid
 flowchart LR
-  S["/login: Create an account<br/>(pick a provider)"] --> R["/api/auth/signup<br/>PAR: prompt=create"]
-  R --> P["provider's sign-up page"]
-  P -->|"new account, consent"| CB["/api/auth/callback"]
-  CB --> W["/welcome"]
+  S["Create an account<br/>(pick a provider)"] --> R["/api/auth/signup<br/>prompt=create"]
+  R --> P["provider's<br/>sign-up page"]
+  P -->|"new account,<br/>consent"| CB["/api/auth/callback<br/>then /welcome"]
 ```
 
 - **Same flow, nothing relaxed.** The route takes a provider **id**, never a host, so it can only start a flow against a listed server; from there it is `authorizeWithFallback` as for a sign-in: the SSRF guard, metadata/issuer resolution and the callback's issuer check are the SDK's, unchanged. The default client and its scopes (a new account has no settings record and none of these hosts is a spaces host, which is what `/api/auth/login` picks for it too); private and friends-only notes are offered later through the usual re-authorization.
@@ -56,12 +55,9 @@ One process answers on several public origins, listed in `TVLOG_HOSTS` (comma-se
 
 ```mermaid
 flowchart LR
-  REQ["request on host X"] --> RES["resolve X against TVLOG_HOSTS<br/>(unknown → primary)"]
-  RES --> CL["OAuth client (X, tag)"]
-  CL --> ST["state: nonce → (X, tag)"]
-  ST --> CB["callback: code exchanged<br/>by (X, tag)"]
-  CB --> SS["session record per DID,<br/>stamped (X, tag)"]
-  SS --> RE["restore / refresh on any host<br/>uses the stamped client"]
+  REQ["request on host X<br/>(checked against TVLOG_HOSTS)"] --> CL["X's OAuth client<br/>(state remembers X)"]
+  CL --> CB["callback exchanges<br/>the code with X's client"]
+  CB --> SS["session stamped with X;<br/>refresh on any host uses it"]
 ```
 
 **OAuth: one client per (origin, tag).** A web client's `client_id` is its metadata URL and its redirect URI must be on that origin, so each host publishes its own `/api/auth/client-metadata.json` and `/api/auth/spaces-client-metadata.json` (`client_id`, `client_uri`, `redirect_uris`, `jwks_uri` on that host; scopes identical; one shared signing key, so the jwks are the same everywhere). `getOAuthClient(tag, origin)` keeps one `NodeOAuthClient` per pair; all of them share one state map and one session map (`oauth-store.ts`), and the SDK's refresh lock is process-wide and keyed by DID.

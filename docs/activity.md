@@ -13,7 +13,7 @@ sequenceDiagram
   F->>PDS: create at.stim.tv.log
   PDS->>J: commit (via the relay)
   J->>T: event (no DID filter)
-  T->>T: validate, drop imports and backfills
+  Note over T: validate, drop imports and backfills
   T->>N: network_logs row (only if someone here follows them)
   H->>N: local query on the next home render
 ```
@@ -25,8 +25,8 @@ Overview: the home has one social row under Discover, "Activity", from tvlog's o
 
 ```mermaid
 flowchart LR
-  TVF[("tv_follows<br/>at.stim.tv.follow")] --> SQ["round tiles: just joined / follows you<br/>(Bluesky only if you said yes)"]
-  BS[("your Bluesky follows<br/>only if you said yes")] -.-> SQ
+  BS[("your Bluesky follows<br/>only if you said yes")] -.-> SQ["round tiles: just joined / follows you<br/>(Bluesky only if you said yes)"]
+  TVF[("tv_follows<br/>at.stim.tv.follow")] --> SQ
   TVF --> CARDS["cards: activity of<br/>whom you follow on tvlog"]
   NL[("network_logs<br/>public logs, 30 days")] --> CARDS
   SQ --> ROW["Activity row"]
