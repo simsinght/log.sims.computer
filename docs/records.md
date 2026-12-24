@@ -1,21 +1,74 @@
-# Record model
+# Records: the data model
 
-How watch history is stored in the user's PDS. Since December 2026 every record tvlog writes is its own (`at.stim.tv.*`); the shelves and lists keep Popfeed's field names so a mapping to [Popfeed](https://popfeed.social)'s records is mechanical ([lexicons §11](./lexicons.md#11-own-lists-december-2026)). Until then the shelves were Popfeed's own `social.popfeed.feed.list` / `.listItem` records, left in place as a snapshot.
+Everything a user logs in tvlog is an atproto record in their own account, in the `at.stim.tv.*` namespace. Records name TV by TMDB id and carry a few display fields; titles and art are looked up at read time. Most records live in the public repo; notes and Friends or Private lists live in the user's spaces (atproto's permissioned data). This page is the model and its rules; the schema files and their history are in [lexicons.md](./lexicons.md).
 
 ```mermaid
-flowchart TB
-  subgraph repo ["Records in the user's PDS repo"]
-    LIST["at.stim.tv.list — key = listType<br/>currently_watching_tv_shows · watched_tv_shows<br/>tv_show_watchlist"]
-    ITEM["at.stim.tv.listItem — one per show, key &lt;tmdbId&gt;<br/>identifiers (tmdbId/imdbId) · display fields (posterUrl, genres, credits)<br/>watchedEpisodes"]
-    WATCH["at.stim.tv.log — one per play (the diary layer)<br/>watchedAt · tags · note · rewatch · season/episode"]
-    FAV["at.stim.tv.favorite · favoriteSeason · favoriteEpisode<br/>key = the subject; optional position"]
-    FOLLOW["at.stim.tv.follow — one per followed account<br/>key = their DID"]
-    RATING["at.stim.tv.rating — one per rated show or season<br/>key = the subject; rating 1-10 (optional) · finishedAt · review"]
-    SET["at.stim.tv.settings/self<br/>where diary + notes live · display name"]
-  end
-  ITEM -->|listUri| LIST
-  WATCH -->|"subject (strongRef, optional)<br/>work = tmdbId + mediaType"| ITEM
+erDiagram
+  LIST ||--o{ LIST_ITEM : "listUri"
+  LIST_ITEM ||--o{ LOG : "subject (optional strongRef, may be stale)"
+  LOG ||--o| NOTE : "same record key (Friends or Private note)"
+  LOG ||--o{ LIKE : "subject strongRef"
+  LOG ||--o{ REPLY : "subject strongRef"
+  SETTINGS ||--o{ LOG : "says where diary and notes live"
+  LIST {
+    string listType "shelf type or default"
+    string name
+  }
+  LIST_ITEM {
+    string rkey "tmdbId, or listRkey-tmdbId"
+    string tmdbId
+    array watchedEpisodes "shelf items only"
+    string nextUpHiddenAt "optional"
+  }
+  LOG {
+    string rkey "TID"
+    string tmdbId
+    int season
+    int episode
+    datetime watchedAt "optional: absent = date unknown"
+    string note "public notes only"
+  }
+  NOTE {
+    string rkey "the log's key"
+    string text
+  }
+  FAVORITE {
+    string rkey "tmdbId, tmdbId-sN, tmdbId-sNeM"
+  }
+  RATING {
+    string rkey "tmdbId or tmdbId-sN"
+    int rating "1-10, optional"
+    datetime finishedAt "optional"
+    string review "optional"
+  }
+  FOLLOW {
+    string rkey "subject DID"
+  }
+  SETTINGS {
+    string rkey "self"
+    string diaryLocation
+    string noteVisibility
+    string displayName
+  }
 ```
+
+Favorites, ratings and follows don't point at other records: they name a show, season or person directly (TMDB id or DID), and their record key is derived from that subject. The shared-watchlist record `at.stim.tv.watchlistItem` lives only in a shared watchlist space and is left out of the picture.
+
+| Collection | One per | Record key | Where |
+| --- | --- | --- | --- |
+| `at.stim.tv.log` | play (a rewatch is another log) | TID | public repo, or the diary space for a whole-diary-in-a-space account |
+| `at.stim.tv.listItem` | show on a shelf, or show on a custom list | `<tmdbId>` (shelf), `<listRkey>-<tmdbId>` (custom) | public repo; a custom list's items in its list's home |
+| `at.stim.tv.list` | shelf, or custom list | the shelf's `listType`, or a TID | public repo; a custom list in the public repo, friends space or diary space |
+| `at.stim.tv.note` | Friends or Private note | the log's key | friends space or diary space only |
+| `at.stim.tv.favorite`, `.favoriteSeason`, `.favoriteEpisode` | favorite show, season, episode | `1396`, `1396-s2`, `1396-s1e4` | public repo |
+| `at.stim.tv.rating` | rated show or season | `1396`, `1396-s2` | public repo |
+| `at.stim.tv.follow` | followed account | their DID, `%` written as `~` | public repo |
+| `at.stim.tv.like` | liked note | 26-character hash of the log's at-uri | public repo, or the liker's friends space for a friends-only note |
+| `at.stim.tv.reply` | reply | TID | public repo, or the replier's friends space for a friends-only note |
+| `at.stim.tv.settings` | account | `self` | public repo |
+| `at.stim.tv.watchlistItem` | show on a shared watchlist | `tmdb-<id>` | shared watchlist space only |
+
+Since December 2026 every record tvlog writes is its own. The shelves and lists keep [Popfeed](https://popfeed.social)'s field names, so a mapping to Popfeed's records is mechanical; until 8 December 2026 the shelves were Popfeed's own `social.popfeed.feed.list` / `.listItem`, which tvlog now only reads once, to copy an account's lists ([lexicons §11](./lexicons.md#11-own-lists-december-2026)).
 
 ## Rules
 
@@ -41,7 +94,7 @@ tvlog's own lexicons live in `lexicons/at.stim.tv.*.json` and are published from
 
 ## Favorites
 
-A favorite is a record in the user's public repo (always, even when the diary lives in a space), one collection per kind: a show in `at.stim.tv.favorite` (key `1396`), a season in `at.stim.tv.favoriteSeason` (key `1396-s2`), an episode in `at.stim.tv.favoriteEpisode` (key `1396-s1e4`). Each holds `tmdbId` and `createdAt` (plus `season` / `episode`), the display copies `title` and `posterUrl`, and optionally `position`, the user's order within that kind (a fractional key; positioned favorites first, then newest first). Favoriting is a `putRecord` at the key, checking a `getRecord`, un-favoriting a `deleteRecord`. No `mediaType`: it is TV by name. Separate from the log so someone's favorites can be read without their logs, and split by kind so their favorite shows are one small collection. Seasons/episodes written to `at.stim.tv.favorite` before the split are still read and moved once. Details: [lexicons §9](./lexicons.md#9-favorites-december-2026), [§16](./lexicons.md#16-favorites-by-kind-and-user-order-december-2026).
+A favorite is a record in the user's public repo (always, even when the diary lives in a space), one collection per kind: a show in `at.stim.tv.favorite` (key `1396`), a season in `at.stim.tv.favoriteSeason` (key `1396-s2`), an episode in `at.stim.tv.favoriteEpisode` (key `1396-s1e4`). Each holds `tmdbId` and `createdAt` (plus `season` / `episode`) and the display copies `title` and `posterUrl`. A favorite show may also carry `position`, the user's order (a fractional key; positioned favorites first, then newest first); seasons and episodes have no manual order and are shown grouped by show. Favoriting is a `putRecord` at the key, checking a `getRecord`, un-favoriting a `deleteRecord`. No `mediaType`: it is TV by name. Separate from the log so someone's favorites can be read without their logs, and split by kind so their favorite shows are one small collection. Seasons/episodes written to `at.stim.tv.favorite` before the split are still read and moved once. Details: [lexicons §9](./lexicons.md#9-favorites-december-2026), [§16](./lexicons.md#16-favorites-by-kind-and-user-order-december-2026).
 
 ## Follows
 
@@ -55,6 +108,10 @@ Liking someone's note is an `at.stim.tv.like` record: `subject` (a strong ref to
 
 Replying to a note is an `at.stim.tv.reply` record (TID key): `subject` (a strong ref to the note's public `at.stim.tv.log`, as for a like), `text` (plain text, 1–1000 graphemes) and `createdAt`. Flat: every reply attaches to the note. A public note's reply is in the replier's public repo; a friends-only note's reply is in the replier's own friends space, never public. Deleting the note leaves the repliers' records in place (orphans; tvlog stops showing them). Details: [lexicons §18](./lexicons.md#18-replies-on-notes-december-2026).
 
+## Ratings
+
+A rating is an `at.stim.tv.rating` record in the public repo, one per show or season, at a key derived from the subject (`<tmdbId>`, `<tmdbId>-s<season>`; an episode key is reserved and refused by the routes). It holds `tmdbId` (+ `season`), and at least one of `rating` (1-10, shown as five stars with halves), `finishedAt` (+ `finishedAtPrecision`, the diary's date rules) and `review` (plain text), plus `title`, `createdAt` and `updatedAt`. Rating again overwrites with `putRecord`; a record with nothing left is deleted. The heart is not here: it is the subject's favorite. Details: [lexicons §19](./lexicons.md#19-ratings-of-shows-and-seasons-december-2026).
+
 ## Display name
 
 `displayName` in the public `at.stim.tv.settings/self` record is the name tvlog shows for the account (≤64 graphemes), in place of the Bluesky display name; absent, the Bluesky name (else the handle) is shown. It is the only person-describing field tvlog writes; avatars stay Bluesky's. See [Lexicons §14](./lexicons.md#14-tvlog-display-name-december-2026).
@@ -63,7 +120,7 @@ Replying to a note is an `at.stim.tv.reply` record (TID key): `subject` (a stron
 
 A note can be kept for the author's tvlog friends: an `at.stim.tv.note` (same shape as a private note) in the author's `at.stim.tv.friends` space (skey `friends`), under the log's own rkey; the public log has no `note`. The space's members are the author's mutual follows (read-only), kept in step by tvlog. `noteVisibility: "friends"` in `at.stim.tv.settings/self` makes it the default for new notes. A note lives in exactly one home (log, diary space, friends space). See [Lexicons §13](./lexicons.md#13-friends-only-notes-december-2026).
 
-Any note can be given any of the three homes per note (the editors offer Public, Friends and Private alike; a sign-in that can't write a home yet is asked to sign in again, and the write is refused until then, never sent elsewhere). Private needs a diary space with no members but the owner. The owner sees every note, from all three homes, in one list at `/profile/notes` ([architecture](./architecture.md#your-notes-profilenotes)); no record changes for that.
+Any note can be given any of the three homes per note (the editors offer Public, Friends and Private alike; a sign-in that can't write a home yet is asked to sign in again, and the write is refused until then, never sent elsewhere). Private needs a diary space with no members but the owner. The owner sees every note, from all three homes, in one list at `/profile/notes` ([architecture](./notes.md#your-notes-profilenotes)); no record changes for that.
 
 ## Custom lists
 

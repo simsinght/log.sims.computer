@@ -231,7 +231,7 @@ Because the fetch is `sync.getRecord` + commit-signature verification, the
 authority repo must be a genuine, signed repo — **which any bsky.social account
 is**. (Since the 2026-12-01 rename the lexicons live on a dedicated account,
 `lexicons.pds.sims.computer` = `did:plc:ah4kfdx2x66p6acwoxm7s4ok`; originally
-Sim's bsky.social account `did:plc:gqorgf2irpe5vy6osekgc3be` hosted the old
+The owner's bsky.social account hosted the old
 `computer.sims.log.*` ones — see docs/lexicons.md §6.) The schema records
 are ordinary records written with a normal repo write (Bulletin's publisher
 uses `com.atproto.repo.putRecord`, `lib/lexicon-publisher.ts`).

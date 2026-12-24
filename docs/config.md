@@ -5,7 +5,7 @@ Every environment variable the app reads, from a grep of `src/` (and `next.confi
 its default and parsing); the few read elsewhere are listed at the top of that file, and
 `scripts/config-docs-check.ts` (part of `npm test`) fails on a `process.env` read in any other
 file. It also fails when the code reads a name this table doesn't list. Production sets the first five (`TVLOG_DATA_DIR` through
-`infra/compose.yaml`, the rest in its `.env`; see [deploy](./deploy.md)), optionally
+`infra/compose.yaml`, the rest in its `.env`; see [operations](./operations.md)), optionally
 `TVLOG_METRICS_TOKEN`; everything else is an ops switch, a tuning knob or for tests.
 
 "Off" switches accept `off` unless noted; anything else (or unset) means on.
@@ -16,7 +16,7 @@ file. It also fails when the code reads a name this table doesn't list. Producti
 | --- | --- | --- | --- |
 | `SESSION_SECRET` | none: a production server refuses to start without it (32+ chars); `next dev` uses a dev constant | Seals the session cookie (iron-session) | `src/lib/sessionOptions.ts`, checked at startup in `src/instrumentation.ts` |
 | `TMDB_API_KEY` | none (TMDB calls answer 503) | TMDB API key, server-side only | `config.ts` `tmdbApiKey()`, for `src/lib/tmdb.ts`, `src/lib/import/tmdb.ts` |
-| `TVLOG_HOSTS` | falls back to `BASE_URL`, then `http://localhost:3000` | Comma-separated public origins, primary first; each is its own OAuth client ([Hosts](./architecture.md#hosts)) | `config.ts` `hostsEnv()`, for `src/config/hosts.ts` |
+| `TVLOG_HOSTS` | falls back to `BASE_URL`, then `http://localhost:3000` | Comma-separated public origins, primary first; each is its own OAuth client ([Hosts](./auth.md#hosts)) | `config.ts` `hostsEnv()`, for `src/config/hosts.ts` |
 | `BASE_URL` | `http://localhost:3000` | The single origin, used only when `TVLOG_HOSTS` is unset (kept for rollback) | `config.ts` `hostsEnv()`, for `src/config/hosts.ts` |
 | `TVLOG_DATA_DIR` | unset: sign-ins in memory, appview and disk caches off | Directory for durable sign-ins (OAuth sessions, signing key, app-password tokens), the appview index, the TMDB disk cache, metrics history and Next's image cache (compose sets `/data`) | `config.ts` `dataDirEnv()`, for `src/lib/durableStore.ts` |
 
@@ -25,11 +25,11 @@ file. It also fails when the code reads a name this table doesn't list. Producti
 | Name | Default | What it does | Read in |
 | --- | --- | --- | --- |
 | `TVLOG_APPVIEW` | on | `off` disables the appview (index, Jetstream, backfill); every read goes to the PDS | `config.ts` `appviewOff()`, for `src/lib/appview/service.ts` |
-| `TVLOG_FRIENDS` | on (needs the appview) | `off` / `0` / `false` turns the home's Activity row (and its suggestion tiles) off: no network socket, no catch-ups, no Bluesky follows read for anyone, no "See who you know on tvlog?" | `config.ts` `friendsEnabled()`, for `src/lib/friends/server.ts` |
+| `TVLOG_FRIENDS` | on (needs the appview) | `off` / `0` / `false` turns the home's Activity row (and its suggestion tiles) off: no network socket, no catch-ups, no Bluesky follows read for anyone | `config.ts` `friendsEnabled()`, for `src/lib/friends/server.ts` |
 | `TVLOG_LIST_COPY` | on | `off` holds the background one-time copy of Popfeed lists into `at.stim.tv.list` | `config.ts` `listCopyOff()`, for `src/lib/appview/service.ts` |
 | `TVLOG_OAUTH_INCLUDE` | off | `on` requests `include:at.stim.tv.authApp` instead of the explicit `repo:` scopes (falls back on `invalid_scope`) | `config.ts` `includeEnabled()`, for `src/lib/atproto/scopes.ts` |
 | `TVLOG_TMDB_CACHE` | on | `off` keeps the TMDB cache in memory only (no SQLite disk tier) | `config.ts` `tmdbDiskCacheOff()`, for `src/lib/tmdb.ts` |
-| `TVLOG_LINK_PREVIEWS` | on | `off` turns per-page link previews off: a signed-out request for a show, season, episode, person or profile redirects to the sign-in screen at `/` (generic card) as before, and `/og/show/…`, `/og/person/…`, `/og/profile/…` answer with the static default card. A kill switch for the NAS (docs/architecture.md "Link previews") | `config.ts` `linkPreviewsOff()`, for `src/middleware.ts` and `src/lib/preview/server.ts` |
+| `TVLOG_LINK_PREVIEWS` | on | `off` turns per-page link previews off: a signed-out request for a show, season, episode, person or profile redirects to the sign-in screen at `/` (generic card) as before, and `/og/show/…`, `/og/person/…`, `/og/profile/…` answer with the static default card. A kill switch for the NAS ([link previews](./link-previews.md)) | `config.ts` `linkPreviewsOff()`, for `src/middleware.ts` and `src/lib/preview/server.ts` |
 | `TVLOG_METRICS` | on | `off` stops the resource-metrics sampler | `config.ts` `metricsOff()`, for `src/lib/metrics/server.ts` |
 | `TVLOG_METRICS_INTERVAL_S` | 300 | Metrics sampling interval in seconds (min 1) | `config.ts` `metricsIntervalMs()`, for `src/lib/metrics/server.ts` |
 | `TVLOG_METRICS_TOKEN` | unset: only the owner's session can read `/api/metrics` | Bearer token for `/api/metrics` | `config.ts` `metricsToken()`, for `src/app/api/metrics/route.ts` |
@@ -41,7 +41,7 @@ file. It also fails when the code reads a name this table doesn't list. Producti
 
 | Name | Default | What it does | Read in |
 | --- | --- | --- | --- |
-| `TVLOG_OWNER_DID` | the owner's DID (`did:plc:gqorgf2irpe5vy6osekgc3be`) | Whose follows make someone a friend; who may read `/api/metrics` | `src/lib/tiers/limits.ts` (`config.ts` `envInt` / `envStr`) |
+| `TVLOG_OWNER_DID` | the owner's DID (another instance must set its own: [self-hosting](./self-hosting.md#tvlog_owner_did)) | Whose follows make someone a friend; who may read `/api/metrics` | `src/lib/tiers/limits.ts` (`config.ts` `envInt` / `envStr`) |
 | `TVLOG_FOLLOWS_API` | `https://public.api.bsky.app` | Where Bluesky follow lists are read: the owner's (the friend tier) and, only for viewers who opted in to Bluesky suggestions, theirs | `src/lib/tiers/limits.ts` (`config.ts` `envInt` / `envStr`) |
 | `TVLOG_FOLLOWS_REFRESH_MIN` | 60 | Minutes between refreshes of the **owner's** follow list (the friend tier only; a viewer's opted-in list uses a fixed 6 h, on visits) (min 1) | `src/lib/tiers/limits.ts` (`config.ts` `envInt` / `envStr`) |
 | `TVLOG_GUEST_CEILING` | 25 | How many guests (non-friends) may sign in | `src/lib/tiers/limits.ts` (`config.ts` `envInt` / `envStr`) |
