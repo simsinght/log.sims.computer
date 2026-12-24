@@ -46,7 +46,9 @@ npm run lint
 npm test           # typecheck + every offline scripts/*-check.*
 ```
 
-OAuth needs a public https address, so locally you sign in with a password instead (`next dev` only; see [docs/auth.md](docs/auth.md#who-signs-in-and-how)). Running your own public instance: [docs/self-hosting.md](docs/self-hosting.md).
+OAuth needs a public https address, so locally you sign in with a password instead (`next dev` only; see [docs/auth.md](docs/auth.md#who-signs-in-and-how)).
+
+**Deploying.** tvlog runs as one Docker container (`infra/Dockerfile`, `infra/compose.yaml`) with a data volume for sign-ins, the index and caches, and is meant to sit behind a caching proxy. Details: [docs/operations.md](docs/operations.md); running your own: [docs/self-hosting.md](docs/self-hosting.md).
 
 ## Docs
 
