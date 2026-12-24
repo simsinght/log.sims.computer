@@ -10,8 +10,13 @@ import { linkPreviewsOff } from "@/lib/config";
 import { count } from "@/lib/metrics/counters";
 import { takeSignedOutImage, takeSignedOutRender } from "@/lib/signedOutLimit";
 
-// Signed-out preview shells (show, season, episode, person, profile, note).
-export const SIGNED_OUT_CACHE = "public, max-age=0, s-maxage=60, stale-while-revalidate=300";
+// Signed-out preview shells (show, season, episode, person, profile, note):
+// never stored anywhere, like the signed-in pages at the same URLs. A public
+// / stale-while-revalidate answer let a browser hand the signed-out page back
+// after sign-in (Chromium through the service worker's fetch), Next drops a
+// middleware Vary (app pages set their own), and Cloudflare caches paths
+// ending in a file extension (a handle like name.zip) whatever the type.
+export const SIGNED_OUT_CACHE = "no-store";
 
 // Default-deny gate: everything except the public allowlist in
 // @/lib/authGate needs a session cookie that unseals with the server's
@@ -122,8 +127,7 @@ export async function middleware(request: NextRequest) {
     !linkPreviewsOff() &&
     previewTargetForPath(pathname)
   ) {
-    // Signed-out renders are limited per address (crawlers and scripts are
-    // meant to be answered by Cloudflare's cache before they get here).
+    // Signed-out renders are limited per address (nothing caches them).
     if (!takeSignedOutRender(request.headers)) {
       count("signedOut.limited");
       return new NextResponse("Slow down a little, try again in a minute.", {
@@ -136,14 +140,9 @@ export async function middleware(request: NextRequest) {
     // container does: with 127.0.0.1 Next's own URL normalising makes any
     // middleware rewrite look cross-origin and it is proxied instead.)
     const res = NextResponse.rewrite(new URL(`${PREVIEW_PREFIX}${pathname}`, request.url));
-    // Public data only, the same for every signed-out visitor: cacheable at
-    // Cloudflare for a minute (and served stale for five while it
-    // refreshes), never in a browser (max-age=0). Signed-in responses for the
-    // same URL stay private (Next's no-store); Vary: Cookie for any cache
-    // that honours it, and see docs/deploy.md for the Cloudflare rule that
-    // keeps a signed-in request from ever getting the cached page.
+    // Not stored by any cache (SIGNED_OUT_CACHE); the per-address limit
+    // above is what bounds repeat renders.
     res.headers.set("Cache-Control", SIGNED_OUT_CACHE);
-    res.headers.set("Vary", "Cookie");
     res.headers.set("X-Robots-Tag", "noindex, nofollow");
     return res;
   }

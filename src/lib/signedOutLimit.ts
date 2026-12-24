@@ -1,9 +1,8 @@
 /**
  * A per-address limit on signed-out page renders (the preview shells: show,
  * season, episode, person, profile and note pages asked for without a
- * session), so a crawler or a script can't render pages in a loop. Repeat
- * hits are meant to be answered by Cloudflare's cache before they get here
- * (the middleware marks these responses cacheable); this catches what isn't.
+ * session), so a crawler or a script can't render pages in a loop. Nothing
+ * caches these responses (no-store), so every repeat is a render here.
  * In memory, per process; refilled on restart.
  */
 import { createTokenBuckets } from "@/lib/tiers/bucket";

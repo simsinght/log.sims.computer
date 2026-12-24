@@ -3,7 +3,7 @@
  * shell, the middleware): they read only what tvlog holds (no PDS read, no
  * network handle resolution, no TMDB request, nothing that registers or
  * backfills an account); a non-public note is indistinguishable from a
- * missing one; signed-out responses are cacheable and signed-in ones never
+ * missing one; signed-out responses are never stored (no-store) and signed-in ones never
  * get those headers; the per-address limits. No network.
  * Run: node scripts/signed-out-check.ts
  */
@@ -52,10 +52,10 @@ async function mw(p: string, init: { cookie?: string; ip?: string } = {}) {
   if (init.cookie) headers.set("cookie", init.cookie);
   return middleware(new NextRequest(`http://localhost:3000${p}`, { headers }));
 }
-check("SIGNED_OUT_CACHE: public, no browser cache, short CDN cache", SIGNED_OUT_CACHE === "public, max-age=0, s-maxage=60, stale-while-revalidate=300");
+check("SIGNED_OUT_CACHE: no-store (no browser, service-worker or CDN copy)", SIGNED_OUT_CACHE === "no-store");
 for (const p of ["/note/did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/3lzzzzzzzzz2a", "/profile/alice.example.com", "/show/1"]) {
   const out = await mw(p, { ip: "203.0.113.2" });
-  check(`signed out ${p}: cacheable, noindex, no cookie`, out.headers.get("cache-control") === SIGNED_OUT_CACHE && out.headers.get("x-robots-tag") === "noindex, nofollow" && !out.headers.get("set-cookie"));
+  check(`signed out ${p}: no-store, noindex, no cookie`, out.headers.get("cache-control") === SIGNED_OUT_CACHE && out.headers.get("x-robots-tag") === "noindex, nofollow" && !out.headers.get("set-cookie"));
   const signedIn = await mw(p, { cookie, ip: "203.0.113.2" });
   check(`signed in ${p}: never the public cache headers`, signedIn.headers.get("cache-control") !== SIGNED_OUT_CACHE && !signedIn.headers.get("x-middleware-rewrite"));
 }
