@@ -1,8 +1,9 @@
 /**
  * The Friends row, wired: ./core.ts with the appview's store, a second
- * Jetstream socket (collection-only: every account's at.stim.tv.log commits,
- * no DID filter; the list collections keep their DID-filtered socket in
- * src/lib/appview/service.ts), the public Bluesky AppView (follows,
+ * Jetstream socket (collection-only, no DID filter: every account's commits
+ * to at.stim.tv.log, .follow, the three favorites collections, .listItem,
+ * .like and .reply; signed-in accounts' own records keep the DID-filtered
+ * socket in src/lib/appview/service.ts), the public Bluesky AppView (follows,
  * profiles), the relay (discovery) and strangers' PDSes (catch-ups).
  *
  * Off with TVLOG_FRIENDS=off, and whenever the appview is (no store): no

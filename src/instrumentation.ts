@@ -42,8 +42,9 @@ export async function register(): Promise<void> {
       });
     }
     try {
-      // The home's Friends row: a collection-only Jetstream socket for
-      // at.stim.tv.log (off with TVLOG_FRIENDS=off or without the appview).
+      // The home's Activity row: a collection-only Jetstream socket for
+      // tvlog's logs, follows, favorites, watchlist adds, likes and replies
+      // (off with TVLOG_FRIENDS=off or without the appview).
       const { startFriends } = await import("@/lib/friends/server");
       startFriends();
     } catch (err) {

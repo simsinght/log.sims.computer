@@ -1,5 +1,5 @@
 // Shared by the middleware and the root layout: how the service worker learns
-// whose page a response is and which build produced it (docs/architecture.md
+// whose page a response is and which build produced it (docs/client.md
 // "Offline"). No next/headers or Node-only imports.
 
 /** Response header: an opaque per-account key on signed-in page responses. */

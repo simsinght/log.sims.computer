@@ -9,7 +9,7 @@ story for tvlog's EVENTS tab — watch parties built on permissioned spaces
 A watch party = a multi-writer permissioned space: the host creates the space,
 invitees are added as members and RSVP, members comment among themselves. It
 generalizes the shared-watchlist shape already proven multi-writer on
-`pds.sims.computer`, adding an event (time/place) and a per-party comment thread.
+the owner's PDS, adding an event (time/place) and a per-party comment thread.
 
 ---
 
@@ -107,7 +107,7 @@ the host's event record by URI+CID.
 
 - `.address`: required `country` (ISO-3166); optional `postalCode`, `region`,
   `locality`, `street`, `name`. The `name` field carries the venue vibe ("The
-  Wheatsheaf", "Andi's living room").
+  Wheatsheaf", "a friend's living room").
 - `.geo`: `latitude`/`longitude` (strings) + optional `altitude`, `name`.
 - `.fsq` (Foursquare venue id) and `.hthree` (H3 cell) also exist — not needed.
 
@@ -307,7 +307,7 @@ Sequence:
 
 Note the ordering dependency for wave-2 onboarding: an invitee on bsky.social
 can't be added at all (not spaces-capable) — parties are between
-`pds.sims.computer` accounts until/unless spaces reach mainline.
+accounts on the owner's PDS until/unless spaces reach mainline.
 
 ---
 
@@ -387,7 +387,7 @@ existing permission set (the two-client routing from `spaces-oauth-scopes.md` §
 stands). Re-publish the permission-set record and the new party type lexicon
 **before** any party login (an unresolvable set hard-fails authorization).
 
-Publish delta (records to `did:plc:ah4kfdx2x66p6acwoxm7s4ok`, `lexicons.pds.sims.computer`, collection
+Publish delta (records to `<lexicons-account-DID>`, the lexicons account, collection
 `com.atproto.lexicon.schema`):
 
 - Update `at.stim.tv.permissions` (add the party entry).
@@ -401,7 +401,7 @@ Publish delta (records to `did:plc:ah4kfdx2x66p6acwoxm7s4ok`, `lexicons.pds.sims
 ## 6. Slice breakdown (spec-first / verify-aware)
 
 Ordered, each a stacked PR. "Browser-verifiable" = exercisable in the spaces
-sandbox via the app UI with a `pds.sims.computer` account (needs spike-PDS creds
+sandbox via the app UI with an account on the owner's PDS (needs spike-PDS creds
 in the preview config — the `spaces-v1.md` caveat still applies); "script-
 verified" = proven with a Node probe like `scripts/space-probe.mjs` where the UI
 isn't there yet or verify previews can't hold two logged-in members.
@@ -500,7 +500,7 @@ filters client-side by parsing space URIs (open question).
 </content>
 </invoke>
 
-## 9. Direction update (2026-08-23, Sim)
+## 9. Direction update (2026-08-23, the owner)
 
 The tab is **"Social," not "Events"**: one feed mixing upcoming/hosted watch
 parties AND diary activity (own entries now; members' diaries via the

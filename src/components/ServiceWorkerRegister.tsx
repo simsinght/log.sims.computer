@@ -4,7 +4,7 @@ import { useEffect } from "react";
 
 // Registers /sw.js (production only) and tells it which account is signed in,
 // as an opaque key (null when signed out). The worker scopes its saved pages
-// to that key and wipes them when it changes (docs/architecture.md "Offline").
+// to that key and wipes them when it changes (docs/client.md "Offline").
 export default function ServiceWorkerRegister({
   accountKey,
 }: {

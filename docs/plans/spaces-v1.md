@@ -14,8 +14,7 @@
 
 *Direction set 2026-08-19. Authoritative plan for the next leg. Context: a
 self-hosted PDS running the permissioned-data reference branch (atproto PR
-#5187 pinned @ bddc99fb) is LIVE at `pds.sims.computer` (invite-only, Container
-Manager project on nimbus, data at /volume1/docker/pds). The full space round
+#5187 pinned @ bddc99fb) is LIVE at the owner's PDS (invite-only). The full space round
 trip — member-list space, multi-writer, delegation→credential→DPoP cross-reads
 — was proven against it on 2026-08-17; `scripts/space-probe.mjs` in this repo
 is the working reference client for that dance. The public tvlog app at
@@ -44,17 +43,16 @@ audience taxonomy (see the table in the 2026-08-18 design discussion):
    it; if not, extract the probe's flow into a small client lib behind an
    interface (the handoff doc's seam #3).
 
-2. **PDS-account login.** tvlog must sign in `pds.sims.computer` accounts:
-   - Handle resolution: one `_atproto.<name>.pds.sims.computer` TXT record per
+2. **PDS-account login.** tvlog must sign in accounts on the owner's PDS:
+   - Handle resolution: one `_atproto.<name>.<pds host>` TXT record per
      account in Cloudflare (pure DNS — the deep-subdomain TLS trap doesn't
      apply to TXT). Records addable only after each account exists.
    - Verify the PDS's hosted OAuth signup door (oauth-provider-ui is in the
      build): can a new user create an account (invite code + password) mid
      OAuth flow from tvlog's login? If yes, wave-2 onboarding = a URL + a code,
      no Bluesky app. If not, fall back to Bluesky-app custom-PDS signup.
-   - Sim signs up first (code ending sn2fy-nlfld, handle `sim`); Andi
-     (k3fnj-jlurt, `andi`) and Mika (tfxyl-yj7n5, `mika`) are wave 2, AFTER
-     the app gives their accounts something to do.
+   - The owner signs up first; two friends are wave 2, AFTER the app gives
+     their accounts something to do.
 
 3. **Write-path seam.** One write interface taking a destination — public repo
    (`com.atproto.repo.*`) vs space (`com.atproto.space.*`). Private is a
@@ -84,17 +82,17 @@ audience taxonomy (see the table in the 2026-08-18 design discussion):
 - Member removal only bites at credential expiry (~2h) — upstream-acknowledged;
   don't build UI that promises instant revocation.
 - The spike PDS is a WIP branch: all accounts/spaces on it are disposable, and
-  nothing of Sim's real identity moves there (real DID now carries a self-held
+  nothing of the owner's real identity moves there (real DID now carries a self-held
   rotation key at priority 0 — that work is done and separate).
-- Aviator verify: previews CAN reach pds.sims.computer (it's public), so
+- Aviator verify: previews CAN reach the owner's PDS (it's public), so
   verify runs need spike-PDS test creds in the preview config before space
   slices get browser-verified; until then, verify covers the public-app
   behavior and space work is verified by script/manual evidence.
 
 ## Process
 
-- Worktrees live in `~/workspace/wt-log/<branch>` (Sim's convention — never
-  work in the main checkout; the FE session may resume in parallel).
+- Work in a worktree, never in the main checkout (the FE session may resume
+  in parallel).
 - Same stacked-PR + spec-first (`aviator verify`) flow as ux-v2 where verify
   applies.
 - Reference material: `scripts/space-probe.mjs` (working credential dance),

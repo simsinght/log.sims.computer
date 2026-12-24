@@ -1,6 +1,6 @@
 # UX round 4 — second day of driving the app
 
-Sim's notes (2026-08-17):
+The owner's notes (2026-08-17):
 
 ```
 There aren't indicators for what you've watched of a show. It all just says "Log"

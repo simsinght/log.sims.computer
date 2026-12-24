@@ -37,7 +37,7 @@ export function lastAiredDate(
   return last;
 }
 
-/** Aired episodes of a season not yet watched (what "Mark remaining" would log). */
+/** Aired episodes of a season not yet watched (what saving the season sheet with a finished date would log). */
 export function remainingEpisodes(
   episodes: readonly { episodeNumber: number; airDate: string | null }[] | null,
   watched: readonly { seasonNumber: number; episodeNumber: number }[],

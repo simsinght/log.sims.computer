@@ -1,6 +1,6 @@
 # UX round 3 — post-hosting feedback
 
-Feedback from Sim's first day using tvlog on the phone (2026-08-16), after the v2
+Feedback from the owner's first day using tvlog on the phone (2026-08-16), after the v2
 stack shipped and the app went live at tvlog.sims.computer:
 
 ```

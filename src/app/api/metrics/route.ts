@@ -9,7 +9,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /**
- * Resource metrics (docs/architecture.md "Resource metrics"): the owner's
+ * Resource metrics (docs/operations.md "Resource metrics"): the owner's
  * session, or `Authorization: Bearer $TVLOG_METRICS_TOKEN`; everyone else a
  * bare 404. Counts, durations and sizes only. Public in the middleware's
  * allowlist (src/lib/authGate.ts) so a token request without a cookie reaches

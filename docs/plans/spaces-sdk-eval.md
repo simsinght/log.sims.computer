@@ -74,8 +74,8 @@ nothing. The ~2h TTL, DPoP-key binding, and per-request single-use `jti` are all
 
 Drift note: the alpha was cut 2026-08-18, newer than the PDS pin (bddc99fb). Observed drift is
 purely additive (clientAttestation, extra policy variants) — safe against the pinned PDS for the
-probe's member-list/open flow. Unauthenticated `describeServer` on pds.sims.computer confirms the
-live PDS (`did:web:pds.sims.computer`); `com.atproto.space.listSpaces` without auth returns 401
+probe's member-list/open flow. Unauthenticated `describeServer` on the owner's PDS confirms the
+live PDS (its did:web); `com.atproto.space.listSpaces` without auth returns 401
 (endpoint present, auth-gated) — consistent with the alpha client's expectations.
 
 ### (e) Does upgrading break the app?

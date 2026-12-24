@@ -1,6 +1,6 @@
 # UX v2: tvlog — mobile-first TV logging
 
-*Direction set 2026-08-15 from Sim's hands-on feedback (personal account on an e2b preview). This plan is the source of truth for the next PR stack. Verify now supports setting the preview screen size — verification for this stack runs at a phone viewport, since the target use case is Sim's phone.*
+*Direction set 2026-08-15 from the owner's hands-on feedback (personal account on an e2b preview). This plan is the source of truth for the next PR stack. Verify now supports setting the preview screen size — verification for this stack runs at a phone viewport, since the target use case is the owner's phone.*
 
 ## Product reframe
 
@@ -24,7 +24,7 @@
 
 **Watchlist** — first-class feature and a primary use case. Trakt dump HAS watchlist data (`lists-watchlist.json`, 181 items — parsed and counted by the importer, currently skipped). Needs: record mapping (Popfeed watchlist list-type — confirm the TV variant against live Popfeed repos; reference account only showed `movie_watchlist`), add-to-watchlist from show page/search, a watchlist view, and importer support.
 
-**PWA** — manifest, icons, installability; the point at which Sim actually uses it on his phone. After this stack ships: deploy to nimbus (Container Manager + Cloudflare) — separate effort.
+**PWA** — manifest, icons, installability; the point at which the owner actually uses it on their phone. After this stack ships: deploy (one container behind Cloudflare) — separate effort.
 
 ## Proposed stack (order matters)
 
