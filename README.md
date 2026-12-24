@@ -110,7 +110,7 @@ flowchart LR
   metadata (whose note, which episode) on disk, never the text.
 
 More: [architecture](docs/architecture.md), [access patterns](docs/access-patterns.md),
-[badges](docs/badges.md), [deploy](docs/deploy.md), [configuration](docs/config.md).
+[badges](docs/badges.md), [operations](docs/operations.md), [configuration](docs/config.md).
 
 ## Running it locally
 
@@ -143,10 +143,9 @@ checks are plain scripts (`node scripts/<name>-check.ts`, or `npm test -- <name>
 (`.github/workflows/ci.yml`) runs typecheck, lint and `npm test` on every push to main and
 every pull request.
 
-**Deploying.** Production is one Docker container (`infra/Dockerfile`, `infra/compose.yaml`) on a
-Synology NAS at home, behind Cloudflare, answering on several domains, with a data volume for
-sign-ins, the index and caches. Details, and the order some releases need:
-[docs/deploy.md](docs/deploy.md).
+**Deploying.** tvlog runs as one Docker container (`infra/Dockerfile`, `infra/compose.yaml`) with a
+data volume for sign-ins, the index and caches, and is meant to sit behind a caching proxy.
+Details: [docs/operations.md](docs/operations.md).
 
 The repo also serves as a test bed for [Aviator](https://aviator.co) verify: `.aviator/` holds the
 preview script and the verify skill.
