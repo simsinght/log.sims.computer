@@ -182,7 +182,7 @@ function firstTimes(logs: Map<number, Map<number, StatWatch>>): Map<number, Map<
   return out;
 }
 
-function plausibleSpan(times: number[], runtime: number | null): number | null {
+export function plausibleSpan(times: number[], runtime: number | null): number | null {
   const ts = times.filter((t) => !Number.isNaN(t)).sort((a, b) => a - b);
   if (ts.length < 2) return null;
   // A same-minute cluster is a bulk mark only when it couldn't be one

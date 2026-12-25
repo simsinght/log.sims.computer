@@ -6,13 +6,15 @@ import Link from "next/link";
 import { PosterRowSection, POSTER_ROW_SECTION_GAP, type PosterRowItem } from "@/components/PosterRow";
 import { CloseIcon } from "@/components/ui/icons/CloseIcon";
 import { SeeAll } from "@/components/ProfileRows";
-import { activityAnchor, friendsWhat } from "@/lib/friends/feed";
+import { BINGE_DRAWN, activityAnchor, friendsWhat } from "@/lib/friends/feed";
 import { apiFetch } from "@/lib/client/apiFetch";
 import { profileHref } from "@/lib/routes";
 import { initials } from "@/lib/format";
 import type { Suggestion } from "@/lib/friends/core";
 import type { HomeRowItem } from "@/lib/friends/server";
 import ActivityGlyphs from "@/components/ActivityGlyphs";
+import BingeBadge from "@/components/BingeBadge";
+import type { BingeLevel } from "@/lib/showStats";
 import { HeartIcon } from "@/components/ui/icons/HeartIcon";
 
 /** What the row needs per item (src/lib/friends/server.ts HomeRowItem). */
@@ -62,7 +64,10 @@ export default function FriendsRow({
   items,
   people = [],
   first = false,
+  bingeDrawn = BINGE_DRAWN,
 }: {
+  // History's drawn binge word (BingeBadge), else the plain word.
+  bingeDrawn?: boolean;
   items: FriendsRowEntry[];
   people?: Suggestion[];
   // The top of the page (no Discover row above it): no top gap.
@@ -121,11 +126,12 @@ export default function FriendsRow({
     ),
   }));
 
-  const byline = (it: { did: string; handle: string | null; avatar: string | null; name: string }) => (
+  const byline = (it: { did: string; handle: string | null; avatar: string | null; name: string }, aboveFire = false) => (
     <Link
       href={profileHref(it.handle ?? it.did)}
       prefetch={false}
-      className="flex h-4 items-center gap-1 text-xs leading-4 text-gray-400 hover:text-gray-200"
+      // A binge drawing on the caption below may rise into this line: the name stays on top.
+      className={`flex h-4 items-center gap-1 text-xs leading-4 text-gray-400 hover:text-gray-200 ${aboveFire ? "relative z-10" : ""}`}
     >
       <Avatar url={it.avatar} name={it.name} />
       <span className="min-w-0 truncate">{it.name}</span>
@@ -162,16 +168,23 @@ export default function FriendsRow({
       };
     }
     const what = friendsWhat(it);
+    // A binge (unitBingeLevel) leads the caption as History's binge word,
+    // drawn (BingeBadge, outside its line box, so outside the truncating
+    // span), unless the card already says what it finished.
+    const binge = !it.runLabel && (it.binge ?? 0) > 0 ? (it.binge as BingeLevel) : 0;
     return {
       key: `${it.tmdbId}-${it.createdMs}-${i}`,
       href: `/activity#${activityAnchor(it.key)}`,
       posterUrl: it.posterUrl,
       stillUrl: it.stillUrl,
       backdropUrl: it.backdropUrl,
-      label: `${it.name}: ${it.title}, ${what}`,
-      byline: byline(it),
+      label: `${it.name}: ${it.title}, ${binge ? "binged " : ""}${what}`,
+      byline: byline(it, binge > 0 && bingeDrawn),
       caption: (
         <p className="flex h-4 items-center gap-1.5 text-xs leading-4 text-gray-200">
+          {binge > 0 && (
+            <span className="shrink-0 whitespace-nowrap text-gray-500">{bingeDrawn ? <BingeBadge level={binge} /> : "binged"}</span>
+          )}
           <span className="min-w-0 truncate">
             <span className="text-gray-500">{what}</span> {it.title}
           </span>

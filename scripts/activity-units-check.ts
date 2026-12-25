@@ -28,8 +28,7 @@ import {
   favoriteCount,
   cardHeart,
   mergeFavorites,
-  isBinge,
-  BINGE_MIN,
+  unitBingeLevel,
   collapseFriendsItems,
 } from "../src/lib/friends/feed.ts";
 
@@ -249,32 +248,35 @@ console.log("a favorite next to a run of its show");
   check("mergeFavorites alone keeps unrelated units", mergeFavorites(activityUnits([showFav("z", OTHER)])).length === 1);
 }
 
-console.log("binges");
+console.log("binges (History's levels on a unit)");
 {
-  const at = (n: number, step = 40 * 60_000, t0 = 9_000_000) => Array.from({ length: n }, (_, i) => log(1, n - i, { watchedMs: t0 - i * step }));
-  check("the threshold is 4", BINGE_MIN === 4);
-  check("4 episodes at different times: a binge", isBinge(at(4)));
-  check("3 episodes (just under): not a binge", !isBinge(at(3)));
-  check("an episode logged twice counts once", !isBinge([...at(3), { ...at(3)[0], key: "dup" }]));
-  check("one shared watch moment for all (marked together): not a binge", !isBinge(at(6, 0)));
-  check("no watch times known: not a binge", !isBinge(logs(1, 5, 1)));
-  check("line: Binged 5 episodes", unitLine({ show: false, seasons: [] }, at(5), "a", true) === "Binged 5 episodes");
-  check("line: Finished Season 4 · binged 6 episodes", unitLine({ show: false, seasons: [4] }, at(6), "a", true) === "Finished Season 4 · binged 6 episodes");
-  check("line, wording b: Season 4 finished · binged 6 episodes", unitLine({ show: false, seasons: [4] }, at(6), "b", true) === "Season 4 finished · binged 6 episodes");
-  check("line: Finished · binged 5 episodes", unitLine({ show: true, seasons: [1] }, at(5), "a", true) === "Finished · binged 5 episodes");
-  const u = activityUnits(at(5))[0];
-  check("a unit of 5 at different times: binge, its text", u.type === "run" && u.binge && u.text === "Binged 5 episodes");
-  const u3 = activityUnits(at(3))[0];
-  check("a unit of 3: no binge, 3 episodes", u3.type === "run" && !u3.binge && u3.text === "3 episodes");
-  const bulk = activityUnits(at(8, 0).map((l) => ({ ...l, showDone: done([[1, 8]]) })))[0];
-  check("a season marked at once: Finished Season 1 · 8 episodes, no binge", bulk.type === "run" && !bulk.binge && bulk.text === "Finished Season 1 · 8 episodes");
-  const withFav = activityUnits([...at(5), { kind: "favorite", key: "f", notes: [], subjects: [{ tmdbId: SHOW, season: 1, episode: 3 }] }])[0];
-  check("binge with an episode favorite: Binged 5 episodes, 1 favorite", withFav.type === "run" && withFav.text === "Binged 5 episodes" && favoriteCount(withFav.favorite) === "1 favorite");
-  check("home: Binged 5 eps", friendsWhat({ season: 1, episode: 5, episodes: 5, binge: true }) === "Binged 5 eps");
-  check("home: a finishing label wins over the binge", friendsWhat({ season: 1, episode: 5, episodes: 5, binge: true, runLabel: "Season 1" }) === "Season 1");
-  check("home: no binge, 5 eps", friendsWhat({ season: 1, episode: 5, episodes: 5 }) === "5 eps");
+  const MIN = 60_000;
+  // n episodes of `runtime` minutes, watched `gap` minutes apart.
+  const at = (n: number, runtime: number | null, gap: number, t0 = 90_000_000, season = 1) =>
+    Array.from({ length: n }, (_, i) => log(season, n - i, { watchedMs: t0 - i * gap * MIN, runtime }));
+  check("4 hour-long episodes in an evening: fire (4)", unitBingeLevel(at(4, 50, 55)) === 4);
+  check("4 half-hour sitcom episodes: smoldering (1)", unitBingeLevel(at(4, 22, 25)) === 1);
+  check("4 thirty-minute episodes: flickering (2)", unitBingeLevel(at(4, 30, 32)) === 2);
+  check("4 thirty-five-minute episodes: kindling (3)", unitBingeLevel(at(4, 35, 37)) === 3);
+  check("3 episodes (just under): none", unitBingeLevel(at(3, 60, 65)) === 0);
+  check("an episode logged twice counts once", unitBingeLevel([...at(3, 60, 65), { ...at(3, 60, 65)[0], key: "dup" }]) === 0);
+  check("marked together (one watch moment): none", unitBingeLevel(at(6, 45, 0)) === 0);
+  check("closer together than the episodes could be watched: none", unitBingeLevel(at(5, 60, 5)) === 0);
+  check("unknown runtimes count as 45 minutes: fire", unitBingeLevel(at(4, null, 50)) === 4);
+  check("2 + 2 across two seasons: none (per season, as History)", unitBingeLevel([...at(2, 50, 55, 90_000_000, 2), ...at(2, 50, 55, 80_000_000, 1)]) === 0);
+  check("no watch times: none", unitBingeLevel(logs(1, 5, 1)) === 0);
+  const u = activityUnits(at(5, 50, 55))[0];
+  check("a unit of 5 hour-long episodes: level 4, the line stays 5 episodes", u.type === "run" && u.binge === 4 && u.text === "5 episodes");
+  const u3 = activityUnits(at(3, 50, 55))[0];
+  check("a unit of 3: level 0", u3.type === "run" && u3.binge === 0);
+  const fin = activityUnits(at(6, 50, 55).map((l) => ({ ...l, showDone: done([[1, 6]]) })))[0];
+  check("finishing and binged: Finished Season 1 · 6 episodes, level 4", fin.type === "run" && fin.binge === 4 && fin.text === "Finished Season 1 · 6 episodes");
+  const bulk = activityUnits(at(8, 45, 0).map((l) => ({ ...l, showDone: done([[1, 8]]) })))[0];
+  check("a season marked at once: no binge", bulk.type === "run" && bulk.binge === 0);
+  const withFav = activityUnits([...at(5, 50, 55), { kind: "favorite", key: "f", notes: [], subjects: [{ tmdbId: SHOW, season: 1, episode: 3 }] }])[0];
+  check("binge with an episode favorite: both kept", withFav.type === "run" && withFav.binge === 4 && favoriteCount(withFav.favorite) === "1 favorite");
   const items = collapseFriendsItems(Array.from({ length: 4 }, (_, i) => ({ did: "d", rkey: `r${i}`, tmdbId: SHOW, season: 1, episode: 4 - i, watchedMs: 5_000_000 - i * 3_600_000, createdMs: 6_000_000 - i * 3_600_000 })));
-  check("the row's items carry watchedAt on every member", items.length === 1 && (items[0].members ?? []).every((m) => typeof m.watchedMs === "number") && isBinge(items[0].members ?? []));
+  check("the row's items carry watchedAt on every member", items.length === 1 && (items[0].members ?? []).every((m) => typeof m.watchedMs === "number") && unitBingeLevel(items[0].members ?? []) === 4);
 }
 
 console.log("home card label (same finishing rule)");

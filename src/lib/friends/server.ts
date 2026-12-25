@@ -27,7 +27,7 @@ import { createFriends, type Friends, type RowItem, type Suggestion } from "./co
 import {
   FRIENDS_MAX,
   runLabel,
-  isBinge,
+  unitBingeLevel,
   showDone,
   imageChoices,
   mergeRowCards,
@@ -37,6 +37,7 @@ import {
   type ShowDone,
 } from "./feed";
 import { count } from "@/lib/metrics/counters";
+import type { BingeLevel } from "@/lib/showStats";
 import {
   EVENT_COLLECTION_NSIDS,
   LIST_ITEM_COLLECTION_NSID,
@@ -262,6 +263,8 @@ export interface ItemArt {
    * detail already read. Never sent with home cards.
    */
   seasonPosterUrl?: string | null;
+  /** The (newest) episode's runtime in minutes, else the show's typical one (binge levels). */
+  runtime?: number | null;
   /**
    * The person's fully watched finished seasons of this show (personDoneFor),
    * null when their progress isn't known here.
@@ -373,6 +376,13 @@ function decorate<T extends FriendsItem>(items: T[], deadline: number): Promise<
     return {
       ...it,
       altStillUrls,
+      runtime: ep?.runtime ?? d.episodeRunTime ?? null,
+      // Each member's runtime, for the card's binge level: from the season
+      // listing already here, else the show's typical one.
+      members: it.members?.map((m) => ({
+        ...m,
+        runtime: (m.season === it.season ? season?.find((e) => e.episodeNumber === m.episode)?.runtime : null) ?? d.episodeRunTime ?? null,
+      })),
       ...(await (async () => {
         const sd = await doneFor(it.tmdbId, d);
         const finished = !!sd?.seasons.some(([n]) => n === it.season);
@@ -447,8 +457,8 @@ export async function friendsRowFor(viewer: string, waitMs: number = FRIENDS_WAI
       void _members;
       void _alt;
       void _done;
-      // A binge, when the card has no finishing label to show instead (isBinge; members carry watchedAt).
-      return { ...rest, runLabel: label, binge: isBinge(c.members ?? []) };
+      // The card's binge level (unitBingeLevel over its members: watch times and runtimes).
+      return { ...rest, runLabel: label, binge: unitBingeLevel(c.members ?? []) };
     });
   } catch (err) {
     console.warn("[friends] row failed; leaving it out", { error: (err as { name?: string })?.name ?? "unknown" });
@@ -522,7 +532,7 @@ async function subjectsArt(subjects: { tmdbId: number; season: number | null; ep
 
 /** A home row card: a (collapsed) log with its glyphs, or a (collapsed) favorite. */
 export type HomeRowItem =
-  | ({ kind: "log"; flags: Glyphs; /** The run's whole-show / whole-season label ("Finished", "Season 2", "Seasons 1–3"), else null ("8 eps"). */ runLabel?: string | null; /** The run is a binge ("Binged 8 eps"). */ binge?: boolean } & FriendsRowItem)
+  | ({ kind: "log"; flags: Glyphs; /** The run's whole-show / whole-season label ("Finished", "Season 2", "Seasons 1–3"), else null ("8 eps"). */ runLabel?: string | null; /** The run's binge level (0 none; the BingeBadge). */ binge?: BingeLevel } & FriendsRowItem)
   | {
       kind: "favorite";
       did: string;

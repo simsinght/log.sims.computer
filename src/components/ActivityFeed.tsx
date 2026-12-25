@@ -5,13 +5,15 @@ import Image from "next/image";
 import Link from "next/link";
 import { smallSectionHeading } from "@/components/ui/headings";
 import { initials } from "@/lib/format";
-import { activityAnchor, activityUnits, cardHeart, favoriteCount, favoriteLabel, type ActivityUnit } from "@/lib/friends/feed";
+import { BINGE_DRAWN, activityAnchor, activityUnits, cardHeart, favoriteCount, favoriteLabel, type ActivityUnit } from "@/lib/friends/feed";
 import { episodeHref, noteHref, profileHref, seasonHref, showHref } from "@/lib/routes";
 import NoteText from "@/components/NoteText";
 import ActivityGlyphs from "@/components/ActivityGlyphs";
 import { useClientRender } from "@/lib/client/useClientRender";
 import { HeartIcon } from "@/components/ui/icons/HeartIcon";
 import { BookmarkIcon } from "@/components/ui/icons/BookmarkIcon";
+import BingeBadge from "@/components/BingeBadge";
+import type { BingeLevel } from "@/lib/showStats";
 import { Poster } from "@/components/ui/Poster";
 import {
   POSTER_ROW_STILL_POSTER_WIDTH,
@@ -44,13 +46,16 @@ export const UNFINISHED_POSTER = false;
 /** How a run says what it finished: "a" "Finished Season 2", "b" "Season 2 finished" (a show: "Finished"). */
 export const FINISHED_WORDING: "a" | "b" = "a";
 
+
 export default function ActivityFeed({
   initial,
   initialCursor,
   posterForAll = UNFINISHED_POSTER,
   wording = FINISHED_WORDING,
   posterHeight = POSTER_HEIGHT,
+  bingeDrawn = BINGE_DRAWN,
 }: {
+  bingeDrawn?: boolean;
   initial: ActivityItem[];
   initialCursor: string | null;
   posterForAll?: boolean;
@@ -119,7 +124,7 @@ export default function ActivityFeed({
               <Person item={run.items[0]} />
               <div className="mt-1">
                 {activityUnits(run.items, wording).map((unit) => (
-                  <Unit key={unit.key} unit={unit} ago={day.today ? (ms: number) => ago(ms, now) : null} target={target} posterForAll={posterForAll} posterHeight={posterHeight} />
+                  <Unit key={unit.key} unit={unit} ago={day.today ? (ms: number) => ago(ms, now) : null} target={target} posterForAll={posterForAll} posterHeight={posterHeight} bingeDrawn={bingeDrawn} />
                 ))}
               </div>
             </div>
@@ -321,8 +326,13 @@ function Heading({
   icon,
   favorited,
   favorites,
+  binge = 0,
+  bingeDrawn = BINGE_DRAWN,
   time,
 }: {
+  // A binge (unitBingeLevel): History's binge word after the line, " · binged".
+  binge?: BingeLevel;
+  bingeDrawn?: boolean;
   title: string;
   href: string | null;
   line: string;
@@ -337,7 +347,7 @@ function Heading({
     <div className="mb-2 flex items-start gap-2">
       <div className="min-w-0 flex-1">
         {/* The title truncates first; a favorite's mark and the time stay whole. */}
-        <div className="flex min-w-0 items-center gap-2">
+        <div className={`flex min-w-0 items-center gap-2 ${binge > 0 && bingeDrawn ? "relative z-10" : ""}`}>
           {href ? (
             <Link href={href} prefetch={false} className="block min-w-0 truncate text-sm font-medium leading-5 text-gray-100 hover:text-white">
               {title}
@@ -354,15 +364,23 @@ function Heading({
         </div>
         <p className="flex items-center gap-1 text-xs leading-4 text-gray-400">
           {icon}
-          <span className="min-w-0 truncate">
-            {line}
-            {favorites && (
-              <>
-                {" \u00b7 "}
-                <HeartIcon filled className="inline h-3 w-3 align-[-2px] text-gray-500" /> {favorites}
-              </>
-            )}
-          </span>
+          <span className="min-w-0 truncate">{line}</span>
+          {/* The binge drawing leaves its line box (smoke and flames rise
+              into the title's line, which stays on top; the kindling sits
+              just under the baseline), so it is outside the truncating span
+              and never wraps, as on History's pace line. */}
+          {binge > 0 && (
+            <span className="shrink-0 whitespace-nowrap">
+              {"\u00b7 "}
+              {bingeDrawn ? <BingeBadge level={binge} /> : "binged"}
+            </span>
+          )}
+          {favorites && (
+            <span className="min-w-0 truncate">
+              {"\u00b7 "}
+              <HeartIcon filled className="inline h-3 w-3 align-[-2px] text-gray-500" /> {favorites}
+            </span>
+          )}
         </p>
       </div>
       {time && <span className="shrink-0 pt-0.5 text-xs tabular-nums text-gray-500">{time}</span>}
@@ -385,7 +403,9 @@ function Unit({
   target,
   posterForAll,
   posterHeight,
+  bingeDrawn,
 }: {
+  bingeDrawn: boolean;
   unit: ActivityUnit<ActivityItem>;
   ago: ((ms: number) => string) | null;
   target: string | null;
@@ -460,6 +480,8 @@ function Unit({
         title={first.title}
         href={showHref(first.tmdbId)}
         line={unit.text}
+        binge={unit.binge}
+        bingeDrawn={bingeDrawn}
         favorites={favoriteCount(unit.favorite)}
         favorited={favoriteLabel(unit.favorite, logs)}
         time={ago ? ago(first.createdMs) : null}

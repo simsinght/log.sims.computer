@@ -12,6 +12,7 @@
  * so scripts/friends-check.ts loads it under Node's strip-types.
  */
 import { handleAsName } from "../displayName.ts";
+import { BINGE_MIN_EPISODES, BINGE_STANDARD_EPISODE_MINUTES, bingeLevel, plausibleSpan, type BingeLevel } from "../showStats.ts";
 import { aired } from "../showLog.ts";
 import { WATCHLIST_LIST_TYPE } from "../lists.ts";
 
@@ -194,7 +195,7 @@ export interface FriendsItem {
   /** watchedAt of the newest log in the item, when known. */
   watchedMs?: number;
   /** The logs the item stands for, newest first (/activity's notes). */
-  members?: { rkey: string; season: number; episode: number; watchedMs?: number }[];
+  members?: { rkey: string; season: number; episode: number; watchedMs?: number; runtime?: number | null }[];
 }
 
 /**
@@ -378,30 +379,52 @@ export function activityAnchor(key: string): string {
  * before the title).
  */
 export function friendsWhat(
-  item: Pick<FriendsItem, "season" | "episode" | "episodes"> & { runLabel?: string | null; binge?: boolean },
+  item: Pick<FriendsItem, "season" | "episode" | "episodes"> & { runLabel?: string | null },
 ): string {
   if (item.runLabel) return item.runLabel;
-  if (item.episodes > 1) return item.binge ? `Binged ${item.episodes} eps` : `${item.episodes} eps`;
+  if (item.episodes > 1) return `${item.episodes} eps`;
   return `S${item.season}E${item.episode}`;
 }
 
 // --- binges -------------------------------------------------------------------------
 
-/** Distinct episodes of one show in one unit for it to count as a binge. */
-export const BINGE_MIN = 4;
+/** A binge on Activity carries History's drawn binge word (BingeBadge); false: the plain word "binged". */
+export const BINGE_DRAWN = true;
 
 /**
- * A unit's logs are a binge: at least BINGE_MIN distinct episodes (an
- * episode logged twice counts once), and not one shared watch moment for
- * all of them. Logs that all carry the same watchedAt were marked together
- * (a season or a whole show marked at once, "catch up to here", a date
- * picked once for many), which says nothing about a sitting, so they don't
- * count. Only logs with a known watch time count (every indexed log has one).
+ * A unit's binge level, by History's rule (src/lib/showStats.ts, the
+ * BingeBadge levels) applied to the unit's logs: per season with at least
+ * BINGE_MIN_EPISODES distinct episodes whose watch times are plausible (not
+ * a bulk mark: plausibleSpan), the minutes watched (each episode's runtime,
+ * 45 when unknown) over the days they span (at least one); levels at 1, 2,
+ * 3 and 4 standard (45-minute) episodes a day (bingeLevel). An Activity
+ * unit is at most a day, so this is the minutes watched in that sitting-day:
+ * four hour-long episodes are a fire, four half-hours smoulder.
  */
-export function isBinge(logs: readonly { season?: number; episode?: number; watchedMs?: number }[], min: number = BINGE_MIN): boolean {
-  const timed = logs.filter((l) => typeof l.watchedMs === "number");
-  if (new Set(timed.map((l) => `${l.season}:${l.episode}`)).size < min) return false;
-  return new Set(timed.map((l) => l.watchedMs)).size > 1;
+export function unitBingeLevel(
+  logs: readonly { season?: number; episode?: number; watchedMs?: number; runtime?: number | null }[],
+): BingeLevel {
+  const bySeason = new Map<number, Map<number, { t: number; runtime: number | null }>>();
+  for (const l of logs) {
+    if (l.season === undefined || l.episode === undefined || typeof l.watchedMs !== "number") continue;
+    const eps = bySeason.get(l.season) ?? new Map();
+    const prev = eps.get(l.episode);
+    // An episode's first watch in the unit, as History counts first watches.
+    if (!prev || l.watchedMs < prev.t) eps.set(l.episode, { t: l.watchedMs, runtime: l.runtime ?? null });
+    bySeason.set(l.season, eps);
+  }
+  let minutes = 0;
+  let days = 0;
+  for (const eps of bySeason.values()) {
+    if (eps.size < BINGE_MIN_EPISODES) continue;
+    const known = [...eps.values()].map((e) => e.runtime).filter((r): r is number => typeof r === "number" && r > 0);
+    const runtime = known.length ? Math.round(known.reduce((x, y) => x + y, 0) / known.length) : null;
+    const span = plausibleSpan([...eps.values()].map((e) => e.t), runtime);
+    if (span === null) continue;
+    minutes += [...eps.values()].reduce((m, e) => m + (e.runtime && e.runtime > 0 ? e.runtime : runtime ?? BINGE_STANDARD_EPISODE_MINUTES), 0);
+    days += Math.max(span / DAY, 1);
+  }
+  return bingeLevel(minutes, days);
 }
 
 // --- whole seasons and shows ------------------------------------------------------
@@ -584,8 +607,10 @@ export interface FoldItem {
   /** The person's fully watched finished seasons of the show (their shelf), null = unknown. */
   personDone?: number[] | null;
   notes?: readonly unknown[];
-  /** When the log was watched (watchedAt), when known (isBinge). */
+  /** When the log was watched (watchedAt), when known (unitBingeLevel). */
   watchedMs?: number;
+  /** The episode's runtime in minutes, when known (unitBingeLevel). */
+  runtime?: number | null;
 }
 
 /** /activity's units for one person's stretch of items. */
@@ -601,8 +626,8 @@ export type ActivityUnit<T> =
       logs: T[];
       finished: { show: boolean; seasons: number[] };
       text: string;
-      /** The run is a binge (isBinge): the line says "Binged 5 episodes". */
-      binge: boolean;
+      /** The run's binge level (unitBingeLevel; 0 none): the line carries the BingeBadge. */
+      binge: BingeLevel;
       /**
        * What the person favorited of this show right next to the run
        * (mergeFavorites): the show, seasons of it, episodes among the run's
@@ -630,13 +655,10 @@ export function unitLine(
   finished: { show: boolean; seasons: readonly number[] },
   logs: readonly unknown[],
   wording: "a" | "b" = "a",
-  binge = false,
 ): string {
   const what = finishedText(finished, wording);
   const count = `${logs.length} episode${logs.length === 1 ? "" : "s"}`;
-  // A binge says so where the count is: "Binged 5 episodes", "Finished Season 4 · binged 6 episodes".
-  const counted = binge ? `${what ? "binged" : "Binged"} ${count}` : count;
-  return what ? `${what} \u00b7 ${counted}` : counted;
+  return what ? `${what} \u00b7 ${count}` : count;
 }
 
 /**
@@ -681,14 +703,14 @@ export function activityUnits<T extends FoldItem>(items: readonly T[], wording: 
     const done = logs.find((l) => l.showDone)?.showDone ?? null;
     const person = logs.find((l) => l.personDone !== undefined)?.personDone ?? null;
     const finished = finishedInRun(logs, done, person);
-    const binge = isBinge(logs);
+    const binge = unitBingeLevel(logs);
     out.push({
       type: "run",
       key: first.key,
       logs,
       finished,
       binge,
-      text: unitLine(finished, logs, wording, binge),
+      text: unitLine(finished, logs, wording),
       favorite: null,
       absorbed: [],
     });
