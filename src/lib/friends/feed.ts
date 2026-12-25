@@ -677,65 +677,90 @@ export function runOrder<T extends FoldItem>(run: readonly T[]): T[] {
 }
 
 /**
- * One person's consecutive /activity items (newest first) → the units the
- * page shows. A run is consecutive logs of one show (any other item, or a
- * log of another show, ends it): one unit, every log its own card, with
- * what it finished. Consecutive favorites are one unit, and so are
- * consecutive Watchlist adds (a log or the other kind in between ends it).
- * Nothing is ever hidden.
+ * One person's /activity items for one day (newest first) → the units the
+ * page shows. Every show gets ONE unit, all its logs that day, each its own
+ * card, with what it finished; a favorite, a Watchlist add or logs of
+ * another show between its logs don't split it. Favorites in a row are one
+ * unit, and so are Watchlist adds in a row (logs between them don't count;
+ * the other kind does). A favorite of a show that has a unit joins it
+ * (mergeFavorites). Units are ordered by their newest event. Nothing is
+ * ever hidden. As more pages load the whole day is regrouped, so a show
+ * split across pages becomes one unit again.
  */
 export function activityUnits<T extends FoldItem>(items: readonly T[], wording: "a" | "b" = "a"): ActivityUnit<T>[] {
-  const out: ActivityUnit<T>[] = [];
-  let i = 0;
-  while (i < items.length) {
-    const first = items[i];
-    if (first.kind !== "log") {
-      let j = i + 1;
-      while (j < items.length && items[j].kind === first.kind) j++;
-      out.push({ type: "events", key: first.key, kind: first.kind, items: items.slice(i, j) });
-      i = j;
-      continue;
+  type Slot = { at: number; order: number; unit: ActivityUnit<T> };
+  const slots: Slot[] = [];
+  // Logs by show, in the order each show first appears.
+  const byShow = new Map<number | undefined, T[]>();
+  const showOrder: (number | undefined)[] = [];
+  // Events: runs of one kind, logs between them ignored.
+  let open: { kind: string; items: T[] } | null = null;
+  const events: { kind: string; items: T[]; order: number }[] = [];
+  items.forEach((it, idx) => {
+    if (it.kind === "log") {
+      if (!byShow.has(it.tmdbId)) {
+        byShow.set(it.tmdbId, []);
+        showOrder.push(it.tmdbId);
+      }
+      byShow.get(it.tmdbId)!.push(it);
+      return;
     }
-    let j = i + 1;
-    while (j < items.length && items[j].kind === "log" && items[j].tmdbId === first.tmdbId) j++;
-    const logs = runOrder(items.slice(i, j));
-    i = j;
+    if (open && open.kind === it.kind) {
+      open.items.push(it);
+      return;
+    }
+    open = { kind: it.kind, items: [it] };
+    events.push({ ...open, order: idx });
+    events[events.length - 1].items = open.items;
+  });
+  const newestOf = (xs: readonly T[]) => Math.max(...xs.map((x) => x.createdMs ?? 0));
+  showOrder.forEach((show, k) => {
+    const logs = runOrder(byShow.get(show)!);
     const done = logs.find((l) => l.showDone)?.showDone ?? null;
     const person = logs.find((l) => l.personDone !== undefined)?.personDone ?? null;
     const finished = finishedInRun(logs, done, person);
     const binge = unitBingeLevel(logs);
-    out.push({
-      type: "run",
-      key: first.key,
-      logs,
-      finished,
-      binge,
-      text: unitLine(finished, logs, wording),
-      favorite: null,
-      absorbed: [],
+    slots.push({
+      at: newestOf(logs),
+      order: items.indexOf(byShow.get(show)![0]),
+      unit: {
+        type: "run",
+        key: byShow.get(show)![0].key,
+        logs,
+        finished,
+        binge,
+        text: unitLine(finished, logs, wording),
+        favorite: null,
+        absorbed: [],
+      },
     });
+    void k;
+  });
+  for (const e of events) {
+    slots.push({ at: newestOf(e.items), order: e.order, unit: { type: "events", key: e.items[0].key, kind: e.kind, items: e.items } });
   }
-  return mergeFavorites(out);
+  // Newest event first; ties keep the order the items came in.
+  slots.sort((x, y) => y.at - x.at || x.order - y.order);
+  return mergeFavorites(slots.map((x) => x.unit));
 }
 
 /**
- * A run and a favorites unit right next to it (before or after, same
- * person and day: the units of one stretch) become one: each favorite of the
- * run's show (the show, a season the run has logs of, or one of the run's
- * episodes) moves onto the run (`favorite`), and the favorites unit keeps
- * the rest (gone when nothing is left). Favorites of other shows, Watchlist
- * adds, and anything not adjacent are left alone.
+ * Favorites of a show that has a unit in the same stretch (one person, one
+ * day) join that unit: each favorite of the run's show (the show, a season
+ * the run has logs of, or one of the run's episodes) moves onto the run
+ * (`favorite`), wherever it sits in the day, and the favorites unit keeps
+ * the rest (gone when nothing is left). Favorites of other shows and
+ * Watchlist adds are left alone.
  */
 export function mergeFavorites<T extends FoldItem>(units: ActivityUnit<T>[]): ActivityUnit<T>[] {
   const out = units.map((u) => (u.type === "events" ? { ...u, items: [...u.items] } : { ...u }));
-  out.forEach((u, i) => {
-    if (u.type !== "run") return;
+  for (const u of out) {
+    if (u.type !== "run") continue;
     const show = u.logs[0].tmdbId;
     const seasons = new Set(u.logs.map((l) => l.season));
     const episodes = new Set(u.logs.map((l) => `${l.season}:${l.episode}`));
-    for (const j of [i - 1, i + 1]) {
-      const n = out[j];
-      if (!n || n.type !== "events" || n.kind !== "favorite") continue;
+    for (const n of out) {
+      if (n.type !== "events" || n.kind !== "favorite") continue;
       const kept: T[] = [];
       for (const item of n.items) {
         const subs = item.subjects ?? [];
@@ -763,7 +788,7 @@ export function mergeFavorites<T extends FoldItem>(units: ActivityUnit<T>[]): Ac
       n.items = kept;
       if (kept.length > 0) n.key = kept[0].key;
     }
-  });
+  }
   return out.filter((u) => u.type !== "events" || u.items.length > 0);
 }
 

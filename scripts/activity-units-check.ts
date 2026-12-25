@@ -186,14 +186,15 @@ console.log("order independence and duplicates");
 console.log("run boundaries and other items");
 {
   const split = [...logs(1, 3, 2), log(1, 1, { tmdbId: OTHER }), log(1, 1)];
-  check("another show in between: separate units", eq(one(split), ["[2 episodes] S1E3 S1E2", "[1 episode] B S1E1", "[1 episode] S1E1"]));
+  check("another show in between: still one unit for the show", eq(one(split), ["[3 episodes] S1E3 S1E2 S1E1", "[1 episode] B S1E1"]));
   const fav: It = { kind: "favorite", key: "fav1", notes: [] };
-  check("a favorite among the logs is its own unit and ends the run", eq(one([...logs(1, 9, 8), fav, ...logs(1, 7, 6)]), ["[2 episodes] S1E9 S1E8", "favorite x1", "[2 episodes] S1E7 S1E6"]));
+  check("a favorite (of nothing here) among the logs: its own unit, the run stays whole", eq(one([...logs(1, 9, 8), { ...fav, createdMs: clock }, ...logs(1, 7, 6)]), ["[4 episodes] S1E9 S1E8 S1E7 S1E6", "favorite x1"]));
   const f = (k: string, kind = "favorite"): It => ({ kind, key: k, notes: [] });
   check("3 favorites in a row: one unit", eq(one([f("a"), f("b"), f("c")]), ["favorite x3"]));
   check("2 Watchlist adds in a row: one unit", eq(one([f("w1", "watchlist"), f("w2", "watchlist")]), ["watchlist x2"]));
   check("favorites, then Watchlist adds: two units", eq(one([f("a"), f("b"), f("w1", "watchlist"), f("w2", "watchlist")]), ["favorite x2", "watchlist x2"]));
-  check("a log between favorites splits them", eq(one([f("a"), log(1, 1), f("b")]), ["favorite x1", "[1 episode] S1E1", "favorite x1"]));
+  check("a log between favorites doesn't split them", eq(one([f("a"), log(1, 1), f("b")]), ["[1 episode] S1E1", "favorite x2"]));
+  check("a Watchlist add between favorites does", eq(one([f("a"), f("w", "watchlist"), f("b")]), ["favorite x1", "watchlist x1", "favorite x1"]));
   check("the group's key is its first item's", (() => { const u = activityUnits([f("a"), f("b")])[0]; return u.type === "events" && u.key === "a"; })());
   const noted = logs(1, 5, 1);
   noted[1].notes = ["a"];
@@ -218,7 +219,7 @@ console.log("a favorite next to a run of its show");
   const w3 = activityUnits([...run(), showFav("a", OTHER), showFav("b"), showFav("c", 303)]);
   check("a favorite inside a group of three: pulled out, the other two stay grouped", w3.length === 2 && w3[1].type === "events" && w3[1].items.length === 2 && runOf(w3).favorite?.show === true && w3[1].key === "a");
   const w4 = activityUnits([...run(), showFav("x", OTHER), ...logs(2, 1, 1, { tmdbId: 404 }), showFav("f1")]);
-  check("a unit in between: no merge", w4.length === 4 && runOf(w4).favorite === null);
+  check("a unit in between: the favorite still joins its show's unit (one unit per show a day)", w4.length === 3 && runOf(w4).favorite?.show === true && w4.some((u) => u.type === "events" && u.items.length === 1 && u.key === "x"));
   const other = activityUnits(run());
   const otherFav = activityUnits([showFav("f1")]);
   check("different person or day (separate stretches): no merge", other.length === 1 && otherFav.length === 1 && runOf(other).favorite === null);
@@ -277,6 +278,41 @@ console.log("binges (History's levels on a unit)");
   check("binge with an episode favorite: both kept", withFav.type === "run" && withFav.binge === 4 && favoriteCount(withFav.favorite) === "1 favorite");
   const items = collapseFriendsItems(Array.from({ length: 4 }, (_, i) => ({ did: "d", rkey: `r${i}`, tmdbId: SHOW, season: 1, episode: 4 - i, watchedMs: 5_000_000 - i * 3_600_000, createdMs: 6_000_000 - i * 3_600_000 })));
   check("the row's items carry watchedAt on every member", items.length === 1 && (items[0].members ?? []).every((m) => typeof m.watchedMs === "number") && unitBingeLevel(items[0].members ?? []) === 4);
+}
+
+console.log("one unit per show a day (the Bob's Burgers report)");
+{
+  const BOB = 32726;
+  const L2 = (k: string, s: number, e: number, t: number): It => ({ kind: "log", key: k, tmdbId: BOB, season: s, episode: e, createdMs: t, watchedMs: t, notes: [], rewatch: true } as It);
+  const F2 = (k: string, t: number): It => ({ kind: "favorite", key: k, createdMs: t, notes: [], subjects: [{ tmdbId: BOB, season: 5, episode: 6 }] });
+  const orders: [string, It[]][] = [
+    ["log S5E6, favorite, S8E7, S8E6 (the screenshot)", [L2("a", 5, 6, 40), F2("f", 30), L2("b", 8, 7, 20), L2("c", 8, 6, 10)]],
+    ["favorite, log S5E6, S8E7, S8E6", [F2("f", 40), L2("a", 5, 6, 30), L2("b", 8, 7, 20), L2("c", 8, 6, 10)]],
+    ["S8E7, S8E6, favorite, log S5E6", [L2("b", 8, 7, 40), L2("c", 8, 6, 30), F2("f", 20), L2("a", 5, 6, 10)]],
+    ["S8E7, favorite, S8E6, log S5E6", [L2("b", 8, 7, 40), F2("f", 30), L2("c", 8, 6, 20), L2("a", 5, 6, 10)]],
+  ];
+  for (const [name, items] of orders) {
+    const u = activityUnits(items);
+    const r = u[0];
+    check(`${name}: one unit, 3 episodes · 1 favorite`, u.length === 1 && r.type === "run" && r.text === "3 episodes" && favoriteCount(r.favorite) === "1 favorite" && eq(r.absorbed, ["f"]) && cardHeart({}, r.favorite, 5, 6), u.map((x) => x.type));
+  }
+  // Units order by their newest event.
+  const mixed = [L2("a", 8, 7, 50), { kind: "log", key: "o1", tmdbId: OTHER, season: 1, episode: 1, createdMs: 45, notes: [] } as It, L2("b", 8, 6, 40), { kind: "watchlist", key: "w", createdMs: 42, notes: [], subjects: [{ tmdbId: 9, season: null, episode: null }] } as It];
+  check("units order by their newest event", eq(one(mixed), ["[2 episodes] S8E7 S8E6", "[1 episode] B S1E1", "watchlist x1"]));
+  // Pagination: the day's items regrouped as the next page arrives.
+  const day = [L2("a", 8, 7, 50), L2("x", 8, 5, 45), { kind: "log", key: "o1", tmdbId: OTHER, season: 1, episode: 1, createdMs: 44, notes: [] } as It, L2("b", 8, 6, 40), L2("c", 8, 4, 30)];
+  const page1 = activityUnits(day.slice(0, 3));
+  const both = activityUnits(day);
+  check("a show split across pages becomes one unit when the next page comes, same key", page1[0].type === "run" && both[0].type === "run" && both[0].logs.length === 4 && both[0].key === page1[0].key);
+  // The binge level over the merged unit, still per season.
+  const MIN = 60_000;
+  const tv = (k: string, s: number, e: number, t: number): It => ({ kind: "log", key: k, tmdbId: SHOW, season: s, episode: e, createdMs: t, watchedMs: t, runtime: 50, notes: [] } as It);
+  const morningEvening = [tv("e2", 1, 4, 600 * MIN), tv("e1", 1, 3, 545 * MIN), { kind: "log", key: "z", tmdbId: OTHER, season: 1, episode: 1, createdMs: 400 * MIN, notes: [] } as It, tv("m2", 1, 2, 160 * MIN), tv("m1", 1, 1, 100 * MIN)];
+  const me = activityUnits(morningEvening)[0];
+  check("2 in the morning and 2 in the evening of one season: one unit, a binge by History's per-day rate", me.type === "run" && me.logs.length === 4 && me.binge > 0);
+  const twoSeasons = [tv("a2", 2, 2, 600 * MIN), tv("a1", 2, 1, 545 * MIN), tv("b2", 1, 9, 160 * MIN), tv("b1", 1, 8, 100 * MIN)];
+  const ts = activityUnits(twoSeasons)[0];
+  check("2 + 2 across two seasons: one unit, no binge (per season)", ts.type === "run" && ts.logs.length === 4 && ts.binge === 0);
 }
 
 console.log("home card label (same finishing rule)");
