@@ -8,7 +8,7 @@ import { upstreamError } from "@/lib/apiErrors";
 export const runtime = "nodejs";
 
 export const POST = withAuth(async (agent, request) => {
-  const body = await readJsonObject<{ tmdbId?: unknown; title?: unknown }>(request);
+  const body = await readJsonObject<{ tmdbId?: unknown; title?: unknown; fromWatched?: unknown }>(request);
   if (body instanceof Response) return body;
 
   const tmdbId = parseTmdbId(body.tmdbId);
@@ -20,11 +20,12 @@ export const POST = withAuth(async (agent, request) => {
     const routing = await resolveRouting(agent, await getSession());
     // `state`: where the show is now ("watchlist", or "watched" for a fully
     // watched show, which stays put). A show in progress moves onto the
-    // watchlist with its watched episodes (addToWatchlist).
+    // watchlist with its watched episodes (addToWatchlist); with
+    // `fromWatched` (Discover's season card) a Watched Shows one does too.
     const { ref, state } = await addToWatchlist(
       agent,
       agent.did,
-      { tmdbId, title },
+      { tmdbId, title, fromWatched: body.fromWatched === true },
       routing.watchlist,
     );
     return NextResponse.json({ listItemUri: ref.uri, state });

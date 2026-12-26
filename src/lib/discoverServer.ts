@@ -30,6 +30,7 @@ import { singleton } from "@/lib/singleton";
 import { tierFor } from "@/lib/tiers/server";
 import { getRecommendationsShared, getShowDetailShared, type ShowDetail } from "@/lib/tmdb";
 import { ttlCache } from "@/lib/ttlCache";
+import { airedEpisodeCounts } from "@/lib/showLog";
 import {
   DISCOVER_EXCLUDE_LISTS,
   DISCOVER_MAX,
@@ -46,9 +47,12 @@ import {
   pickDiscover,
   pickSprinkle,
   posterUrlFor,
+  premiereLabel,
   scoreFriendShows,
+  seasonKey,
   seededRandom,
   watchersByShow,
+  wideSeasonCard,
   type DiscoverItem,
   type DiscoverPerson,
   type RecommendedShow,
@@ -97,6 +101,10 @@ export interface DiscoverContext {
   // either path), and the shows on its Next up grid.
   known: number[];
   onGrid: number[];
+  // The same read's public watchlist and the shows on it bumped ("Bump
+  // next"), for the wide season card's button. Absent: none.
+  watchlist?: number[];
+  bumped?: number[];
   // The shows on the cards of the home's Activity row just below
   // (discover.ts activityRowShows of friendsRowFor's result: the very cards the page
   // shows), left out of the whole row. Absent: none.
@@ -125,8 +133,10 @@ export async function discoverRowDetailed(ctx: DiscoverContext): Promise<Discove
   const store = getStore();
   const activity = [...new Set(ctx.activity ?? [])].sort((a, b) => a - b);
   let dismissed: number[] = [];
+  let dismissedSeasons: string[] = [];
   try {
     dismissed = store?.discoverDismissed(ctx.did) ?? [];
+    dismissedSeasons = store?.discoverDismissedSeasons(ctx.did) ?? [];
   } catch {
     // The row still shows; a dismissal may reappear until the store answers.
   }
@@ -144,13 +154,28 @@ export async function discoverRowDetailed(ctx: DiscoverContext): Promise<Discove
   const cached = rows.peek(ctx.did);
   // Serve-time filters: the grid, the Activity row and the watching read
   // can be newer than the row.
+  // The wide season card's button state comes from the same watching read,
+  // and a show already bumped ("Bump next") loses its card: it is no longer
+  // news (the row on the page keeps the card the viewer just bumped).
   const serve = (items: DiscoverItem[]) => {
     const known = new Set(ctx.known);
     const grid = new Set(ctx.onGrid);
     const gone = new Set([...dismissed, ...activity]);
-    return items.filter(
-      (i) => !gone.has(i.tmdbId) && !grid.has(i.tmdbId) && (i.source === "season" || !known.has(i.tmdbId)),
-    );
+    const goneSeasons = new Set(dismissedSeasons);
+    const watchlist = new Set(ctx.watchlist ?? []);
+    const bumped = new Set(ctx.bumped ?? []);
+    return items
+      .filter(
+        (i) =>
+          !gone.has(i.tmdbId) &&
+          !grid.has(i.tmdbId) &&
+          (i.source === "season" || !known.has(i.tmdbId)) &&
+          !(i.season && goneSeasons.has(seasonKey(i.tmdbId, i.season.number))) &&
+          !(i.season?.wide && bumped.has(i.tmdbId)),
+      )
+      .map((i) =>
+        i.season?.wide ? { ...i, onWatchlist: watchlist.has(i.tmdbId) } : i,
+      );
   };
   if (!own) {
     // Index busy (a write just landed) or unavailable: the last row, else trending.
@@ -170,7 +195,7 @@ export async function discoverRowDetailed(ctx: DiscoverContext): Promise<Discove
     const viewer = own.discoverViewer(ctx.did, RECENT_SHOWS);
     if (viewer.logged.length === 0) return trendingOnly("no-history");
 
-    const composed = await compose(ctx, viewer, dismissed, day, now);
+    const composed = await compose(ctx, viewer, dismissed, dismissedSeasons, day, now);
     const partial = composed.missed > 0;
     rows.set(ctx.did, { day, fingerprint, items: composed.items }, partial ? PARTIAL_TTL_MS : ROW_TTL_MS);
     count(partial ? "discover.partial" : "discover.composed");
@@ -193,6 +218,7 @@ async function compose(
   ctx: DiscoverContext,
   viewer: ViewerData,
   dismissed: number[],
+  dismissedSeasons: string[],
   day: string,
   now: number,
 ): Promise<{ items: DiscoverItem[]; asked: number; missed: number }> {
@@ -283,9 +309,22 @@ async function compose(
     if (onGrid.has(r.tmdbId) || gone.has(r.tmdbId) || d.adult || !d.posterPath || !d.title) return;
     const signal = newSeasonSignal(d, r.watched, day);
     if (!signal) return;
+    // The wide card: the next season of a show finished so far, from the
+    // same detail (aired counts without a season read).
+    const premiere =
+      signal.kind === "returns" ? signal.date : (d.seasons.find((s) => s.seasonNumber === signal.season)?.airDate ?? null);
+    const wide = wideSeasonCard(signal, premiere, airedEpisodeCounts(d, day), r.watched, day);
     season.push({
       signal,
-      item: { tmdbId: r.tmdbId, title: d.title, year: d.year, posterUrl: posterUrlFor(d.posterPath), source: "season", people: peopleOf(r.tmdbId) },
+      item: {
+        tmdbId: r.tmdbId,
+        title: d.title,
+        year: d.year,
+        posterUrl: posterUrlFor(d.posterPath),
+        source: "season",
+        people: peopleOf(r.tmdbId),
+        season: { number: signal.season, kind: signal.kind, premiere, dateLabel: premiereLabel(premiere, day), wide },
+      },
     });
   });
   season.sort(bySeasonUrgency);
@@ -338,6 +377,7 @@ async function compose(
     trending,
     exclude,
     dismissed: gone,
+    dismissedSeasons,
     seed,
     max: DISCOVER_MAX,
   });
@@ -351,6 +391,20 @@ export function dismissDiscover(did: string, tmdbId: number): boolean {
   store.dismissDiscover(did, tmdbId, Date.now());
   rows.delete(did);
   count("discover.dismissed");
+  return true;
+}
+
+/**
+ * Dismiss on the wide season card: that season of that show is hidden from the
+ * viewer's row for good; a later season comes back, and the show-wide "Not
+ * interested" is unchanged.
+ */
+export function dismissDiscoverSeason(did: string, tmdbId: number, season: number): boolean {
+  const store = getStore();
+  if (!store || !Number.isInteger(tmdbId) || tmdbId <= 0 || !Number.isInteger(season) || season < 1) return false;
+  store.dismissDiscoverSeason(did, tmdbId, season, Date.now());
+  rows.delete(did);
+  count("discover.seasonDismissed");
   return true;
 }
 

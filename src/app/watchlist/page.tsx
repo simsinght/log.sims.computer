@@ -13,8 +13,10 @@ export default async function WatchlistPage() {
   const session = await getSession();
 
   let shows: WatchlistShow[] = [];
+  let canBump = false;
   try {
     const routing = await resolveRouting(agent, session);
+    canBump = routing.watchlist.mode === "public";
     shows = await watchlist(agent, routing);
   } catch {
     shows = [];
@@ -28,7 +30,7 @@ export default async function WatchlistPage() {
           <p className="mt-1 text-gray-400">Shows to watch next.</p>
         </div>
 
-        <WatchlistGrid shows={shows} />
+        <WatchlistGrid shows={shows} canBump={canBump} />
       </div>
     </Page>
   );

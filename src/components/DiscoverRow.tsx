@@ -2,9 +2,13 @@
 
 import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
+import { useRouter } from "next/navigation";
 import { PosterRowSection, type PosterRowItem } from "@/components/PosterRow";
+import { Poster } from "@/components/ui/Poster";
 import { BookmarkIcon } from "@/components/ui/icons/BookmarkIcon";
 import { CloseIcon } from "@/components/ui/icons/CloseIcon";
+import { SmallCheckIcon } from "@/components/ui/icons/SmallCheckIcon";
+import { ToTopIcon } from "@/components/ui/icons/ToTopIcon";
 import { HoldMenu, HoldMenuDivider, holdMenuRow, holdTouchGuard, swallowNextClick } from "@/components/HoldMenu";
 import { showToast } from "@/components/Toaster";
 import type { DiscoverItem, DiscoverPerson } from "@/lib/discover";
@@ -14,6 +18,48 @@ import { haptic } from "@/lib/client/haptic";
 import { showHref } from "@/lib/routes";
 
 type WatchState = "none" | "watchlist" | "busy";
+/** The wide season card's width: the poster (82) and the text beside it. */
+const SEASON_CARD_WIDTH = "w-[200px]";
+
+/**
+ * Where the watchlist toggle's answer leaves the show, said plainly: the
+ * server answers "watched" for a fully watched show (it stays on Watched
+ * Shows) and "watching" for one taken off with episodes logged.
+ */
+function watchlistToast(on: boolean, state: string | undefined): string {
+  if (on) return state === "watching" ? "Removed from your watchlist (still in Watching)" : "Removed from your watchlist";
+  if (state === "watched") return "Already watched: it stays on Watched";
+  return "Added to your watchlist";
+}
+
+/** What the row asks the server; the preview page swaps in fixtures. */
+export interface DiscoverApi {
+  addToWatchlist(tmdbId: number, title: string, fromWatched: boolean): Promise<{ state?: string }>;
+  removeFromWatchlist(tmdbId: number): Promise<{ state?: string }>;
+  bump(tmdbId: number, on: boolean): Promise<unknown>;
+  dismiss(tmdbId: number, season?: number): Promise<unknown>;
+}
+
+const defaultApi: DiscoverApi = {
+  addToWatchlist: (tmdbId, title, fromWatched) =>
+    apiJson<{ state?: string }>(
+      "/api/watchlist",
+      { method: "POST", json: { tmdbId, title, ...(fromWatched ? { fromWatched: true } : {}) } },
+      "Couldn't add it",
+    ),
+  removeFromWatchlist: (tmdbId) =>
+    apiJson<{ state?: string }>(`/api/watchlist?tmdbId=${tmdbId}`, { method: "DELETE" }, "Couldn't remove it"),
+  bump: (tmdbId, on) =>
+    on
+      ? apiJson("/api/next-up/bumped", { method: "POST", json: { tmdbId } }, "Couldn't bump it")
+      : apiJson(`/api/next-up/bumped?tmdbId=${tmdbId}`, { method: "DELETE" }, "Couldn't undo it"),
+  dismiss: (tmdbId, season) =>
+    apiFetch("/api/discover/dismiss", {
+      method: "POST",
+      json: season === undefined ? { tmdbId } : { tmdbId, season },
+      keepalive: true,
+    }),
+};
 
 /**
  * When the hold's haptic plays (lib/client/haptic): "open", the moment the
@@ -48,9 +94,24 @@ const HAPTIC_AT: "open" | "release" = "open";
  * draggable=false, contextmenu prevented); touch-action and touch events
  * are left alone, so taps and the row's native scroll are unchanged.
  */
-export default function DiscoverRow({ shows }: { shows: DiscoverItem[] }) {
+export default function DiscoverRow({
+  shows,
+  // The preview page's fixtures (never in the app): replaces the network calls.
+  api = defaultApi,
+}: {
+  shows: DiscoverItem[];
+  api?: DiscoverApi;
+}) {
+  const router = useRouter();
   const [hidden, setHidden] = useState<Set<number>>(new Set());
   const [watch, setWatch] = useState<Map<number, WatchState>>(new Map());
+  // Wide cards bumped ("Bump next") from this row: lit "Next up", undoable.
+  const [bumps, setBumps] = useState<Map<number, boolean>>(new Map());
+  const [bumping, setBumping] = useState<Set<number>>(new Set());
+  // A bumped show's card leaves the row when it is next served (it isn't
+  // news any more), but the row on screen keeps it, where it was, so the
+  // tap shows and can be undone.
+  const kept = useRef(new Map<number, { item: DiscoverItem; index: number }>());
   const [menu, setMenu] = useState<{ show: DiscoverItem; anchor: HTMLElement; keyboard: boolean } | null>(null);
   const trackers = useRef(new Map<number, HoldTracker>());
   const links = useRef(new Map<number, HTMLElement>());
@@ -63,25 +124,71 @@ export default function DiscoverRow({ shows }: { shows: DiscoverItem[] }) {
   function notInterested(show: DiscoverItem) {
     setMenu(null);
     setHidden((s) => new Set(s).add(show.tmdbId));
-    void apiFetch("/api/discover/dismiss", { method: "POST", json: { tmdbId: show.tmdbId }, keepalive: true }).catch(
-      () => {},
-    );
+    void api.dismiss(show.tmdbId).catch(() => {});
   }
 
+  // The wide card's Dismiss: this season's card only (a later season comes back).
+  function dismissSeason(show: DiscoverItem) {
+    if (!show.season) return;
+    setHidden((s) => new Set(s).add(show.tmdbId));
+    void api.dismiss(show.tmdbId, show.season.number).catch(() => {});
+  }
+
+  // Where the show is: the viewer's toggle once used, else the server's
+  // answer (a wide season card knows; a plain poster starts as "none").
+  const watchOf = (show: DiscoverItem): WatchState => watch.get(show.tmdbId) ?? (show.onWatchlist ? "watchlist" : "none");
+
+  // The hold menu's watchlist toggle. From a season card, a show on
+  // Currently Watching or Watched Shows moves onto the watchlist with its
+  // episodes (fromWatched).
   async function toggleWatchlist(show: DiscoverItem) {
     const id = show.tmdbId;
-    const on = watch.get(id) === "watchlist";
+    const on = watchOf(show) === "watchlist";
     setMenu(null);
     setWatch((m) => new Map(m).set(id, "busy"));
     try {
-      const body = on
-        ? await apiJson<{ state?: string }>(`/api/watchlist?tmdbId=${id}`, { method: "DELETE" }, "Couldn't remove it")
-        : await apiJson<{ state?: string }>("/api/watchlist", { method: "POST", json: { tmdbId: id, title: show.title } }, "Couldn't add it");
+      const body = on ? await api.removeFromWatchlist(id) : await api.addToWatchlist(id, show.title, show.season?.wide === true);
       setWatch((m) => new Map(m).set(id, body.state === "watchlist" ? "watchlist" : "none"));
-      showToast(on ? "Removed from your watchlist" : "Added to your watchlist");
+      showToast(watchlistToast(on, body.state));
+      // Off the watchlist, a bump goes with it (Next up below changes).
+      if (on && bumps.get(id)) {
+        setBumps((m) => new Map(m).set(id, false));
+        router.refresh();
+      }
     } catch (err) {
       setWatch((m) => new Map(m).set(id, on ? "watchlist" : "none"));
       showToast(err instanceof Error && err.message ? err.message : "Something went wrong", "warning");
+    }
+  }
+
+  // The wide card's pill: Watchlist (adds), then Bump next, then a lit
+  // "Next up" whose tap undoes the bump.
+  type CardState = "none" | "watchlist" | "bumped";
+  const cardOf = (show: DiscoverItem): CardState =>
+    bumps.get(show.tmdbId) ? "bumped" : watchOf(show) === "watchlist" ? "watchlist" : "none";
+
+  async function cardAction(show: DiscoverItem, index: number) {
+    const id = show.tmdbId;
+    const state = cardOf(show);
+    if (state === "none") return toggleWatchlist(show);
+    const on = state === "watchlist";
+    setBumping((b) => new Set(b).add(id));
+    try {
+      await api.bump(id, on);
+      setBumps((m) => new Map(m).set(id, on));
+      if (on) kept.current.set(id, { item: show, index });
+      const aired = show.season?.dateLabel.startsWith("Out") === true;
+      showToast(on ? (aired ? "First in Next up" : "First in Next up when it airs") : "No longer first in Next up");
+      // Next up below reads the bump.
+      router.refresh();
+    } catch (err) {
+      showToast(err instanceof Error && err.message ? err.message : "Something went wrong", "warning");
+    } finally {
+      setBumping((b) => {
+        const n = new Set(b);
+        n.delete(id);
+        return n;
+      });
     }
   }
 
@@ -114,20 +221,26 @@ export default function DiscoverRow({ shows }: { shows: DiscoverItem[] }) {
     return row ? (holdTouchGuard(row) ?? undefined) : undefined;
   }, [hasRow]);
 
-  const visible = shows.filter((s) => !hidden.has(s.tmdbId));
+  const all = [...shows];
+  for (const [id, { item, index }] of kept.current) {
+    if (!all.some((s) => s.tmdbId === id)) all.splice(Math.min(index, all.length), 0, item);
+  }
+  const visible = all.filter((s) => !hidden.has(s.tmdbId));
   return (
     <>
       <PosterRowSection
         id="discover"
         heading="Discover"
         data-discover
-        items={visible.map((show): PosterRowItem => {
+        items={visible.map((show, i): PosterRowItem => {
           const t = () => tracker(show);
+          const wide = show.season?.wide === true;
           return {
             key: show.tmdbId,
             href: showHref(show.tmdbId),
             posterUrl: show.posterUrl,
             label: labelFor(show),
+            ...(wide ? { width: SEASON_CARD_WIDTH, art: <SeasonCardArt show={show} priority={i < 3} /> } : {}),
             linkProps: {
               draggable: false,
               className: "select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-user-drag:none]",
@@ -164,6 +277,15 @@ export default function DiscoverRow({ shows }: { shows: DiscoverItem[] }) {
             },
             overlay: (
               <>
+                {wide && (
+                  <SeasonCardActions
+                    show={show}
+                    state={cardOf(show)}
+                    busy={bumping.has(show.tmdbId) || watch.get(show.tmdbId) === "busy"}
+                    onAction={() => void cardAction(show, i)}
+                    onDismiss={() => dismissSeason(show)}
+                  />
+                )}
                 {show.people.length > 0 && <Watchers people={show.people} />}
                 {/* For screen readers (swipe or browse to it); not a tab stop. */}
                 <button
@@ -185,7 +307,7 @@ export default function DiscoverRow({ shows }: { shows: DiscoverItem[] }) {
           show={menu.show}
           anchor={menu.anchor}
           keyboard={menu.keyboard}
-          watch={watch.get(menu.show.tmdbId) ?? "none"}
+          watch={watchOf(menu.show)}
           onWatchlist={() => void toggleWatchlist(menu.show)}
           onNotInterested={() => notInterested(menu.show)}
           onClose={() => setMenu(null)}
@@ -231,7 +353,11 @@ function PosterMenu({
           className="pointer-events-none absolute overflow-hidden rounded-md shadow-2xl ring-1 ring-white/10 motion-safe:scale-[1.04] motion-safe:transition-transform"
           style={{ left: box.left, top: box.top, width: box.width, height: box.height }}
         >
-          {show.posterUrl && <Image src={show.posterUrl} alt="" fill sizes="82px" className="object-cover" />}
+          {show.season?.wide ? (
+            <SeasonCardArt show={show} />
+          ) : (
+            show.posterUrl && <Image src={show.posterUrl} alt="" fill sizes="82px" className="object-cover" />
+          )}
         </div>
       )}
     >
@@ -248,8 +374,130 @@ function PosterMenu({
   );
 }
 
+/** "Season 2 · Jan 12" (or just "Season 2" with no date). */
+function seasonLine(show: DiscoverItem): string {
+  const s = show.season;
+  if (!s) return "";
+  return s.dateLabel ? `Season ${s.number} · ${s.dateLabel}` : `Season ${s.number}`;
+}
+
+// The wide card's text, in the link (SeasonCardArt) and again, invisible,
+// over it (SeasonCardActions), so the pill sits right under it whatever
+// the title's line count.
+function SeasonCardText({ show }: { show: DiscoverItem }) {
+  return (
+    <>
+      <p className="line-clamp-2 text-[13px] font-semibold leading-tight text-gray-100">{show.title}</p>
+      <p className="mt-0.5 truncate text-[11px] text-gray-400">{seasonLine(show)}</p>
+    </>
+  );
+}
+
+const seasonTextBox = "min-w-0 flex-1 py-2 pl-2 pr-1";
+
+/**
+ * The wide season card's art, inside the show's link: the poster at the
+ * row's size on the left, the title (two lines, then cut at the end) and
+ * "Season 2 · Jan 12" beside it, on the cards' surface grey, the posters'
+ * height. The pill and Dismiss are drawn over it, outside the link
+ * (SeasonCardActions).
+ */
+function SeasonCardArt({ show, priority = false }: { show: DiscoverItem; priority?: boolean }) {
+  return (
+    <div className="flex h-[123px] overflow-hidden rounded-md bg-surface">
+      <Poster
+        url={show.posterUrl}
+        sizes="82px"
+        priority={priority}
+        draggable={false}
+        box="relative h-full w-[82px] shrink-0 overflow-hidden bg-raised"
+      />
+      <div className={seasonTextBox}>
+        <SeasonCardText show={show} />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The wide card's controls, outside the link, over its text side: the pill
+ * right under the text (outline "Watchlist"; once on the watchlist "Bump
+ * next"; once bumped a white "Next up" with a tick, whose tap undoes it),
+ * and a quiet "Dismiss" in the bottom right corner that hides this
+ * season's card. The layer lets taps through to the link except on the two
+ * buttons. With a two-line title the pill ends about 5px above Dismiss's
+ * tap area (27px tall, kept wide instead: the card can't grow).
+ */
+function SeasonCardActions({
+  show,
+  state,
+  busy,
+  onAction,
+  onDismiss,
+}: {
+  show: DiscoverItem;
+  state: "none" | "watchlist" | "bumped";
+  busy: boolean;
+  onAction: () => void;
+  onDismiss: () => void;
+}) {
+  return (
+    <div className="pointer-events-none absolute inset-y-0 left-[82px] right-0 z-10 flex">
+      <div className={seasonTextBox}>
+        <div aria-hidden className="invisible">
+          <SeasonCardText show={show} />
+        </div>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onAction}
+          aria-pressed={state === "none" ? undefined : state === "bumped"}
+          aria-label={
+            state === "none"
+              ? `Add ${show.title} to your watchlist`
+              : state === "watchlist"
+                ? `Bump ${show.title} to the front of Next up`
+                : `${show.title} is first in Next up. Undo`
+          }
+          className={`pointer-events-auto mt-1.5 inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-[3px] text-[11px] font-semibold transition-colors disabled:opacity-50 ${
+            state === "bumped"
+              ? "border border-white bg-white text-black hover:bg-gray-200"
+              : "border border-gray-700 text-gray-200 hover:border-gray-500 hover:text-white"
+          }`}
+        >
+          {state === "none" ? (
+            <>
+              <BookmarkIcon className="h-3 w-3" />
+              Watchlist
+            </>
+          ) : state === "watchlist" ? (
+            <>
+              <ToTopIcon className="h-3 w-3" />
+              Bump next
+            </>
+          ) : (
+            <>
+              <SmallCheckIcon className="h-3 w-3" strokeWidth={2.4} />
+              Next up
+            </>
+          )}
+        </button>
+      </div>
+      <button
+        type="button"
+        onClick={onDismiss}
+        aria-label={`Dismiss Season ${show.season?.number ?? ""} of ${show.title}`}
+        className="pointer-events-auto absolute bottom-0 right-0 pb-2 pl-4 pr-2.5 pt-1 text-[11px] text-gray-500 transition-colors hover:text-gray-300"
+      >
+        Dismiss
+      </button>
+    </div>
+  );
+}
+
 /** "Severance, watched by Sam and Alex" (names only where known). */
 function labelFor(show: DiscoverItem): string {
+  if (show.season?.wide) return `${show.title}, ${seasonLine(show)}`;
   if (show.people.length === 0) return show.title;
   const names = show.people.map((p) => p.name).filter((n): n is string => !!n);
   if (names.length === 0) return `${show.title}, watched by people you follow`;

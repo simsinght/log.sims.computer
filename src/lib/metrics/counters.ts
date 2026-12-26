@@ -161,11 +161,15 @@ export const COUNTERS = [
   "discover.partial",
   "discover.trendingOnly",
   "discover.dismissed",
+  "discover.seasonDismissed",
   "discover.ms",
   // The home's Next up: shows taken out ("Remove from Next up") and put
   // back (its Undo), as counts (src/app/api/next-up/hidden).
   "nextUp.removed",
   "nextUp.restored",
+  // "Bump next" on a watchlist show and its undo (src/app/api/next-up/bumped).
+  "nextUp.bumped",
+  "nextUp.unbumped",
   // Appview store (src/lib/appview/store.ts, service.ts)
   "appview.writeTx",
   "showMeta.fillRuns",

@@ -543,6 +543,9 @@ export interface CurrentlyWatchingItem {
   // Taken out of Next up by the user (the item's `nextUpHiddenAt`): never a
   // Next up card, a watchlist bump or floor padding. Nothing else reads it.
   nextUpHidden?: boolean;
+  // "Bump next" on a watchlist show (the item's `nextUpBumpedAt`, ms): Next
+  // up's first group, most recently bumped first (src/lib/watchingRank.ts).
+  nextUpBumpedMs?: number;
 }
 
 /**
@@ -552,6 +555,28 @@ export interface CurrentlyWatchingItem {
 export function isNextUpHidden(value: Record<string, unknown>): boolean {
   const v = value.nextUpHiddenAt;
   return typeof v === "string" && Number.isFinite(Date.parse(v));
+}
+
+/**
+ * When a watchlist show was bumped to the front of Next up (its shelf item's
+ * `nextUpBumpedAt`, ms), or undefined: not bumped, not a parseable
+ * datetime, or not on the watchlist (a bump only means something there;
+ * leaving the watchlist drops it). Pure.
+ */
+export function nextUpBumpedMs(value: Record<string, unknown>): number | undefined {
+  if (value.listType !== WATCHLIST_LIST_TYPE) return undefined;
+  const v = value.nextUpBumpedAt;
+  const ms = typeof v === "string" ? Date.parse(v) : NaN;
+  return Number.isFinite(ms) ? ms : undefined;
+}
+
+/** The shown-in-Next-up flags of a shelf item, for the item shapes below. */
+function nextUpFlags(value: Record<string, unknown>): { nextUpHidden?: true; nextUpBumpedMs?: number } {
+  const bumped = nextUpBumpedMs(value);
+  return {
+    ...(isNextUpHidden(value) ? { nextUpHidden: true as const } : {}),
+    ...(bumped !== undefined ? { nextUpBumpedMs: bumped } : {}),
+  };
 }
 
 export async function listCurrentlyWatching(
@@ -575,13 +600,16 @@ export async function listCurrentlyWatchingAndShelved(
   recentAdds: WatchlistAdd[];
   shelvedIds: number[];
   hasWatchlist: boolean;
+  watchlistIds: number[];
 }> {
   const all = await readListItemsCached(agent, did);
+  const watchlistIds = shelvedTvIds(all.filter((i) => i.value.listType === WATCHLIST_LIST_TYPE));
   return {
     items: toCurrentlyWatching(all),
     recentAdds: toRecentWatchlistAdds(all, addsSinceMs),
     shelvedIds: shelvedTvIds(all),
-    hasWatchlist: all.some((i) => i.value.listType === WATCHLIST_LIST_TYPE && isTvShowItem(i.value)),
+    hasWatchlist: watchlistIds.length > 0,
+    watchlistIds,
   };
 }
 
@@ -628,7 +656,9 @@ export type WatchlistAdd = CurrentlyWatchingItem & { addedMs: number };
  * listItem's `addedAt`: set when the show goes on the watchlist (a new item,
  * or an item moved there from Currently Watching: addToWatchlist), and kept
  * as it was when a log rewrites the item (upsertShowEntry: prev.addedAt).
- * Watched or not (never-watched shows start at S1E1). Pure.
+ * Watched or not (never-watched shows start at S1E1). A bumped show
+ * ("Bump next", `nextUpBumpedAt`) is in it however long ago it was added:
+ * the bump is exempt from the window. Pure.
  */
 export function toRecentWatchlistAdds(
   items: { value: Record<string, unknown> }[],
@@ -638,7 +668,8 @@ export function toRecentWatchlistAdds(
   for (const { value } of items) {
     if (value.listType !== WATCHLIST_LIST_TYPE || !isTvShowItem(value)) continue;
     const addedMs = typeof value.addedAt === "string" ? Date.parse(value.addedAt) : NaN;
-    if (!Number.isFinite(addedMs) || addedMs < sinceMs) continue;
+    const bumped = nextUpBumpedMs(value) !== undefined;
+    if (!bumped && (!Number.isFinite(addedMs) || addedMs < sinceMs)) continue;
     const identifiers = value.identifiers as Record<string, unknown> | undefined;
     const tmdbId = Number(identifiers?.tmdbId ?? identifiers?.tmdbTvSeriesId);
     if (!Number.isInteger(tmdbId) || tmdbId <= 0) continue;
@@ -648,10 +679,11 @@ export function toRecentWatchlistAdds(
       title: typeof value.title === "string" ? value.title : `TV #${tmdbId}`,
       posterUrl: typeof value.posterUrl === "string" ? value.posterUrl : null,
       year: /^\d{4}/.test(releaseDate) ? releaseDate.slice(0, 4) : null,
-      addedAt: value.addedAt as string,
-      addedMs,
+      addedAt: typeof value.addedAt === "string" ? value.addedAt : "",
+      // A bumped show with no usable addedAt: never counted as a recent add.
+      addedMs: Number.isFinite(addedMs) ? addedMs : 0,
       watchedEpisodes: watchedEpisodesOf(value).map((e) => ({ seasonNumber: e.seasonNumber, episodeNumber: e.episodeNumber })),
-      ...(isNextUpHidden(value) ? { nextUpHidden: true } : {}),
+      ...nextUpFlags(value),
     });
   }
   return out;
@@ -687,7 +719,7 @@ export function toCurrentlyWatching(
       year: /^\d{4}/.test(releaseDate) ? releaseDate.slice(0, 4) : null,
       addedAt: typeof value.addedAt === "string" ? value.addedAt : "",
       watchedEpisodes,
-      ...(isNextUpHidden(value) ? { nextUpHidden: true } : {}),
+      ...nextUpFlags(value),
     });
   }
   return out;
@@ -733,7 +765,8 @@ function watchlistItemRkey(tmdbId: number): string {
  * when given. Everything else the record holds (watchedEpisodes, the poster
  * blob, display fields, fields another client wrote) is kept as read from
  * the PDS, except `nextUpHiddenAt` when `showInNextUp` (a show put back on
- * the watchlist is wanted again).
+ * the watchlist is wanted again), and `nextUpBumpedAt` whenever the show
+ * goes anywhere but the watchlist (a bump is a watchlist show's).
  */
 async function moveListItem(
   agent: Agent,
@@ -747,6 +780,7 @@ async function moveListItem(
   const record: Record<string, unknown> = { ...existing.value, listUri, listType };
   if (addedAt) record.addedAt = addedAt;
   if (showInNextUp) delete record.nextUpHiddenAt;
+  if (listType !== WATCHLIST_LIST_TYPE) delete record.nextUpBumpedAt;
   try {
     const put = await writePut(agent, PUBLIC_REPO, {
       repo: did,
@@ -768,7 +802,11 @@ async function moveListItem(
 //    already seen): the same item moves onto the watchlist with its
 //    watchedEpisodes, at the top (addedAt now) — the way back for a show the
 //    import used to pull off the watchlist;
-//  - fully watched (or on a list tvlog doesn't know): left where it is.
+//  - fully watched (or on a list tvlog doesn't know): left where it is,
+//    unless `fromWatched` (Discover's card for a show's next season, coming
+//    or just out: a show with a season still to watch isn't finished): a
+//    Watched Shows item then moves onto the watchlist like a Currently
+//    Watching one, its episodes kept.
 //
 // When `wl` routes to the shared-watchlist space, the entry is written into the
 // caller's OWN space-repo (a self-op) as a lightweight watchlistItem — any
@@ -776,7 +814,7 @@ async function moveListItem(
 export async function addToWatchlist(
   agent: Agent,
   did: string,
-  input: { tmdbId: number; title: string },
+  input: { tmdbId: number; title: string; fromWatched?: boolean },
   wl: WatchlistRoute = { mode: "public" },
 ): Promise<{ ref: StrongRef; state: ShowListState }> {
   if (wl.mode === "space") {
@@ -805,7 +843,10 @@ export async function addToWatchlist(
   await ensureOwnLists(agent, did);
   const existing = await findWorkItem(agent, did, input.tmdbId);
   if (existing) {
-    if (existing.value.listType === WATCHING_LIST_TYPE) {
+    if (
+      existing.value.listType === WATCHING_LIST_TYPE ||
+      (input.fromWatched === true && existing.value.listType === WATCHED_LIST_TYPE)
+    ) {
       const ref = await moveListItem(agent, did, existing, WATCHLIST_LIST_TYPE, new Date().toISOString(), true);
       return { ref, state: "watchlist" };
     }
@@ -928,6 +969,47 @@ export async function setNextUpHidden(
   }
 }
 
+/**
+ * "Bump next" (`bumped`) and its undo: sets or drops `nextUpBumpedAt` on a
+ * watchlist show's shelf item, in place (same key), every other field as
+ * read from the PDS. Bumping also drops `nextUpHiddenAt` (asking for the
+ * show first means it is wanted). Only a show on the (public) watchlist
+ * can be bumped: anything else answers found false and writes nothing; an
+ * unbump of a show with no bump writes nothing either (changed false).
+ */
+export async function setNextUpBumped(
+  agent: Agent,
+  did: string,
+  tmdbId: number,
+  bumped: boolean,
+  nowIso: string = new Date().toISOString(),
+): Promise<{ found: boolean; changed: boolean }> {
+  await ensureOwnLists(agent, did);
+  const existing = await findWorkItem(agent, did, tmdbId, WATCHLIST_LIST_TYPE);
+  if (!existing) return { found: false, changed: false };
+  const v = existing.value;
+  if (bumped ? v.nextUpBumpedAt !== undefined && nextUpBumpedMs(v) !== undefined && v.nextUpHiddenAt === undefined : v.nextUpBumpedAt === undefined) {
+    return { found: true, changed: false };
+  }
+  const record: Record<string, unknown> = { ...v };
+  if (bumped) {
+    record.nextUpBumpedAt = nowIso;
+    delete record.nextUpHiddenAt;
+  } else delete record.nextUpBumpedAt;
+  try {
+    await writePut(agent, PUBLIC_REPO, {
+      repo: did,
+      collection: LIST_ITEM_COLLECTION,
+      rkey: existing.uri.split("/").pop() as string,
+      record,
+      validate: false,
+    });
+    return { found: true, changed: true };
+  } finally {
+    invalidateListItems(did);
+  }
+}
+
 export interface WatchlistShow {
   tmdbId: number;
   title: string;
@@ -937,6 +1019,9 @@ export interface WatchlistShow {
   // Episodes already marked watched (a watchlisted show the import found
   // partly seen); 0 for most, and always for the shared watchlist.
   watchedEpisodes: number;
+  // "Bump next" is on (nextUpBumpedAt): first in Next up once it has an
+  // aired episode to offer. Never on the shared watchlist.
+  bumped?: boolean;
 }
 
 export async function listWatchlist(
@@ -973,6 +1058,7 @@ export function toWatchlistShows(
       year: /^\d{4}/.test(releaseDate) ? releaseDate.slice(0, 4) : null,
       addedAt: typeof value.addedAt === "string" ? value.addedAt : "",
       watchedEpisodes: watchedEpisodesOf(value).length,
+      ...(nextUpBumpedMs(value) !== undefined ? { bumped: true } : {}),
     });
   }
   out.sort((a, b) => (a.addedAt < b.addedAt ? 1 : -1));

@@ -6,7 +6,8 @@
  *  - the readers: the watchlist lists it with its episode count, the home's
  *    in-progress input (toCurrentlyWatching) takes it, the show page sees
  *    its state and ticks;
- *  - addToWatchlist moves a Currently Watching item onto the watchlist in
+ *  - addToWatchlist (with `fromWatched`, a Watched Shows one too: Discover's
+ *    season card) moves a Currently Watching item onto the watchlist in
  *    place, watchedEpisodes and every other field kept; a fully watched show
  *    stays put; a show already there is not written;
  *  - removeFromWatchlist moves an item with watched episodes back to
@@ -147,6 +148,15 @@ console.log("addToWatchlist: the way back");
   check("adding again writes nothing", again.state === "watchlist" && ops.length === 0, ops);
   const watched = await records.addToWatchlist(agent as never, DID, { tmdbId: 400, title: "Show 400" });
   check("a fully watched show stays put", watched.state === "watched" && coll(ITEM).get("400")!.listType === "watched_tv_shows" && ops.length === 0, ops);
+  // Discover's season card (fromWatched): a show with a new season coming isn't finished.
+  coll(ITEM).set("401", item("401", Lws, "watched_tv_shows", { watchedEpisodes: eps([1, 1], [1, 2]) }));
+  const moved = await records.addToWatchlist(agent as never, DID, { tmdbId: 401, title: "Show 401", fromWatched: true });
+  const m = coll(ITEM).get("401")!;
+  check(
+    "fromWatched: a Watched Shows item moves onto the watchlist, episodes kept",
+    moved.state === "watchlist" && m.listType === "tv_show_watchlist" && (m.watchedEpisodes as unknown[]).length === 2,
+    m,
+  );
 }
 
 console.log("removeFromWatchlist: never loses watched episodes");

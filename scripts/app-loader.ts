@@ -8,7 +8,10 @@
  * getSession answers; {} otherwise).
  * TMDB stays off the disk (TVLOG_TMDB_CACHE=off) with a dummy key; a check
  * stubs fetch itself. A guest's TMDB allowance (takeGuestLookup) always
- * admits unless a check sets globalThis.__tvlogGuestLookup. "server-only" (a
+ * admits unless a check sets globalThis.__tvlogGuestLookup; every account is
+ * a friend-tier one (tierFor) unless it sets globalThis.__tvlogFakeTier. The
+ * appview's getStore answers globalThis.__tvlogFakeStore (null otherwise),
+ * readyStore globalThis.__tvlogFakeReadyStore. "server-only" (a
  * Next alias, not a package) resolves to an empty module. Import it first,
  * then the app's modules with `await import(...)` (static imports are linked
  * before the hook is registered): `import "./app-loader.ts";`.
@@ -37,13 +40,14 @@ const STUBS: Record<string, string> = {
   ),
   "@/lib/tiers/server": stub(
     `export const SLOW_DOWN_MESSAGE = "slow down";
-     export async function takeGuestLookup() { return globalThis.__tvlogGuestLookup ? globalThis.__tvlogGuestLookup() : true; }`,
+     export async function takeGuestLookup() { return globalThis.__tvlogGuestLookup ? globalThis.__tvlogGuestLookup() : true; }
+     export function tierFor() { return globalThis.__tvlogFakeTier ?? "friend"; }`,
   ),
   "@/lib/appview/service": stub(
     `export function readyStore() { return globalThis.__tvlogFakeReadyStore ?? null; }
      export function readyListStore() { return null; }
      export function listReadiness() { return "off"; }
-     export function getStore() { return null; }
+     export function getStore() { return globalThis.__tvlogFakeStore ?? null; }
      export function noteIndexReadFailure() {}
      export function indexReadiness() { return "off"; }
      export function noteSignIn() {}

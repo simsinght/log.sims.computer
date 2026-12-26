@@ -25,6 +25,7 @@ import {
   type NextEpisode,
 } from "@/lib/nextEpisode";
 import {
+  bumpedShows,
   floorPool,
   lastDatedTvWatches,
   nextUpCandidates,
@@ -73,6 +74,11 @@ export interface WatchingResult {
   // show on the watchlist. Absent when unknown.
   hasLogs?: boolean;
   hasWatchlist?: boolean;
+  // For Discover's season card (its Watchlist / Bump next button): the
+  // shows on the public watchlist and those of them bumped, from the reads
+  // above. Absent when unknown.
+  watchlistTmdbIds?: number[];
+  bumpedTmdbIds?: number[];
 }
 
 // Card count, lookup bounds and the staleness cutoff live in ./watchingRank.
@@ -168,7 +174,7 @@ export async function getWatching(
   diaryDest: WriteDestination = PUBLIC_REPO,
 ): Promise<WatchingResult> {
   const now = Date.now();
-  const [{ items, recentAdds, shelvedIds, hasWatchlist }, values] = await Promise.all([
+  const [{ items, recentAdds, shelvedIds, hasWatchlist, watchlistIds }, values] = await Promise.all([
     // Currently-watching is the public shelf — unchanged. Only the
     // diary watch records follow the space routing.
     listCurrentlyWatchingAndShelved(agent, did, watchlistAddsSinceMs(now)),
@@ -185,6 +191,7 @@ export async function getWatching(
     hasLogs: logged.length > 0,
     // The public TV Watchlist only: a shared (space) one isn't read here.
     hasWatchlist,
+    watchlistTmdbIds: watchlistIds,
   };
 }
 
@@ -244,7 +251,10 @@ export async function watchingFrom(
   const shown = shownInNextUp(items);
   const recent = recentInProgress(shown, lastWatched, nowMs);
   const today = airedToday(nowMs);
-  const candidates = nextUpCandidates<CurrentlyWatchingItem>(recent, lastWatched, shownInNextUp(recentAdds), nowMs);
+  const adds = shownInNextUp(recentAdds);
+  // "Bump next" (records.ts setNextUpBumped): first, whatever their dates.
+  const bumped = bumpedShows<CurrentlyWatchingItem>(shown, adds);
+  const candidates = nextUpCandidates<CurrentlyWatchingItem>(recent, lastWatched, adds, nowMs, bumped);
   const toCard = async (item: CurrentlyWatchingItem, fromWatchlist: boolean) => {
     const computed = await computeNext(item, today, fromWatchlist);
     if (!computed) return null;
@@ -276,5 +286,10 @@ export async function watchingFrom(
       ),
     (item) => toCard(item, false),
   );
-  return { shows, inProgressCount: shown.length, recentCount: recent.length };
+  return {
+    shows,
+    inProgressCount: shown.length,
+    recentCount: recent.length,
+    bumpedTmdbIds: bumpedShows(items, recentAdds).map((b) => b.tmdbId),
+  };
 }

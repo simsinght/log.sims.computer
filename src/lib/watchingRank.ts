@@ -118,25 +118,51 @@ export function watchlistAddsSinceMs(nowMs: number): number {
 }
 
 /**
+ * The watchlist shows the user bumped ("Bump next": the shelf item's
+ * nextUpBumpedAt, read as `nextUpBumpedMs`), most recently bumped first,
+ * each once, from any of `lists` (the in-progress items and the watchlist
+ * adds: a bumped show is in one or both). No recency rule: a bump is a
+ * deliberate ask, however long ago the show was watched or added.
+ */
+export function bumpedShows<T extends { tmdbId: number; nextUpBumpedMs?: number }>(...lists: T[][]): T[] {
+  const by = new Map<number, T>();
+  for (const xs of lists) {
+    for (const x of xs) {
+      if (x.nextUpBumpedMs === undefined || by.has(x.tmdbId)) continue;
+      by.set(x.tmdbId, x);
+    }
+  }
+  return [...by.values()].sort((a, b) => (b.nextUpBumpedMs ?? 0) - (a.nextUpBumpedMs ?? 0) || a.tmdbId - b.tmdbId);
+}
+
+/**
  * Next up's candidates in order, each once:
+ *  0. watchlist shows the user bumped ("Bump next"), most recently bumped
+ *     first (bumpedShows), whatever their last watch or add date; a show
+ *     never watched starts at S1E1, like a watchlist add;
  *  1. in-progress shows logged within NEXT_UP_FRESH_DAYS (most recent first);
  *  2. shows added to the watchlist within WATCHLIST_ADD_DAYS, newest add
  *     first, at most WATCHLIST_ADD_MAX (whether watched before or not);
  *  3. the other in-progress shows (logged within WATCHING_STALE_DAYS).
  * `recent` is recentInProgress's result; `adds` the watchlist adds (any
- * order). A show both recently logged and recently added is a (1); one in
- * (2) is not repeated in (3). Once a watchlist show is logged, it is a (1)
- * by the normal rule.
+ * order); `bumped` bumpedShows' result. A show both recently logged and
+ * recently added is a (1); a bumped show is a (0) only; one in (2) is not
+ * repeated in (3). Once a watchlist show is logged, it is a (1) by the
+ * normal rule (the log drops the bump). A bumped show whose next episode
+ * hasn't aired makes no card (the lookup answers null), as any other.
  */
 export function nextUpCandidates<T extends { tmdbId: number }>(
   recent: T[],
   lastWatched: Map<number, number>,
   adds: (T & { addedMs: number })[],
   nowMs: number,
+  bumped: T[] = [],
 ): { item: T; fromWatchlist: boolean }[] {
   const freshCut = nowMs - NEXT_UP_FRESH_DAYS * DAY_MS;
-  const fresh = recent.filter((r) => (lastWatched.get(r.tmdbId) ?? 0) >= freshCut);
-  const taken = new Set(fresh.map((r) => r.tmdbId));
+  const first = bumped.filter((b, i) => bumped.findIndex((x) => x.tmdbId === b.tmdbId) === i);
+  const taken = new Set(first.map((b) => b.tmdbId));
+  const fresh = recent.filter((r) => !taken.has(r.tmdbId) && (lastWatched.get(r.tmdbId) ?? 0) >= freshCut);
+  for (const r of fresh) taken.add(r.tmdbId);
   const since = watchlistAddsSinceMs(nowMs);
   const picked: T[] = [];
   for (const a of [...adds].sort((x, y) => y.addedMs - x.addedMs || x.tmdbId - y.tmdbId)) {
@@ -147,6 +173,7 @@ export function nextUpCandidates<T extends { tmdbId: number }>(
   }
   const older = recent.filter((r) => !taken.has(r.tmdbId));
   return [
+    ...first.map((item) => ({ item, fromWatchlist: true })),
     ...fresh.map((item) => ({ item, fromWatchlist: false })),
     ...picked.map((item) => ({ item, fromWatchlist: true })),
     ...older.map((item) => ({ item, fromWatchlist: false })),

@@ -19,6 +19,7 @@ import {
   getShowListItem,
   listWatchlist,
   LIST_ITEM_COLLECTION,
+  shelvedTvIds,
   toCurrentlyWatching,
   toRecentWatchlistAdds,
   toWatchlistShows,
@@ -979,13 +980,18 @@ export async function watching(agent: Caller, routing: RecordRouting): Promise<W
     store,
     (store) => {
       const now = Date.now();
-      const { items, lastWatched, recentAdds, olderLastWatched } = watchingInputsFromIndex(store, did, now);
+      const { items, lastWatched, recentAdds, olderLastWatched, watchlistTmdbIds } = watchingInputsFromIndex(store, did, now);
       const knownTmdbIds = store
         .knownTvIds(did)
         .map(Number)
         .filter((id) => Number.isInteger(id) && id > 0);
       const flags = store.homeFlags(did);
-      return watchingFrom(items, lastWatched, now, recentAdds, olderLastWatched).then((r) => ({ ...r, knownTmdbIds, ...flags }));
+      return watchingFrom(items, lastWatched, now, recentAdds, olderLastWatched).then((r) => ({
+        ...r,
+        knownTmdbIds,
+        ...flags,
+        watchlistTmdbIds,
+      }));
     },
     () => getWatching(agent, did, routing.diary),
   );
@@ -1016,6 +1022,8 @@ export function watchingInputsFromIndex(store: Store, did: string, nowMs: number
     // Next up's floor only (fewer than four cards): the same query over the
     // whole history, run only then.
     olderLastWatched: () => lastWatchedSince(0),
+    // Discover's season card: which shows are on the watchlist (same rows).
+    watchlistTmdbIds: shelvedTvIds(watchlist),
   };
 }
 

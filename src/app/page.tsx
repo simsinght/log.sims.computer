@@ -84,6 +84,8 @@ export default async function Home({
     routing,
     known: watching.knownTmdbIds ?? [],
     onGrid: watching.shows.map((s) => s.tmdbId),
+    watchlist: watching.watchlistTmdbIds,
+    bumped: watching.bumpedTmdbIds,
     activity: activityRowShows(activity),
     trending,
   });

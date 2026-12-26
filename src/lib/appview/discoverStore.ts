@@ -13,6 +13,11 @@ import type { Q, Tx } from "./storeRows.ts";
 /** account_migrations name holding each account's Discover dismissals (see discoverDismissed). */
 export const DISCOVER_DISMISSED = "discover.dismissed";
 const DISCOVER_DISMISSED_MAX = 500;
+/**
+ * account_migrations name holding each account's season-scoped dismissals
+ * (the wide season card's Dismiss): "<tmdbId>:<season>" keys, newest first.
+ */
+export const DISCOVER_DISMISSED_SEASONS = "discover.dismissedSeasons";
 
 export function discoverStore(q: Q, tx: Tx) {
   function readDismissed(did: string): number[] {
@@ -23,6 +28,19 @@ export function discoverStore(q: Q, tx: Tx) {
     try {
       const v = JSON.parse(r.detail) as unknown;
       return Array.isArray(v) ? v.filter((n): n is number => Number.isInteger(n) && n > 0) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function readDismissedSeasons(did: string): string[] {
+    const r = q("SELECT detail FROM account_migrations WHERE did = ? AND name = ?").get(did, DISCOVER_DISMISSED_SEASONS) as
+      | { detail: string | null }
+      | undefined;
+    if (!r?.detail) return [];
+    try {
+      const v = JSON.parse(r.detail) as unknown;
+      return Array.isArray(v) ? v.filter((k): k is string => typeof k === "string" && /^[1-9]\d*:[1-9]\d*$/.test(k)) : [];
     } catch {
       return [];
     }
@@ -115,9 +133,10 @@ export function discoverStore(q: Q, tx: Tx) {
            (SELECT COUNT(*) FROM list_items WHERE did = ?1) AS l,
            (SELECT COALESCE(MAX(added_ms), 0) FROM list_items WHERE did = ?1) AS lm,
            (SELECT COUNT(*) FROM favorites WHERE did = ?1) AS f,
-           (SELECT completed_at FROM account_migrations WHERE did = ?1 AND name = '${DISCOVER_DISMISSED}') AS d`,
-      ).get(did) as { w: number; wm: number; l: number; lm: number; f: number; d: number | null };
-      return `${r.w}.${r.wm}.${r.l}.${r.lm}.${r.f}.${r.d ?? 0}`;
+           (SELECT completed_at FROM account_migrations WHERE did = ?1 AND name = '${DISCOVER_DISMISSED}') AS d,
+           (SELECT completed_at FROM account_migrations WHERE did = ?1 AND name = '${DISCOVER_DISMISSED_SEASONS}') AS ds`,
+      ).get(did) as { w: number; wm: number; l: number; lm: number; f: number; d: number | null; ds: number | null };
+      return `${r.w}.${r.wm}.${r.l}.${r.lm}.${r.f}.${r.d ?? 0}.${r.ds ?? 0}`;
     },
 
     /**
@@ -178,6 +197,24 @@ export function discoverStore(q: Q, tx: Tx) {
      */
     discoverDismissed(did: string): number[] {
       return readDismissed(did);
+    },
+
+    /** The viewer's season-scoped dismissals, "<tmdbId>:<season>", newest first. Same kind of row as discoverDismissed. */
+    discoverDismissedSeasons(did: string): string[] {
+      return readDismissedSeasons(did);
+    },
+
+    /** Hides one season of a show from the viewer's Discover row (at most DISCOVER_DISMISSED_MAX kept). */
+    dismissDiscoverSeason(did: string, tmdbId: number, season: number, now: number): void {
+      const key = `${tmdbId}:${season}`;
+      tx(() => {
+        const keys = readDismissedSeasons(did).filter((k) => k !== key);
+        keys.unshift(key);
+        q(
+          `INSERT INTO account_migrations (did, name, completed_at, detail) VALUES (?, ?, ?, ?)
+           ON CONFLICT (did, name) DO UPDATE SET completed_at = excluded.completed_at, detail = excluded.detail`,
+        ).run(did, DISCOVER_DISMISSED_SEASONS, now, JSON.stringify(keys.slice(0, DISCOVER_DISMISSED_MAX)));
+      });
     },
 
     /** Hides a show from the viewer's Discover row for good (at most DISCOVER_DISMISSED_MAX kept). */

@@ -162,6 +162,24 @@ export const MAX_AVATARS = 3;
 export interface DiscoverItem extends TrendingShow {
   source: DiscoverSource;
   people: DiscoverPerson[];
+  // A "season" item: the season newSeasonSignal found, its premiere, and
+  // whether it gets the wide card (wideSeasonCard).
+  season?: DiscoverSeason;
+  // Set when the row is served (discoverServer), for the wide card's
+  // button: the show is on the watchlist (then the button is "Bump next").
+  onWatchlist?: boolean;
+}
+
+/** What a "season" item carries to the client. */
+export interface DiscoverSeason {
+  number: number;
+  kind: SeasonSignal["kind"];
+  // Its episode 1's air date ("YYYY-MM-DD"), when TMDB has it, and that
+  // date as the wide card says it on the row's day (premiereLabel).
+  premiere: string | null;
+  dateLabel: string;
+  // The wide "your show is back" card, first in the row (wideSeasonCard).
+  wide: boolean;
 }
 
 /** A TMDB recommendation (GET /tv/{id}/recommendations). */
@@ -280,6 +298,76 @@ export function newSeasonSignal(
   }
   if (aired > 0 && seen < aired) return { kind: "episodes", season, date };
   return null;
+}
+
+/**
+ * After its premiere, a new season keeps the wide card this many days (the
+ * card would otherwise turn back into a plain poster on the very day it
+ * airs, when "Bump next" is most use).
+ */
+export const WIDE_AFTER_PREMIERE_DAYS = 7;
+
+/**
+ * Has the viewer watched every aired regular episode of the seasons before
+ * `season`? `aired`: aired episodes per season from the show detail alone
+ * (src/lib/showLog.ts airedEpisodeCounts, the show page's "N of M" rule;
+ * no season read); `watched`: distinct episodes logged per season. Seasons
+ * with nothing aired don't count; at least one earlier season must have.
+ */
+export function previousSeasonsWatched(
+  season: number,
+  aired: Readonly<Record<number, number>>,
+  watched: ReadonlyMap<number, number>,
+): boolean {
+  let any = false;
+  for (const [k, n] of Object.entries(aired)) {
+    const s = Number(k);
+    if (!Number.isInteger(s) || s < 1 || s >= season || !(n > 0)) continue;
+    any = true;
+    if ((watched.get(s) ?? 0) < n) return false;
+  }
+  return any;
+}
+
+/**
+ * The wide card: the next season of a show the viewer finished so far
+ * (previousSeasonsWatched), premiering within the window ahead
+ * ("returns"), or premiered at most WIDE_AFTER_PREMIERE_DAYS ago and not
+ * started ("new"). A season they are partway through ("episodes") stays a
+ * poster, as does any season of a show they haven't caught up on.
+ */
+export function wideSeasonCard(
+  signal: SeasonSignal,
+  premiere: string | null,
+  aired: Readonly<Record<number, number>>,
+  watched: ReadonlyMap<number, number>,
+  today: string,
+): boolean {
+  if (signal.kind === "episodes") return false;
+  if (!previousSeasonsWatched(signal.season, aired, watched)) return false;
+  if (signal.kind === "returns") return true;
+  if (!premiere) return false;
+  const d = daysFrom(today, premiere);
+  return d <= 0 && d >= -WIDE_AFTER_PREMIERE_DAYS;
+}
+
+/**
+ * The wide card's date, after "Season N · ": "Jan 12" ahead (the app's
+ * short date, UTC like the episode rows), "Out today" on the day, "Out
+ * now" in the days after. "" when unknown.
+ */
+export function premiereLabel(premiere: string | null, today: string): string {
+  if (!premiere || !/^\d{4}-\d{2}-\d{2}$/.test(premiere)) return "";
+  if (premiere === today) return "Out today";
+  if (premiere < today) return "Out now";
+  const d = new Date(`${premiere}T00:00:00Z`);
+  const sameYear = premiere.slice(0, 4) === today.slice(0, 4) || daysFrom(today, premiere) <= 60;
+  return d.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }), timeZone: "UTC" });
+}
+
+/** The key of a season-scoped dismissal ("<tmdbId>:<season>"). */
+export function seasonKey(tmdbId: number, season: number): string {
+  return `${tmdbId}:${season}`;
 }
 
 /**
@@ -503,18 +591,24 @@ export interface ComposeInput {
   // What the viewer already has (logged, watchlist, lists): left out of
   // every source but "season" (by definition shows they watch).
   exclude: Iterable<number>;
-  // Dismissed with the card's x: left out of every source.
+  // Dismissed ("Not interested"): left out of every source.
   dismissed: Iterable<number>;
+  // The wide card's Dismiss: that season only ("<tmdbId>:<season>", seasonKey);
+  // the show's later seasons, and its other sources, still come.
+  dismissedSeasons?: Iterable<string>;
   seed: number;
   max?: number;
 }
 
 /**
- * The row: the social picks first (their order, at most SOCIAL_MAX), the
- * sprinkled favorites set in at SPRINKLE_AT (or right after the picks
- * when there are fewer), then the fill: new seasons, then similar and
- * trending interleaved by a seeded merge that keeps each one's own order,
- * loosened a little by the same seed. Deduped by show, at most `max`.
+ * The row: the wide season cards first (soonest premiere first:
+ * wideSeasonCard), then the social picks (their order, at most
+ * SOCIAL_MAX), the sprinkled favorites set in at SPRINKLE_AT (or right
+ * after the picks when there are fewer), then the fill: the other new
+ * seasons, then similar and trending interleaved by a seeded merge that
+ * keeps each one's own order, loosened a little by the same seed. Deduped
+ * by show, at most `max`. A season dismissed with the wide card's Dismiss is
+ * left out (that season only).
  */
 export function composeDiscover(input: ComposeInput): DiscoverItem[] {
   const max = input.max ?? DISCOVER_MAX;
@@ -537,12 +631,21 @@ export function composeDiscover(input: ComposeInput): DiscoverItem[] {
     return out;
   };
 
+  const goneSeasons = new Set(input.dismissedSeasons ?? []);
+  const seasons = input.season.filter((s) => !s.season || !goneSeasons.has(seasonKey(s.tmdbId, s.season.number)));
+  const wide = pick(
+    seasons
+      .filter((s) => s.season?.wide)
+      .sort((a, b) => (a.season?.premiere ?? "9999").localeCompare(b.season?.premiere ?? "9999") || a.tmdbId - b.tmdbId),
+    Infinity,
+    true,
+  );
   const head = pick(input.friends, SOCIAL_MAX);
   const sprinkle = pick(input.sprinkle, SPRINKLE_SLOTS);
   sprinkle.forEach((s, i) => {
     head.splice(Math.min(SPRINKLE_AT[i] ?? head.length, head.length), 0, s);
   });
-  const season = pick(input.season, Infinity, true);
+  const season = pick(seasons, Infinity, true);
   const similar = pick(jitter(input.similar, rand, 4), SIMILAR_CAP);
   const trendingItems: DiscoverItem[] = input.trending.map((t) => ({ ...t, source: "trending", people: t.people ?? [] }));
   const trending = pick(jitter(trendingItems, rand, 4), Infinity);
@@ -569,7 +672,7 @@ export function composeDiscover(input: ComposeInput): DiscoverItem[] {
     tail.push(queues[i].q.shift() as DiscoverItem);
     if (queues[i].q.length === 0) queues.splice(i, 1);
   }
-  return [...head, ...season, ...tail];
+  return [...wide, ...head, ...season, ...tail];
 }
 
 /**
