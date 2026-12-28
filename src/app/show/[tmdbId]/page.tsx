@@ -76,8 +76,54 @@ const showSectionHeading = `mb-2 ${sectionHeading}`;
 type ShowHeaderLayout = "backdrop" | "poster";
 const SHOW_HEADER_LAYOUT: ShowHeaderLayout = "poster";
 
-// Genres on the year line ("2023 · Crime · Drama"): at most this many.
+// Genres on the year line ("2023 · Crime · Drama"): at most this many, and
+// fewer when the line would pass its character budget (the eye counts as 2):
+// about one line of the line's 16px text beside the poster (258pt at a 402pt
+// phone) or across the page. Never fewer than one. A rough, measure-free
+// rule: it drops a genre rather than wrap in all but rare cases.
 const YEAR_LINE_GENRES = 3;
+const YEAR_LINE_CHARS_BESIDE_POSTER = 34;
+const YEAR_LINE_CHARS_WIDE = 48;
+
+function yearLineGenres(year: string | null, genres: string[], markChars: number, budget: number): string[] {
+  const length = (n: number) =>
+    [year, ...genres.slice(0, n)].filter(Boolean).join(" · ").length + (markChars ? markChars + 3 : 0);
+  let n = Math.min(genres.length, YEAR_LINE_GENRES);
+  while (n > 1 && length(n) > budget) n--;
+  return genres.slice(0, n);
+}
+
+/**
+ * The year line's text: year · genres · status. Should it wrap anyway, the
+ * last part and the status wrap together (no dot left dangling, the mark
+ * never alone).
+ */
+function YearLine({
+  year,
+  genres,
+  progress,
+  budget,
+}: {
+  year: string | null;
+  genres: string[];
+  progress: ShowProgress | null;
+  budget: number;
+}) {
+  const markChars = !progress ? 0 : progress.kind === "watched" || progress.percent === null ? 2 : 3 + `${progress.percent}%`.length;
+  const parts = [year, ...yearLineGenres(year, genres, markChars, budget)].filter((p): p is string => Boolean(p));
+  if (parts.length === 0 && !progress) return null;
+  if (!progress) return <>{parts.join(" · ")}</>;
+  const last = parts.pop();
+  return (
+    <>
+      {parts.length > 0 && `${parts.join(" · ")} · `}
+      <span className="whitespace-nowrap">
+        {last && `${last} · `}
+        <ProgressMark progress={progress} />
+      </span>
+    </>
+  );
+}
 
 type ShowProgress = { kind: "watched" } | { kind: "watching"; percent: number | null };
 
@@ -262,24 +308,17 @@ export default async function ShowPage({
       : listState === "watching"
         ? { kind: "watching", percent: airedWatchedPercent(show, state.watched, todayIso()) }
         : null;
-  // The year and TMDB's genres (from the show detail already fetched: no
-  // extra request): "2023 · Crime · Drama", then the status.
-  const yearText = [show.year, ...show.genres.slice(0, YEAR_LINE_GENRES).map((g) => g.name)]
-    .filter(Boolean)
-    .join(" · ");
-  const yearLine = (yearText || progress) && (
-    <>
-      {yearText}
-      {/* The dot stays with the mark: a wrap never leaves it dangling. */}
-      {progress && (
-        <span className="whitespace-nowrap">
-          {yearText && " · "}
-          <ProgressMark progress={progress} />
-        </span>
-      )}
-    </>
-  );
   const layout: ShowHeaderLayout = show.backdropUrl ? SHOW_HEADER_LAYOUT : "poster";
+  // The year and TMDB's genres (from the show detail already fetched: no
+  // extra request), then the status: "2023 · Crime · Drama · [eye] 43%".
+  const yearLine = (
+    <YearLine
+      year={show.year}
+      genres={show.genres.map((g) => g.name)}
+      progress={progress}
+      budget={layout === "backdrop" ? YEAR_LINE_CHARS_WIDE : YEAR_LINE_CHARS_BESIDE_POSTER}
+    />
+  );
 
   // null (a regular, too many episodes, unknown person): the plain page.
   const personGroups = personFilter
@@ -353,11 +392,9 @@ export default async function ShowPage({
                 {showTitle("min-w-0 flex-1 text-3xl font-bold leading-tight tracking-tight sm:text-4xl")}
                 {share}
               </div>
-              {yearLine && (
-                <p className="mt-1 text-gray-400" data-year-line>
-                  {yearLine}
-                </p>
-              )}
+              <p className="mt-1 text-gray-400 empty:hidden" data-year-line>
+                {yearLine}
+              </p>
               {/* The controls, full width: they wrap onto a second line only
                   when they don't fit. */}
               {state.signedIn && (
@@ -381,18 +418,20 @@ export default async function ShowPage({
             {show.posterUrl && (
               <PosterLightbox url={show.posterUrl} largeUrl={tmdbImageUrl(show.posterPath, "w780")} alt={show.title} />
             )}
-            {/* The title column takes the width up to Share, so the Watched by
-                stack sits at its right edge whatever the title's length. */}
+            {/* The column runs to the page's right inset; only the title's
+                row makes room for Share, so the year line and the Watched by
+                stack use the full width. */}
             <div className="min-w-0 flex-1">
-              {showTitle("text-2xl font-bold leading-tight tracking-tight sm:text-3xl")}
+              <div className="flex gap-3">
+                {showTitle("min-w-0 flex-1 text-2xl font-bold leading-tight tracking-tight sm:text-3xl")}
+                {share}
+              </div>
               {/* The year, and on the same line, right-aligned, who you
                   follow on tvlog watched it (the avatar stack; its 44px tap
                   area hangs over the line without growing it). */}
-              {yearLine && (
-                <p className="mt-1 text-gray-400" data-year-line>
-                  {yearLine}
-                </p>
-              )}
+              <p className="mt-1 text-gray-400 empty:hidden" data-year-line>
+                {yearLine}
+              </p>
               {/* Beside the poster, under the year: the watchlist control
                   and the heart on one line. */}
               {state.signedIn && (
@@ -414,7 +453,6 @@ export default async function ShowPage({
               )}
 
             </div>
-            {share}
           </div>
           )}
 

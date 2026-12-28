@@ -12,9 +12,14 @@ import { LogPlusIcon } from "@/components/ui/icons/LogPlusIcon";
 export function SeasonProgress({
   watchedCount,
   episodeCount,
+  shownTotal,
 }: {
   watchedCount: number;
   episodeCount: number;
+  // The episode count already shown beside it ("7 episodes"): when it is
+  // episodeCount, the partial text drops "of 7" ("2 watched"). A season
+  // still airing (aired fewer than shown) keeps "2 of 5 watched".
+  shownTotal?: number;
 }) {
   if (episodeCount <= 0 || watchedCount <= 0) return null;
   if (watchedCount >= episodeCount) {
@@ -27,7 +32,7 @@ export function SeasonProgress({
   }
   return (
     <span className="shrink-0 text-xs text-gray-400">
-      {watchedCount} of {episodeCount} watched
+      {shownTotal === episodeCount ? `${watchedCount} watched` : `${watchedCount} of ${episodeCount} watched`}
     </span>
   );
 }

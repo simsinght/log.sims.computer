@@ -84,6 +84,7 @@ export default function SeasonsSection({
             <SeasonProgress
               watchedCount={counts.get(season.seasonNumber) ?? 0}
               episodeCount={aired[season.seasonNumber] ?? season.episodeCount}
+              shownTotal={season.episodeCount}
             />
           </span>
         </span>

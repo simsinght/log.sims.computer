@@ -51,6 +51,7 @@ export default function SeasonList({
             <SeasonProgress
               watchedCount={watchedCounts.get(season.seasonNumber) ?? 0}
               episodeCount={aired[season.seasonNumber] ?? season.episodeCount}
+              shownTotal={season.episodeCount}
             />
             <ChevronRightIcon className="h-4 w-4 shrink-0 text-gray-600" />
           </Link>
