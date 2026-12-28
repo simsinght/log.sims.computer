@@ -10,7 +10,7 @@ const KEYBOARD_THRESHOLD = 80;
  * above the iOS keyboard: `--kb` = layout viewport height
  * − (visual viewport height + offsetTop), i.e. how much of the layout
  * viewport the keyboard covers, written straight to the bar (no React state),
- * once a frame at most (SearchView's approach). Only while `on` (the field
+ * once a frame at most (the search frame's approach, src/components/search2/SearchFrame.tsx). Only while `on` (the field
  * has focus).
  */
 export function useKeyboardLift(

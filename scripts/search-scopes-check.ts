@@ -76,8 +76,12 @@ console.log("/api/members/search input");
   const route = fs.readFileSync(new URL("../src/app/api/members/search/route.ts", import.meta.url), "utf8");
   check("route: signed in, validated, rate-limited per session, no fetch, no logging", /session\.did/.test(route) && /parseMemberQuery/.test(route) && /take\(viewer\)/.test(route) && !/\bfetch\(/.test(route) && !/console\./.test(route));
   check("the old /api/members/known is gone", !fs.existsSync(new URL("../src/app/api/members/known/route.ts", import.meta.url)));
-  const view = fs.readFileSync(new URL("../src/components/SearchView.tsx", import.meta.url), "utf8");
-  check("SearchView: no Bluesky typeahead in Members, no 'on tvlog'", !/useActorTypeahead|searchActorsTypeahead/.test(view) && !/on tvlog/.test(view) && /\/api\/members\/search/.test(view));
+  const view = fs.readFileSync(new URL("../src/components/search2/Search.tsx", import.meta.url), "utf8");
+  const searchRoute = fs.readFileSync(new URL("../src/app/api/search/route.ts", import.meta.url), "utf8");
+  check(
+    "search: members from the local directory (same bucket), no Bluesky typeahead, no 'on tvlog', no logging",
+    !/useActorTypeahead|searchActorsTypeahead/.test(view + searchRoute) && !/on tvlog/.test(view) && /memberSearch\(/.test(searchRoute) && /__tvlogMembersSearch/.test(searchRoute) && !/console\./.test(searchRoute),
+  );
   check("relation labels", memberRelation(true, true) === "friends" && memberRelation(true, false) === "following" && memberRelation(false, true) === "follows-you" && memberRelation(false, false) === null && RELATION_LABEL["follows-you"] === "Follows you");
   const row = toMemberResult({ did: A, handle: "a.test", displayName: "Bsky A", tvDisplayName: "TV A", avatar: "https://cdn.bsky.app/img/avatar/plain/x/y@jpeg", iFollow: false, followsYou: true });
   check("result row: tvlog name first, thumbnail avatar, relation", row.name === "TV A" && row.avatar === "https://cdn.bsky.app/img/avatar_thumbnail/plain/x/y@jpeg" && row.relation === "follows-you", row);

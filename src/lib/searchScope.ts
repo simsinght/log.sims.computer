@@ -1,10 +1,9 @@
 /**
- * The main search's scopes (src/components/SearchView.tsx): Shows (TMDB TV
- * search, the default), Cast & crew (TMDB person search) and Members
- * (tvlog's own users, searched on the server: src/lib/members.ts). The URL carries the scope beside the query,
- * `/search?scope=members&q=sim`, so Back from a result lands on the same
- * results; Shows is never written (a bare /search is Shows), which is also
- * why opening search fresh always starts in Shows.
+ * The old search's scopes (Shows, Cast & crew, Members) and its /search
+ * URL. The search page now answers all three in one list
+ * (src/components/search2/Search.tsx), so only memberQuery is used (by GET
+ * /api/search); the rest stays for links that still carry `?scope=` and
+ * for scripts/search-scopes-check.ts.
  *
  * Pure, no imports: scripts/search-scopes-check.ts loads it under Node.
  */

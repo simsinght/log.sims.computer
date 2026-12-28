@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { usePathname, useRouter } from "next/navigation";
-import SearchView from "@/components/SearchView";
+import Search from "@/components/search2/Search";
 import { useHistoryBack } from "@/lib/useHistoryBack";
 
 /**
@@ -82,5 +82,5 @@ export default function SearchOverlay() {
   }, [pathname, historyBack]);
 
   if (!open) return null;
-  return <SearchView onUrl={onSearch} onClose={onClose} />;
+  return <Search onUrl={onSearch} onClose={onClose} />;
 }
