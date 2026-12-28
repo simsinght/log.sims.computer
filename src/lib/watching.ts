@@ -20,7 +20,9 @@ import {
 import {
   earliestWatched,
   pickNextEpisode,
+  pickUpcomingEpisode,
   seasonCountCovered,
+  upcomingLabel,
   type EpisodeRef,
   type NextEpisode,
 } from "@/lib/nextEpisode";
@@ -55,6 +57,10 @@ export interface WatchingShow {
   // episode counts (real seasons only).
   watched: EpisodeRef[];
   seasonEpisodeCounts: Record<number, number>;
+  // Not aired yet (a watchlist add or a bumped show waiting on its next
+  // episode): the card says `label` ("Upcoming · Jan 24") where the episode
+  // title goes, has no log button and opens the season.
+  upcoming?: { label: string };
 }
 
 export interface WatchingResult {
@@ -108,11 +114,15 @@ async function computeNext(
   today: string,
   // A show added to the watchlist with nothing watched: from S1E1.
   fromScratch = false,
+  // A watchlist add or a bumped show: nothing aired to watch makes an
+  // upcoming card (the next listed or scheduled episode) instead of none.
+  allowUpcoming = false,
 ): Promise<{
   next: NextEpisode;
   seasonEpisodeCounts: Record<number, number>;
   stillUrl: string | null;
   backdropUrl: string | null;
+  upcoming?: boolean;
 } | null> {
   // Never watched (a watchlist add): an imaginary S1E0 as the start, so the
   // shared walk picks S1E1 (the first aired episode of season 1).
@@ -159,6 +169,22 @@ async function computeNext(
           seasonEpisodeCounts,
           stillUrl: tmdbImageUrl(stillPath, CARD_IMAGE_SIZE),
           backdropUrl: tmdbImageUrl(detail.backdropPath, CARD_IMAGE_SIZE),
+        };
+      }
+    }
+    if (allowUpcoming) {
+      // From what was read above: no extra TMDB call.
+      const next = pickUpcomingEpisode(watched, loaded, detail.nextToAir);
+      if (next) {
+        const stillPath =
+          loaded.find((s) => s.seasonNumber === next.seasonNumber)?.episodes.find((e) => e.episodeNumber === next.episodeNumber)
+            ?.stillPath ?? null;
+        return {
+          next,
+          seasonEpisodeCounts,
+          stillUrl: tmdbImageUrl(stillPath, CARD_IMAGE_SIZE),
+          backdropUrl: tmdbImageUrl(detail.backdropPath, CARD_IMAGE_SIZE),
+          upcoming: true,
         };
       }
     }
@@ -256,7 +282,7 @@ export async function watchingFrom(
   const bumped = bumpedShows<CurrentlyWatchingItem>(shown, adds);
   const candidates = nextUpCandidates<CurrentlyWatchingItem>(recent, lastWatched, adds, nowMs, bumped);
   const toCard = async (item: CurrentlyWatchingItem, fromWatchlist: boolean) => {
-    const computed = await computeNext(item, today, fromWatchlist);
+    const computed = await computeNext(item, today, fromWatchlist, fromWatchlist);
     if (!computed) return null;
     return {
       tmdbId: item.tmdbId,
@@ -268,6 +294,7 @@ export async function watchingFrom(
       next: computed.next,
       watched: item.watchedEpisodes,
       seasonEpisodeCounts: computed.seasonEpisodeCounts,
+      ...(computed.upcoming ? { upcoming: { label: upcomingLabel(computed.next.airDate, today) } } : {}),
     } satisfies WatchingShow;
   };
   // Fewer than four cards (NEXT_UP_FLOOR): topped up with shows started long ago, most
@@ -277,7 +304,7 @@ export async function watchingFrom(
   // every dated watch it read).
   const shows = await pickNextUpCards(
     candidates,
-    ({ item, fromWatchlist }) => toCard(item, fromWatchlist),
+    ({ item, group }) => toCard(item, group !== "watching"),
     () =>
       floorPool(
         shown,
@@ -285,6 +312,7 @@ export async function watchingFrom(
         new Set(candidates.map((c) => c.item.tmdbId)),
       ),
     (item) => toCard(item, false),
+    (card) => card.upcoming !== undefined,
   );
   return {
     shows,

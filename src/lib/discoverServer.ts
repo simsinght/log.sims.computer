@@ -52,6 +52,7 @@ import {
   seasonKey,
   seededRandom,
   watchersByShow,
+  watchlistCardDue,
   wideSeasonCard,
   type DiscoverItem,
   type DiscoverPerson,
@@ -154,9 +155,12 @@ export async function discoverRowDetailed(ctx: DiscoverContext): Promise<Discove
   const cached = rows.peek(ctx.did);
   // Serve-time filters: the grid, the Activity row and the watching read
   // can be newer than the row.
-  // The wide season card's button state comes from the same watching read,
-  // and a show already bumped ("Bump next") loses its card: it is no longer
-  // news (the row on the page keeps the card the viewer just bumped).
+  // The wide season card's button state comes from the same watching read.
+  // A show already bumped ("Bump next") loses its card: it is no longer news
+  // (the row on the page keeps a card the viewer just acted on). So does a
+  // show on the watchlist, except when its premiere is within a week either
+  // way (watchlistCardDue) and it has no Next up card (the grid filter): an
+  // old add that fell out of Next up, offered "Bump next" near air day.
   const serve = (items: DiscoverItem[]) => {
     const known = new Set(ctx.known);
     const grid = new Set(ctx.onGrid);
@@ -171,7 +175,8 @@ export async function discoverRowDetailed(ctx: DiscoverContext): Promise<Discove
           !grid.has(i.tmdbId) &&
           (i.source === "season" || !known.has(i.tmdbId)) &&
           !(i.season && goneSeasons.has(seasonKey(i.tmdbId, i.season.number))) &&
-          !(i.season?.wide && bumped.has(i.tmdbId)),
+          !(i.season?.wide && bumped.has(i.tmdbId)) &&
+          !(i.season?.wide && watchlist.has(i.tmdbId) && !watchlistCardDue(i.season.premiere, day)),
       )
       .map((i) =>
         i.season?.wide ? { ...i, onWatchlist: watchlist.has(i.tmdbId) } : i,

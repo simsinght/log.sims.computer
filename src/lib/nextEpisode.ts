@@ -88,6 +88,54 @@ export function pickNextEpisode(
 }
 
 /**
+ * The episode a show is waiting on when pickNextEpisode finds nothing aired
+ * to watch: the first unwatched episode after the earliest watched one in
+ * the loaded seasons, whatever its air date (none aired, or it would have
+ * been picked), else TMDB's next scheduled episode (`nextToAir`, from the
+ * show detail) when it is after that start and unwatched. null: nothing
+ * listed or scheduled (an ended show, or a next season not announced).
+ * For Next up's "upcoming" cards (watchlist adds and bumped shows only).
+ */
+export function pickUpcomingEpisode(
+  watched: EpisodeRef[],
+  seasons: SeasonEpisodeList[],
+  nextToAir: { season: number; episode: number; airDate: string | null } | null,
+): NextEpisode | null {
+  const start = earliestWatched(watched);
+  if (!start) return null;
+  const seen = new Set(watched.map((e) => `${e.seasonNumber}-${e.episodeNumber}`));
+  let best: NextEpisode | null = null;
+  for (const season of seasons) {
+    if (season.seasonNumber < 1 || season.seasonNumber < start.seasonNumber) continue;
+    for (const ep of season.episodes) {
+      const ref = { seasonNumber: season.seasonNumber, episodeNumber: ep.episodeNumber };
+      if (compare(ref, start) <= 0 || seen.has(`${ref.seasonNumber}-${ref.episodeNumber}`)) continue;
+      if (best && compare(ref, best) >= 0) continue;
+      best = { ...ref, name: ep.name, airDate: ep.airDate };
+    }
+  }
+  if (best) return best;
+  if (!nextToAir || nextToAir.season < 1) return null;
+  const ref = { seasonNumber: nextToAir.season, episodeNumber: nextToAir.episode };
+  if (compare(ref, start) <= 0 || seen.has(`${ref.seasonNumber}-${ref.episodeNumber}`)) return null;
+  return { ...ref, name: "", airDate: nextToAir.airDate };
+}
+
+/**
+ * The upcoming card's line, where the episode title goes: "Upcoming · Jan 24"
+ * (UTC, like the episode rows; the year when it isn't within the next 60
+ * days and in another year), "Upcoming · date TBA" when TMDB has no date.
+ */
+export function upcomingLabel(airDate: string | null, today: string): string {
+  if (!airDate || !/^\d{4}-\d{2}-\d{2}$/.test(airDate)) return "Upcoming · date TBA";
+  const d = new Date(`${airDate}T00:00:00Z`);
+  const days = Math.round((d.getTime() - Date.parse(`${today}T00:00:00Z`)) / 86_400_000);
+  const withYear = airDate.slice(0, 4) !== today.slice(0, 4) && days > 60;
+  const date = d.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(withYear ? { year: "numeric" } : {}), timeZone: "UTC" });
+  return `Upcoming · ${date}`;
+}
+
+/**
  * True when `watched` covers every episode number 1..episodeCount of a season,
  * i.e. the season holds nothing to suggest and needn't be fetched. (Not
  * "fully watched" in src/lib/fullyWatched.ts's sense, which goes by air

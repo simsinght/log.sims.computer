@@ -26,8 +26,9 @@ function Card({
   const [bumped, setBumped] = useState(show.bumped === true);
   const [bumping, setBumping] = useState(false);
 
-  // "Bump next" (/api/next-up/bumped): first in the home's Next up once it
-  // has an aired episode; a second tap undoes it.
+  // "Bump next" (/api/next-up/bumped): into the home's Next up right after
+  // the shows being watched (upcoming if nothing has aired); a second tap
+  // undoes it.
   async function toggleBump() {
     const on = !bumped;
     setBumping(true);
@@ -35,7 +36,7 @@ function Card({
       if (on) await apiJson("/api/next-up/bumped", { method: "POST", json: { tmdbId: show.tmdbId } }, "Couldn't bump it");
       else await apiJson(`/api/next-up/bumped?tmdbId=${show.tmdbId}`, { method: "DELETE" }, "Couldn't undo it");
       setBumped(on);
-      showToast(on ? "First in Next up" : "No longer first in Next up");
+      showToast(on ? "Bumped into Next up" : "Bump undone");
       router.refresh();
     } catch (err) {
       showToast(err instanceof Error && err.message ? err.message : "Something went wrong", "warning");
@@ -89,7 +90,7 @@ function Card({
           onClick={toggleBump}
           disabled={bumping}
           aria-pressed={bumped}
-          aria-label={bumped ? `${show.title} is first in Next up. Undo` : `Bump ${show.title} to the front of Next up`}
+          aria-label={bumped ? `${show.title} is bumped into Next up. Undo` : `Bump ${show.title} into Next up`}
           className={`-mb-1 -ml-1 mt-0.5 inline-flex min-h-7 items-center gap-1 rounded px-1 text-xs transition-colors disabled:opacity-50 ${
             bumped ? "font-medium text-gray-200" : "text-gray-500 hover:text-gray-300"
           }`}

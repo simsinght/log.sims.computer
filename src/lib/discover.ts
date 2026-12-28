@@ -365,6 +365,19 @@ export function premiereLabel(premiere: string | null, today: string): string {
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }), timeZone: "UTC" });
 }
 
+/**
+ * A show already on the watchlist gets the season card only this close to
+ * its premiere, either way (and only when it has no Next up card: a recent
+ * add has one, upcoming or not).
+ */
+export const WATCHLIST_CARD_DAYS = 7;
+
+/** Is `premiere` within WATCHLIST_CARD_DAYS of `today`, before or after? */
+export function watchlistCardDue(premiere: string | null, today: string): boolean {
+  if (!premiere) return false;
+  return Math.abs(daysFrom(today, premiere)) <= WATCHLIST_CARD_DAYS;
+}
+
 /** The key of a season-scoped dismissal ("<tmdbId>:<season>"). */
 export function seasonKey(tmdbId: number, season: number): string {
   return `${tmdbId}:${season}`;

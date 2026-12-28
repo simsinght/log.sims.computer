@@ -141,7 +141,7 @@ export default function DiscoverRow({
   // The hold menu's watchlist toggle. From a season card, a show on
   // Currently Watching or Watched Shows moves onto the watchlist with its
   // episodes (fromWatched).
-  async function toggleWatchlist(show: DiscoverItem) {
+  async function toggleWatchlist(show: DiscoverItem): Promise<boolean> {
     const id = show.tmdbId;
     const on = watchOf(show) === "watchlist";
     setMenu(null);
@@ -155,30 +155,42 @@ export default function DiscoverRow({
         setBumps((m) => new Map(m).set(id, false));
         router.refresh();
       }
+      return true;
     } catch (err) {
       setWatch((m) => new Map(m).set(id, on ? "watchlist" : "none"));
       showToast(err instanceof Error && err.message ? err.message : "Something went wrong", "warning");
+      return false;
     }
   }
 
-  // The wide card's pill: Watchlist (adds), then Bump next, then a lit
-  // "Next up" whose tap undoes the bump.
-  type CardState = "none" | "watchlist" | "bumped";
-  const cardOf = (show: DiscoverItem): CardState =>
-    bumps.get(show.tmdbId) ? "bumped" : watchOf(show) === "watchlist" ? "watchlist" : "none";
+  // The wide card's pill. Not on the watchlist: "Watchlist"; tapped, a
+  // white "On Watchlist" (a recent add is in Next up below; a tap takes it
+  // off again). Already on it when the row was served (an old add, near
+  // air day): "Bump next", then a white "Next up" whose tap undoes it.
+  type CardState = "none" | "added" | "watchlist" | "bumped";
+  const cardOf = (show: DiscoverItem): CardState => {
+    if (bumps.get(show.tmdbId)) return "bumped";
+    const w = watchOf(show);
+    if (w !== "watchlist") return "none";
+    return show.onWatchlist ? "watchlist" : "added";
+  };
 
   async function cardAction(show: DiscoverItem, index: number) {
     const id = show.tmdbId;
     const state = cardOf(show);
-    if (state === "none") return toggleWatchlist(show);
+    // The card stays where it is for this view, whatever the server serves
+    // next (a recent add or a bumped show has a Next up card now).
+    kept.current.set(id, { item: show, index });
+    if (state === "none" || state === "added") {
+      if (await toggleWatchlist(show)) router.refresh();
+      return;
+    }
     const on = state === "watchlist";
     setBumping((b) => new Set(b).add(id));
     try {
       await api.bump(id, on);
       setBumps((m) => new Map(m).set(id, on));
-      if (on) kept.current.set(id, { item: show, index });
-      const aired = show.season?.dateLabel.startsWith("Out") === true;
-      showToast(on ? (aired ? "First in Next up" : "First in Next up when it airs") : "No longer first in Next up");
+      showToast(on ? "Bumped into Next up" : "Bump undone");
       // Next up below reads the bump.
       router.refresh();
     } catch (err) {
@@ -421,12 +433,13 @@ function SeasonCardArt({ show, priority = false }: { show: DiscoverItem; priorit
 
 /**
  * The wide card's controls, outside the link, over its text side: the pill
- * right under the text (outline "Watchlist"; once on the watchlist "Bump
- * next"; once bumped a white "Next up" with a tick, whose tap undoes it),
- * and a quiet "Dismiss" in the bottom right corner that hides this
- * season's card. The layer lets taps through to the link except on the two
- * buttons. With a two-line title the pill ends about 5px above Dismiss's
- * tap area (27px tall, kept wide instead: the card can't grow).
+ * right under the text (outline "Watchlist"; once added from here a white
+ * "On Watchlist" that a tap takes off again; for a show that was already on
+ * the watchlist "Bump next", then a white "Next up" whose tap undoes it),
+ * and a quiet "Dismiss" in the bottom right corner that hides this season's
+ * card. The layer lets taps through to the link except on the two buttons.
+ * With a two-line title the pill ends about 5px above Dismiss's tap area
+ * (27px tall, kept wide instead: the card can't grow).
  */
 function SeasonCardActions({
   show,
@@ -436,7 +449,7 @@ function SeasonCardActions({
   onDismiss,
 }: {
   show: DiscoverItem;
-  state: "none" | "watchlist" | "bumped";
+  state: "none" | "added" | "watchlist" | "bumped";
   busy: boolean;
   onAction: () => void;
   onDismiss: () => void;
@@ -451,16 +464,18 @@ function SeasonCardActions({
           type="button"
           disabled={busy}
           onClick={onAction}
-          aria-pressed={state === "none" ? undefined : state === "bumped"}
+          aria-pressed={state === "none" || state === "watchlist" ? undefined : true}
           aria-label={
             state === "none"
               ? `Add ${show.title} to your watchlist`
-              : state === "watchlist"
-                ? `Bump ${show.title} to the front of Next up`
-                : `${show.title} is first in Next up. Undo`
+              : state === "added"
+                ? `Remove ${show.title} from your watchlist`
+                : state === "watchlist"
+                  ? `Bump ${show.title} into Next up`
+                  : `${show.title} is bumped into Next up. Undo`
           }
           className={`pointer-events-auto mt-1.5 inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-[3px] text-[11px] font-semibold transition-colors disabled:opacity-50 ${
-            state === "bumped"
+            state === "bumped" || state === "added"
               ? "border border-white bg-white text-black hover:bg-gray-200"
               : "border border-gray-700 text-gray-200 hover:border-gray-500 hover:text-white"
           }`}
@@ -469,6 +484,11 @@ function SeasonCardActions({
             <>
               <BookmarkIcon className="h-3 w-3" />
               Watchlist
+            </>
+          ) : state === "added" ? (
+            <>
+              <BookmarkIcon filled className="h-3 w-3" />
+              On Watchlist
             </>
           ) : state === "watchlist" ? (
             <>
