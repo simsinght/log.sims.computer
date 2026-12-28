@@ -32,11 +32,11 @@
  *    logging an episode never pulls it out of a list. A custom item belongs
  *    to the list its listUri names.
  *
- * The move from Popfeed (planListCopy): an account's Popfeed TV shelves and
- * the custom lists tvlog made there are COPIED once into these collections
- * (src/lib/atproto/listCopy.ts); the Popfeed records are never modified or
- * deleted. Until the copy has run, readers show what the copy would write
- * (the same function), so nothing looks empty in between.
+ * Popfeed (planListCopy): an account's Popfeed TV shelves are READ where
+ * they live and shown as these records would be (src/lib/sources); nothing
+ * is copied, and no social.popfeed.* record is ever written. (Until
+ * December 2026 they were copied once into these collections; accounts that
+ * signed in then keep those records, which are theirs now.)
  *
  * Order: a custom list's items may carry `position` (the owner's order,
  * src/lib/ordering.ts): positioned items first, ascending, then the rest
@@ -397,7 +397,7 @@ export function toMemberships(
   }));
 }
 
-// --- the one-time copy from Popfeed (src/lib/atproto/listCopy.ts) ----------
+// --- Popfeed's lists as tvlog records (src/lib/sources; once the one-time copy)
 
 // tvlog started writing custom lists (as Popfeed records) on 2026-12-07. A
 // Popfeed "default" list created before then was made somewhere else
@@ -514,8 +514,10 @@ export function popfeedShelfType(
 }
 
 /**
- * Pure: what the one-time copy writes for an account, from its Popfeed list
- * and listItem records (in listRecords order, newest key first). The rule:
+ * Pure: an account's Popfeed list and listItem records (in listRecords
+ * order, newest key first) as tvlog's records would hold them: what the
+ * one-time copy wrote until December 2026, and what src/lib/sources reads
+ * now (the shelves part only). The rule:
  *
  *  - the three TV shelves: always written (empty or not; they are also the
  *    mark that the copy has finished). Each Popfeed TV shelf item (a

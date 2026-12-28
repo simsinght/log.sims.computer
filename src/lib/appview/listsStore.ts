@@ -72,9 +72,9 @@ export function listsStore(q: Q) {
     },
 
     /**
-     * Whether the account has any at.stim.tv.list record in the index: its
-     * copy from Popfeed has finished (src/lib/atproto/listCopy.ts writes the
-     * list records last), so list readers may answer from the index.
+     * Whether the account has any at.stim.tv.list record in the index (its
+     * shelf list records are made at its first list write,
+     * src/lib/atproto/listCopy.ts ensureOwnLists).
      */
     hasOwnLists(did: string): boolean {
       return !!q("SELECT 1 FROM lists WHERE did = ? LIMIT 1").get(did);

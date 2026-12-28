@@ -1,26 +1,31 @@
 /**
- * Popfeed as a source tvlog reads where it lives (social.popfeed.*), never
- * copies: pure mappings from an account's Popfeed records to the shapes
- * tvlog's readers already consume, and the merge with its own at.stim.tv.*
- * records. The server side (reads, caching) is ./read.ts. Another lexicon
- * would be another module beside this one yielding the same shapes.
+ * Popfeed as a source tvlog reads where it lives (social.popfeed.*) and never
+ * writes or copies: pure mappings from an account's Popfeed records to the
+ * shapes tvlog's readers already consume, and the merge with its own
+ * at.stim.tv.* records. The server side (reads, caching, the per-account
+ * state) is ./read.ts. Another lexicon would be another module beside this
+ * one yielding the same shapes.
  *
- * Shelves and episode ticks (social.popfeed.feed.list / .listItem): the same
- * mapping the one-time copy used (src/lib/lists.ts planListCopy, which also
- * resolves a shelf item's missing listType through its list), as records at
- * the keys tvlog's own would have, cid "" (not tvlog's: never written).
- * Merged with the account's own records by key (the show's TMDB id for a
- * shelf item, the list's key for a list): where both have one, tvlog's own
- * decides the shelf and the display fields, and the episodes are the union
- * (a tick in either app counts). So an account the old copy already ran for
- * shows each show once.
+ * Shelves and episode ticks (social.popfeed.feed.list / .listItem): the TV
+ * shelves only, mapped as src/lib/lists.ts planListCopy maps them (which
+ * also resolves a shelf item's missing listType through its list), as
+ * records at the keys tvlog's own would have (the show's TMDB id), cid ""
+ * (not tvlog's: never written). Popfeed's other lists are not shown.
+ *
+ * The rule (mergeListSources): per show, ONE source decides. Where the
+ * account has its own shelf item for a show, that item is the show's
+ * state (shelf, ticks, Next up flags) and Popfeed's for that show is not
+ * read; where it has none, Popfeed's is. Any tvlog action on a show starts
+ * from what the page showed (Popfeed's item, when that was it) and writes
+ * tvlog's own item, so the action sticks and tvlog decides that show from
+ * then on (src/lib/atproto/records.ts findWorkItem).
  *
  * Ratings (social.popfeed.feed.review of a show or a season): a rating at
  * the subject's key, used only where the account has no tvlog rating of
  * it. A season names its show by identifiers.tmdbTvSeriesId (its tmdbId is
  * TMDB's season id); a rating of 0 is no rating (tvlog's scale is 1-10); a
  * subject reviewed twice shows the latest; a text flagged containsSpoilers
- * is not shown (tvlog has no spoiler flag yet), its rating is.
+ * is left out (tvlog has no spoiler flag), its stars are kept.
  *
  * Erasable TS, relative imports only (the checks load it under strip-types).
  */
@@ -32,58 +37,46 @@ export const POPFEED_REVIEW_COLLECTION = "social.popfeed.feed.review";
 /** A record as readers meet it: uri, cid ("" for one tvlog didn't write) and value. */
 export type SourceRecord = ListRecordIn & { cid: string };
 
-/** The account's shelves and lists as its Popfeed records say (cid ""). */
-export function popfeedListRecords(
-  did: string,
-  lists: KeyedRecord[],
-  items: KeyedRecord[],
-  now: string,
-): { lists: SourceRecord[]; items: SourceRecord[] } {
+export interface SourceLists {
+  lists: SourceRecord[];
+  items: SourceRecord[];
+}
+
+/** The account's TV shelves and shelf items as its Popfeed records say (cid ""). */
+export function popfeedShelfRecords(did: string, lists: KeyedRecord[], items: KeyedRecord[], now: string): SourceLists {
   const recs = copyPlanRecords(did, planListCopy(did, lists, items, now));
   const unwritten = (r: ListRecordIn): SourceRecord => ({ ...r, cid: "" });
-  return { lists: recs.lists.map(unwritten), items: recs.items.map(unwritten) };
+  return {
+    lists: recs.lists.filter((l) => isShelfListType(l.value.listType)).map(unwritten),
+    items: recs.items.filter((it) => isShelfListType(it.value.listType)).map(unwritten),
+  };
 }
 
-type Ep = { seasonNumber: number; episodeNumber: number; tmdbId?: string };
-
-function episodesOf(v: unknown): Ep[] {
-  return Array.isArray(v)
-    ? v.filter((e): e is Ep => !!e && typeof e === "object" && Number.isInteger((e as Ep).seasonNumber) && Number.isInteger((e as Ep).episodeNumber))
-    : [];
-}
+const rkeyOf = (uri: string) => uri.slice(uri.lastIndexOf("/") + 1);
 
 /**
- * tvlog's own records with another source's merged in (see the header): by
- * URI, own first; a shelf item both have keeps tvlog's value with the
- * union of the episodes. Newest key first, as listRecords.
+ * tvlog's own records with another source's shelves merged in (see the
+ * header): a show's item comes from tvlog when it has one at the show's
+ * key, else from the other source; a shelf list record likewise. Newest key
+ * first, as listRecords.
  */
-export function mergeListSources(
-  own: { lists: SourceRecord[]; items: SourceRecord[] },
-  other: { lists: SourceRecord[]; items: SourceRecord[] },
-): { lists: SourceRecord[]; items: SourceRecord[] } {
-  const byUri = <T extends SourceRecord>(rs: T[]) => new Map(rs.map((r) => [r.uri, r]));
-  const lists = byUri(own.lists);
-  for (const l of other.lists) if (!lists.has(l.uri)) lists.set(l.uri, l);
-  const items = byUri(own.items);
-  for (const it of other.items) {
-    const mine = items.get(it.uri);
-    if (!mine) {
-      items.set(it.uri, it);
-      continue;
-    }
-    if (!isShelfListType(mine.value.listType)) continue;
-    const have = episodesOf(mine.value.watchedEpisodes);
-    const seen = new Set(have.map((e) => `${e.seasonNumber}-${e.episodeNumber}`));
-    const extra = episodesOf(it.value.watchedEpisodes).filter((e) => !seen.has(`${e.seasonNumber}-${e.episodeNumber}`));
-    if (extra.length > 0) items.set(it.uri, { ...mine, value: { ...mine.value, watchedEpisodes: [...have, ...extra] } });
-  }
+export function mergeListSources(own: SourceLists, other: SourceLists): SourceLists {
+  const lists = new Map(own.lists.map((r) => [rkeyOf(r.uri), r]));
+  for (const l of other.lists) if (!lists.has(rkeyOf(l.uri))) lists.set(rkeyOf(l.uri), l);
+  const items = new Map(own.items.map((r) => [rkeyOf(r.uri), r]));
+  for (const it of other.items) if (!items.has(rkeyOf(it.uri))) items.set(rkeyOf(it.uri), it);
   const desc = (a: SourceRecord, b: SourceRecord) => (a.uri < b.uri ? 1 : a.uri > b.uri ? -1 : 0);
   return { lists: [...lists.values()].sort(desc), items: [...items.values()].sort(desc) };
 }
 
-/** Whether the account's Popfeed records hold anything tvlog shows (a TV shelf item or list). */
-export function hasPopfeedTvLists(recs: { lists: SourceRecord[]; items: SourceRecord[] }): boolean {
-  return recs.items.length > 0 || recs.lists.some((l) => !isShelfListType(l.value.listType));
+/**
+ * How many shows the other source adds to the account's own shelf items
+ * (`ownKeys`: the record keys of its own items): the shows only it has.
+ */
+export function addedShows(ownKeys: ReadonlySet<string>, other: SourceLists): number {
+  let n = 0;
+  for (const it of other.items) if (!ownKeys.has(rkeyOf(it.uri))) n++;
+  return n;
 }
 
 function posInt(v: unknown): number | null {
@@ -91,7 +84,7 @@ function posInt(v: unknown): number | null {
   return Number.isInteger(n) && n > 0 ? n : null;
 }
 
-/** A Popfeed rating, marked with its source for a quiet "Popfeed" label. */
+/** A Popfeed rating, marked with its source (readers keep it read-only). */
 export type SourcedRating = Rating & { source: "popfeed" };
 
 /**

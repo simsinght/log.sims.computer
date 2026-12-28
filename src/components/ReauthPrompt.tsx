@@ -11,8 +11,7 @@ const DISMISS_KEY = "tvlog.reauthDismissed";
 /**
  * "tvlog was updated: sign in again." Shown to a signed-in OAuth session
  * whose token was granted before tvlog's lists moved to its own records
- * (at.stim.tv.list / .listItem), so it can't write them. Reads keep working
- * (the shelves show from the Popfeed records until the move has run); a
+ * (at.stim.tv.list / .listItem), so it can't write them. Reads keep working; a
  * write that needs the new grant is refused with 403 + X-Tvlog-Reauth
  * (src/lib/apiErrors.ts), which brings the card back even after "Later".
  *

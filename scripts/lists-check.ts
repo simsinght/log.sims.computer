@@ -21,9 +21,6 @@
  * TMDB fetch, an in-memory store. Run: node scripts/lists-check.ts
  * (Node >= 22.18). Exits non-zero on any failure.
  */
-// These checks cover the one-time list copy, which runs only with the
-// Popfeed read-through off (src/lib/sources; scripts/popfeed-read-check.ts).
-process.env.TVLOG_POPFEED = "off";
 import "./app-loader.ts";
 import type { Source } from "../src/lib/import/source.ts";
 
@@ -82,7 +79,8 @@ const readers = await import("../src/lib/appview/readers.ts");
 const { resetBudgets } = await import("../src/lib/atproto/writeBudget.ts");
 // The write gate remembers per process which accounts' lists have moved;
 // each fresh in-memory repo below is a new account state for the same DID.
-const { resetListGate } = await import("../src/lib/atproto/listCopy.ts");
+const { resetSources } = await import("../src/lib/sources/read.ts");
+const { resetShelvesKnown } = await import("../src/lib/atproto/listCopy.ts");
 
 const DID = "did:plc:listscheck";
 const LIST = L.LIST_COLLECTION;
@@ -309,7 +307,8 @@ console.log("app writes (src/lib/atproto/lists.ts)");
   check("delete order: item before list", order.join() === `delete ${ITEM},delete ${LIST}`, order);
 
   // The list cap.
-  resetListGate();
+  resetSources();
+  resetShelvesKnown();
   const full = new Repo();
   for (let i = 0; i < L.MAX_CUSTOM_LISTS; i++) full.coll(LIST).set(tid(), L.customListRecord(`L${i}`, "2026-01-01T00:00:00.000Z"));
   let capped: unknown = null;
@@ -378,7 +377,8 @@ console.log("Trakt import of custom lists");
   check("Films: no shows, 2 movies", films.shows.length === 0 && films.movies === 2);
   check("moviesSkipped counts the lists' movies", parsed.moviesSkipped.lists === 3 && parsed.moviesSkipped.watchlist === 1);
 
-  resetListGate();
+  resetSources();
+  resetShelvesKnown();
   const repo = new Repo();
   const agent = asAgent(repo);
   const plan = await computePlan(agent, DID, parsed);
@@ -396,7 +396,7 @@ console.log("Trakt import of custom lists");
   check("lists only: no log and no shelf item written", repo.values(LOG).length === 0 && repo.values(ITEM).every((v) => !("listType" in v)));
   const made = repo.values(LIST).filter((v) => !L.isShelfListType(v.listType));
   check("the list: a custom list, the Trakt name", made.length === 1 && made[0].name === "My Shows" && made[0].listType === "default", made);
-  check("the copy (run first) wrote the three shelves, nothing else", repo.values(LIST).filter((v) => L.isShelfListType(v.listType)).length === 3);
+  check("the shelves (made at the first list write) are the three, nothing else", repo.values(LIST).filter((v) => L.isShelfListType(v.listType)).length === 3);
   const listItems = repo.values(ITEM);
   check(
     "its items: TV shows with TMDB display and Trakt's listed_at",
@@ -432,7 +432,8 @@ console.log("Trakt import of custom lists");
   );
 
   // A list the account already has, named differently in case: reused.
-  resetListGate();
+  resetSources();
+  resetShelvesKnown();
   const other = new Repo();
   other.coll(LIST).set("3labcdefghijk", L.customListRecord("my SHOWS", "2026-01-01T00:00:00.000Z"));
   other.coll(ITEM).set("3labcdefghijl", L.customListItemRecord(`at://${DID}/${LIST}/3labcdefghijk`, { tmdbId: 1100, title: "x" }, "2026-01-01T00:00:00.000Z"));
@@ -461,7 +462,8 @@ console.log("re-uploads never duplicate a list (Trakt id, then name, then the sa
   const itemsOn = (r: Repo, rkey: string) => r.values(ITEM).filter((v) => v.listUri === `at://${DID}/${LIST}/${rkey}`);
   const rename = (r: Repo, rkey: string, name: string) => r.coll(LIST).set(rkey, { ...r.coll(LIST).get(rkey)!, name });
 
-  resetListGate();
+  resetSources();
+  resetShelvesKnown();
   const repo = new Repo();
   const agent = asAgent(repo);
   resetBudgets();
@@ -483,7 +485,8 @@ console.log("re-uploads never duplicate a list (Trakt id, then name, then the sa
 
   // A list from before ids were stored (the Popfeed copy, then renamed): no
   // id, other name, the same shows.
-  resetListGate();
+  resetSources();
+  resetShelvesKnown();
   const old = new Repo();
   old.coll(LIST).set("3n45bfi7ek726", L.customListRecord("TV Show Watchlist (trakt)", "2026-12-08T06:56:19.081Z"));
   for (const id of [1, 2, 3]) old.coll(ITEM).set(`3n45bfi7ek726-${id}`, L.customListItemRecord(`at://${DID}/${LIST}/3n45bfi7ek726`, { tmdbId: id, title: "x" }, "2026-01-01T00:00:00.000Z"));
@@ -498,7 +501,8 @@ console.log("re-uploads never duplicate a list (Trakt id, then name, then the sa
   check("...so a newer export with a changed list still finds it (by id)", pOld2.counts.lists.toCreate === 0 && pOld2.counts.lists.showsToAdd === 1 && pOld2.listPlans[0].uri?.endsWith("/3n45bfi7ek726") === true);
 
   // Two lists with the same shows: no guess, a new list (as before).
-  resetListGate();
+  resetSources();
+  resetShelvesKnown();
   const two = new Repo();
   for (const rkey of ["3laaaaaaaaaa2", "3laaaaaaaaaa3"]) {
     two.coll(LIST).set(rkey, L.customListRecord(`Other ${rkey}`, "2026-01-01T00:00:00.000Z"));

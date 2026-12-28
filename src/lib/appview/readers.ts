@@ -76,7 +76,7 @@ import { privateNotesFor } from "@/lib/privateNotesIndex";
 import type { RawRecord, Store } from "./store";
 import { listFavorites } from "@/lib/atproto/favorites";
 import { getRatingRecord } from "@/lib/atproto/ratings";
-import { popfeedRatingsOf } from "@/lib/sources/read";
+import { popfeedRatingsOf, popfeedState } from "@/lib/sources/read";
 import type { SourcedRating } from "@/lib/sources/popfeed";
 import { parseRatingRkey, ratingRkey, type Rating, type RatingSubject } from "@/lib/ratings";
 import { ownListView, pdsPublicRecords, type OwnListView } from "@/lib/atproto/lists";
@@ -724,8 +724,8 @@ function* episodeWatchesForCards(store: Store, did: string) {
  * The account's listItem for a show (list state + watched episodes), for the
  * show/season/episode pages. Index: the stored copies of that show's
  * listItems, picked and shaped by the same code as the scan
- * (pickShowItem/toShowListItem). PDS: getShowListItem (one getRecord at the
- * show's key, or a scan before the account's copy from Popfeed has run).
+ * (pickShowItem/toShowListItem). PDS: getShowListItem (the merged scan:
+ * tvlog's own item, else the account's Popfeed one, src/lib/sources).
  * List readiness (readyListStore) without a routing check: listItems live in the
  * public repo under either routing (and spaces accounts aren't served).
  */
@@ -778,7 +778,9 @@ export async function ownRating(agent: Caller, subject: RatingSubject): Promise<
   );
   if (own || subject.episode !== null) return own;
   // None in tvlog: the account's Popfeed review of it, read where it lives
-  // (src/lib/sources). tvlog's own always wins.
+  // (src/lib/sources). tvlog's own always wins. Skipped for an account
+  // known to have no Popfeed ratings.
+  if (popfeedState(did)?.ratings === false) return null;
   try {
     return (await popfeedRatingsOf(agent, did)).get(ratingRkey(subject)) ?? null;
   } catch (err) {

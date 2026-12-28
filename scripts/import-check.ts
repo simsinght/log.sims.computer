@@ -12,9 +12,6 @@
  * that only answers listRecords. Run: node scripts/import-check.ts
  * (Node >= 22.18, native type-stripping). Exits non-zero on any failure.
  */
-// These checks cover the one-time list copy, which runs only with the
-// Popfeed read-through off (src/lib/sources; scripts/popfeed-read-check.ts).
-process.env.TVLOG_POPFEED = "off";
 import type { Agent } from "@atproto/api";
 import { normalizeEvent, parseExport, traktWatchedAt, type PlayEvent } from "../src/lib/import/parse.ts";
 import type { Source } from "../src/lib/import/source.ts";

@@ -178,11 +178,6 @@ console.log("every collection the app writes is granted");
       for (const n of nsids) if (n) writes.add(n);
     }
   }
-  // The list copy's batch writes (applyWrites with op objects).
-  const copy = src("src/lib/atproto/listCopy.ts");
-  const copyWrites = [...copy.matchAll(/op: "create", collection: ([A-Z_]+)/g)].map((m) => consts.get(m[1]) ?? m[1]);
-  check("the list copy writes the two list collections", copyWrites.sort().join() === "at.stim.tv.list,at.stim.tv.listItem", copyWrites);
-  for (const c of copyWrites) writes.add(c);
   check("the scan found the app's writes", writes.size >= 5, [...writes]);
   check("no write names a collection outside at.stim.tv", [...writes].every((c) => c.startsWith("at.stim.tv.")), [...writes]);
 
@@ -199,9 +194,9 @@ console.log("every collection the app writes is granted");
   // Batch creates build their write objects away from the call, so also:
   // every collection the code names anywhere (`collection: CONST`) is either
   // granted, a space-only collection, a legacy delete, or only ever read.
-  // Popfeed's list collections: read (the one-time copy, the fallback
-  // before it), never written.
-  const READ_ONLY = new Set<string>(["social.popfeed.feed.list", "social.popfeed.feed.listItem"]);
+  // Popfeed's collections: read where they live (src/lib/sources), never
+  // written.
+  const READ_ONLY = new Set<string>(["social.popfeed.feed.list", "social.popfeed.feed.listItem", "social.popfeed.feed.review"]);
   const named = new Set<string>();
   for (const f of files) {
     for (const m of src(f).matchAll(/\bcollection:\s*([A-Z_]+)\b/g)) {

@@ -5,8 +5,8 @@
  * remove a show; move a list between homes).
  *
  * Every write goes through ensureOwnLists first (./listCopy: a session
- * that can't write at.stim.tv.list* is asked to sign in again, and an
- * account's copy from Popfeed runs before its first list write), then the
+ * that can't write at.stim.tv.list* is asked to sign in again, and the
+ * account's three shelf list records are made before its first list write), then the
  * write seam (src/lib/atproto/write.ts), so the account's write budget
  * applies (a guest's included). A public list's writes reach the appview
  * index at once (write-through); a Friends or Private list's go to the

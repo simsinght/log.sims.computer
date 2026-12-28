@@ -3,17 +3,22 @@
  * fixture records in the shapes seen on Popfeed accounts (December 2026):
  *
  *  - shelves: a shelf item with no listType of its own (the list says), the
- *    legacy tmdbTvSeriesId key, movies left out;
- *  - the merge with tvlog's own records: a show only in Popfeed shows (cid
- *    "": never written); a show in both (an account the old copy ran for)
- *    shows once, on tvlog's shelf, with the union of the episode ticks; a
- *    show only in tvlog stays;
+ *    legacy tmdbTvSeriesId key, movies left out, Popfeed's other lists not
+ *    shown;
+ *  - the rule, per show one source decides: a show only in Popfeed shows
+ *    (cid "": never written); a show tvlog has an item for (an account the
+ *    old copy ran for, or one acted on in tvlog) is tvlog's alone, Popfeed's
+ *    ticks for it not added; each show once;
+ *  - actions on a Popfeed-only show stick by writing tvlog's own item from
+ *    what was shown: unticking an episode, taking a show off the watchlist
+ *    (tvlog's empty Currently Watching item, read as no shelf), Next up's
+ *    Remove; no social.popfeed.* record is ever written;
  *  - ratings: a season names its show by tmdbTvSeriesId, never its own
  *    tmdbId; a rating of 0 is none; a spoiler text isn't shown; the latest
- *    review of a subject; episode reviews and movies left out; "tv" is a show;
- *  - end to end over an in-memory PDS: readListRecords and getShowListItem
- *    answer the merged view, nothing is written (no copy, no Popfeed record),
- *    the presence flag the index check uses, TVLOG_POPFEED=off.
+ *    review of a subject; episode reviews and movies left out; "tv" is a
+ *    show;
+ *  - the per-account state: shows Popfeed adds, kept through the durable
+ *    backend, stale after its TTL; TVLOG_POPFEED=off ignores Popfeed.
  *
  * No network, no accounts. Run: node scripts/popfeed-read-check.ts (Node >= 22.18).
  */
@@ -34,6 +39,12 @@ const R = await import("../src/lib/sources/read.ts");
 const L = await import("../src/lib/lists.ts");
 const C = await import("../src/lib/atproto/listCopy.ts");
 const records = await import("../src/lib/atproto/records.ts");
+const { unwatchEpisode } = await import("../src/lib/atproto/unwatchEpisode.ts");
+const { resetBudgets } = await import("../src/lib/atproto/writeBudget.ts");
+
+globalThis.fetch = (async () => {
+  throw new Error("offline");
+}) as typeof fetch;
 
 const DID = "did:plc:popfeedread";
 const PF_LIST = L.POPFEED_LIST_COLLECTION;
@@ -47,6 +58,8 @@ const pfLists: Record<string, Record<string, unknown>> = {
   "3pws": { $type: PF_LIST, name: "Watched Shows", listType: "watched_tv_shows", createdAt: "2026-01-01T00:00:00.000Z" },
   "3pwl": { $type: PF_LIST, name: "TV Watchlist", listType: "tv_show_watchlist", createdAt: "2026-01-01T00:00:00.000Z" },
   "3pwm": { $type: PF_LIST, name: "Watched Movies", listType: "watched_movies", createdAt: "2026-01-01T00:00:00.000Z" },
+  // A TV-only list made in Popfeed: not shown (tvlog shows the shelves only).
+  "3pdef": { $type: PF_LIST, name: "Faves", listType: "default", createdAt: "2026-12-10T00:00:00.000Z" },
 };
 const item = (id: string, listRkey: string, extra: Record<string, unknown> = {}) => ({
   $type: PF_ITEM,
@@ -60,20 +73,22 @@ const item = (id: string, listRkey: string, extra: Record<string, unknown> = {})
 const pfItems: Record<string, Record<string, unknown>> = {
   // No listType of its own: the list says Currently Watching.
   "3i01": item("2316", "3pcw", { watchedEpisodes: [{ seasonNumber: 1, episodeNumber: 1 }, { seasonNumber: 1, episodeNumber: 2 }] }),
-  // Also copied by the old flow (tvlog has it too), with a tick added in Popfeed since.
+  // Also in tvlog (the old copy ran), with a tick added in Popfeed since.
   "3i02": item("1396", "3pws", { listType: "watched_tv_shows", watchedEpisodes: [{ seasonNumber: 1, episodeNumber: 1 }, { seasonNumber: 5, episodeNumber: 16 }] }),
-  // The legacy id key.
+  // The legacy id key, on the watchlist.
   "3i03": { ...item("x", "3pwl", { listType: "tv_show_watchlist" }), identifiers: { tmdbTvSeriesId: "1100" } },
-  // A movie on a movie shelf, and one mis-shelved on a TV shelf.
+  // A watched show in Popfeed only.
+  "3i06": item("1668", "3pws", { listType: "watched_tv_shows", watchedEpisodes: [{ seasonNumber: 1, episodeNumber: 1 }] }),
+  // Movies: one on a movie shelf, one mis-shelved on a TV shelf.
   "3i04": { ...item("603", "3pwm"), creativeWorkType: "movie" },
   "3i05": { ...item("13", "3pwl", { listType: "tv_show_watchlist" }), creativeWorkType: "movie" },
+  "3i07": item("4607", "3pdef"),
 };
 const keyed = (c: Record<string, Record<string, unknown>>) =>
   Object.entries(c)
     .sort(([a], [b]) => (a < b ? 1 : -1))
     .map(([rkey, value]) => ({ rkey, value }));
 
-// tvlog's own: the old copy ran (shelves + Breaking Bad), and a show logged in tvlog only.
 const ownLists = ["currently_watching_tv_shows", "watched_tv_shows", "tv_show_watchlist"].map((t) => ({
   uri: own(L.LIST_COLLECTION, t),
   cid: "c",
@@ -94,31 +109,27 @@ const shelfItem = (id: string, listType: string, eps: [number, number][]) => ({
   },
 });
 const ownItems = [shelfItem("1396", "currently_watching_tv_shows", [[1, 1], [1, 2]]), shelfItem("95396", "currently_watching_tv_shows", [[1, 1]])];
+const eps = (v: Record<string, unknown> | undefined) =>
+  ((v?.watchedEpisodes as { seasonNumber: number; episodeNumber: number }[]) ?? []).map((e) => `${e.seasonNumber}x${e.episodeNumber}`).sort().join();
 
 console.log("shelves from Popfeed records");
-const pf = P.popfeedListRecords(DID, keyed(pfLists), keyed(pfItems), NOW);
+const pf = P.popfeedShelfRecords(DID, keyed(pfLists), keyed(pfItems), NOW);
 const pfBy = new Map(pf.items.map((r) => [r.uri.split("/").pop(), r]));
-check("the three shelves, no movie shelf", pf.lists.map((l) => l.value.listType).sort().join() === "currently_watching_tv_shows,tv_show_watchlist,watched_tv_shows", pf.lists.map((l) => l.value.listType));
-check("a shelf item with no listType of its own lands on its list's shelf", pfBy.get("2316")?.value.listType === "currently_watching_tv_shows", pfBy.get("2316"));
+check("the three shelves, no movie shelf, no other list", pf.lists.map((l) => l.value.listType).sort().join() === "currently_watching_tv_shows,tv_show_watchlist,watched_tv_shows", pf.lists.map((l) => l.value.listType));
+check("a shelf item with no listType of its own lands on its list's shelf", pfBy.get("2316")?.value.listType === "currently_watching_tv_shows");
 check("the legacy tmdbTvSeriesId reads as the show", pfBy.has("1100"));
-check("no movie, not even one on a TV shelf", !pfBy.has("603") && !pfBy.has("13"));
+check("no movie, not even one on a TV shelf; no item of another list", !pfBy.has("603") && !pfBy.has("13") && ![...pfBy.keys()].some((k) => String(k).includes("4607")));
 check("none is tvlog's (cid \"\")", pf.items.every((r) => r.cid === "") && pf.lists.every((r) => r.cid === ""));
-check("present", P.hasPopfeedTvLists(pf) && !P.hasPopfeedTvLists(P.popfeedListRecords(DID, keyed({ "3pwm": pfLists["3pwm"] }), [], NOW)));
 
-console.log("merged with tvlog's own");
+console.log("per show, one source decides");
 const merged = P.mergeListSources({ lists: ownLists, items: ownItems }, pf);
 const mBy = new Map(merged.items.map((r) => [r.uri.split("/").pop(), r]));
-const eps = (r: { value: Record<string, unknown> } | undefined) =>
-  ((r?.value.watchedEpisodes as { seasonNumber: number; episodeNumber: number }[]) ?? []).map((e) => `${e.seasonNumber}x${e.episodeNumber}`).sort().join();
-check("each show once", merged.items.length === 4 && [...mBy.keys()].sort().join() === "1100,1396,2316,95396", [...mBy.keys()]);
-check("a show in both: tvlog's shelf, title and record (cid) win", mBy.get("1396")?.value.listType === "currently_watching_tv_shows" && mBy.get("1396")?.value.title === "Mine 1396" && mBy.get("1396")?.cid === "c1396");
-check("a show in both: the episode ticks are the union", eps(mBy.get("1396")) === "1x1,1x2,5x16", eps(mBy.get("1396")));
-check("a Popfeed-only show is there, unwritten", mBy.get("2316")?.cid === "" && eps(mBy.get("2316")) === "1x1,1x2");
+check("each show once", [...mBy.keys()].sort().join() === "1100,1396,1668,2316,95396", [...mBy.keys()]);
+check("a show tvlog has: tvlog's item alone (shelf, ticks, record), Popfeed's tick not added", mBy.get("1396")?.cid === "c1396" && mBy.get("1396")?.value.listType === "currently_watching_tv_shows" && eps(mBy.get("1396")?.value) === "1x1,1x2");
+check("a Popfeed-only show is there, unwritten", mBy.get("2316")?.cid === "" && eps(mBy.get("2316")?.value) === "1x1,1x2");
 check("a tvlog-only show stays", mBy.get("95396")?.cid === "c95396");
 check("the shelves once each (tvlog's)", merged.lists.length === 3 && merged.lists.every((l) => l.cid === "c"));
-check("tvlog's own records are not changed by the merge", eps(ownItems[0]) === "1x1,1x2");
-const noOwn = P.mergeListSources({ lists: [], items: [] }, pf);
-check("an account with nothing in tvlog: Popfeed's shelves and shows", noOwn.lists.length === 3 && noOwn.items.length === 3);
+check("shows Popfeed adds: 3 (2316, 1100, 1668)", P.addedShows(new Set(ownItems.map((i) => i.uri.split("/").pop()!)), pf) === 3);
 
 console.log("ratings from Popfeed reviews");
 const review = (rkey: string, extra: Record<string, unknown>) => ({
@@ -139,15 +150,14 @@ const ratings = P.popfeedRatings([
 ]);
 check("show and season subjects only", [...ratings.keys()].sort().join() === "1396,1396-s2,1399,1399-s0,66732,95396", [...ratings.keys()]);
 check("a season by its show's id, never its own", ratings.get("1396-s2")?.rating === 8 && ratings.get("1396-s2")?.tmdbId === 1396 && ![...ratings.keys()].some((k) => k.startsWith("3573")));
-check("the review text, marked as Popfeed's", ratings.get("1396")?.review === "a review" && ratings.get("1396")?.source === "popfeed");
-check("a season rating carries no season title as the show's", ratings.get("1396-s2")?.title === null, ratings.get("1396-s2")?.title);
+check("the review text, marked as Popfeed's (read-only)", ratings.get("1396")?.review === "a review" && ratings.get("1396")?.source === "popfeed");
+check("a season rating carries no season title as the show's", ratings.get("1396-s2")?.title === null);
 check("a rating of 0 is none", !ratings.has("1100"));
 check("a spoiler text isn't shown, its stars are", ratings.get("66732")?.rating === 7 && ratings.get("66732")?.review === null);
 check("the latest review of a subject", ratings.get("1399")?.rating === 7);
 check("'tv' is a show", ratings.get("95396")?.rating === 10);
 
 // --- end to end over an in-memory PDS ------------------------------------
-console.log("end to end (in-memory PDS)");
 class Pds {
   data = new Map<string, Map<string, Record<string, unknown>>>();
   writes: string[] = [];
@@ -159,10 +169,7 @@ class Pds {
   }
   get agent(): Agent {
     const self = this;
-    const fail = (op: string) => async (p: { collection?: string }) => {
-      self.writes.push(`${op} ${p.collection ?? ""}`);
-      throw new Error("no writes expected");
-    };
+    const headers = {};
     return {
       did: DID,
       pdsUrl: new URL("https://pds.example"),
@@ -178,45 +185,114 @@ class Pds {
               if (!value) throw Object.assign(new Error("not found"), { status: 400, error: "RecordNotFound" });
               return { data: { uri: own(p.collection, p.rkey), cid: `c${p.rkey}`, value } };
             },
-            createRecord: fail("create"),
-            putRecord: fail("put"),
-            deleteRecord: fail("delete"),
-            applyWrites: fail("applyWrites"),
+            createRecord: async (p: { collection: string; rkey: string; record: Record<string, unknown> }) => {
+              self.coll(p.collection).set(p.rkey, p.record);
+              self.writes.push(`create ${p.collection}/${p.rkey}`);
+              return { data: { uri: own(p.collection, p.rkey), cid: `c${p.rkey}` }, headers };
+            },
+            putRecord: async (p: { collection: string; rkey: string; record: Record<string, unknown> }) => {
+              self.coll(p.collection).set(p.rkey, p.record);
+              self.writes.push(`put ${p.collection}/${p.rkey}`);
+              return { data: { uri: own(p.collection, p.rkey), cid: `c${p.rkey}` }, headers };
+            },
+            deleteRecord: async (p: { collection: string; rkey: string }) => {
+              self.coll(p.collection).delete(p.rkey);
+              self.writes.push(`delete ${p.collection}/${p.rkey}`);
+              return { data: {}, headers };
+            },
           },
         },
       },
     } as unknown as Agent;
   }
 }
-{
+function seeded(): Pds {
   const pds = new Pds();
   for (const [k, v] of Object.entries(pfLists)) pds.coll(PF_LIST).set(k, v);
   for (const [k, v] of Object.entries(pfItems)) pds.coll(PF_ITEM).set(k, v);
   for (const l of ownLists) pds.coll(L.LIST_COLLECTION).set(l.uri.split("/").pop()!, l.value);
   for (const it of ownItems) pds.coll(L.LIST_ITEM_COLLECTION).set(it.uri.split("/").pop()!, it.value);
   pds.coll(P.POPFEED_REVIEW_COLLECTION).set("3r01", review("3r01", { creativeWorkType: "tv_show", identifiers: { tmdbId: "1396" }, rating: 9 }).value);
+  return pds;
+}
 
-  check("not known before the first read", R.popfeedListsPresent(DID) === undefined);
+console.log("reading (in-memory PDS)");
+{
+  resetBudgets();
+  R.resetSources();
+  const pds = seeded();
   const r = await C.readListRecords(pds.agent, DID);
-  check("readListRecords: the merged view", r.items.length === 4 && r.copied === true, r.items.map((i) => i.uri));
-  check("then known present (the index check sends list reads to the PDS)", R.popfeedListsPresent(DID) === true);
+  check("readListRecords: the merged view", r.items.length === 5 && r.lists.length === 3, r.items.map((i) => i.uri));
   const bb = await records.getShowListItem(pds.agent, DID, 1396);
-  check("getShowListItem: tvlog's record, the union of ticks", bb?.cid === "c1396" && bb.watchedEpisodes.length === 3 && bb.state === "watching", bb);
+  check("getShowListItem: tvlog's record and ticks only", bb?.cid === "c1396" && bb.watchedEpisodes.length === 2 && bb.state === "watching", bb);
   const office = await records.getShowListItem(pds.agent, DID, 2316);
   check("getShowListItem: a Popfeed-only show, watching, unwritten", office?.cid === "" && office.state === "watching" && office.watchedEpisodes.length === 2, office);
+  const watching = (await records.listCurrentlyWatching(pds.agent, DID)).map((w) => w.tmdbId).sort();
+  check("home Watching: tvlog's shows and Popfeed's", watching.join() === "1396,2316,95396", watching);
+  const wl = (await records.listWatchlist(pds.agent, DID)).map((w) => w.tmdbId);
+  check("watchlist: Popfeed's", wl.join() === "1100", wl);
   await C.ensureOwnLists(pds.agent, DID);
-  check("the list-write gate copies nothing", pds.writes.length === 0, pds.writes);
-  const rt = await R.popfeedRatingsOf(pds.agent, DID);
-  check("ratings read from the account's reviews", rt.get("1396")?.rating === 9);
-  check("nothing written at all", pds.writes.length === 0, pds.writes);
-
+  check("nothing written by reading or by the list gate", pds.writes.length === 0, pds.writes);
   const before = pds.reads.length;
   await C.readListRecords(pds.agent, DID);
   check("Popfeed's records are cached (a second read lists tvlog's only)", pds.reads.slice(before).every((c) => !c.startsWith("social.popfeed")), pds.reads.slice(before));
+}
 
+console.log("actions on Popfeed-only shows stick (tvlog's own item, from what was shown)");
+{
+  resetBudgets();
+  R.resetSources();
+  const pds = seeded();
+  const agent = pds.agent;
+  check("unwatch an episode ticked in Popfeed only: changed", (await unwatchEpisode(agent, DID, 2316, 1, 2)) === true);
+  const office = pds.coll(L.LIST_ITEM_COLLECTION).get("2316");
+  check("...tvlog's item written with the rest of what was shown", office?.listType === "currently_watching_tv_shows" && eps(office) === "1x1", office);
+  const st = await records.getShowListItem(agent, DID, 2316);
+  check("...and the episode stays unwatched", st?.watchedEpisodes.length === 1 && st.cid !== "", st);
+  const rm = await records.removeFromWatchlist(agent, DID, 1100);
+  check("watchlist remove of a Popfeed-only show: removed, no shelf", rm.removed && rm.state === "none", rm);
+  const wl = (await records.listWatchlist(agent, DID)).map((w) => w.tmdbId);
+  check("...gone from the watchlist", !wl.includes(1100), wl);
+  const st1100 = await records.getShowListItem(agent, DID, 1100);
+  check("...and on no shelf (tvlog's empty Currently Watching item)", st1100?.state === "none", st1100);
+  const cw = (await records.listCurrentlyWatching(agent, DID)).find((w) => w.tmdbId === 1100);
+  check("...no Next up card either (no episodes: what unticking a last episode leaves)", !cw || cw.watchedEpisodes.length === 0, cw);
+  const added = await records.addToWatchlist(agent, DID, { tmdbId: 1100, title: "x" });
+  check("...and the watchlist button puts it back", added.state === "watchlist" && (await records.listWatchlist(agent, DID)).some((w) => w.tmdbId === 1100), added);
+  const hide = await records.setNextUpHidden(agent, DID, 1668, true);
+  check("Next up Remove on a Popfeed-only show: found and changed", hide.found && hide.changed, hide);
+  const t1668 = pds.coll(L.LIST_ITEM_COLLECTION).get("1668");
+  check("...tvlog's item carries it, on Popfeed's shelf with its ticks", typeof t1668?.nextUpHiddenAt === "string" && t1668?.listType === "watched_tv_shows" && eps(t1668) === "1x1", t1668);
+  check("no social.popfeed.* record written", pds.writes.every((w) => !w.includes("social.popfeed")), pds.writes);
+  check("Popfeed's records untouched", JSON.stringify(pds.coll(PF_ITEM).get("3i01")) === JSON.stringify(pfItems["3i01"]) && pds.coll(PF_ITEM).size === Object.keys(pfItems).length);
+}
+
+console.log("the per-account state");
+{
+  resetBudgets();
+  R.resetSources();
+  const pds = seeded();
+  const stored = new Map<string, unknown>();
+  const backend = { get: (d: string) => (stored.get(d) as never) ?? null, set: (d: string, s: unknown) => void stored.set(d, s) };
+  R.setPopfeedStateBackend(backend);
+  check("unknown at first (list reads take the PDS path)", R.popfeedState(DID) === null && R.stateIsStale(null));
+  const s = await R.refreshPopfeedState(pds.agent, DID, async () => new Set(["1396", "95396"]));
+  check("3 shows added, ratings present", s.addedShows === 3 && s.any && s.ratings, s);
+  check("kept in the backend", (stored.get(DID) as { addedShows: number })?.addedShows === 3);
+  check("fresh now, stale after its TTL", !R.stateIsStale(s) && R.stateIsStale(s, s.checkedAt + R.STATE_TTL_MS + 1));
+  const covered = await R.refreshPopfeedState(pds.agent, DID, async () => new Set(["1396", "95396", "2316", "1100", "1668"]));
+  check("an account whose shows tvlog all has: 0 added (list reads may take the index)", covered.addedShows === 0);
+  const none = await R.refreshPopfeedState(new Pds().agent, "did:plc:nopopfeed", async () => new Set());
+  check("no Popfeed records: nothing, checked again only after a day", !none.any && !R.stateIsStale(none, none.checkedAt + R.STATE_TTL_MS + 1) && R.stateIsStale(none, none.checkedAt + R.STATE_TTL_ABSENT_MS + 1));
+  R.resetSources();
+  R.setPopfeedStateBackend(backend);
+  check("after a restart the stored state is used", R.popfeedState(DID)?.addedShows === 0);
   process.env.TVLOG_POPFEED = "off";
-  check("TVLOG_POPFEED=off: no Popfeed, presence false", R.popfeedListsPresent(DID) === false && (await R.popfeedLists(pds.agent, DID)).items.length === 0);
+  check("TVLOG_POPFEED=off: nothing of Popfeed's", R.popfeedState(DID)?.addedShows === 0 && (await R.popfeedLists(pds.agent, DID)).items.length === 0 && (await R.popfeedRatingsOf(pds.agent, DID)).size === 0);
+  const r = await C.readListRecords(pds.agent, DID);
+  check("...readers see tvlog's records only", r.items.length === 2, r.items.map((i) => i.uri));
   delete process.env.TVLOG_POPFEED;
+  R.resetSources();
 }
 
 console.log(failures === 0 ? "\nall ok" : `\n${failures} FAILED`);

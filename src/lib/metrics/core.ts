@@ -248,6 +248,8 @@ export interface Digest {
   };
   http: Record<string, { requests: number; errors: number; avgMs: number | null }>;
   imports: { started: number; finished: number; failed: number; recordsWritten: number; resumed: number; stopped: number; retryPasses: number; ratingsWritten: number; ratingsNeedSignIn: number };
+  /** Reading signed-in accounts' Popfeed records where they live (src/lib/sources). */
+  sources: { popfeedReads: number; popfeedChecks: number };
   /** Failed OAuth session restores and cleared cookies, by class; "try again" pages shown. */
   auth: { restoreFailed: Record<string, number>; cookieCleared: Record<string, number>; retryShown: number };
   db: {
@@ -397,6 +399,10 @@ export function summarize(samples: Sample[]): Digest {
       retryPasses: get("import.retryPasses"),
       ratingsWritten: get("import.ratingsWritten"),
       ratingsNeedSignIn: get("import.ratingsNeedSignIn"),
+    },
+    sources: {
+      popfeedReads: get("sources.popfeedReads"),
+      popfeedChecks: get("sources.popfeedChecks"),
     },
     db: {
       mb: typeof lastG.dbMb === "number" ? lastG.dbMb : null,

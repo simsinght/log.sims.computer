@@ -245,6 +245,11 @@ export const COUNTERS = [
   // account's sign-in can't write ratings yet (counts only).
   "import.ratingsWritten",
   "import.ratingsNeedSignIn",
+  // Reading the signed-in account's Popfeed records where they live
+  // (src/lib/sources/read.ts): record reads (a walk of its shelves or its
+  // reviews), and state checks (how much Popfeed adds; counts only).
+  "sources.popfeedReads",
+  "sources.popfeedChecks",
   // Sign-in sessions (src/lib/atproto/agent.ts, /api/auth/expired): every
   // failed restore of an OAuth session by class, every cookie cleared
   // because of one, and every "try again" page shown instead of signing

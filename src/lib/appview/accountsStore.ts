@@ -107,6 +107,13 @@ export function accountsStore(q: Q) {
       return r?.completed_at ?? null;
     },
 
+    migrationDetail(did: string, name: string): { completedAt: number; detail: string | null } | null {
+      const r = q("SELECT completed_at, detail FROM account_migrations WHERE did = ? AND name = ?").get(did, name) as
+        | { completed_at: number; detail: string | null }
+        | undefined;
+      return r ? { completedAt: r.completed_at, detail: r.detail } : null;
+    },
+
     markMigrationDone(did: string, name: string, at: number, detail: string | null): void {
       q(
         `INSERT INTO account_migrations (did, name, completed_at, detail) VALUES (?, ?, ?, ?)

@@ -1,11 +1,11 @@
 import type { Agent } from "@atproto/api";
 import {
   LIST_ITEM_COLLECTION,
-  getShowListItem,
+  findWorkItem,
   invalidateListItems,
   type WatchedEpisode,
 } from "@/lib/atproto/records";
-import { PUBLIC_REPO, getRecord, putRecord } from "@/lib/atproto/write";
+import { PUBLIC_REPO, putRecord } from "@/lib/atproto/write";
 import { ensureOwnLists } from "@/lib/atproto/listCopy";
 
 /**
@@ -28,16 +28,12 @@ export async function unwatchEpisode(
   episode: number,
 ): Promise<boolean> {
   await ensureOwnLists(agent, did);
-  const item = await getShowListItem(agent, did, tmdbId);
-  if (!item) return false;
-  const rkey = item.uri.split("/").pop() ?? "";
-  // Re-read the one record: the scan above may be a moment old.
-  const fresh = await getRecord(agent, PUBLIC_REPO, {
-    repo: did,
-    collection: LIST_ITEM_COLLECTION,
-    rkey,
-  });
+  // tvlog's item for the show, or (none yet) the account's Popfeed one: the
+  // write below then makes tvlog's own, which decides the show from then on
+  // (src/lib/sources), so the episode stays unwatched.
+  const fresh = await findWorkItem(agent, did, tmdbId);
   if (!fresh) return false;
+  const rkey = fresh.uri.split("/").pop() ?? "";
   const value: Record<string, unknown> = { ...fresh.value };
   const before = Array.isArray(value.watchedEpisodes)
     ? (value.watchedEpisodes as WatchedEpisode[])

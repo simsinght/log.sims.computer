@@ -246,8 +246,9 @@ export async function computePlan(
   const existingWatchKeys = new Set<string>();
   if (agent) {
     log("Reading existing records for idempotency...");
-    // The account's own lists, or (before its copy from Popfeed has run)
-    // what that copy will write: executeImport runs the copy first.
+    // The account's lists as readers see them: its own, with its Popfeed
+    // shelves merged in (src/lib/sources). A show shown from Popfeed is
+    // updated into tvlog's own item, as any write does.
     const current = await readListRecords(agent, did);
     existingItems = current.items;
     existingLists = current.lists;
@@ -752,7 +753,7 @@ export async function executeImport(
   const ratingsToCreate = plan.ratingsToCreate ?? [];
   // What the plan found still to do. A re-upload of an export the account
   // already holds (only its ratings new) skips the history and list phases
-  // entirely: no Popfeed copy check, no shelf read, no TMDB lookups and no
+  // entirely: no list gate, no shelf read, no TMDB lookups and no
   // writes, exactly as the "ratings" scope does.
   const work = importWork(scope, { ...plan.counts, watchlistToCreate: watchlistToCreate.length });
   // Plays, shelf items and the watchlist: scope "all", when there are any.

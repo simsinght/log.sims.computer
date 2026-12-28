@@ -18,9 +18,6 @@
  * No network, no accounts: an in-memory PDS behind a fake agent. Run: node
  * scripts/watchlist-check.ts (Node >= 22.18). Exits non-zero on any failure.
  */
-// These checks cover the one-time list copy, which runs only with the
-// Popfeed read-through off (src/lib/sources; scripts/popfeed-read-check.ts).
-process.env.TVLOG_POPFEED = "off";
 import "./app-loader.ts";
 
 let failures = 0;
@@ -207,7 +204,7 @@ console.log("a new watchlist add: at the show's key, nothing else written");
   const r = await records.addToWatchlist(agent as never, DID, { tmdbId: 600, title: "Show 600" });
   const v = coll(ITEM).get("600");
   check("put at key 600 on the watchlist shelf", r.state === "watchlist" && v?.listType === "tv_show_watchlist" && v.listUri === listUri(Ltw), v);
-  check("one write (a create), no list created, no Popfeed collection touched", ops.join() === `create ${ITEM}` && coll(ITEM).has("600") && ![...data.keys()].some((c) => c.startsWith("social.popfeed")), ops);
+  check("one write (a create), no list created, nothing written to a Popfeed collection", ops.join() === `create ${ITEM}` && coll(ITEM).has("600") && ![...data.entries()].some(([c, m]) => c.startsWith("social.popfeed") && m.size > 0), ops);
 }
 
 console.log("show state: a Currently Watching item with no episode is none");

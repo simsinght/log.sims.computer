@@ -30,7 +30,8 @@ export interface RatingValue {
   finishedAtPrecision?: WatchPrecision;
   review: string | null;
   // Read from the account's Popfeed review (src/lib/sources), not a tvlog
-  // record: a quiet "From Popfeed" under the review, and nothing to clear.
+  // record: tvlog can't remove it, so there is no Clear (saving writes
+  // tvlog's own rating, which then shows instead).
   source?: "popfeed";
 }
 
@@ -631,11 +632,6 @@ export default function RatingSheet({
             {reviewCount >= REVIEW_COUNT_FROM && (
               <p className={`-mt-1 pb-1 text-right text-xs tabular-nums ${reviewCount > MAX_REVIEW_GRAPHEMES ? "text-red-300" : "text-gray-600"}`}>
                 {reviewCount}/{MAX_REVIEW_GRAPHEMES}
-              </p>
-            )}
-            {initial?.source === "popfeed" && (
-              <p className="pb-1 text-xs text-gray-600" data-rating-source>
-                From Popfeed
               </p>
             )}
           </div>

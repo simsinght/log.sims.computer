@@ -15,7 +15,14 @@
  * copy of this module, and dev HMR reloads it; there must be one DB handle and
  * one Jetstream socket per process.
  */
-import { popfeedListsPresent, popfeedReadOn } from "@/lib/sources/read";
+import {
+  popfeedReadOn,
+  popfeedState,
+  refreshPopfeedState,
+  setPopfeedStateBackend,
+  stateIsStale,
+  type PopfeedState,
+} from "@/lib/sources/read";
 import path from "node:path";
 import type { Agent } from "@atproto/api";
 import { dataDir } from "@/lib/durableStore";
@@ -30,16 +37,12 @@ import { createJetstream, jetstreamHealth, type JetEvent, type Jetstream } from 
 import { count } from "@/lib/metrics/counters";
 import { didFromFollowRkey } from "@/lib/follows";
 import { notifyFollow, retractFollow } from "@/lib/notifications/record";
-import {
-  LIST_COPY_MIGRATION,
-  copyListsFromPopfeed,
-  noteCopied,
-  sessionCanWriteLists,
-} from "@/lib/atproto/listCopy";
+import { listAll } from "@/lib/atproto/listCopy";
+import { LIST_ITEM_COLLECTION, SHELF_LIST_TYPES } from "@/lib/lists";
 import { inRoot } from "@/lib/rootContext";
 import { onShowDetail } from "@/lib/showDetailObserver";
 import { singleton } from "@/lib/singleton";
-import { appviewOff, jetstreamHosts, listCopyOff } from "@/lib/config";
+import { appviewOff, jetstreamHosts } from "@/lib/config";
 
 const DB_FILE = "appview.sqlite";
 const CURSOR_KEY = "jetstream.cursor_us";
@@ -55,10 +58,6 @@ const SPACE_RESYNC_MS = 15 * MINUTE;
 // Don't retry a failed backfill more often than this.
 const RETRY_FAILED_MS = 5 * MINUTE;
 const RECONCILE_TICK_MS = 30 * MINUTE;
-// Don't retry a failed list copy more often than this. A copy paused for the
-// write budget (an hourly window, usually) goes again at the time it names
-// instead (S.migrationNotBefore).
-const RETRY_MIGRATION_MS = 15 * MINUTE;
 // Readers stop trusting a public account's index once the stream has been
 // down this long (writes from other clients would be missing).
 const INGEST_GRACE_MS = 5 * MINUTE;
@@ -85,13 +84,6 @@ interface AppviewGlobal {
   dids: Set<string>;
   routingByDid: Map<string, AccountRow["routing"]>;
   gapRepairing: boolean;
-  // The one-time list copy from Popfeed (see migrateLists): in flight, last
-  // attempt, and — only when there is no store to record it in — done this
-  // process.
-  migrating: Set<string>;
-  migrationAttempt: Map<string, number>;
-  migrationNotBefore: Map<string, number>;
-  migratedNoStore: Set<string>;
 }
 
 const S: AppviewGlobal = singleton("__tvlogAppview", (): AppviewGlobal => ({
@@ -111,17 +103,9 @@ const S: AppviewGlobal = singleton("__tvlogAppview", (): AppviewGlobal => ({
   dids: new Set(),
   routingByDid: new Map(),
   gapRepairing: false,
-  migrating: new Set(),
-  migrationAttempt: new Map(),
-  migrationNotBefore: new Map(),
-  migratedNoStore: new Set(),
 }));
 
 S.stale ??= new Map();
-S.migrating ??= new Set();
-S.migrationAttempt ??= new Map();
-S.migrationNotBefore ??= new Map();
-S.migratedNoStore ??= new Set();
 
 function log(msg: string, fields?: Record<string, unknown>): void {
   if (fields) console.info(`[appview] ${msg}`, fields);
@@ -155,6 +139,7 @@ export function getStore(): Store | null {
   try {
     S.store = openStore(path.join(dir, DB_FILE));
     S.init = "ready";
+    installPopfeedStateBackend(S.store);
     S.disabledReason = null;
     for (const a of S.store.listAccounts()) {
       S.dids.add(a.did);
@@ -477,93 +462,64 @@ async function reconcileDue(): Promise<void> {
   }
 }
 
-// --- the list copy from Popfeed --------------------------------------------
+// --- Popfeed, read where it lives (src/lib/sources) --------------------------
+
+// The per-account Popfeed state (src/lib/sources/read.ts PopfeedState) is
+// kept in account_migrations under this name (detail: the state as JSON),
+// so a restart doesn't check every account again.
+const POPFEED_STATE = "popfeed-source";
+
+function installPopfeedStateBackend(store: Store): void {
+  setPopfeedStateBackend({
+    get(did) {
+      const row = store.migrationDetail(did, POPFEED_STATE);
+      if (!row?.detail) return null;
+      try {
+        const v = JSON.parse(row.detail) as Partial<PopfeedState>;
+        if (typeof v.addedShows !== "number" || typeof v.any !== "boolean" || typeof v.ratings !== "boolean") return null;
+        return { addedShows: v.addedShows, any: v.any, ratings: v.ratings, checkedAt: row.completedAt };
+      } catch {
+        return null;
+      }
+    },
+    set(did, state) {
+      const { addedShows, any, ratings } = state;
+      store.markMigrationDone(did, POPFEED_STATE, state.checkedAt, JSON.stringify({ addedShows, any, ratings }));
+    },
+  });
+}
 
 /**
- * Copies the account's Popfeed TV shelves and tvlog-made custom lists into
- * at.stim.tv.list / .listItem (src/lib/atproto/listCopy) once, in the
- * background, then re-reads the account so the index holds them. Only for a
- * session whose token may write the new collections: one granted before the
- * move skips it quietly (no PDS call, nothing recorded) and its pages read
- * the Popfeed records through the same plan meanwhile, until the user signs
- * in again (the app asks; src/components/ReauthPrompt.tsx). The first list
- * write runs the same copy itself if this hasn't (ensureOwnLists).
- * TVLOG_LIST_COPY=off holds it (ops switch). Completion is recorded per account in the store (in memory when the
- * appview is off), so later requests skip it. A failure is logged and
- * retried on a later request. Never throws.
+ * The account's own shelf item keys, for the Popfeed check: from the index
+ * when it holds the account's lists, else one listRecords walk.
  */
-function migrateLists(agent: Agent, routing: RecordRouting, store: Store | null): void {
-  const did = routing.ownerDid;
-  // Ops switch: TVLOG_LIST_COPY=off holds the background copy (pages keep
-  // showing the Popfeed records through the plan; a list write still runs
-  // the copy for its own account first, ensureOwnLists).
-  if (listCopyOff()) return;
-  // Read-through (src/lib/sources): Popfeed's records are read where they
-  // live; nothing is copied.
-  if (popfeedReadOn()) return;
+async function ownShelfKeys(agent: Agent, did: string, store: Store | null): Promise<Set<string>> {
+  if (store && indexReadiness(did).ready && store.hasOwnLists(did)) {
+    const keys = new Set<string>();
+    for (const t of SHELF_LIST_TYPES) for (const r of store.listItemRecords(did, { listType: t })) keys.add(r.rkey);
+    return keys;
+  }
+  return new Set((await listAll(agent, did, LIST_ITEM_COLLECTION)).map((r) => r.rkey));
+}
+
+/**
+ * On a signed-in request: when the account's Popfeed state is missing or
+ * older than its TTL, check it again in the background (no timer: the next
+ * request after the TTL does it). Until a first check, its list reads take
+ * the PDS path, where the sources are merged. Never throws.
+ */
+function notePopfeedSource(agent: Agent, did: string, store: Store | null): void {
+  if (!popfeedReadOn()) return;
   try {
-    if (S.migrating.has(did)) return;
-    if (store ? store.migrationCompletedAt(did, LIST_COPY_MIGRATION) !== null : S.migratedNoStore.has(did)) {
-      noteCopied(did);
-      return;
-    }
-    const now = Date.now();
-    if (now - (S.migrationAttempt.get(did) ?? 0) < RETRY_MIGRATION_MS) return;
-    if (now < (S.migrationNotBefore.get(did) ?? 0)) return;
-    S.migrationAttempt.set(did, now);
-    S.migrating.add(did);
-  } catch (err) {
-    logError("list copy check failed", err);
+    if (!stateIsStale(popfeedState(did))) return;
+  } catch {
     return;
   }
   void inRoot(async () => {
     try {
-      // A token from before the move can't write the new collections: stop
-      // here, quietly, and let it try again after the user signs in again.
-      if (!(await sessionCanWriteLists(agent))) {
-        S.migrationAttempt.delete(did);
-        return;
-      }
-      const r = await copyListsFromPopfeed(agent, did);
-      if (r.status === "paused") {
-        // The account's write budget is down to the reserve kept for
-        // interactive writes (src/lib/atproto/writeBudget). Go on after the
-        // reset, on a later request; never sooner than the usual retry.
-        S.migrationNotBefore.set(did, r.until);
-        log("list copy paused for the write budget", {
-          written: r.written,
-          pending: r.pending,
-          resumeInSeconds: Math.max(0, Math.ceil((r.until - Date.now()) / 1000)),
-        });
-        return;
-      }
-      noteCopied(did);
-      const detail = JSON.stringify({
-        already: r.already,
-        lists: r.lists,
-        items: r.items,
-        itemsAlreadyThere: r.itemsAlreadyThere,
-        skipped: r.skipped,
-      });
-      if (store) store.markMigrationDone(did, LIST_COPY_MIGRATION, Date.now(), detail);
-      else S.migratedNoStore.add(did);
-      log("list copy complete", {
-        already: r.already,
-        lists: r.lists,
-        items: r.items,
-        itemsAlreadyThere: r.itemsAlreadyThere,
-        skipped: r.skipped,
-      });
-      // Re-read so the index has the copied records (joins a running
-      // backfill, which then goes again because of the stale mark).
-      if (store && S.dids.has(did) && !r.already) {
-        markStale(did);
-        void backfill(did, agent, "list-copy");
-      }
+      await refreshPopfeedState(agent, did, () => ownShelfKeys(agent, did, store));
     } catch (err) {
-      logError("list copy failed; will retry", err);
-    } finally {
-      S.migrating.delete(did);
+      logError("popfeed check failed; will retry", err);
     }
   });
 }
@@ -600,8 +556,8 @@ export function noteRouting(
 ): void {
   try {
     const store = getStore();
-    // Once per account, before (and independent of) indexing it.
-    migrateLists(agent, routing, store);
+    // Whether the account's Popfeed records add to its own (src/lib/sources).
+    notePopfeedSource(agent, routing.ownerDid, store);
     if (!store) return;
     // Write-through and the stream need a running appview; dev without
     // instrumentation, or a module reload, starts it here.
@@ -673,7 +629,6 @@ export type Readiness =
         | "no-account"
         | "backfill-not-complete"
         | "stale"
-        | "lists-not-copied"
         | "popfeed-source"
         | "routing-mismatch"
         | "spaces-not-served"
@@ -765,16 +720,12 @@ export function readyStore(did: string, routing?: RecordRouting): Store | null {
 export function listReadiness(did: string, routing?: RecordRouting): Readiness {
   const r = indexReadiness(did, routing);
   if (!r.ready) return r;
-  // The index holds tvlog's own records only: an account whose Popfeed
-  // records hold shelves (or not read yet in this process) reads its lists
-  // from the PDS path, where the sources are merged (src/lib/sources).
-  if (popfeedListsPresent(did) !== false) return { ready: false, reason: "popfeed-source" };
-  try {
-    return S.store?.hasOwnLists(did) ? r : { ready: false, reason: "lists-not-copied" };
-  } catch (err) {
-    noteIndexReadFailure(err);
-    return { ready: false, reason: "read-failed" };
-  }
+  // The index holds tvlog's own records only: while the account's Popfeed
+  // shelves add shows to them (or that isn't known yet), its lists are read
+  // on the PDS path, where the sources are merged (src/lib/sources).
+  const pf = popfeedState(did);
+  if (!pf || pf.addedShows > 0) return { ready: false, reason: "popfeed-source" };
+  return r;
 }
 
 /**

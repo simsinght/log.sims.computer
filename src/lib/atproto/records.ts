@@ -31,8 +31,8 @@ import {
   WATCHLIST_LIST_TYPE,
   type ListType,
 } from "@/lib/lists";
-import { ensureOwnLists, isKnownCopied, readListRecords } from "@/lib/atproto/listCopy";
-import { popfeedReadOn } from "@/lib/sources/read";
+import { ensureOwnLists, readListRecords } from "@/lib/atproto/listCopy";
+import { popfeedShelfItem } from "@/lib/sources/read";
 import { spaceMemberDids } from "@/lib/atproto/spaces";
 import {
   invalidateListItems,
@@ -42,8 +42,8 @@ import {
 export { invalidateListItems };
 
 // The cached scan (see ./listItemCache) for the read-only list readers
-// below: the account's own listItems, or, until its copy from Popfeed has
-// run, what the copy would write (./listCopy readListRecords).
+// below: the account's own listItems with its Popfeed shelves merged in
+// (./listCopy readListRecords, src/lib/sources).
 function readListItemsCached(agent: Agent, did: string) {
   return readListItemsCachedWith(did, async () => (await readListRecords(agent, did)).items);
 }
@@ -160,19 +160,22 @@ interface RepoRecord {
 // ("<tmdbId>", src/lib/lists.ts shelfItemRkey), read from the PDS (the
 // authority; a read-modify-write starts from its copy), optionally only when
 // it is on one shelf. One getRecord, no scan: the key can't hold another
-// show's item. For an account whose copy from Popfeed has run (every write
-// path calls ensureOwnLists first).
-async function findWorkItem(
+// show's item. When tvlog has none, the account's Popfeed shelf item for the
+// show (src/lib/sources; cid "": not written, the uri tvlog's key): the
+// page showed it, so a write starts from it (putRecord at the key creates
+// tvlog's own item, which decides the show from then on).
+export async function findWorkItem(
   agent: Agent,
   did: string,
   tmdbId: number,
   listType?: string,
 ): Promise<RepoRecord | null> {
-  const fresh = await seamGetRecord(agent, PUBLIC_REPO, {
-    repo: did,
-    collection: LIST_ITEM_COLLECTION,
-    rkey: shelfItemRkey(tmdbId),
-  });
+  const fresh =
+    (await seamGetRecord(agent, PUBLIC_REPO, {
+      repo: did,
+      collection: LIST_ITEM_COLLECTION,
+      rkey: shelfItemRkey(tmdbId),
+    })) ?? (await popfeedShelfItem(agent, did, tmdbId));
   if (!fresh) return null;
   return matchesWork(fresh.value, String(tmdbId)) &&
     (listType === undefined || fresh.value.listType === listType)
@@ -190,27 +193,16 @@ export interface ShowListItem {
 // The show's listItem as the catch-up planner and show page need it: where it
 // lives, which list it sits on, and which episodes the account has already
 // marked watched. Null when the show has never been added to any list.
-// Before the account's copy from Popfeed has run, read from what the copy
-// would write (a read only; ./listCopy).
+// From the merged scan (./listCopy readListRecords: per show, tvlog's own
+// item when there is one, else the account's Popfeed one; src/lib/sources).
+// Only the state and the episodes are read from it.
 export async function getShowListItem(
   agent: Agent,
   did: string,
   tmdbId: number,
 ): Promise<ShowListItem | null> {
-  // Read-through: the merged view (src/lib/sources).
-  if (popfeedReadOn()) {
-    const item = pickShowItem((await readListRecords(agent, did)).items, tmdbId);
-    return item ? toShowListItem(item) : null;
-  }
-  if (!isKnownCopied(did)) {
-    const r = await readListRecords(agent, did);
-    if (!r.copied) {
-      const item = pickShowItem(r.items, tmdbId);
-      return item ? toShowListItem(item) : null;
-    }
-  }
-  const existing = await findWorkItem(agent, did, tmdbId);
-  return existing ? toShowListItem(existing) : null;
+  const item = pickShowItem((await readListRecords(agent, did)).items, tmdbId);
+  return item ? toShowListItem(item) : null;
 }
 
 /** getShowListItem's shape from a listItem record (pure; index or PDS). */
@@ -924,6 +916,15 @@ export async function removeFromWatchlist(
   if (toShowListItem(existing).watchedEpisodes.length > 0) {
     await moveListItem(agent, did, existing, WATCHING_LIST_TYPE);
     return { removed: true, state: "watching" };
+  }
+  if (existing.cid === "") {
+    // On the watchlist in Popfeed only (src/lib/sources): there is nothing
+    // of tvlog's to delete, and Popfeed's item would show again. tvlog's
+    // own item with no episodes on Currently Watching is what the app
+    // already reads as "on no shelf" (showStateOf; what unwatching a last
+    // episode leaves), and per show tvlog's item decides.
+    await moveListItem(agent, did, existing, WATCHING_LIST_TYPE);
+    return { removed: true, state: "none" };
   }
   const rkey = existing.uri.split("/").pop() as string;
   try {
