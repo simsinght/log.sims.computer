@@ -78,8 +78,9 @@ const showSectionHeading = `mb-2 ${sectionHeading}`;
  *   Add to list, Share, in a sheet); under it the title block at the left
  *   (the title as the show's logo when there is a usable one, the year line,
  *   then the heart, Log and Watched by on one row) and a larger poster at
- *   the right, over the fade's lower part (the textless poster when the logo
- *   is shown and the show has one; tap to enlarge). A show without a
+ *   the right, over the fade's lower part: the show's usual poster, as
+ *   everywhere else (Sim found the textless ones generally worse; tap to
+ *   enlarge). A show without a
  *   backdrop: the same, under the plain header.
  * - "poster" (the header before "hero"): see below.
  * - "backdrop": a show with a backdrop drops its poster from the header (it
@@ -122,20 +123,25 @@ const SHOW_HEADER_LAYOUT: ShowHeaderLayout = "hero";
 
 /**
  * The header as rendered: the layout, and for "hero" whether the title is
- * the logo (when usable) and whether the poster beside it is the textless
- * one (when the logo is shown and there is one). The constants above, here
- * so a preview build can swap them per request.
+ * the logo (when usable), the logo's height cap, and whether the poster
+ * beside it is the textless one (off: the usual poster; on, only when the
+ * logo is shown and there is one). The constants above, here so a preview
+ * build can swap them per request.
  */
-type HeaderChoice = { layout: ShowHeaderLayout; logo: boolean; textless: boolean };
-const HEADER_CHOICE: HeaderChoice = { layout: SHOW_HEADER_LAYOUT, logo: true, textless: true };
+type HeaderChoice = { layout: ShowHeaderLayout; logo: boolean; logoHeight: number; textless: boolean };
+const HEADER_CHOICE: HeaderChoice = {
+  layout: SHOW_HEADER_LAYOUT,
+  logo: true,
+  logoHeight: TITLE_LOGO_MAX_HEIGHT.hero,
+  textless: false,
+};
 
 type HeaderArt = { logo: ShowLogo | null; poster: TextlessPoster | null };
 const NO_ART: HeaderArt = { logo: null, poster: null };
 
 /**
- * The hero header's art: the logo whenever there is a usable one, and the
- * textless poster only beside it (so the title isn't shown twice, and a
- * text title keeps the poster people know).
+ * The hero header's art: the logo whenever there is a usable one; the
+ * textless poster only if `choice.textless` (off), and only beside the logo.
  */
 async function heroArt(
   show: { tmdbId: number; originalLanguage: string | null },
@@ -523,7 +529,7 @@ export default async function ShowPage({
             // block starts lower, where the fade is near the page colour.
             <div className="flex items-start gap-4">
               <div className={`min-w-0 flex-1 ${show.backdropUrl ? SHOW_HERO_TEXT_DROP : ""}`}>
-                {showTitle("text-[26px] font-bold leading-tight tracking-tight sm:text-4xl", TITLE_LOGO_MAX_HEIGHT.hero)}
+                {showTitle("text-[26px] font-bold leading-tight tracking-tight sm:text-4xl", choice.logoHeight)}
                 <p className="mt-1.5 text-gray-400 empty:hidden" data-year-line>
                   {yearLine}
                 </p>
