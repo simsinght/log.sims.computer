@@ -5,14 +5,18 @@ export default function Loading() {
   return (
     <Page pulse>
       <NavHold />
-      {/* The default header (page.tsx's "backdrop" layout): a tall
-          backdrop, the title over its lower edge, no poster. */}
-      <div className="hero-under-header h-64 w-full bg-surface sm:h-80" />
+      {/* The default header (page.tsx's "poster" layout). */}
+      <div className="hero-under-header h-48 w-full bg-surface sm:h-64" />
 
       <div className="container mx-auto max-w-3xl px-4 pb-16">
-        <div className="relative -mt-16">
-          <div className="h-8 w-2/3 rounded bg-raised" />
-          <div className="mt-3 h-4 w-40 rounded bg-raised" />
+        <div className="relative -mt-7">
+          <div className="flex gap-4">
+            <div className="aspect-[2/3] w-24 shrink-0 rounded-md bg-raised sm:w-32" />
+            <div className="min-w-0 flex-1 pt-2">
+              <div className="h-7 w-2/3 rounded bg-raised" />
+              <div className="mt-3 h-4 w-28 rounded bg-raised" />
+            </div>
+          </div>
 
           <div className="mt-4 h-9 w-40 rounded-full bg-raised" />
 

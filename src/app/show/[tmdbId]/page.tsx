@@ -63,16 +63,17 @@ const showSectionHeading = `mb-2 ${sectionHeading}`;
 
 /**
  * The header's layout (both kept so either can ship):
+ * - "poster" (the default; Sim kept the poster after trying both): see below.
  * - "backdrop": a show with a backdrop drops its poster from the header (it
  *   is usually the same artwork, title and all): a taller, brighter
  *   backdrop, the title large over its lower edge, the year · genres line
  *   and the controls full width under it. A show without a backdrop gets
  *   the "poster" header.
  * - "poster": the poster at the left with the title, year line and controls
- *   beside it, under a dim backdrop (the header before December 2026).
+ *   beside it (tap to enlarge), under a dim backdrop.
  */
 type ShowHeaderLayout = "backdrop" | "poster";
-const SHOW_HEADER_LAYOUT: ShowHeaderLayout = "backdrop";
+const SHOW_HEADER_LAYOUT: ShowHeaderLayout = "poster";
 
 // Genres on the year line ("2023 · Crime · Drama"): at most this many.
 const YEAR_LINE_GENRES = 3;

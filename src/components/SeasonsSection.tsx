@@ -93,12 +93,15 @@ export default function SeasonsSection({
 
   return (
     <section aria-labelledby={headingId} className="mt-8" data-seasons-view={view}>
-      <h2 id={headingId} className={POSTER_ROW_HEADING_GAP}>
+      {/* The whole heading row is the switch (44pt tall), the chevron at
+          the page's right inset, lined up with the list rows' chevrons. */}
+      <h2 id={headingId} className={`${POSTER_ROW_HEADING_GAP} -my-3`}>
         <button
           type="button"
           onClick={toggle}
           aria-expanded={view === "list"}
-          className={`${sectionHeading} -my-3 -ml-1 flex items-center gap-1 py-3 pl-1 pr-3 transition-colors hover:text-gray-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40`}
+          aria-label={`${heading}, ${view === "list" ? "show as a row" : "show as a list"}`}
+          className={`${sectionHeading} flex min-h-11 w-full items-center justify-between transition-colors hover:text-gray-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40`}
         >
           {heading}
           <ChevronDownIcon
