@@ -40,6 +40,9 @@ import { LOG_PILL_WIDTH, iconsFootprint } from "@/components/WatchedMarkers";
 import { Page } from "@/components/ui/Page";
 import { episodeTitlePrefix, showAndSeason } from "@/lib/seasonTitle";
 import { CrumbLink } from "@/components/ui/CrumbLink";
+import { ChevronRightIcon } from "@/components/ui/icons/ChevronRightIcon";
+import ShowTitleLogo from "@/components/ShowTitleLogo";
+import { pickShowLogo } from "@/lib/showLogo";
 
 export const dynamic = "force-dynamic";
 
@@ -95,6 +98,47 @@ function NeighbourLink({
           {name}
         </span>
       )}
+    </Link>
+  );
+}
+
+/**
+ * The show's name in the breadcrumb as its title art (its TMDB logo,
+ * src/lib/showLogo.ts: the show page's picker, cache and dark-logo rule)
+ * when it has one that reads on the dark page; else the text crumb. Modest:
+ * it names the parent, not the page (at most EPISODE_LOGO_MAX_HEIGHT tall
+ * and 60% of the row). Still a link to the show, alt = its title.
+ */
+const EPISODE_SHOW_LOGO = true;
+const EPISODE_LOGO_MAX_HEIGHT = 36;
+
+async function ShowCrumbLogo({
+  show,
+  text,
+  href,
+  className = "mr-1.5",
+}: {
+  show: { tmdbId: number; title: string; originalLanguage: string | null };
+  text: string;
+  href: string;
+  className?: string;
+}) {
+  const logo = await pickShowLogo(show);
+  if (!logo) {
+    return (
+      <CrumbLink href={href} className={className}>
+        {text}
+      </CrumbLink>
+    );
+  }
+  return (
+    <Link
+      href={href}
+      prefetch={false}
+      className={`${className} flex min-w-0 max-w-[60%] shrink-0 items-end gap-0.5 transition-opacity hover:opacity-80`}
+    >
+      <ShowTitleLogo logo={logo} alt={show.title} maxHeight={EPISODE_LOGO_MAX_HEIGHT} />
+      <ChevronRightIcon className="mb-[3px] h-3.5 w-3.5 shrink-0 text-gray-600" />
     </Link>
   );
 }
@@ -233,18 +277,44 @@ export default async function EpisodePage({
           <div className="pointer-events-none absolute inset-x-0 -bottom-2 flex items-center gap-3 px-4 sm:px-3">
             {/* Show › Season ›; a season named after the show ("Show 2")
                 stands alone. A long show title is what truncates. */}
-            <p className="pointer-events-auto flex min-w-0 flex-1 text-sm text-gray-400">
-              {crumb.show && (
-                <CrumbLink href={showHref(show.tmdbId)} className="mr-1.5">
-                  {crumb.show}
+            <p className="pointer-events-auto flex min-w-0 flex-1 items-end text-sm text-gray-400">
+              {crumb.show &&
+                (EPISODE_SHOW_LOGO ? (
+                  // The text crumb first; the logo streams in over it when
+                  // it is ready (the row sits over the still, so nothing
+                  // below moves).
+                  <Suspense
+                    fallback={
+                      <CrumbLink href={showHref(show.tmdbId)} className="mr-1.5">
+                        {crumb.show}
+                      </CrumbLink>
+                    }
+                  >
+                    <ShowCrumbLogo show={show} text={crumb.show} href={showHref(show.tmdbId)} />
+                  </Suspense>
+                ) : (
+                  <CrumbLink href={showHref(show.tmdbId)} className="mr-1.5">
+                    {crumb.show}
+                  </CrumbLink>
+                ))}
+              {!crumb.show && EPISODE_SHOW_LOGO && season.name === show.title ? (
+                // A season named after the show (a miniseries): the logo
+                // stands for it, still a link to the season.
+                <Suspense
+                  fallback={
+                    <CrumbLink href={seasonHref(show.tmdbId, seasonNumber)}>{season.name}</CrumbLink>
+                  }
+                >
+                  <ShowCrumbLogo show={show} text={season.name} href={seasonHref(show.tmdbId, seasonNumber)} className="" />
+                </Suspense>
+              ) : (
+                <CrumbLink
+                  href={seasonHref(show.tmdbId, seasonNumber)}
+                  className={crumb.show ? "max-w-[70%] shrink-0" : ""}
+                >
+                  {season.name}
                 </CrumbLink>
               )}
-              <CrumbLink
-                href={seasonHref(show.tmdbId, seasonNumber)}
-                className={crumb.show ? "max-w-[70%] shrink-0" : ""}
-              >
-                {season.name}
-              </CrumbLink>
             </p>
             {/* The show and season pages' plain icon; its 44px tap target
                 is pulled back in, so the glyph's edge is on the gutter. It

@@ -538,6 +538,91 @@ export async function getShowDetail(id: number): Promise<ShowDetail> {
   );
 }
 
+/** One of a show's title logos (TMDB images.logos), a PNG. */
+export interface ShowLogoCandidate {
+  filePath: string;
+  aspectRatio: number;
+}
+
+/** What the show page uses from a show's images. */
+export interface ShowImages {
+  // Title logos, best first.
+  logos: ShowLogoCandidate[];
+  // Posters with no language (usually textless), best first: raw paths.
+  textlessPosters: string[];
+}
+
+interface TmdbImageRaw {
+  file_path?: string;
+  aspect_ratio?: number;
+  iso_639_1?: string | null;
+  vote_average?: number;
+  vote_count?: number;
+  width?: number;
+}
+
+const showImagesCache = new Map<string, Hot<ShowImages>>();
+
+/**
+ * A show's title logos and textless posters, from one request
+ * (`/tv/<id>/images`, cached a week fresh, a month at most) made only by
+ * the show and episode pages, `shared` so it never spends a guest's lookup
+ * allowance; not appended to the show detail, whose key every row and page
+ * shares (a new key there would refetch every cached show at once).
+ * Logos, best first: English, then the show's original language, then
+ * language-less; within each, the best voted, then the widest; PNGs only
+ * (the image optimizer won't take SVG). Textless posters: language null,
+ * 2:3, the best voted, then the most votes.
+ */
+export async function getShowImages(show: {
+  tmdbId: number;
+  originalLanguage: string | null;
+}): Promise<ShowImages> {
+  const langs = [...new Set(["en", show.originalLanguage ?? "en"])];
+  const path = `/tv/${show.tmdbId}/images?include_image_language=${[...langs, "null"].join(",")}`;
+  return tmdbCache().memo(
+    showImagesCache,
+    path,
+    path,
+    (r) => {
+      const raw = r as { logos?: TmdbImageRaw[]; posters?: TmdbImageRaw[] };
+      const logos = (raw.logos ?? []).filter(
+        (l): l is TmdbImageRaw & { file_path: string; aspect_ratio: number } =>
+          typeof l.file_path === "string" &&
+          /^\/[A-Za-z0-9]+\.png$/.test(l.file_path) &&
+          typeof l.aspect_ratio === "number" &&
+          l.aspect_ratio > 0,
+      );
+      const rank = (l: TmdbImageRaw) => {
+        const i = langs.indexOf(l.iso_639_1 ?? "");
+        return i === -1 ? langs.length : i;
+      };
+      const posters = (raw.posters ?? []).filter(
+        (p): p is TmdbImageRaw & { file_path: string } =>
+          typeof p.file_path === "string" &&
+          /^\/[A-Za-z0-9]+\.(jpg|png)$/.test(p.file_path) &&
+          p.iso_639_1 == null &&
+          typeof p.aspect_ratio === "number" &&
+          Math.abs(p.aspect_ratio - 2 / 3) < 0.02,
+      );
+      return {
+        logos: logos
+          .sort(
+            (a, b) =>
+              rank(a) - rank(b) ||
+              (b.vote_average ?? 0) - (a.vote_average ?? 0) ||
+              (b.width ?? 0) - (a.width ?? 0),
+          )
+          .map((l) => ({ filePath: l.file_path, aspectRatio: l.aspect_ratio })),
+        textlessPosters: posters
+          .sort((a, b) => (b.vote_average ?? 0) - (a.vote_average ?? 0) || (b.vote_count ?? 0) - (a.vote_count ?? 0))
+          .map((p) => p.file_path),
+      };
+    },
+    { shared: true },
+  );
+}
+
 /**
  * getShowDetail for a show the viewer didn't ask about (the home's Friends
  * row: shows other people logged): the same cache entry, but fetched

@@ -52,6 +52,16 @@ export interface Policy {
 }
 
 /**
+ * Requests kept on disk past HARD_MAX_AGE_MS: the sweep prunes their rows
+ * (matched by SQL LIKE on the key) only after `maxAgeMs`, within TMDB's
+ * 6-month cap. Their policy's fresh + grace may then run that long.
+ */
+export const LONG_LIVED: { like: string; maxAgeMs: number }[] = [
+  // A show's logos and posters (tv-images below): they hardly ever change.
+  { like: "/tv/%/images?%", maxAgeMs: 180 * DAY },
+];
+
+/**
  * Freshness by request shape (first match wins). Paths not listed (search)
  * are never persisted. The hot tier's own expiry follows the same windows.
  */
@@ -67,6 +77,18 @@ export const POLICIES: { pattern: RegExp; name: string; policy: Policy }[] = [
     name: "episode",
     pattern: /^\/tv\/\d+\/season\/\d+\/episode\/\d+(\?append_to_response=credits)?$/,
     policy: { freshMs: 24 * HOUR, graceMs: 24 * HOUR },
+  },
+  // A show's title logos and textless posters (src/lib/showLogo.ts),
+  // fetched only by the show and episode pages, per show: they hardly ever
+  // change.
+  // The key carries the languages asked for (`en,<original>,null`; the
+  // commas are encoded in the key).
+  {
+    name: "tv-images",
+    pattern: /^\/tv\/\d+\/images\?include_image_language=[A-Za-z0-9%,]+$/,
+    // A month fresh, then served while refreshed for up to five more (kept
+    // on disk that long: LONG_LIVED).
+    policy: { freshMs: 30 * DAY, graceMs: 150 * DAY },
   },
   // A show's (or one season's) cast and crew.
   {
@@ -488,7 +510,8 @@ export function createTmdbCache(opts: TmdbCacheOptions) {
   function sweep(): { pruned: number; evicted: number } {
     if (!store) return { pruned: 0, evicted: 0 };
     try {
-      const pruned = store.pruneFetchedBefore(now() - HARD_MAX_AGE_MS);
+      let pruned = store.pruneFetchedBefore(now() - HARD_MAX_AGE_MS, { notLike: LONG_LIVED.map((l) => l.like) });
+      for (const l of LONG_LIVED) pruned += store.pruneFetchedBefore(now() - l.maxAgeMs, { like: l.like });
       const evicted = store.evictLru(maxRows, maxBytes);
       if (pruned || evicted) log("info", "sweep", { pruned, evicted, ...store.totals() });
       return { pruned, evicted };

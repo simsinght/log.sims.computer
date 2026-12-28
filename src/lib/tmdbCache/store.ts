@@ -58,7 +58,9 @@ export interface CacheStore {
   put(key: string, json: string, fetchedAt: number): void;
   touch(key: string, at: number): void;
   totals(): { rows: number; bytes: number };
-  pruneFetchedBefore(cutoff: number): number;
+  // Rows fetched before `cutoff`; with `like`, only keys matching it (SQL
+  // LIKE), and with `notLike`, none matching any of those.
+  pruneFetchedBefore(cutoff: number, opts?: { like?: string; notLike?: readonly string[] }): number;
   evictLru(maxRows: number, maxBytes: number): number;
   schemaVersion(): number;
   close(): void;
@@ -184,8 +186,14 @@ function makeStore(db: DatabaseSync): CacheStore {
       return { rows: Number(row.rows), bytes: Number(row.bytes) };
     },
 
-    pruneFetchedBefore(cutoff) {
-      const r = q("DELETE FROM responses WHERE fetched_at < ?").run(cutoff);
+    pruneFetchedBefore(cutoff, opts) {
+      const like = opts?.like;
+      const notLike = opts?.notLike ?? [];
+      const sql =
+        "DELETE FROM responses WHERE fetched_at < ?" +
+        (like ? " AND key LIKE ?" : "") +
+        notLike.map(() => " AND key NOT LIKE ?").join("");
+      const r = db.prepare(sql).run(cutoff, ...(like ? [like] : []), ...notLike);
       if (Number(r.changes) > 0) db.exec("PRAGMA incremental_vacuum");
       return Number(r.changes);
     },

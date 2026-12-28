@@ -57,6 +57,8 @@ import RatingButton from "@/components/RatingButton";
 import { airedEpisodeCounts, airedSeasonNumbers, airedWatchedPercent } from "@/lib/showLog";
 import { EyeIcon } from "@/components/ui/icons/EyeIcon";
 import { WatchedEye } from "@/components/WatchedMarkers";
+import { pickShowLogo, pickTextlessPoster, type ShowLogo, type TextlessPoster } from "@/lib/showLogo";
+import ShowTitleLogo from "@/components/ShowTitleLogo";
 import { ratingFor } from "@/lib/ratingState";
 import ClampedText from "@/components/ClampedText";
 
@@ -76,6 +78,22 @@ const showSectionHeading = `mb-2 ${sectionHeading}`;
  *   beside it (tap to enlarge), under a dim backdrop.
  */
 type ShowHeaderLayout = "backdrop" | "poster";
+
+/**
+ * The logo header: the title as the show's own title art (its TMDB logo,
+ * src/lib/showLogo.ts, one that reads on the dark page) beside a textless
+ * poster (the show's best language-less poster, from the same cached images
+ * entry), so the title art isn't shown twice. Both or neither: without one
+ * of them, the usual poster and text title. The h1 stays (the logo is its
+ * image, alt = the title) and keeps its hold menu; the lightbox opens the
+ * poster that was tapped (the textless one). Off for now (a prototype); the
+ * episode page uses the logo for the show's name regardless.
+ */
+const SHOW_LOGO_HEADER = false;
+// The logo's box: at most this tall, at most the title row's width (a wide
+// logo is shorter, a tall one capped here). Height is reserved from its
+// aspect ratio, so nothing moves when it loads.
+const TITLE_LOGO_MAX_HEIGHT = { poster: 60, backdrop: 64 } as const;
 const SHOW_HEADER_LAYOUT: ShowHeaderLayout = "poster";
 
 // Genres on the year line ("2023 · Crime · Drama"): at most this many. The
@@ -120,6 +138,15 @@ function YearLine({
       {parts.length === 0 && progress && <ProgressMark progress={progress} />}
     </>
   );
+}
+
+/** The logo header's two images, or null unless the show has both. */
+async function logoHeader(show: {
+  tmdbId: number;
+  originalLanguage: string | null;
+}): Promise<{ logo: ShowLogo; poster: TextlessPoster } | null> {
+  const [logo, poster] = await Promise.all([pickShowLogo(show), pickTextlessPoster(show)]);
+  return logo && poster ? { logo, poster } : null;
 }
 
 type ShowProgress = { kind: "watched" } | { kind: "watching"; percent: number | null };
@@ -193,7 +220,7 @@ export default async function ShowPage({
 
   // The account state, the cast and (for a one-season show) the episodes are
   // independent; none of them may take the page down.
-  const [state, credits, inlineEpisodes, personFilter, rating] = await Promise.all([
+  const [state, credits, inlineEpisodes, personFilter, rating, artHeader] = await Promise.all([
     getShowWatchState(tmdbId, "show"),
     getShowCredits(tmdbId, show.creators).catch((err): ShowCredits => {
       console.error("[show] credits failed; rendering without them", {
@@ -227,6 +254,7 @@ export default async function ShowPage({
           },
         ),
     ratingFor(agent, { tmdbId, season: null, episode: null }),
+    SHOW_LOGO_HEADER ? logoHeader(show) : Promise.resolve(null),
   ]);
   const favorites = new Set(state.favorites);
   // Every aired regular episode logged (src/lib/fullyWatched.ts): the sheet
@@ -271,7 +299,7 @@ export default async function ShowPage({
       </Suspense>
     </div>
   );
-  const showTitle = (className: string) => (
+  const showTitle = (className: string, maxHeight: number) => (
     <CopyHold
       as="h1"
       label={show.title}
@@ -282,7 +310,11 @@ export default async function ShowPage({
       ]}
       className={className}
     >
-      {show.title}
+      {artHeader ? (
+        <ShowTitleLogo logo={artHeader.logo} alt={show.title} maxHeight={maxHeight} priority />
+      ) : (
+        show.title
+      )}
     </CopyHold>
   );
   // Level with the title's first line, at the column's right edge; the 44px
@@ -385,7 +417,7 @@ export default async function ShowPage({
           {layout === "backdrop" ? (
             <>
               <div className="flex gap-3">
-                {showTitle("min-w-0 flex-1 text-3xl font-bold leading-tight tracking-tight sm:text-4xl")}
+                {showTitle("min-w-0 flex-1 text-3xl font-bold leading-tight tracking-tight sm:text-4xl", TITLE_LOGO_MAX_HEIGHT.backdrop)}
                 {share}
               </div>
               <p className="mt-1 text-gray-400 empty:hidden" data-year-line>
@@ -412,14 +444,18 @@ export default async function ShowPage({
           ) : (
           <div className="flex gap-4">
             {show.posterUrl && (
-              <PosterLightbox url={show.posterUrl} largeUrl={tmdbImageUrl(show.posterPath, "w780")} alt={show.title} />
+              <PosterLightbox
+                url={artHeader?.poster.url ?? show.posterUrl}
+                largeUrl={artHeader?.poster.largeUrl ?? tmdbImageUrl(show.posterPath, "w780")}
+                alt={show.title}
+              />
             )}
             {/* The column runs to the page's right inset; only the title's
                 row makes room for Share, so the year line and the Watched by
                 stack use the full width. */}
             <div className="min-w-0 flex-1">
               <div className="flex gap-3">
-                {showTitle("min-w-0 flex-1 text-2xl font-bold leading-tight tracking-tight sm:text-3xl")}
+                {showTitle("min-w-0 flex-1 text-2xl font-bold leading-tight tracking-tight sm:text-3xl", TITLE_LOGO_MAX_HEIGHT.poster)}
                 {share}
               </div>
               {/* The year, and on the same line, right-aligned, who you
