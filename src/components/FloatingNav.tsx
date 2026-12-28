@@ -25,8 +25,8 @@ import { SettingsIcon } from "@/components/ui/icons/SettingsIcon";
  * - /note/…: the same, for the reply composer fixed at the bottom
  *   (NoteReplies; the page keeps its own room for it).
  *
- * The look: frosted glass (a light tint over a blur of what passes beneath,
- * a hairline rim, a soft shadow; .glass-float in globals.css, shared with
+ * The look: frosted glass (a grey tint over a dimmed blur of what passes beneath,
+ * so it stays dark over white or bright images; a hairline rim, a soft shadow; .glass-float in globals.css, shared with
  * /history's bar), the same on both buttons, so they read over posters. Sizes and spots are the old pair's: a 56px main button
  * 1.5rem in from the edges, and a 40px corner one (48px tap ring) centred
  * 14px right of and 58px above it. Pages clear the stack with body padding
