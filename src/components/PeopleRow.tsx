@@ -36,20 +36,19 @@ function PersonCard({
             </span>
           }
         />
-        {/* Fixed-height text blocks keep every card the same height. */}
-        <p className="mt-2 line-clamp-2 h-10 text-sm leading-5">
+        {/* The lines flow from the top: a two-line name makes only its
+            own card taller (no height reserved across cards). */}
+        <p className="mt-2 line-clamp-2 text-sm leading-5">
           {person.name}
         </p>
-        <p className="line-clamp-2 h-8 text-xs leading-4 text-gray-400">
+        <p className="line-clamp-2 text-xs leading-4 text-gray-400">
           {person.role}
         </p>
-        {showEpisodes && (
-          <p className="h-4 truncate text-xs leading-4 text-gray-600">
-            {person.episodeCount
-              ? `${person.episodeCount} ${person.episodeCount === 1 ? "episode" : "episodes"}`
-              : ""}
+        {showEpisodes && person.episodeCount ? (
+          <p className="truncate text-xs leading-4 text-gray-600">
+            {`${person.episodeCount} ${person.episodeCount === 1 ? "episode" : "episodes"}`}
           </p>
-        )}
+        ) : null}
       </Link>
     </li>
   );
@@ -141,7 +140,7 @@ export default function PeopleRow({
           // Focusable so the row can be scrolled with the arrow keys.
           tabIndex={0}
           aria-label={tabbed ? undefined : selected.label}
-          className="no-scrollbar -mx-4 flex snap-x snap-proximity scroll-pl-4 gap-3 overflow-x-auto overscroll-x-contain pl-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/40"
+          className="no-scrollbar -mx-4 flex items-start snap-x snap-proximity scroll-pl-4 gap-3 overflow-x-auto overscroll-x-contain pl-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/40"
         >
           {selected.people.map((p, i) => (
             <PersonCard
