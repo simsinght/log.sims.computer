@@ -5,9 +5,11 @@ import type { TmdbSeasonSummary } from "@/lib/tmdb";
 import type { EpisodeRef } from "@/lib/nextEpisode";
 import { ChevronRightIcon } from "@/components/ui/icons/ChevronRightIcon";
 import { Poster, THUMB_POSTER_BOX } from "@/components/ui/Poster";
+import { seasonCountLine, seasonWatchedCounts } from "@/lib/seasonCounts";
 
 /**
- * The show page's seasons: one flat row per season (small poster, name,
+ * The show page's seasons as a list (its "dropdown" view; the default is the
+ * poster row, src/components/SeasonsSection.tsx): one flat row per season (small poster, name,
  * episode count, watched progress) linking to that season's page. The
  * progress counts against the season's aired episodes (`aired`, from
  * airedEpisodeCounts in src/lib/showLog.ts), so a season still airing reads
@@ -26,13 +28,7 @@ export default function SeasonList({
   // Aired episodes per season number; a season missing: its episodeCount.
   aired: Record<number, number>;
 }) {
-  const watchedCounts = new Map<number, number>();
-  for (const key of new Set(
-    watched.map((w) => `${w.seasonNumber}-${w.episodeNumber}`),
-  )) {
-    const s = Number(key.split("-")[0]);
-    watchedCounts.set(s, (watchedCounts.get(s) ?? 0) + 1);
-  }
+  const watchedCounts = seasonWatchedCounts(watched);
 
   return (
     <ul className="divide-y divide-gray-800/70">
@@ -49,14 +45,7 @@ export default function SeasonList({
                 {season.name}
               </span>
               <span className="block text-sm text-gray-500">
-                {[
-                  season.airYear,
-                  season.episodeCount > 0
-                    ? `${season.episodeCount} ${season.episodeCount === 1 ? "episode" : "episodes"}`
-                    : null,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
+                {seasonCountLine(season)}
               </span>
             </span>
             <SeasonProgress

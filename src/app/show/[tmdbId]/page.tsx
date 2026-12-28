@@ -25,7 +25,8 @@ import { favoriteEpisodes, favoriteRkey } from "@/lib/favorites";
 import ShareButton from "@/components/ShareButton";
 import ShowReferenceLinks from "@/components/ShowReferenceLinks";
 import CopyHold from "@/components/CopyHold";
-import SeasonList from "@/components/SeasonList";
+import SeasonsSection from "@/components/SeasonsSection";
+import { seasonsHeading } from "@/lib/seasonCounts";
 import EpisodeList from "@/components/EpisodeList";
 import PeopleRow from "@/components/PeopleRow";
 import PersonEpisodes, {
@@ -59,6 +60,22 @@ import { ratingFor } from "@/lib/ratingState";
 export const dynamic = "force-dynamic";
 
 const showSectionHeading = `mb-2 ${sectionHeading}`;
+
+/**
+ * The header's layout (both kept so either can ship):
+ * - "backdrop": a show with a backdrop drops its poster from the header (it
+ *   is usually the same artwork, title and all): a taller, brighter
+ *   backdrop, the title large over its lower edge, the year · genres line
+ *   and the controls full width under it. A show without a backdrop gets
+ *   the "poster" header.
+ * - "poster": the poster at the left with the title, year line and controls
+ *   beside it, under a dim backdrop (the header before December 2026).
+ */
+type ShowHeaderLayout = "backdrop" | "poster";
+const SHOW_HEADER_LAYOUT: ShowHeaderLayout = "backdrop";
+
+// Genres on the year line ("2023 · Crime · Drama"): at most this many.
+const YEAR_LINE_GENRES = 3;
 
 export default async function ShowPage({
   params,
@@ -176,9 +193,50 @@ export default async function ShowPage({
   );
   const addToList = <AddToList tmdbId={show.tmdbId} title={show.title} />;
   const watchlistRow = listState !== null && listState !== "watched";
+  // Trial: who you follow watched it, at the controls' right end; nothing
+  // (and no space) without anyone.
+  const watchedBy = WATCHED_BY_ENABLED && (
+    <div className="-my-2.5 ml-auto flex">
+      <Suspense fallback={null}>
+        <WatchedBy tmdbId={show.tmdbId} what={show.title} />
+      </Suspense>
+    </div>
+  );
+  const showTitle = (className: string) => (
+    <CopyHold
+      as="h1"
+      label={show.title}
+      items={[
+        { label: "Copy title", copy: show.title },
+        ...(show.year ? [{ label: "Copy title and year", copy: `${show.title} (${show.year})` }] : []),
+        { label: "Search", href: `/search?q=${encodeURIComponent(show.title)}` },
+      ]}
+      className={className}
+    >
+      {show.title}
+    </CopyHold>
+  );
+  // Level with the title's first line, at the column's right edge; the 44px
+  // tap target is pulled back in.
+  const share = (
+    <ShareButton
+      title={show.title}
+      path={showHref(show.tmdbId)}
+      className="-mx-[11px] -mb-[11px] -mt-[7px] ml-auto shrink-0 self-start p-[11px]"
+    />
+  );
   // The show's status, quiet, on the year line.
   const status = listState === "watching" ? "Watching" : listState === "watched" ? "Watched" : null;
-  const yearLine = [show.year, status].filter(Boolean).join(" · ");
+  // The year, TMDB's genres (from the show detail already fetched: no extra
+  // request), then the status: "2023 · Crime · Drama · Watching".
+  const yearLine = [
+    show.year,
+    ...show.genres.slice(0, YEAR_LINE_GENRES).map((g) => g.name),
+    status,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const layout: ShowHeaderLayout = show.backdropUrl ? SHOW_HEADER_LAYOUT : "poster";
 
   // null (a regular, too many episodes, unknown person): the plain page.
   const personGroups = personFilter
@@ -216,22 +274,66 @@ export default async function ShowPage({
 
   return (
     <Page>
-      {show.backdropUrl && (
-        <div className="hero-under-header relative h-48 w-full sm:h-64">
-          <Image
-            src={show.backdropUrl}
-            alt=""
-            fill
-            sizes="100vw"
-            className="object-cover object-top opacity-40"
-            priority
-          />
-          <div className="absolute inset-0 bg-gradient-to-t from-background to-transparent" />
-        </div>
-      )}
+      {show.backdropUrl &&
+        (layout === "backdrop" ? (
+          <div className="hero-under-header relative h-64 w-full sm:h-80">
+            <Image
+              src={show.backdropUrl}
+              alt=""
+              fill
+              sizes="100vw"
+              className="object-cover object-top opacity-80"
+              priority
+            />
+            {/* Dark under the title, which sits over the image's lower edge. */}
+            <div className="absolute inset-0 bg-gradient-to-t from-background via-background/40 to-transparent" />
+          </div>
+        ) : (
+          <div className="hero-under-header relative h-48 w-full sm:h-64">
+            <Image
+              src={show.backdropUrl}
+              alt=""
+              fill
+              sizes="100vw"
+              className="object-cover object-top opacity-40"
+              priority
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-background to-transparent" />
+          </div>
+        ))}
 
       <div className="container mx-auto max-w-3xl px-4 pb-16">
-        <div className={show.backdropUrl ? "relative -mt-7" : "pt-8"}>
+        <div className={show.backdropUrl ? (layout === "backdrop" ? "relative -mt-16" : "relative -mt-7") : "pt-8"}>
+          {layout === "backdrop" ? (
+            <>
+              <div className="flex gap-3">
+                {showTitle("min-w-0 flex-1 text-3xl font-bold leading-tight tracking-tight sm:text-4xl")}
+                {share}
+              </div>
+              {yearLine && (
+                <p className="mt-1 text-gray-400" data-year-line>
+                  {yearLine}
+                </p>
+              )}
+              {/* The controls, full width: they wrap onto a second line only
+                  when they don't fit. */}
+              {state.signedIn && (
+                <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-3" data-show-controls>
+                  {watchlistRow && state.listState && (
+                    <WatchlistButton
+                      tmdbId={show.tmdbId}
+                      title={show.title}
+                      initialState={state.listState}
+                      extra={addToList}
+                    />
+                  )}
+                  {heartAndRating}
+                  {!watchlistRow && addToList}
+                  {watchedBy}
+                </div>
+              )}
+            </>
+          ) : (
           <div className="flex gap-4">
             {show.posterUrl && (
               <PosterLightbox url={show.posterUrl} largeUrl={tmdbImageUrl(show.posterPath, "w780")} alt={show.title} />
@@ -239,18 +341,7 @@ export default async function ShowPage({
             {/* The title column takes the width up to Share, so the Watched by
                 stack sits at its right edge whatever the title's length. */}
             <div className="min-w-0 flex-1">
-              <CopyHold
-                as="h1"
-                label={show.title}
-                items={[
-                  { label: "Copy title", copy: show.title },
-                  ...(show.year ? [{ label: "Copy title and year", copy: `${show.title} (${show.year})` }] : []),
-                  { label: "Search", href: `/search?q=${encodeURIComponent(show.title)}` },
-                ]}
-                className="text-2xl font-bold leading-tight tracking-tight sm:text-3xl"
-              >
-                {show.title}
-              </CopyHold>
+              {showTitle("text-2xl font-bold leading-tight tracking-tight sm:text-3xl")}
               {/* The year, and on the same line, right-aligned, who you
                   follow on tvlog watched it (the avatar stack; its 44px tap
                   area hangs over the line without growing it). */}
@@ -274,28 +365,15 @@ export default async function ShowPage({
                   <div className="flex items-center gap-5">
                     {heartAndRating}
                     {!watchlistRow && addToList}
-                    {/* Trial: who you follow watched it, at the row's right
-                        end; nothing (and no space) without anyone. */}
-                    {WATCHED_BY_ENABLED && (
-                      <div className="-my-2.5 ml-auto flex">
-                        <Suspense fallback={null}>
-                          <WatchedBy tmdbId={show.tmdbId} what={show.title} />
-                        </Suspense>
-                      </div>
-                    )}
+                    {watchedBy}
                   </div>
                 </div>
               )}
 
             </div>
-            {/* Level with the title's first line, at the column's right
-                edge; the 44px tap target is pulled back in. */}
-            <ShareButton
-              title={show.title}
-              path={showHref(show.tmdbId)}
-              className="-mx-[11px] -mb-[11px] -mt-[7px] ml-auto shrink-0 self-start p-[11px]"
-            />
+            {share}
           </div>
+          )}
 
           {/* Filtered to a person, the episodes are the point: the overview
               is left out so they start above the fold. */}
@@ -303,7 +381,8 @@ export default async function ShowPage({
             <CopyHold
               label={`${show.title}, synopsis`}
               items={[{ label: "Copy synopsis", copy: show.overview }]}
-              className="mt-4 text-sm leading-relaxed text-gray-300"
+              // Legible: the page you open to learn what a show is about.
+              className="mt-4 text-[17px] leading-normal text-foreground"
             >
               {show.overview}
             </CopyHold>
@@ -359,23 +438,26 @@ export default async function ShowPage({
           </section>
         )}
 
-        {!personGroups && (listedSeasons.length > 0 || !onlySeason) && (
-          <section className="mt-8">
-            <h2 className={showSectionHeading}>
-              {onlySeason && inlineEpisodes ? "More" : "Seasons"}
-            </h2>
-            {listedSeasons.length === 0 ? (
+        {!personGroups && (listedSeasons.length > 0 || !onlySeason) &&
+          (listedSeasons.length === 0 ? (
+            <section className="mt-8">
+              <h2 className={showSectionHeading}>Seasons</h2>
               <p className="text-sm text-gray-500">No seasons listed.</p>
-            ) : (
-              <SeasonList
-                tmdbId={show.tmdbId}
-                seasons={listedSeasons}
-                watched={state.watched}
-                aired={airedEpisodeCounts(show, todayIso())}
-              />
-            )}
-          </section>
-        )}
+            </section>
+          ) : (
+            <SeasonsSection
+              heading={onlySeason && inlineEpisodes ? "More" : seasonsHeading(realSeasons.length)}
+              tmdbId={show.tmdbId}
+              seasons={listedSeasons}
+              // The row's posters at its size; a season without one shows the
+              // show's poster, as its own page does.
+              rowPosters={Object.fromEntries(
+                listedSeasons.map((s) => [s.seasonNumber, tmdbImageUrl(s.posterPath, "w342") ?? show.posterUrl]),
+              )}
+              watched={state.watched}
+              aired={airedEpisodeCounts(show, todayIso())}
+            />
+          ))}
 
         {!unfurled && people}
 
