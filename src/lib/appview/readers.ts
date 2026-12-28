@@ -76,7 +76,7 @@ import { privateNotesFor } from "@/lib/privateNotesIndex";
 import type { RawRecord, Store } from "./store";
 import { listFavorites } from "@/lib/atproto/favorites";
 import { getRatingRecord } from "@/lib/atproto/ratings";
-import { ratingRkey, type Rating, type RatingSubject } from "@/lib/ratings";
+import { parseRatingRkey, ratingRkey, type Rating, type RatingSubject } from "@/lib/ratings";
 import { ownListView, pdsPublicRecords, type OwnListView } from "@/lib/atproto/lists";
 import {
   LIST_COLLECTION,
@@ -1117,4 +1117,53 @@ export async function customList(agent: Caller, rkey: string): Promise<CustomLis
 /** For the add-to-list sheet: every custom list (any home) and whether the show is on it. */
 export async function listMemberships(agent: Caller, tmdbId: number): Promise<ListMembership[]> {
   return membershipsOf((await ownLists(agent, "list-memberships")).resolved, tmdbId);
+}
+
+// --- search (src/app/api/search/mine) -----------------------------------------
+
+/** The viewer's relation to a show, for search rows. */
+export type SearchShowState = "watching" | "watched" | "watchlist";
+
+/**
+ * Every show the account has a relation to, for search's rows: on the
+ * Watching list → "watching"; else on the watchlist → "watchlist" (also when
+ * some episodes are logged); else logged (any watch) or rated → "watched"; plus a show's stars (1-10) when rated. INDEX
+ * ONLY: an account the index can't vouch for yet (or a private diary's
+ * watches) gets fewer marks, never a PDS scan, so search opens fast. A few
+ * index-only queries (list items by type, distinct watched shows, ratings).
+ */
+export function searchShowStates(
+  did: string,
+  routing: RecordRouting,
+): { tmdbId: number; state: SearchShowState; rating: number | null }[] {
+  const out = new Map<number, { tmdbId: number; state: SearchShowState; rating: number | null }>();
+  try {
+    const lists = readyListStore(did, routing);
+    const watches = readyStore(did, routing);
+    if (watches) {
+      for (const r of watches.showsByLastEpisodeWatch(did, { limit: 5000 })) {
+        out.set(r.tmdbId, { tmdbId: r.tmdbId, state: "watched", rating: null });
+      }
+    }
+    if (lists) {
+      for (const id of shelvedTvIds(lists.listItemRecords(did, { listType: WATCHLIST_LIST_TYPE }))) {
+        out.set(id, { tmdbId: id, state: "watchlist", rating: null });
+      }
+    }
+    if (lists) {
+      for (const id of shelvedTvIds(lists.listItemRecords(did, { listType: WATCHING_LIST_TYPE }))) {
+        out.set(id, { tmdbId: id, state: "watching", rating: null });
+      }
+    }
+    for (const [rkey, stars] of ratingValuesFor(did)) {
+      const subject = parseRatingRkey(rkey);
+      if (!subject || subject.season !== null) continue;
+      const e = out.get(subject.tmdbId);
+      if (e) e.rating = stars;
+      else out.set(subject.tmdbId, { tmdbId: subject.tmdbId, state: "watched", rating: stars });
+    }
+  } catch (err) {
+    noteIndexReadFailure(err);
+  }
+  return [...out.values()];
 }

@@ -1,7 +1,7 @@
 /**
- * The redesigned search's server side (search-redo; not wired into /search
- * yet): one answer per query with everything a row needs to be judged, so
- * the client makes ONE request per settled query.
+ * Search's server side (GET /api/search): one answer per query with
+ * everything a row needs to be judged, so the client makes ONE request per
+ * settled query.
  *
  *  - shows: TMDB /search/tv with the original title, origin country and
  *    genres (a row's context line: "2001 · UK", "2023 · Japan · 葬送のフリーレン");
@@ -12,29 +12,17 @@
  *  - didYouMean: nothing at all for a word query of 4+ letters (a typo,
  *    "sevrance"): one more /search/tv on its first three letters, kept to
  *    the titles within a small edit distance.
- *  - top (`top=1`): the first show's span, season count and status from the
- *    show detail the app already caches (days), raced against TOP_WAIT_MS so
- *    a cold detail never holds the answer up.
  *
  * Answers are cached in memory for CACHE_MS per folded query (Back, retyping
  * and a second device cost nothing upstream). Upstream calls per uncached
  * query: 1 usually; 2 for a name; 3 for a typo (tv, person, prefix).
  */
-import { getShowDetailShared, searchPeople, searchTvRich, type TmdbTvSearchHit } from "@/lib/tmdb";
+import { searchPeople, searchTvRich, type TmdbTvSearchHit } from "@/lib/tmdb";
 import type { TmdbPersonSearchResult } from "@/lib/personSearch";
 import { foldText, matchesAllWords, nearMiss } from "@/lib/searchText";
 
 export type ShowHit = Omit<TmdbTvSearchHit, "popularity">;
 export type PersonHit = TmdbPersonSearchResult;
-
-export interface TopHit {
-  tmdbId: number;
-  /** "2022–" while running, "2008–2013" once ended, "2024" for one year. */
-  span: string | null;
-  seasons: number;
-  /** "Ended", "Canceled", "Returning", "In production", or null. */
-  status: string | null;
-}
 
 export interface ShowSearchAnswer {
   query: string;
@@ -43,26 +31,24 @@ export interface ShowSearchAnswer {
   /** Whether people were searched (an empty list then means none matched). */
   peopleSearched: boolean;
   didYouMean: ShowHit[];
-  top: TopHit | null;
 }
 
 const CACHE_MS = 10 * 60_000;
 const CACHE_MAX = 400;
-const TOP_WAIT_MS = 600;
 
 type Entry = { at: number; answer: Promise<ShowSearchAnswer> };
 const cache: Map<string, Entry> =
   ((globalThis as { __tvlogShowSearch?: Map<string, Entry> }).__tvlogShowSearch ??= new Map());
 
-/** Upstream counts for the preview's log line (counts only). */
+/** Counts for a log line (counts only, never the query). */
 export const showSearchCounts = { answers: 0, cacheHits: 0, upstream: 0 };
 
 export function searchShowsCached(
   query: string,
-  opts: { people?: boolean; top?: boolean } = {},
+  opts: { people?: boolean } = {},
 ): Promise<ShowSearchAnswer> {
   const folded = foldText(query);
-  const key = `${folded}|${opts.people ? 1 : 0}|${opts.top ? 1 : 0}`;
+  const key = `${folded}|${opts.people ? 1 : 0}`;
   const hit = cache.get(key);
   showSearchCounts.answers++;
   if (hit && Date.now() - hit.at < CACHE_MS) {
@@ -89,7 +75,7 @@ function sinkJunk(hits: TmdbTvSearchHit[]): ShowHit[] {
   return [...good, ...junk];
 }
 
-async function searchShows(query: string, opts: { people?: boolean; top?: boolean }): Promise<ShowSearchAnswer> {
+async function searchShows(query: string, opts: { people?: boolean }): Promise<ShowSearchAnswer> {
   const q = query.trim();
   showSearchCounts.upstream++;
   const shows = sinkJunk(await searchTvRich(q));
@@ -109,34 +95,5 @@ async function searchShows(query: string, opts: { people?: boolean; top?: boolea
     didYouMean = sinkJunk(near.filter((h) => nearMiss(h.title, q))).slice(0, 3);
   }
 
-  let top: TopHit | null = null;
-  const first = shows[0] ?? didYouMean[0];
-  if (opts.top && first) {
-    top = await Promise.race([
-      topHit(first.tmdbId),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), TOP_WAIT_MS)),
-    ]);
-  }
-  return { query: q, shows, people, peopleSearched: wantPeople, didYouMean, top };
-}
-
-const STATUS: Record<string, string> = {
-  Ended: "Ended",
-  Canceled: "Canceled",
-  "Returning Series": "Returning",
-  "In Production": "In production",
-  Planned: "Planned",
-};
-
-async function topHit(tmdbId: number): Promise<TopHit | null> {
-  try {
-    const d = await getShowDetailShared(tmdbId);
-    const seasons = d.seasons.filter((s) => s.seasonNumber > 0).length;
-    const last = d.lastAiredDate?.slice(0, 4) ?? null;
-    const ended = d.status === "Ended" || d.status === "Canceled";
-    const span = !d.year ? null : ended ? (last && last !== d.year ? `${d.year}–${last}` : d.year) : `${d.year}–`;
-    return { tmdbId, span, seasons, status: d.status ? (STATUS[d.status] ?? null) : null };
-  } catch {
-    return null;
-  }
+  return { query: q, shows, people, peopleSearched: wantPeople, didYouMean };
 }

@@ -1,33 +1,28 @@
-// Shared shapes for the redesigned search (search-redo). The answer types
-// are the server's (src/lib/showSearch.ts), re-exported for client code.
-export type { ShowHit, PersonHit, TopHit, ShowSearchAnswer } from "@/lib/showSearch";
+// Shared shapes for the search page. The answer is the server's
+// (src/lib/showSearch.ts, plus the viewer's members from /api/search).
+import type { ShowSearchAnswer as ShowsAnswer } from "@/lib/showSearch";
+import type { MemberResult } from "@/lib/members";
+export type { ShowHit, PersonHit } from "@/lib/showSearch";
+export type { MemberResult } from "@/lib/members";
+
+export interface SearchAnswer extends ShowsAnswer {
+  members: MemberResult[];
+}
 
 /** The viewer's own relation to a show, drawn on its row. */
 export type OwnState = "watching" | "watched" | "watchlist";
 
-/** One of the viewer's shows (signed in: the appview's index; the preview: a fixture). */
+/** The viewer's relation to one show (GET /api/search/mine). */
 export interface OwnShow {
   tmdbId: number;
-  title: string;
-  year: string | null;
-  posterPath: string | null;
   state: OwnState;
-  /** Half-star steps, 0.5–5, when rated. */
+  /** Stars 1-10 (half-star steps), when rated. */
   rating: number | null;
 }
 
-/** A show for an empty-state strip (trending). */
-export interface ShelfShow {
-  tmdbId: number;
-  title: string;
-  year: string | null;
-  posterPath: string | null;
-}
-
-/** What a search page gets once per open: the viewer's shows (and, for C, trending). */
+/** What the search page gets once per open. */
 export interface SearchContext {
   mine: OwnShow[];
-  trending: ShelfShow[];
 }
 
 export const POSTER_BASE = "https://image.tmdb.org/t/p/";

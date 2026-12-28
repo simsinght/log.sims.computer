@@ -5,13 +5,13 @@ import { CloseIcon } from "@/components/ui/icons/CloseIcon";
 import { SearchIcon } from "@/components/ui/icons/SearchIcon";
 
 /**
- * The redesigned search's frame, shared by every direction: the full-screen
+ * The search page's frame: the full-screen
  * view (the same .search-view / .search-bar CSS as today's search, so the
  * glass bar rides above the iOS keyboard), one scroll area for the content,
  * and the bar: field, clear, close. No scope button: shows and people come
  * back in one answer.
  *
- * Differences from today's SearchView that are about feel:
+ * What makes it feel quick and steady (vs. the old SearchView):
  *  - the query lives in the URL through history.replaceState (no router
  *    navigation, so no server render per query), written 400ms after typing;
  *  - the scroll position is kept per query in sessionStorage and put back
@@ -19,8 +19,7 @@ import { SearchIcon } from "@/components/ui/icons/SearchIcon";
  *  - the field is focused on arrival only when there is no query: coming
  *    back to results leaves the keyboard down and the results in view.
  *
- * The visualViewport tracking and scroll lock are copied from SearchView
- * (to keep the production search untouched in this round).
+ * The visualViewport tracking and scroll lock are the old SearchView's.
  */
 
 const KEYBOARD_THRESHOLD = 80;
@@ -114,6 +113,7 @@ export default function SearchFrame({
   placeholder = "Search shows",
   scrollKey,
   restoreReady,
+  onUrl = true,
   children,
 }: {
   value: string;
@@ -124,6 +124,11 @@ export default function SearchFrame({
   scrollKey: string;
   /** True once the content for `scrollKey` is drawn, so a kept position can be put back. */
   restoreReady: boolean;
+  /**
+   * False between the floating button's tap and the router reaching /search
+   * (SearchOverlay): the URL is still the opener's, so `?q=` waits.
+   */
+  onUrl?: boolean;
   children: ReactNode;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -157,6 +162,7 @@ export default function SearchFrame({
 
   // The query into the URL (no navigation), a moment after typing settles.
   useEffect(() => {
+    if (!onUrl) return;
     const id = setTimeout(() => {
       const url = new URL(window.location.href);
       const q = value.trim();
@@ -166,7 +172,19 @@ export default function SearchFrame({
       window.history.replaceState(window.history.state, "", url);
     }, 400);
     return () => clearTimeout(id);
-  }, [value]);
+  }, [value, onUrl]);
+
+  // Escape closes search.
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      inputRef.current?.blur();
+      onClose();
+    }
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onClose]);
 
   function onScroll() {
     try {

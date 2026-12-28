@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { Poster, THUMB_POSTER_BOX } from "@/components/ui/Poster";
+import { Poster } from "@/components/ui/Poster";
 import { sectionHeading } from "@/components/ui/headings";
 import { BookmarkIcon } from "@/components/ui/icons/BookmarkIcon";
 import { CloseIcon } from "@/components/ui/icons/CloseIcon";
@@ -11,14 +11,15 @@ import { SmallCheckIcon } from "@/components/ui/icons/SmallCheckIcon";
 import { SmallSearchIcon } from "@/components/ui/icons/SmallSearchIcon";
 import { TvIcon } from "@/components/ui/icons/TvIcon";
 import { StarRow } from "@/components/Stars";
-import { personHref, showHref } from "@/lib/routes";
-import { KIND_GENRES, countryLabel, foldText, matchesAllWords } from "@/lib/searchText";
-import type { ViewedShow } from "@/components/search2/history";
-import { posterSrc, type OwnShow, type OwnState, type PersonHit, type ShowHit } from "@/components/search2/types";
+import { handleAsName } from "@/lib/displayName";
+import { RELATION_LABEL } from "@/lib/members";
+import { personHref, profileHref, showHref } from "@/lib/routes";
+import { KIND_GENRES, countryLabel } from "@/lib/searchText";
+import { posterSrc, type MemberResult, type OwnShow, type OwnState, type PersonHit, type ShowHit } from "@/components/search2/types";
 
 // ---------------------------------------------------------------- data
 
-/** A row's show: a search hit, or one of the viewer's / recently viewed shows (fewer facts). */
+/** A row's show: a search hit, or a recent one (fewer facts). */
 export interface RowShow {
   tmdbId: number;
   title: string;
@@ -39,23 +40,10 @@ export function contextLine(s: RowShow): string {
   return bits.join(" · ");
 }
 
-/** The viewer's shows and recently viewed shows matching what is typed (no request). */
-export function localMatches(query: string, mine: OwnShow[], viewed: ViewedShow[]): RowShow[] {
-  if (!foldText(query)) return [];
-  const seen = new Set<number>();
-  const out: RowShow[] = [];
-  for (const s of [...mine, ...viewed]) {
-    if (seen.has(s.tmdbId) || !matchesAllWords(s.title, query)) continue;
-    seen.add(s.tmdbId);
-    out.push(s);
-  }
-  return out.slice(0, 4);
-}
-
 /**
- * Local matches first (they are the likeliest pick and they appear on the
- * first keystroke), then the search's own shows without them. A local match
- * the search also found takes the search's richer facts.
+ * Recent matches first (they are the likeliest pick and they appear on the
+ * first keystroke), then the search's own shows without them. A recent
+ * match the search also found takes the search's richer facts.
  */
 export function mergeShows(local: RowShow[], shows: ShowHit[] | null): RowShow[] {
   const byId = new Map((shows ?? []).map((s) => [s.tmdbId, s]));
@@ -77,7 +65,11 @@ export function SectionHead({ children, action, className = "" }: { children: Re
 
 export function TextAction({ onClick, children }: { onClick: () => void; children: ReactNode }) {
   return (
-    <button type="button" onClick={onClick} className="-mr-2 h-8 rounded px-2 text-sm text-gray-500 outline-none active:text-gray-300 focus-visible:ring-2 focus-visible:ring-white/70">
+    <button
+      type="button"
+      onClick={onClick}
+      className="-mr-2 h-8 rounded px-2 text-sm text-gray-500 outline-none active:text-gray-300 focus-visible:ring-2 focus-visible:ring-white/70"
+    >
       {children}
     </button>
   );
@@ -96,7 +88,11 @@ export function StateMark({ own, className = "" }: { own: OwnShow; className?: s
   );
 }
 
-/** A tap target on a row's end: the watchlist, outline or filled. */
+/** A 44px round tap target on a row's end. */
+const endButton =
+  "-mr-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-white/70";
+
+/** The watchlist bookmark on a row's end, outline or filled. */
 export function BookmarkButton({ on, title, onToggle }: { on: boolean; title: string; onToggle: () => void }) {
   return (
     <button
@@ -108,9 +104,18 @@ export function BookmarkButton({ on, title, onToggle }: { on: boolean; title: st
       }}
       aria-pressed={on}
       aria-label={on ? `Remove ${title} from watchlist` : `Add ${title} to watchlist`}
-      className={`-mr-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${on ? "text-gray-200" : "text-gray-600 active:text-gray-300"}`}
+      className={`${endButton} ${on ? "text-gray-200" : "text-gray-600 active:text-gray-300"}`}
     >
       <BookmarkIcon filled={on} className="h-5 w-5" />
+    </button>
+  );
+}
+
+/** A Recent row's ×: forget this one. */
+export function RemoveButton({ name, onRemove }: { name: string; onRemove: () => void }) {
+  return (
+    <button type="button" onClick={onRemove} aria-label={`Remove ${name} from recent`} className={`${endButton} text-gray-600 active:text-gray-300`}>
+      <CloseIcon className="h-4 w-4" strokeWidth={2} />
     </button>
   );
 }
@@ -118,47 +123,47 @@ export function BookmarkButton({ on, title, onToggle }: { on: boolean; title: st
 // ---------------------------------------------------------------- rows
 
 /**
- * A show row. size "m" (direction A): a 48px poster, title, the context
- * line, the original title when it differs; the viewer's state (and stars)
- * under it; a watchlist bookmark on the end when the show is not already
- * theirs. size "s" (direction B's list under the top hit): the 40px thumb.
+ * A show row: a 48px poster, the title in full, the context line, the
+ * original title when it differs, then the viewer's state (and stars). The
+ * end holds `end` (a Recent row's ×) or, when the show isn't already
+ * theirs, the watchlist bookmark.
  */
 export function ShowRow({
   show,
   own,
-  size = "m",
   onOpen,
   onToggleWatchlist,
+  end,
   priority = false,
 }: {
   show: RowShow;
   own: OwnShow | undefined;
-  size?: "m" | "s";
   onOpen: (s: RowShow) => void;
   onToggleWatchlist?: (s: RowShow) => void;
+  end?: ReactNode;
   priority?: boolean;
 }) {
   const line = contextLine(show);
-  const box =
-    size === "m"
-      ? "relative aspect-[2/3] w-12 shrink-0 overflow-hidden rounded bg-raised"
-      : THUMB_POSTER_BOX;
-  const canBookmark = onToggleWatchlist && (!own || own.state === "watchlist");
+  const canBookmark = !end && onToggleWatchlist && (!own || own.state === "watchlist");
   return (
     <li className="flex items-center gap-1">
       <Link
         href={showHref(show.tmdbId)}
         prefetch={false}
         onClick={() => onOpen(show)}
-        className={`flex min-w-0 flex-1 items-center gap-3 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${size === "m" ? "py-1.5" : "min-h-14 py-1"}`}
+        className="flex min-w-0 flex-1 items-center gap-3 rounded-lg py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-white/70"
       >
-        <Poster url={posterSrc(show.posterPath, "w185")} sizes={size === "m" ? "48px" : "40px"} box={box} priority={priority} fallback={null} />
+        <Poster
+          url={posterSrc(show.posterPath, "w185")}
+          sizes="48px"
+          box="relative aspect-[2/3] w-12 shrink-0 overflow-hidden rounded bg-raised"
+          priority={priority}
+          fallback={null}
+        />
         <span className="min-w-0 flex-1 leading-tight">
           <span className="block truncate text-[15px] text-gray-100">{show.title}</span>
           {line && <span className="mt-0.5 block truncate text-sm text-gray-500">{line}</span>}
-          {size === "m" && show.originalTitle && (
-            <span className="mt-0.5 block truncate text-sm text-gray-600">{show.originalTitle}</span>
-          )}
+          {show.originalTitle && <span className="mt-0.5 block truncate text-sm text-gray-600">{show.originalTitle}</span>}
           {own && own.state !== "watchlist" && (
             <span className="mt-1 flex items-center gap-2">
               <StateMark own={own} />
@@ -167,19 +172,18 @@ export function ShowRow({
           )}
         </span>
       </Link>
-      {canBookmark && (
-        <BookmarkButton on={own?.state === "watchlist"} title={show.title} onToggle={() => onToggleWatchlist(show)} />
-      )}
+      {end}
+      {canBookmark && <BookmarkButton on={own?.state === "watchlist"} title={show.title} onToggle={() => onToggleWatchlist(show)} />}
     </li>
   );
 }
 
-export function ShowRowSkeleton({ size = "m", count = 6 }: { size?: "m" | "s"; count?: number }) {
+export function ShowRowSkeleton({ count = 6 }: { count?: number }) {
   return (
     <ul aria-hidden="true">
       {Array.from({ length: count }, (_, i) => (
-        <li key={i} className={`flex items-center gap-3 ${size === "m" ? "py-1.5" : "min-h-14 py-1"}`}>
-          <span className={`${size === "m" ? "h-[72px] w-12" : "h-[60px] w-10"} shrink-0 rounded bg-raised`} />
+        <li key={i} className="flex items-center gap-3 py-1.5">
+          <span className="h-[72px] w-12 shrink-0 rounded bg-raised" />
           <span className="flex-1">
             <span className="block h-3.5 w-2/5 rounded bg-raised" />
             <span className="mt-2 block h-3 w-1/4 rounded bg-raised/70" />
@@ -192,33 +196,116 @@ export function ShowRowSkeleton({ size = "m", count = 6 }: { size?: "m" | "s"; c
 
 const avatarBox =
   "relative flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full bg-raised text-sm font-semibold uppercase text-gray-400";
+const roundRowLink = "flex min-w-0 flex-1 items-center gap-3 rounded-lg py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-white/70";
 
-/** A person row (TMDB): photo, name, the TV titles they're known for. */
-export function PersonRow({ person, compact = false }: { person: PersonHit; compact?: boolean }) {
-  const line = person.knownForTv.length ? person.knownForTv.join(", ") : person.department;
+/** A round-avatar row: a TMDB person or a tvlog member (and their Recent rows). */
+function RoundRow({
+  href,
+  name,
+  line,
+  image,
+  tmdbImage,
+  onOpen,
+  end,
+}: {
+  href: string;
+  name: string;
+  line: string | null;
+  image: string | null;
+  /** A TMDB photo (through the image optimizer) rather than a member's avatar URL. */
+  tmdbImage: boolean;
+  onOpen?: () => void;
+  end?: ReactNode;
+}) {
   return (
-    <li>
-      <Link href={personHref(person.tmdbId)} prefetch={false} className={`flex items-center gap-3 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${compact ? "min-h-14 py-1" : "py-1.5"}`}>
-        <span className={compact ? avatarBox.replace("h-12 w-12", "h-10 w-10") : avatarBox}>
-          {person.profileUrl ? (
-            <Image src={person.profileUrl} alt="" fill sizes="48px" className="object-cover" />
+    <li className="flex items-center gap-1">
+      <Link href={href} prefetch={false} onClick={onOpen} className={roundRowLink}>
+        <span className={avatarBox}>
+          {image && tmdbImage ? (
+            <Image src={image} alt="" fill sizes="48px" className="object-cover" />
+          ) : image ? (
+            // eslint-disable-next-line @next/next/no-img-element -- a small third-party avatar; no optimizer round trip
+            <img src={image} alt="" width={48} height={48} referrerPolicy="no-referrer" className="h-12 w-12 object-cover" />
           ) : (
-            <span aria-hidden="true">{person.name.charAt(0)}</span>
+            <span aria-hidden="true">{name.charAt(0)}</span>
           )}
         </span>
         <span className="min-w-0 flex-1 leading-tight">
-          <span className="block truncate text-[15px] text-gray-100">{person.name}</span>
+          <span className="block truncate text-[15px] text-gray-100">{name}</span>
           {line && <span className="mt-0.5 block truncate text-sm text-gray-500">{line}</span>}
         </span>
       </Link>
+      {end}
     </li>
+  );
+}
+
+/** A TMDB person: photo, name, the TV titles they're known for. */
+export function PersonRow({ person, onOpen, end }: { person: PersonHit; onOpen?: (p: PersonHit) => void; end?: ReactNode }) {
+  return (
+    <RoundRow
+      href={personHref(person.tmdbId)}
+      name={person.name}
+      line={person.knownForTv.length ? person.knownForTv.join(", ") : person.department}
+      image={person.profileUrl}
+      tmdbImage
+      onOpen={onOpen ? () => onOpen(person) : undefined}
+      end={end}
+    />
+  );
+}
+
+/** A tvlog member: avatar, name, @handle and a quiet "Friends" / "Following" / "Follows you". */
+export function MemberRow({ member, onOpen }: { member: MemberResult; onOpen?: (m: MemberResult) => void }) {
+  const name = member.name || handleAsName(member.handle);
+  return (
+    <RoundRow
+      href={profileHref(member.handle)}
+      name={name}
+      line={`@${member.handle}${member.relation ? ` · ${RELATION_LABEL[member.relation]}` : ""}`}
+      image={member.avatar}
+      tmdbImage={false}
+      onOpen={onOpen ? () => onOpen(member) : undefined}
+    />
+  );
+}
+
+/** A Recent person or member, from what was stored when it was opened. */
+export function RecentRoundRow({
+  kind,
+  id,
+  name,
+  line,
+  image,
+  end,
+}: {
+  kind: "person" | "member";
+  id: string;
+  name: string;
+  line: string | null;
+  image: string | null;
+  end: ReactNode;
+}) {
+  return (
+    <RoundRow
+      href={kind === "person" ? personHref(Number(id)) : profileHref(id)}
+      name={name}
+      line={line}
+      image={image}
+      tmdbImage={kind === "person"}
+      end={end}
+    />
   );
 }
 
 /** "People named “x”": the on-demand person search, as a quiet row. */
 export function PeopleLink({ query, onClick }: { query: string; onClick: () => void }) {
   return (
-    <button type="button" onClick={onClick} className="flex min-h-12 w-full items-center gap-3 rounded-lg text-left text-[15px] text-gray-400 outline-none active:text-gray-200 focus-visible:ring-2 focus-visible:ring-white/70">
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex min-h-12 w-full items-center gap-3 rounded-lg text-left text-[15px] text-gray-400 outline-none active:text-gray-200 focus-visible:ring-2 focus-visible:ring-white/70"
+    >
       <span className="flex h-12 w-12 shrink-0 items-center justify-center">
         <SmallSearchIcon className="h-5 w-5" />
       </span>
@@ -227,56 +314,7 @@ export function PeopleLink({ query, onClick }: { query: string; onClick: () => v
   );
 }
 
-/** Recent searches as rows: tap to search again, × to forget one. */
-export function RecentQueryRows({ queries, onPick, onForget }: { queries: { q: string }[]; onPick: (q: string) => void; onForget: (q: string) => void }) {
-  return (
-    <ul>
-      {queries.map(({ q }) => (
-        <li key={q} className="flex items-center">
-          <button type="button" onClick={() => onPick(q)} className="flex min-h-11 min-w-0 flex-1 items-center gap-3 text-left text-[15px] text-gray-200 outline-none focus-visible:ring-2 focus-visible:ring-white/70">
-            <SmallSearchIcon className="h-[18px] w-[18px] shrink-0 text-gray-500" />
-            <span className="truncate">{q}</span>
-          </button>
-          <button type="button" onClick={() => onForget(q)} aria-label={`Remove “${q}”`} className="-mr-2 flex h-11 w-11 items-center justify-center text-gray-600 outline-none active:text-gray-300 focus-visible:ring-2 focus-visible:ring-white/70">
-            <CloseIcon className="h-4 w-4" strokeWidth={2} />
-          </button>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-/** Recent searches as pills (direction B). */
-export function RecentQueryPills({ queries, onPick }: { queries: { q: string }[]; onPick: (q: string) => void }) {
-  return (
-    <div className="flex flex-wrap gap-2">
-      {queries.map(({ q }) => (
-        <button key={q} type="button" onClick={() => onPick(q)} className="h-9 max-w-full truncate rounded-full bg-surface px-4 text-sm text-gray-200 outline-none active:bg-raised focus-visible:ring-2 focus-visible:ring-white/70">
-          {q}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-/** Nothing found: one line, and the near misses when there are some. */
-export function NothingFound({ query }: { query: string }) {
-  return (
-    <p className="py-6 text-center text-sm text-gray-500">
-      No shows match &ldquo;{query.trim()}&rdquo;
-    </p>
-  );
-}
-
-export function SearchError({ onRetry }: { onRetry?: () => void }) {
-  return (
-    <p className="py-6 text-center text-sm text-gray-500">
-      Search didn&rsquo;t answer.{" "}
-      {onRetry && (
-        <button type="button" onClick={onRetry} className="text-gray-300 underline decoration-gray-700 underline-offset-4">
-          Try again
-        </button>
-      )}
-    </p>
-  );
+/** A centred quiet line (nothing found, slow down, an error). */
+export function QuietLine({ children }: { children: ReactNode }) {
+  return <p className="py-6 text-center text-sm text-gray-500">{children}</p>;
 }
