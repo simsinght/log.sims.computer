@@ -8,6 +8,7 @@ import RouterSettle from "@/components/RouterSettle";
 import PressFeedback from "@/components/PressFeedback";
 import PagePush from "@/components/PagePush";
 import { NavHoldRoot } from "@/components/NavHold";
+import StatusBarStrip from "@/components/StatusBarStrip";
 import RememberAccount from "@/components/RememberAccount";
 import ReauthPrompt from "@/components/ReauthPrompt";
 import LogDraftReopener from "@/components/LogDraftReopener";
@@ -65,7 +66,10 @@ const metadata: Metadata = {
   appleWebApp: {
     capable: true,
     title: "tvlog",
-    statusBarStyle: "default",
+    // The page runs up behind the status bar (viewport-fit=cover below): hero
+    // images reach the top edge; the header and StatusBarStrip keep the rest
+    // clear of the clock (docs/client.md "The status bar").
+    statusBarStyle: "black-translucent",
     // iOS launch images for the installed app: the background with the
     // wordmark where the header draws it. One exact-size PNG per iPhone
     // screen, chosen by media query; built by scripts/make-splash.mjs.
@@ -96,7 +100,7 @@ export default async function RootLayout({
   return (
     <html lang="en">
       <body>
-        <div className="top-edge-strip" aria-hidden="true" />
+        <StatusBarStrip />
         <Suspense fallback={null}>
           <AppChrome signedIn={Boolean(session.did)} />
         </Suspense>

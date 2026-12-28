@@ -213,7 +213,7 @@ export function HoldMenu({
   }, [keyboard, focusOnClose, onClose, held]);
 
   return createPortal(
-    <div className="fixed inset-0 z-50" data-hold-menu>
+    <div className="fixed inset-0 z-[70]" data-hold-menu>
       {/* The dimmed page: a tap anywhere on it closes the menu. */}
       <div className="absolute inset-0 bg-black/60" onClick={onClose} aria-hidden />
       {pos && lift(pos.box)}
