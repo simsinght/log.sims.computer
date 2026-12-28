@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useFlipList } from "@/lib/client/flipList";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import LogDialog, { LogTarget } from "@/components/LogDialog";
@@ -9,7 +10,7 @@ import {
   WATCHING_GRID_CLASS,
   WATCHING_IMAGE_SIZES,
 } from "@/components/watchingGrid";
-import { episodeHref } from "@/lib/routes";
+import { episodeHref, seasonHref } from "@/lib/routes";
 import {
   POSTER_ROW_HEADING_GAP,
   POSTER_ROW_SECTION_GAP,
@@ -40,19 +41,23 @@ function WatchingCard({
     onRemove,
   });
   const label = `S${show.next.seasonNumber}E${show.next.episodeNumber}`;
-  const episodeName =
-    show.next.name.trim() || `Episode ${show.next.episodeNumber}`;
+  // An upcoming card (not aired: a watchlist add or a bumped show waiting
+  // on its episode) says "Upcoming · Jan 24" where the episode title goes,
+  // has no log button (it can't be watched yet) and opens the season.
+  const upcoming = show.upcoming;
+  const episodeName = upcoming
+    ? upcoming.label
+    : show.next.name.trim() || `Episode ${show.next.episodeNumber}`;
   // The whole card leads to the episode it is suggesting; the checkmark sits
   // over the art but outside the link, so it logs without navigating.
-  const href = episodeHref(
-    show.tmdbId,
-    show.next.seasonNumber,
-    show.next.episodeNumber,
-  );
+  const href = upcoming
+    ? seasonHref(show.tmdbId, show.next.seasonNumber)
+    : episodeHref(show.tmdbId, show.next.seasonNumber, show.next.episodeNumber);
   return (
     <div
       {...hold.cardProps}
       data-next-up-card
+      data-flip-key={show.tmdbId}
       className="press-card flex select-none flex-col overflow-hidden rounded-lg border border-gray-800 bg-surface [-webkit-touch-callout:none] [-webkit-user-select:none]"
     >
       <div className="relative">
@@ -60,7 +65,7 @@ function WatchingCard({
           href={href}
           prefetch={false}
           draggable={false}
-          aria-label={`${show.title} ${label}`}
+          aria-label={`${show.title} ${label}${upcoming ? `, ${upcoming.label}` : ""}`}
           className="block [-webkit-user-drag:none]"
         >
           <EpisodeArt
@@ -70,28 +75,30 @@ function WatchingCard({
             sizes={WATCHING_IMAGE_SIZES}
           />
         </Link>
-        <button
-          onClick={() =>
-            onLog({
-              tmdbId: show.tmdbId,
-              mediaType: "tv",
-              title: show.title,
-              year: show.year,
-              season: show.next.seasonNumber,
-              episode: show.next.episodeNumber,
-              episodeName: show.next.name,
-              airDate: show.next.airDate,
-              progress: {
-                watched: show.watched,
-                seasonEpisodeCounts: show.seasonEpisodeCounts,
-              },
-            })
-          }
-          aria-label={`Log ${label}`}
-          className="absolute bottom-2 right-2 z-10 flex h-10 w-10 items-center justify-center rounded-full glass-on-image text-white press-grow"
-        >
-          <CheckIcon strokeWidth={2.5} className="h-5 w-5" />
-        </button>
+        {!upcoming && (
+          <button
+            onClick={() =>
+              onLog({
+                tmdbId: show.tmdbId,
+                mediaType: "tv",
+                title: show.title,
+                year: show.year,
+                season: show.next.seasonNumber,
+                episode: show.next.episodeNumber,
+                episodeName: show.next.name,
+                airDate: show.next.airDate,
+                progress: {
+                  watched: show.watched,
+                  seasonEpisodeCounts: show.seasonEpisodeCounts,
+                },
+              })
+            }
+            aria-label={`Log ${label}`}
+            className="absolute bottom-2 right-2 z-10 flex h-10 w-10 items-center justify-center rounded-full glass-on-image text-white press-grow"
+          >
+            <CheckIcon strokeWidth={2.5} className="h-5 w-5" />
+          </button>
+        )}
       </div>
       <Link
         href={href}
@@ -109,7 +116,11 @@ function WatchingCard({
             {label}
           </span>
         </p>
-        <p className="truncate text-xs text-gray-300">{episodeName}</p>
+        <p
+          className={`truncate text-xs ${upcoming ? "text-gray-500" : "text-gray-300"}`}
+        >
+          {episodeName}
+        </p>
       </Link>
       {/* For screen readers (swipe or browse to it); not a tab stop. */}
       <button
@@ -220,6 +231,11 @@ export default function Watching({
   }
 
   const visible = shows.filter((s) => !removed.has(s.tmdbId));
+  // A card arriving (a watchlist add from Discover's season card, a bump)
+  // eases in at its place and the others slide to theirs; one leaving lets
+  // the rest slide up (lib/client/flipList; none under reduced motion).
+  const grid = useRef<HTMLDivElement>(null);
+  useFlipList(grid, visible.map((s) => s.tmdbId).join(","));
 
   return (
     <Page>
@@ -248,7 +264,7 @@ export default function Watching({
               })}
             />
           ) : (
-            <div className={WATCHING_GRID_CLASS}>
+            <div ref={grid} className={WATCHING_GRID_CLASS}>
               {visible.map((show) => (
                 <WatchingCard
                   key={show.tmdbId}

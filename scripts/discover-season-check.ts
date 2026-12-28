@@ -79,6 +79,14 @@ console.log("which season items get the wide card");
   );
 }
 
+console.log("a watchlisted show's card: near air day only");
+{
+  const { watchlistCardDue, WATCHLIST_CARD_DAYS } = discover;
+  check(`within ${WATCHLIST_CARD_DAYS} days ahead`, WATCHLIST_CARD_DAYS === 7 && watchlistCardDue("2027-01-01", TODAY) && !watchlistCardDue("2027-01-02", TODAY));
+  check("…or behind", watchlistCardDue("2026-12-18", TODAY) && !watchlistCardDue("2026-12-17", TODAY));
+  check("no date: never", !watchlistCardDue(null, TODAY));
+}
+
 console.log("the date on the card");
 {
   check("ahead: 'Jan 12' (no year inside the window)", premiereLabel("2027-01-12", TODAY) === "Jan 12", premiereLabel("2027-01-12", TODAY));
@@ -219,7 +227,7 @@ console.log("end to end: discoverRowDetailed (index + stubbed TMDB)");
   // The first composition warms the TMDB memo; the second is the full row.
   await discoverRowDetailed(ctx());
   forgetDiscoverRow(V);
-  const r = await discoverRowDetailed(ctx({ watchlist: [1], bumped: [] }));
+  const r = await discoverRowDetailed(ctx({ watchlist: [], bumped: [] }));
   const ids = r.items.map((i) => i.tmdbId);
   const by = (id: number) => r.items.find((i) => i.tmdbId === id);
   check("composed", r.mode === "composed" || r.mode === "partial", r.mode);
@@ -228,9 +236,19 @@ console.log("end to end: discoverRowDetailed (index + stubbed TMDB)");
   check("S1 not finished: a plain poster", by(3)?.season?.wide === false, by(3)?.season);
   check("S2 out today, S1 finished: wide, 'Out today'", by(4)?.season?.wide === true && by(4)?.season?.dateLabel === "Out today", by(4)?.season);
   check("wide cards first, by premiere (today, Dec 28, Jan 12), then the poster", ids.join() === "4,2,1,3", ids);
-  check("serve-time state: on the watchlist", by(1)?.onWatchlist === true && by(2)?.onWatchlist === false, [by(1), by(2)]);
-  const bumped = await discoverRowDetailed(ctx({ watchlist: [1], bumped: [1] }));
-  check("a bumped show's card is dropped when the row is served (same cached row)", bumped.mode === "cached" && !bumped.items.some((i) => i.tmdbId === 1), bumped.items.map((i) => i.tmdbId));
+  check("serve-time state: not on the watchlist", by(1)?.onWatchlist === false && by(2)?.onWatchlist === false, [by(1), by(2)]);
+  // On the watchlist: a card only near air day (a week either way) and only
+  // without a Next up card (a recent add has one, upcoming or not).
+  const wl = await discoverRowDetailed(ctx({ watchlist: [1, 2] }));
+  const wlBy = (id: number) => wl.items.find((i) => i.tmdbId === id);
+  check("on the watchlist, premiere 18 days out: no card (same cached row)", wl.mode === "cached" && !wlBy(1), wl.items.map((i) => i.tmdbId));
+  check("on the watchlist, premiere 3 days out, not in Next up: the card, with Bump next's state", wlBy(2)?.onWatchlist === true, wlBy(2));
+  const wlGrid = await discoverRowDetailed(ctx({ watchlist: [2], onGrid: [2] }));
+  check("…but not when it has a Next up card (a recent add)", !wlGrid.items.some((i) => i.tmdbId === 2));
+  const wlToday = await discoverRowDetailed(ctx({ watchlist: [4] }));
+  check("on the watchlist, out today (the week after counts): the card", wlToday.items.some((i) => i.tmdbId === 4));
+  const bumped = await discoverRowDetailed(ctx({ watchlist: [2], bumped: [2] }));
+  check("a bumped show's card is dropped when the row is served (same cached row)", bumped.mode === "cached" && !bumped.items.some((i) => i.tmdbId === 2), bumped.items.map((i) => i.tmdbId));
   check("a plain season poster carries no button state", by(3)?.onWatchlist === undefined);
 
   dismissDiscoverSeason(V, 2, 2);
@@ -241,6 +259,20 @@ console.log("end to end: discoverRowDetailed (index + stubbed TMDB)");
   const onGrid = await discoverRowDetailed(ctx({ onGrid: [4] }));
   check("a show on the Next up grid is left out, wide or not", !onGrid.items.some((i) => i.tmdbId === 4));
   s.close();
+}
+
+console.log("the card leaves when the show gets a Next up card (source)");
+{
+  const fs = await import("node:fs");
+  const strip = (f: string) => fs.readFileSync(new URL(f, import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+  const row = strip("../src/components/DiscoverRow.tsx");
+  check("a season card's successful add makes it leave, with an Undo", /if \(!on && now && show\.season\?\.wide\) \{\s*leave\(id\);[\s\S]*?label: "Undo"/.test(row));
+  check("…a bump too", /if \(on\) \{\s*leave\(id\);[\s\S]*?"Bumped into Next up"/.test(row));
+  check("Dismiss and Not interested fold away through the same leave()", (row.match(/leave\(show\.tmdbId\)/g) ?? []).length === 2);
+  check("leaving: width, margin and opacity transition, none under reduced motion", /transition-\[width,margin,opacity\][^`]*motion-reduce:transition-none/.test(row) && /if \(reducedMotion\(\)\) return hide\(\);/.test(row));
+  const flip = strip("../src/lib/client/flipList.ts");
+  check("Next up's FLIP: nothing on first render or under reduced motion", /if \(!before \|\| reducedMotion\(\)/.test(flip));
+  check("…and Next up uses it", /useFlipList\(grid,/.test(strip("../src/components/Watching.tsx")));
 }
 
 if (failures > 0) {

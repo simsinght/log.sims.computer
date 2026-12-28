@@ -15,9 +15,12 @@ import {
   WATCHING_MAX_CARDS,
   WATCHING_MAX_NEXT_LOOKUPS,
   WATCHING_STALE_DAYS,
-  NEXT_UP_FRESH_DAYS,
+  NEXT_UP_WATCHING_FIRST,
+  UPCOMING_HIGHEST,
   WATCHLIST_ADD_DAYS,
   WATCHLIST_ADD_MAX,
+  arrangeNextUp,
+  placeUpcoming,
   lastDatedTvWatches,
   NEXT_UP_FLOOR,
   floorPool,
@@ -217,8 +220,8 @@ console.log("Next up: the floor of four (shows started long ago)");
     const { calls, lookup } = stubLookup(new Set(caughtUp));
     let poolAsked = 0;
     const cards = await pickNextUpCards(
-      natural.map((id) => item(id)),
-      lookup,
+      natural.map((id) => ({ item: item(id), group: "watching" as const })),
+      (c) => lookup(c.item),
       () => {
         poolAsked++;
         return floorPool(poolItems, old, new Set(taken));
@@ -312,13 +315,16 @@ console.log("Next up: recent watchlist adds");
   const recent = recentInProgress(inProgress, last, NOW);
   check("Edgerunners is not 'in progress lately' (its last watch is past 180 days): why it was missing", !recent.some((r) => r.tmdbId === EDGE) && inProgress.some((r) => r.tmdbId === EDGE));
   const order = nextUpCandidates(recent, last, adds, NOW);
-  const o = order.map((c) => `${c.item.tmdbId}${c.fromWatchlist ? "w" : ""}`).join(",");
-  check(`order: logged this week (${NEXT_UP_FRESH_DAYS} d), then the ${WATCHLIST_ADD_MAX} newest adds, then older logged`, o === `16,1,${EDGE}w,10w,11w,2`, o);
-  check("cap: at most 3 adds (12, the 4th newest, left out)", !order.some((c) => c.item.tmdbId === 12));
-  check("dedupe: a show both added and logged this week appears once, as logged", order.filter((c) => c.item.tmdbId === 16).length === 1 && !order.find((c) => c.item.tmdbId === 16)!.fromWatchlist);
-  check("an add never outranks a show logged this week", order.findIndex((c) => c.fromWatchlist) > order.findIndex((c) => c.item.tmdbId === 1));
+  const tag = { watching: "", bumped: "b", add: "w" } as const;
+  const o = order.map((c) => `${c.item.tmdbId}${tag[c.group]}`).join(",");
+  check(
+    `order: the ${NEXT_UP_WATCHING_FIRST} most recently watched, then the newest adds (up to ${WATCHLIST_ADD_MAX} cards, two spare looked up), then the rest`,
+    NEXT_UP_WATCHING_FIRST === 3 && WATCHLIST_ADD_MAX === 4 && o === `16,1,2,${EDGE}w,10w,11w,12w`,
+    o,
+  );
+  check("a show logged since it was added is being watched, not an add (16)", order.find((c) => c.item.tmdbId === 16)?.group === "watching");
   const older = nextUpCandidates(recent, last, [{ ...adds.find((a) => a.tmdbId === 10)!, tmdbId: 2 }], NOW);
-  check("an add of a show logged long ago (but within 180 d) moves up to the adds, once", older.map((c) => c.item.tmdbId).join() === "16,1,2" && older[2].fromWatchlist);
+  check("an add of a show logged before it was added is an add, once", older.map((c) => `${c.item.tmdbId}${tag[c.group]}`).join() === "16,1,2w", older.map((c) => c.item.tmdbId));
   check("future-dated adds are ignored", nextUpCandidates<{ tmdbId: number }>([], new Map(), [{ ...adds[0], addedMs: NOW + 3 * DAY }], NOW).length === 0);
   // The cards: S2E1 for Edgerunners (S1 all seen), S1E1 for a never-watched add.
   const season = (n: number, count: number) => ({ seasonNumber: n, episodes: Array.from({ length: count }, (_, i) => ({ episodeNumber: i + 1, name: `E${i + 1}`, airDate: "2025-01-01" })) });
@@ -330,6 +336,46 @@ console.log("Next up: recent watchlist adds");
   const unaired = pickNextEpisode([{ seasonNumber: 1, episodeNumber: 0 }], [{ seasonNumber: 1, episodes: [{ episodeNumber: 1, name: "E1", airDate: "2027-03-01" }] }], "2026-12-06");
   check("…but not one that hasn't aired (no card)", unaired === null);
   check("addedMs parsed", edge.addedMs === ms(ago(0, 2)));
+}
+
+console.log("Next up: places (arrangeNextUp, placeUpcoming)");
+{
+  type C = { id: string; up?: boolean };
+  const w = (id: string) => ({ group: "watching" as const, card: { id } });
+  const a = (id: string, up = false) => ({ group: "add" as const, card: { id, up } });
+  const b = (id: string, up = false) => ({ group: "bumped" as const, card: { id, up } });
+  const order = (cs: C[]) => cs.map((c) => c.id + (c.up ? "*" : "")).join(",");
+  const place = (found: { group: "watching" | "add" | "bumped"; card: C }[]) =>
+    placeUpcoming(arrangeNextUp(found), (c) => !!c.up).slice(0, WATCHING_MAX_CARDS);
+  check(
+    "three watched first, then bumped, then up to 4 adds, then the other watched; cap 8",
+    order(place([w("w1"), w("w2"), w("w3"), b("b1"), a("a1"), a("a2"), a("a3"), a("a4"), a("a5"), w("w4"), w("w5")])) === "w1,w2,w3,b1,a1,a2,a3,a4",
+  );
+  check("the owner's case: 4 watched, a new upcoming add goes 4th (5 cards)", order(place([w("w1"), w("w2"), w("w3"), a("cse", true), w("w4")])) === "w1,w2,w3,cse*,w4");
+  check("bumped shows don't count against the 4 adds", order(place([b("b1"), b("b2"), a("a1"), a("a2"), a("a3"), a("a4")])) === "b1,b2,a1,a2,a3,a4");
+  check(`an upcoming card is never above place ${UPCOMING_HIGHEST}: watchable cards move up past it`, UPCOMING_HIGHEST === 3 && order(place([w("w1"), a("u", true), a("a1"), a("a2")])) === "w1,a1,u*,a2");
+  check("…a bumped upcoming show too", order(place([b("u", true), a("a1"), a("a2")])) === "a1,a2,u*");
+  check("…two upcoming in a row wait together", order(place([a("u1", true), a("u2", true), w("w1"), a("a1")])) === "w1,a1,u1*,u2*");
+  check("…with too few watchable cards it sits as high as it must (no empty places)", order(place([a("u", true), a("a1")])) === "a1,u*" && order(place([a("u", true)])) === "u*");
+  check("…never moved when it is already low enough", order(place([w("w1"), w("w2"), a("u", true)])) === "w1,w2,u*");
+}
+
+console.log("Next up: upcoming episodes (pickUpcomingEpisode, upcomingLabel)");
+{
+  const { pickUpcomingEpisode, upcomingLabel } = await import("../src/lib/nextEpisode.ts");
+  const s1 = Array.from({ length: 8 }, (_, i) => ({ seasonNumber: 1, episodeNumber: i + 1 }));
+  const listed = [{ seasonNumber: 2, episodes: [{ episodeNumber: 1, name: "Premiere", airDate: "2027-01-24" }, { episodeNumber: 2, name: "Two", airDate: "2027-01-31" }] }];
+  const u = pickUpcomingEpisode(s1, listed, null);
+  check("S1 watched, S2 listed with dates: S2E1 with its name and date", u?.seasonNumber === 2 && u.episodeNumber === 1 && u.name === "Premiere" && u.airDate === "2027-01-24", u);
+  const v = pickUpcomingEpisode(s1, [], { season: 2, episode: 1, airDate: "2027-01-24" });
+  check("S2 not listed yet: TMDB's next scheduled episode", v?.seasonNumber === 2 && v.episodeNumber === 1 && v.airDate === "2027-01-24", v);
+  check("nothing scheduled: none (no card)", pickUpcomingEpisode(s1, [], null) === null);
+  const scratch = pickUpcomingEpisode([{ seasonNumber: 1, episodeNumber: 0 }], [{ seasonNumber: 1, episodes: [{ episodeNumber: 1, name: "Pilot", airDate: "2027-03-01" }] }], null);
+  check("a never-watched add whose S1 hasn't aired: S1E1", scratch?.seasonNumber === 1 && scratch.episodeNumber === 1, scratch);
+  check("a scheduled episode already watched: none", pickUpcomingEpisode(s1, [], { season: 1, episode: 8, airDate: null }) === null);
+  check("label: 'Upcoming · Jan 24'", upcomingLabel("2027-01-24", "2026-12-27") === "Upcoming · Jan 24", upcomingLabel("2027-01-24", "2026-12-27"));
+  check("label far ahead in another year: with the year", upcomingLabel("2027-06-01", "2026-12-27") === "Upcoming · Jun 1, 2027");
+  check("label with no date: 'Upcoming · date TBA'", upcomingLabel(null, "2026-12-27") === "Upcoming · date TBA");
 }
 
 if (failures > 0) {

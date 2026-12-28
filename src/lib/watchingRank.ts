@@ -33,10 +33,12 @@ export const WATCHING_STALE_DAYS = 180;
 
 /** Watchlist adds this recent bubble into Next up (by the listItem's addedAt). */
 export const WATCHLIST_ADD_DAYS = 30;
-/** At most this many of them, so the watchlist is never dumped in. */
-export const WATCHLIST_ADD_MAX = 3;
-/** Shows logged within this many days always come before watchlist adds. */
-export const NEXT_UP_FRESH_DAYS = 7;
+/** At most this many of them, so the watchlist is never dumped in (bumped shows don't count). */
+export const WATCHLIST_ADD_MAX = 4;
+/** Next up's first slots: the shows being watched, most recently watched first. */
+export const NEXT_UP_WATCHING_FIRST = 3;
+/** An upcoming (not yet aired) card is never higher than this place (1-based). */
+export const UPCOMING_HIGHEST = 3;
 
 const DAY_MS = 86_400_000;
 
@@ -135,21 +137,23 @@ export function bumpedShows<T extends { tmdbId: number; nextUpBumpedMs?: number 
   return [...by.values()].sort((a, b) => (b.nextUpBumpedMs ?? 0) - (a.nextUpBumpedMs ?? 0) || a.tmdbId - b.tmdbId);
 }
 
+/** Where a Next up candidate came from: it decides its place and whether it may be upcoming. */
+export type NextUpGroup = "watching" | "bumped" | "add";
+
 /**
- * Next up's candidates in order, each once:
- *  0. watchlist shows the user bumped ("Bump next"), most recently bumped
- *     first (bumpedShows), whatever their last watch or add date; a show
- *     never watched starts at S1E1, like a watchlist add;
- *  1. in-progress shows logged within NEXT_UP_FRESH_DAYS (most recent first);
- *  2. shows added to the watchlist within WATCHLIST_ADD_DAYS, newest add
- *     first, at most WATCHLIST_ADD_MAX (whether watched before or not);
- *  3. the other in-progress shows (logged within WATCHING_STALE_DAYS).
- * `recent` is recentInProgress's result; `adds` the watchlist adds (any
- * order); `bumped` bumpedShows' result. A show both recently logged and
- * recently added is a (1); a bumped show is a (0) only; one in (2) is not
- * repeated in (3). Once a watchlist show is logged, it is a (1) by the
- * normal rule (the log drops the bump). A bumped show whose next episode
- * hasn't aired makes no card (the lookup answers null), as any other.
+ * Next up's candidates, each once, in the order they are looked up:
+ *  - "watching": in-progress shows logged within WATCHING_STALE_DAYS, most
+ *    recently watched first (recentInProgress), the first
+ *    NEXT_UP_WATCHING_FIRST of them first;
+ *  - "bumped": watchlist shows the user bumped ("Bump next"), most recently
+ *    bumped first (bumpedShows), whatever their dates or the add cap;
+ *  - "add": shows put on the watchlist within WATCHLIST_ADD_DAYS (not in the
+ *    future), newest add first, a couple more than WATCHLIST_ADD_MAX (the
+ *    cap counts cards, and an add with nothing to show makes none); one
+ *    logged since it was added is "watching" instead (it is being watched);
+ *  - the rest of "watching".
+ * A show is in one group: bumped, else add, else watching. The cards'
+ * order is arrangeNextUp's.
  */
 export function nextUpCandidates<T extends { tmdbId: number }>(
   recent: T[],
@@ -157,27 +161,64 @@ export function nextUpCandidates<T extends { tmdbId: number }>(
   adds: (T & { addedMs: number })[],
   nowMs: number,
   bumped: T[] = [],
-): { item: T; fromWatchlist: boolean }[] {
-  const freshCut = nowMs - NEXT_UP_FRESH_DAYS * DAY_MS;
-  const first = bumped.filter((b, i) => bumped.findIndex((x) => x.tmdbId === b.tmdbId) === i);
-  const taken = new Set(first.map((b) => b.tmdbId));
-  const fresh = recent.filter((r) => !taken.has(r.tmdbId) && (lastWatched.get(r.tmdbId) ?? 0) >= freshCut);
-  for (const r of fresh) taken.add(r.tmdbId);
+): { item: T; group: NextUpGroup }[] {
+  const seen = new Set<number>();
+  const first = bumped.filter((b) => !seen.has(b.tmdbId) && seen.add(b.tmdbId));
   const since = watchlistAddsSinceMs(nowMs);
   const picked: T[] = [];
   for (const a of [...adds].sort((x, y) => y.addedMs - x.addedMs || x.tmdbId - y.tmdbId)) {
-    if (picked.length >= WATCHLIST_ADD_MAX) break;
-    if (a.addedMs < since || a.addedMs > nowMs + DAY_MS || taken.has(a.tmdbId)) continue;
-    taken.add(a.tmdbId);
+    if (picked.length >= WATCHLIST_ADD_MAX + 2) break;
+    if (a.addedMs < since || a.addedMs > nowMs + DAY_MS || seen.has(a.tmdbId)) continue;
+    if ((lastWatched.get(a.tmdbId) ?? 0) > a.addedMs) continue;
+    seen.add(a.tmdbId);
     picked.push(a);
   }
-  const older = recent.filter((r) => !taken.has(r.tmdbId));
+  const watching = recent.filter((r) => !seen.has(r.tmdbId) && seen.add(r.tmdbId));
   return [
-    ...first.map((item) => ({ item, fromWatchlist: true })),
-    ...fresh.map((item) => ({ item, fromWatchlist: false })),
-    ...picked.map((item) => ({ item, fromWatchlist: true })),
-    ...older.map((item) => ({ item, fromWatchlist: false })),
+    ...watching.slice(0, NEXT_UP_WATCHING_FIRST).map((item) => ({ item, group: "watching" as const })),
+    ...first.map((item) => ({ item, group: "bumped" as const })),
+    ...picked.map((item) => ({ item, group: "add" as const })),
+    ...watching.slice(NEXT_UP_WATCHING_FIRST).map((item) => ({ item, group: "watching" as const })),
   ];
+}
+
+/**
+ * The cards in their places, from the looked-up candidates (`found`, in
+ * candidate order, caught-up ones already dropped): the first
+ * NEXT_UP_WATCHING_FIRST "watching" cards, then the bumped ones, then at
+ * most WATCHLIST_ADD_MAX "add" cards, then the other "watching" cards. Not
+ * cut to the cap yet (the floor and placeUpcoming come first).
+ */
+export function arrangeNextUp<C>(found: { group: NextUpGroup; card: C }[]): C[] {
+  const of = (g: NextUpGroup) => found.filter((f) => f.group === g).map((f) => f.card);
+  const watching = of("watching");
+  return [
+    ...watching.slice(0, NEXT_UP_WATCHING_FIRST),
+    ...of("bumped"),
+    ...of("add").slice(0, WATCHLIST_ADD_MAX),
+    ...watching.slice(NEXT_UP_WATCHING_FIRST),
+  ];
+}
+
+/**
+ * Keeps every upcoming (not yet aired) card at UPCOMING_HIGHEST or lower:
+ * an upcoming card that would sit higher waits while the next watchable
+ * cards move up past it, keeping everyone's order otherwise. With too few
+ * watchable cards to fill the places above, it sits as high as it must
+ * (no empty places).
+ */
+export function placeUpcoming<C>(cards: C[], upcoming: (c: C) => boolean): C[] {
+  const out: C[] = [];
+  const waiting: C[] = [];
+  const flush = () => {
+    while (waiting.length > 0 && out.length >= UPCOMING_HIGHEST - 1) out.push(waiting.shift() as C);
+  };
+  for (const c of cards) {
+    if (upcoming(c) && out.length < UPCOMING_HIGHEST - 1) waiting.push(c);
+    else out.push(c);
+    flush();
+  }
+  return [...out, ...waiting];
 }
 
 /** Next up never shows fewer than this many cards while there are shows to fill it. */
@@ -215,33 +256,48 @@ export function floorPool<T extends { tmdbId: number; watchedEpisodes: unknown[]
 }
 
 /**
- * Next up's cards: pickWatchingCards over the candidates, then, only when
- * that gives fewer than NEXT_UP_FLOOR, cards from `pool()` (floorPool, called
- * only then) appended until there are NEXT_UP_FLOOR, never past the cap and
- * never reordering the cards above. A pool show is looked up only while a
- * card is still missing (as many at once as are missing), and all lookups
- * together stay within WATCHING_MAX_NEXT_LOOKUPS.
+ * Next up's cards: the candidates (nextUpCandidates) looked up in order,
+ * WATCHING_FIRST_WAVE at once, then up to WATCHING_MAX_NEXT_LOOKUPS in all
+ * when that left the grid short or found fewer than
+ * NEXT_UP_WATCHING_FIRST "watching" cards; placed by arrangeNextUp; then,
+ * only when that gives fewer than NEXT_UP_FLOOR, cards from `pool()`
+ * (floorPool, called only then) appended until there are NEXT_UP_FLOOR,
+ * looked up one missing card at a time within the same lookup ceiling;
+ * then placeUpcoming, then the cap of WATCHING_MAX_CARDS.
  */
 export async function pickNextUpCards<T, P, C>(
-  candidates: T[],
-  lookup: (item: T) => Promise<C | null>,
+  candidates: { item: T; group: NextUpGroup }[],
+  lookup: (c: { item: T; group: NextUpGroup }) => Promise<C | null>,
   pool: () => P[],
   poolLookup: (item: P) => Promise<C | null>,
+  upcoming: (c: C) => boolean = () => false,
 ): Promise<C[]> {
   let lookups = 0;
-  const cards = await pickWatchingCards(candidates, (item) => {
-    lookups++;
-    return lookup(item);
-  });
-  if (cards.length >= NEXT_UP_FLOOR) return cards;
-  const rest = pool();
-  let at = 0;
-  while (cards.length < NEXT_UP_FLOOR && at < rest.length && lookups < WATCHING_MAX_NEXT_LOOKUPS) {
-    const n = Math.min(NEXT_UP_FLOOR - cards.length, rest.length - at, WATCHING_MAX_NEXT_LOOKUPS - lookups);
-    const wave = rest.slice(at, at + n);
-    at += n;
-    lookups += n;
-    for (const c of await Promise.all(wave.map(poolLookup))) if (c !== null) cards.push(c);
+  const found: { group: NextUpGroup; card: C }[] = [];
+  const run = async (slice: { item: T; group: NextUpGroup }[]) => {
+    lookups += slice.length;
+    const cards = await Promise.all(slice.map(lookup));
+    slice.forEach((c, i) => {
+      const card = cards[i];
+      if (card !== null) found.push({ group: c.group, card });
+    });
+  };
+  await run(candidates.slice(0, WATCHING_FIRST_WAVE));
+  const watchingFound = () => found.filter((f) => f.group === "watching").length;
+  if (arrangeNextUp(found).length < WATCHING_MAX_CARDS || watchingFound() < NEXT_UP_WATCHING_FIRST) {
+    await run(candidates.slice(WATCHING_FIRST_WAVE, WATCHING_MAX_NEXT_LOOKUPS));
   }
-  return cards.slice(0, WATCHING_MAX_CARDS);
+  const cards = arrangeNextUp(found);
+  if (cards.length < NEXT_UP_FLOOR) {
+    const rest = pool();
+    let at = 0;
+    while (cards.length < NEXT_UP_FLOOR && at < rest.length && lookups < WATCHING_MAX_NEXT_LOOKUPS) {
+      const n = Math.min(NEXT_UP_FLOOR - cards.length, rest.length - at, WATCHING_MAX_NEXT_LOOKUPS - lookups);
+      const wave = rest.slice(at, at + n);
+      at += n;
+      lookups += n;
+      for (const c of await Promise.all(wave.map(poolLookup))) if (c !== null) cards.push(c);
+    }
+  }
+  return placeUpcoming(cards, upcoming).slice(0, WATCHING_MAX_CARDS);
 }

@@ -86,13 +86,29 @@ const agent = {
 };
 
 // TMDB: every show has two seasons of 8 aired episodes, except show 50,
-// whose first season airs next year (nothing to offer yet).
+// whose first season airs next year, and show 60 (the owner's case: S1
+// aired, S2 premiering 2027-01-24).
 globalThis.fetch = (async (input: string | URL) => {
   const p = new URL(String(input)).pathname.replace(/^\/3/, "");
   const json = (v: unknown) => new Response(JSON.stringify(v), { status: 200, headers: { "content-type": "application/json" } });
   let m = /^\/tv\/(\d+)$/.exec(p);
   if (m) {
     const future = m[1] === "50";
+    if (m[1] === "60") {
+      return json({
+        id: 60,
+        name: "Show 60",
+        first_air_date: "2025-02-01",
+        poster_path: "/p.jpg",
+        backdrop_path: "/b.jpg",
+        seasons: [
+          { season_number: 1, episode_count: 8, name: "Season 1", air_date: "2025-02-01" },
+          { season_number: 2, episode_count: 8, name: "Season 2", air_date: "2027-01-24" },
+        ],
+        last_episode_to_air: { season_number: 1, episode_number: 8, air_date: "2025-03-20" },
+        next_episode_to_air: { season_number: 2, episode_number: 1, air_date: "2027-01-24" },
+      });
+    }
     return json({
       id: Number(m[1]),
       name: `Show ${m[1]}`,
@@ -104,9 +120,10 @@ globalThis.fetch = (async (input: string | URL) => {
   }
   m = /^\/tv\/(\d+)\/season\/(\d+)$/.exec(p);
   if (m) {
-    const future = m[1] === "50";
+    const future = m[1] === "50" || (m[1] === "60" && m[2] === "2");
+    const when = m[1] === "60" ? "2027-01-24" : "2027-03-01";
     return json({
-      episodes: Array.from({ length: 8 }, (_, i) => ({ id: 1000 + i, episode_number: i + 1, name: `E${i + 1}`, air_date: future ? "2027-03-01" : "2020-01-01" })),
+      episodes: Array.from({ length: 8 }, (_, i) => ({ id: 1000 + i, episode_number: i + 1, name: `E${i + 1}`, air_date: future ? when : "2020-01-01" })),
     });
   }
   m = /^\/tv\/(\d+)\/season\/(\d+)\/episode\/(\d+)$/.exec(p);
@@ -236,18 +253,19 @@ console.log("Discover's add for a finished show: fromWatched");
 console.log("Next up order (nextUpCandidates)");
 {
   type I = { tmdbId: number; nextUpBumpedMs?: number };
-  const last = new Map<number, number>([[10, NOW - DAY], [11, NOW - 3 * DAY], [12, NOW - 40 * DAY]]);
-  const recent: I[] = [{ tmdbId: 10 }, { tmdbId: 11 }, { tmdbId: 12 }];
+  const last = new Map<number, number>([[10, NOW - DAY], [11, NOW - 3 * DAY], [12, NOW - 40 * DAY], [13, NOW - 50 * DAY]]);
+  const recent: I[] = [{ tmdbId: 10 }, { tmdbId: 11 }, { tmdbId: 12 }, { tmdbId: 13 }];
   const adds = [{ tmdbId: 20, addedMs: NOW - 2 * DAY }];
   const bumped = bumpedShows<I>(
     [{ tmdbId: 30, nextUpBumpedMs: NOW - 5 * DAY }, { tmdbId: 11, nextUpBumpedMs: NOW - DAY }],
     [{ tmdbId: 31, nextUpBumpedMs: NOW - 2 * DAY }, { tmdbId: 30, nextUpBumpedMs: NOW - 5 * DAY }],
   );
   check("bumpedShows: most recently bumped first, each once", bumped.map((b) => b.tmdbId).join() === "11,31,30", bumped);
+  const tag = { watching: "", bumped: "b", add: "w" } as const;
   const order = nextUpCandidates<I>(recent, last, adds, NOW, bumped);
-  const o = order.map((c) => `${c.item.tmdbId}${c.fromWatchlist ? "w" : ""}`).join(",");
-  check("bumped first (as watchlist starts), then this week, the adds, the rest; each once", o === "11w,31w,30w,10,20w,12", o);
-  check("no bumps: as before", nextUpCandidates<I>(recent, last, adds, NOW).map((c) => c.item.tmdbId).join() === "10,11,20,12");
+  const o = order.map((c) => `${c.item.tmdbId}${tag[c.group]}`).join(",");
+  check("the 3 most recently watched first, then bumped (newest bump first), the adds, the rest; each once", o === "10,12,13,11b,31b,30b,20w", o);
+  check("no bumps: watched 3, the add, the rest", nextUpCandidates<I>(recent, last, adds, NOW).map((c) => `${c.item.tmdbId}${tag[c.group]}`).join() === "10,11,12,20w,13");
 }
 
 console.log("Next up cards (watchingFrom, TMDB stubbed)");
@@ -262,7 +280,7 @@ console.log("Next up cards (watchingFrom, TMDB stubbed)");
     watchedEpisodes: [{ seasonNumber: 1, episodeNumber: 1 }],
     ...extra,
   });
-  const ids = (r: { shows: { tmdbId: number }[] }) => r.shows.map((s) => s.tmdbId).join(",");
+  const ids = (r: { shows: { tmdbId: number; upcoming?: unknown }[] }) => r.shows.map((s) => `${s.tmdbId}${s.upcoming ? "*" : ""}`).join(",");
   const last = new Map<number, number>([[10, NOW - DAY], [11, NOW - 2 * DAY], [12, NOW - 3 * DAY], [13, NOW - 4 * DAY]]);
   const items = [10, 11, 12, 13].map((id) => cw(id));
   // 40: on the watchlist since a year ago, never watched, bumped. 41:
@@ -271,7 +289,7 @@ console.log("Next up cards (watchingFrom, TMDB stubbed)");
   const b40 = { ...cw(40, { watchedEpisodes: [], nextUpBumpedMs: NOW - DAY }), addedMs: old };
   const b41 = cw(41, { nextUpBumpedMs: NOW - 2 * DAY });
   const r = await watchingFrom([...items, b41], last, NOW, [b40, { ...b41, addedMs: old }], () => last);
-  check("bumped shows lead Next up, newest bump first, then this week's", ids(r).startsWith("40,41,10,11"), ids(r));
+  check("bumped shows right after the 3 most recently watched, newest bump first", ids(r).startsWith("10,11,12,40,41,13"), ids(r));
   const c40 = r.shows.find((s) => s.tmdbId === 40);
   check("an unstarted bumped show starts at S1E1", c40?.next.seasonNumber === 1 && c40.next.episodeNumber === 1, c40?.next);
   const c41 = r.shows.find((s) => s.tmdbId === 41);
@@ -279,10 +297,25 @@ console.log("Next up cards (watchingFrom, TMDB stubbed)");
   check("the bumped ids are reported (for Discover's card)", JSON.stringify(r.bumpedTmdbIds?.sort()) === "[40,41]", r.bumpedTmdbIds);
   const b50 = { ...cw(50, { watchedEpisodes: [], nextUpBumpedMs: NOW }), addedMs: NOW - DAY };
   const r2 = await watchingFrom(items, last, NOW, [b50], () => last);
-  check("a bumped show with nothing aired makes no card (no 'upcoming' card), the rest as before", ids(r2) === "10,11,12,13", ids(r2));
+  check("a bumped show with nothing aired: an upcoming card (S1E1), after the watched three", ids(r2) === "10,11,12,50*,13", ids(r2));
+  check("…saying when", r2.shows.find((s) => s.tmdbId === 50)?.upcoming?.label === "Upcoming · Mar 1, 2027", r2.shows.find((s) => s.tmdbId === 50)?.upcoming);
   const hiddenAndBumped = { ...b40, nextUpHidden: true };
   const r3 = await watchingFrom(items, last, NOW, [hiddenAndBumped], () => last);
   check("hidden wins if a record somehow says both (never written by tvlog)", !r3.shows.some((s) => s.tmdbId === 40), ids(r3));
+
+  // The owner's case: four shows in progress; a finished-S1 show (watched
+  // two months ago) just put on the watchlist, S2 premieres Jan 24.
+  const s1 = Array.from({ length: 8 }, (_, i) => ({ seasonNumber: 1, episodeNumber: i + 1 }));
+  const cse = cw(60, { watchedEpisodes: s1 });
+  const lastWithCse = new Map([...last, [60, NOW - 60 * DAY]]);
+  const r4 = await watchingFrom([...items, cse], lastWithCse, NOW, [{ ...cse, addedMs: NOW - 3_600_000 }], () => lastWithCse);
+  check("owner's case: the new add is an upcoming S2E1 card in 4th place, 5 cards", ids(r4) === "10,11,12,60*,13", ids(r4));
+  const c60 = r4.shows.find((s) => s.tmdbId === 60);
+  check("…'Upcoming · Jan 24', S2E1", c60?.upcoming?.label === "Upcoming · Jan 24" && c60.next.seasonNumber === 2 && c60.next.episodeNumber === 1, c60);
+  const r5 = await watchingFrom([...items, cse], lastWithCse, NOW, [], () => lastWithCse);
+  check("…while the same show on Currently Watching, caught up, has no card (back on air day, as before)", !r5.shows.some((s) => s.tmdbId === 60), ids(r5));
+  const one = await watchingFrom([cw(10), cse], lastWithCse, NOW, [{ ...cse, addedMs: NOW - 3_600_000 }, { ...cw(70, { watchedEpisodes: [] }), addedMs: NOW - 2 * DAY }], () => lastWithCse);
+  check("never above 3rd: one show in progress, the upcoming add waits behind a watchable add", ids(one) === "10,70,60*", ids(one));
 }
 
 if (failures > 0) {
