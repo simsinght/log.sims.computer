@@ -57,6 +57,7 @@ import RatingButton from "@/components/RatingButton";
 import { airedEpisodeCounts, airedSeasonNumbers, airedWatchedPercent } from "@/lib/showLog";
 import { EyeIcon } from "@/components/ui/icons/EyeIcon";
 import { WatchedEye } from "@/components/WatchedMarkers";
+import { pickShowLogo } from "@/lib/showLogo";
 import { ratingFor } from "@/lib/ratingState";
 import { readingText } from "@/components/ui/text";
 
@@ -76,6 +77,17 @@ const showSectionHeading = `mb-2 ${sectionHeading}`;
  *   beside it (tap to enlarge), under a dim backdrop.
  */
 type ShowHeaderLayout = "backdrop" | "poster";
+
+/**
+ * The title as the show's own title art (its TMDB logo, src/lib/showLogo.ts)
+ * when it has one that reads on the dark page; else the text title. The h1
+ * stays (the logo is its image, alt = the title) and keeps its hold menu.
+ */
+const SHOW_TITLE_LOGO = true;
+// The logo's box: at most this tall, at most the title row's width (a wide
+// logo is shorter, a tall one capped here). Height is reserved from its
+// aspect ratio, so nothing moves when it loads.
+const TITLE_LOGO_MAX_HEIGHT = { poster: 60, backdrop: 64 } as const;
 const SHOW_HEADER_LAYOUT: ShowHeaderLayout = "poster";
 
 // Genres on the year line ("2023 · Crime · Drama"): at most this many. The
@@ -193,7 +205,7 @@ export default async function ShowPage({
 
   // The account state, the cast and (for a one-season show) the episodes are
   // independent; none of them may take the page down.
-  const [state, credits, inlineEpisodes, personFilter, rating] = await Promise.all([
+  const [state, credits, inlineEpisodes, personFilter, rating, logo] = await Promise.all([
     getShowWatchState(tmdbId, "show"),
     getShowCredits(tmdbId, show.creators).catch((err): ShowCredits => {
       console.error("[show] credits failed; rendering without them", {
@@ -227,6 +239,7 @@ export default async function ShowPage({
           },
         ),
     ratingFor(agent, { tmdbId, season: null, episode: null }),
+    SHOW_TITLE_LOGO ? pickShowLogo(show) : Promise.resolve(null),
   ]);
   const favorites = new Set(state.favorites);
   // Every aired regular episode logged (src/lib/fullyWatched.ts): the sheet
@@ -271,7 +284,7 @@ export default async function ShowPage({
       </Suspense>
     </div>
   );
-  const showTitle = (className: string) => (
+  const showTitle = (className: string, maxHeight: number) => (
     <CopyHold
       as="h1"
       label={show.title}
@@ -282,7 +295,24 @@ export default async function ShowPage({
       ]}
       className={className}
     >
-      {show.title}
+      {logo ? (
+        <span
+          className="relative block max-w-full"
+          style={{ aspectRatio: String(logo.aspectRatio), width: `min(100%, ${Math.round(maxHeight * logo.aspectRatio)}px)` }}
+        >
+          <Image
+            src={logo.url}
+            alt={show.title}
+            fill
+            sizes={`${Math.min(400, Math.round(maxHeight * logo.aspectRatio))}px`}
+            priority
+            draggable={false}
+            className={`object-contain object-left ${logo.invert ? "brightness-0 invert" : ""}`}
+          />
+        </span>
+      ) : (
+        show.title
+      )}
     </CopyHold>
   );
   // Level with the title's first line, at the column's right edge; the 44px
@@ -385,7 +415,7 @@ export default async function ShowPage({
           {layout === "backdrop" ? (
             <>
               <div className="flex gap-3">
-                {showTitle("min-w-0 flex-1 text-3xl font-bold leading-tight tracking-tight sm:text-4xl")}
+                {showTitle("min-w-0 flex-1 text-3xl font-bold leading-tight tracking-tight sm:text-4xl", TITLE_LOGO_MAX_HEIGHT.backdrop)}
                 {share}
               </div>
               <p className="mt-1 text-gray-400 empty:hidden" data-year-line>
@@ -419,7 +449,7 @@ export default async function ShowPage({
                 stack use the full width. */}
             <div className="min-w-0 flex-1">
               <div className="flex gap-3">
-                {showTitle("min-w-0 flex-1 text-2xl font-bold leading-tight tracking-tight sm:text-3xl")}
+                {showTitle("min-w-0 flex-1 text-2xl font-bold leading-tight tracking-tight sm:text-3xl", TITLE_LOGO_MAX_HEIGHT.poster)}
                 {share}
               </div>
               {/* The year, and on the same line, right-aligned, who you

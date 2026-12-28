@@ -531,6 +531,66 @@ export async function getShowDetail(id: number): Promise<ShowDetail> {
   );
 }
 
+/** One of a show's title logos (TMDB images.logos), a PNG. */
+export interface ShowLogoCandidate {
+  filePath: string;
+  aspectRatio: number;
+}
+
+interface TmdbLogoRaw {
+  file_path?: string;
+  aspect_ratio?: number;
+  iso_639_1?: string | null;
+  vote_average?: number;
+  width?: number;
+}
+
+const showLogosCache = new Map<string, Hot<ShowLogoCandidate[]>>();
+
+/**
+ * A show's title logos, best first: English, then the show's original
+ * language, then language-less ones; within each, the best voted, then the
+ * widest. PNGs only (the image optimizer won't take SVG). Its own request
+ * (`/tv/<id>/images`, cached a week fresh, a month at most), made only by
+ * the show page, `shared` so it never spends a guest's lookup allowance; not
+ * appended to the show detail, whose key every row and page shares (a new
+ * key there would refetch every cached show at once).
+ */
+export async function getShowLogoCandidates(show: {
+  tmdbId: number;
+  originalLanguage: string | null;
+}): Promise<ShowLogoCandidate[]> {
+  const langs = [...new Set(["en", show.originalLanguage ?? "en"])];
+  const path = `/tv/${show.tmdbId}/images?include_image_language=${[...langs, "null"].join(",")}`;
+  return tmdbCache().memo(
+    showLogosCache,
+    path,
+    path,
+    (r) => {
+      const logos = ((r as { logos?: TmdbLogoRaw[] }).logos ?? []).filter(
+        (l): l is TmdbLogoRaw & { file_path: string; aspect_ratio: number } =>
+          typeof l.file_path === "string" &&
+          /^\/[A-Za-z0-9]+\.png$/.test(l.file_path) &&
+          typeof l.aspect_ratio === "number" &&
+          l.aspect_ratio > 0,
+      );
+      const rank = (l: TmdbLogoRaw) => {
+        const i = langs.indexOf(l.iso_639_1 ?? "");
+        return i === -1 ? langs.length : i;
+      };
+      return logos
+        .sort(
+          (a, b) =>
+            rank(a) - rank(b) ||
+            (b.vote_average ?? 0) - (a.vote_average ?? 0) ||
+            (b.width ?? 0) - (a.width ?? 0),
+        )
+        .map((l) => ({ filePath: l.file_path, aspectRatio: l.aspect_ratio }));
+    },
+    { shared: true },
+  );
+}
+
 /**
  * getShowDetail for a show the viewer didn't ask about (the home's Friends
  * row: shows other people logged): the same cache entry, but fetched

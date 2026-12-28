@@ -68,6 +68,15 @@ export const POLICIES: { pattern: RegExp; name: string; policy: Policy }[] = [
     pattern: /^\/tv\/\d+\/season\/\d+\/episode\/\d+(\?append_to_response=credits)?$/,
     policy: { freshMs: 24 * HOUR, graceMs: 24 * HOUR },
   },
+  // A show's title logos (the show page's title art, src/lib/showLogo.ts),
+  // fetched only by the show page, per show: logos hardly ever change.
+  // The key carries the languages asked for (`en,<original>,null`; the
+  // commas are encoded in the key).
+  {
+    name: "tv-images",
+    pattern: /^\/tv\/\d+\/images\?include_image_language=[A-Za-z0-9%,]+$/,
+    policy: { freshMs: 7 * DAY, graceMs: 23 * DAY },
+  },
   // A show's (or one season's) cast and crew.
   {
     name: "tv-credits",
