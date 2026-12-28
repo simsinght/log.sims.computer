@@ -76,51 +76,45 @@ const showSectionHeading = `mb-2 ${sectionHeading}`;
 type ShowHeaderLayout = "backdrop" | "poster";
 const SHOW_HEADER_LAYOUT: ShowHeaderLayout = "poster";
 
-// Genres on the year line ("2023 · Crime · Drama"): at most this many, and
-// fewer when the line would pass its character budget (the eye counts as 2):
-// about one line of the line's 16px text beside the poster (258pt at a 402pt
-// phone) or across the page. Never fewer than one. A rough, measure-free
-// rule: it drops a genre rather than wrap in all but rare cases.
+// Genres on the year line ("2023 · Crime · Drama"): at most this many. The
+// line wraps when they don't fit.
 const YEAR_LINE_GENRES = 3;
-const YEAR_LINE_CHARS_BESIDE_POSTER = 34;
-const YEAR_LINE_CHARS_WIDE = 48;
-
-function yearLineGenres(year: string | null, genres: string[], markChars: number, budget: number): string[] {
-  const length = (n: number) =>
-    [year, ...genres.slice(0, n)].filter(Boolean).join(" · ").length + (markChars ? markChars + 3 : 0);
-  let n = Math.min(genres.length, YEAR_LINE_GENRES);
-  while (n > 1 && length(n) > budget) n--;
-  return genres.slice(0, n);
-}
 
 /**
- * The year line's text: year · genres · status. Should it wrap anyway, the
- * last part and the status wrap together (no dot left dangling, the mark
- * never alone).
+ * The year line's text: year · genres · status. It may wrap, but only before
+ * a dot (each "· part" holds together, so no line ends on a dot), and the
+ * status holds to the last part (the eye is never alone on a line).
  */
 function YearLine({
   year,
   genres,
   progress,
-  budget,
 }: {
   year: string | null;
   genres: string[];
   progress: ShowProgress | null;
-  budget: number;
 }) {
-  const markChars = !progress ? 0 : progress.kind === "watched" || progress.percent === null ? 2 : 3 + `${progress.percent}%`.length;
-  const parts = [year, ...yearLineGenres(year, genres, markChars, budget)].filter((p): p is string => Boolean(p));
+  const parts = [year, ...genres.slice(0, YEAR_LINE_GENRES)].filter((p): p is string => Boolean(p));
   if (parts.length === 0 && !progress) return null;
-  if (!progress) return <>{parts.join(" · ")}</>;
-  const last = parts.pop();
+  const last = parts.length - 1;
   return (
     <>
-      {parts.length > 0 && `${parts.join(" · ")} · `}
-      <span className="whitespace-nowrap">
-        {last && `${last} · `}
-        <ProgressMark progress={progress} />
-      </span>
+      {parts.map((part, i) => (
+        <span key={i}>
+          {i > 0 && " "}
+          <span className="whitespace-nowrap">
+            {i > 0 && "· "}
+            {part}
+            {i === last && progress && (
+              <>
+                {" · "}
+                <ProgressMark progress={progress} />
+              </>
+            )}
+          </span>
+        </span>
+      ))}
+      {parts.length === 0 && progress && <ProgressMark progress={progress} />}
     </>
   );
 }
@@ -316,7 +310,6 @@ export default async function ShowPage({
       year={show.year}
       genres={show.genres.map((g) => g.name)}
       progress={progress}
-      budget={layout === "backdrop" ? YEAR_LINE_CHARS_WIDE : YEAR_LINE_CHARS_BESIDE_POSTER}
     />
   );
 
