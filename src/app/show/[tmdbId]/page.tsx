@@ -61,6 +61,7 @@ import { pickShowLogo, pickTextlessPoster, type ShowLogo, type TextlessPoster } 
 import ShowTitleLogo from "@/components/ShowTitleLogo";
 import { ratingFor } from "@/lib/ratingState";
 import ClampedText from "@/components/ClampedText";
+import { showTagline } from "@/lib/showTagline";
 
 export const dynamic = "force-dynamic";
 
@@ -337,6 +338,7 @@ export default async function ShowPage({
       : listState === "watching"
         ? { kind: "watching", percent: airedWatchedPercent(show, state.watched, todayIso()) }
         : null;
+  const tagline = showTagline(show.tagline, show.title, show.overview);
   const layout: ShowHeaderLayout = show.backdropUrl ? SHOW_HEADER_LAYOUT : "poster";
   // The year and TMDB's genres (from the show detail already fetched: no
   // extra request), then the status: "2023 · Crime · Drama · [eye] 43%".
@@ -490,12 +492,24 @@ export default async function ShowPage({
 
           {/* Filtered to a person, the episodes are the point: the overview
               is left out so they start above the fold. */}
+          {/* The tagline, a quieter line just above the synopsis (not in
+              its clamp); left out when it only repeats the title or the
+              synopsis's first sentence, and with a person filter. */}
+          {tagline && !personGroups && (
+            <CopyHold
+              label={`${show.title}, tagline`}
+              items={[{ label: "Copy tagline", copy: tagline }]}
+              className="mt-4 text-[17px] leading-normal text-gray-400"
+            >
+              {tagline}
+            </CopyHold>
+          )}
           {show.overview && !personGroups && (
             // Reading text, clamped to four lines like the season and episode
             // synopses (more / less, or a tap on the text); hold to copy.
             <ClampedText
               text={show.overview}
-              className="mt-4"
+              className={tagline ? "mt-1.5" : "mt-4"}
               hold={{ label: `${show.title}, synopsis`, items: [{ label: "Copy synopsis", copy: show.overview }] }}
             />
           )}

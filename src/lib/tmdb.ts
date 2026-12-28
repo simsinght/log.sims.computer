@@ -458,6 +458,8 @@ export interface ShowDetail {
   title: string;
   year: string | null;
   overview: string;
+  // TMDB's tagline ("Change the equation."), "" when it has none.
+  tagline: string;
   posterUrl: string | null;
   backdropUrl: string | null;
   // Raw TMDB paths, for callers that need another size (tmdbImageUrl).
@@ -502,6 +504,7 @@ interface TmdbSeasonRaw {
 
 interface TmdbShowRaw extends TmdbDetailRaw {
   overview?: string;
+  tagline?: string;
   seasons?: TmdbSeasonRaw[];
   created_by?: { id?: number; name?: string; profile_path?: string | null }[];
   last_episode_to_air?: { season_number?: number; episode_number?: number; air_date?: string | null } | null;
@@ -679,6 +682,7 @@ function deriveShowDetail(raw: TmdbShowRaw): ShowDetail {
     title: raw.name ?? "",
     year: yearFromDate(raw.first_air_date),
     overview: raw.overview ?? "",
+    tagline: typeof raw.tagline === "string" ? raw.tagline.trim() : "",
     posterUrl: posterPath ? `${TMDB_IMAGE_BASE_URL}/w500${posterPath}` : null,
     backdropUrl: backdropPath
       ? `${TMDB_IMAGE_BASE_URL}/original${backdropPath}`
