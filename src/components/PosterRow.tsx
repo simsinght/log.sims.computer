@@ -124,6 +124,7 @@ export function PosterRow({
   eager = 5,
   shape = "poster",
   label,
+  sizes,
 }: {
   items: PosterRowItem[];
   labelledBy?: string;
@@ -131,6 +132,9 @@ export function PosterRow({
   shape?: PosterRowShape;
   // The row's accessible name when no heading labels it.
   label?: string;
+  // The images' `sizes` instead of the shape's (a row of wider cards, set
+  // with each item's `width`: the show page's seasons).
+  sizes?: string;
 }) {
   const still = shape === "still";
   return (
@@ -165,14 +169,14 @@ export function PosterRow({
                 stillUrl={item.stillUrl ?? null}
                 backdropUrl={item.backdropUrl ?? null}
                 posterUrl={item.posterUrl}
-                sizes={POSTER_ROW_STILL_SIZES}
+                sizes={sizes ?? POSTER_ROW_STILL_SIZES}
                 priority={i < eager}
                 className="rounded-md"
               />
             ) : (
               <Poster
                 url={item.posterUrl}
-                sizes={POSTER_ROW_IMAGE_SIZES}
+                sizes={sizes ?? POSTER_ROW_IMAGE_SIZES}
                 priority={i < eager}
                 draggable={item.linkProps?.draggable === false ? false : undefined}
               />

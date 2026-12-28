@@ -14,6 +14,7 @@ import PeopleRow from "@/components/PeopleRow";
 import LetterboxdLink from "@/components/LetterboxdLink";
 import { Page } from "@/components/ui/Page";
 import { HEADER_POSTER_BOX, Poster } from "@/components/ui/Poster";
+import { readingText } from "@/components/ui/text";
 
 export const dynamic = "force-dynamic";
 
@@ -83,7 +84,7 @@ export default async function MoviePage({
           </div>
 
           {movie.overview && (
-            <p className="mt-4 text-sm leading-relaxed text-gray-300">
+            <p className={`mt-4 ${readingText}`}>
               {movie.overview}
             </p>
           )}

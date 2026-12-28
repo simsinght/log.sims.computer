@@ -32,7 +32,7 @@ An episode has **aired** when TMDB gives it an air date and that date is on or b
 
 ## Fully watched
 
-A show (or season) is **fully watched** when it has at least one aired regular season and every aired regular episode of it has been logged (`fullyWatched` in `src/lib/showLog.ts`; server wrappers `showFullyWatched` and `seasonFullyWatched` in `src/lib/fullyWatched.ts`). Then the show page's year line reads "Watched" whatever shelf the show is on, and the show and season control reads **Review** instead of **Log**, with no date rows. An unknown answer (a TMDB failure) is "not fully watched", so the sheet keeps its date rows.
+A show (or season) is **fully watched** when it has at least one aired regular season and every aired regular episode of it has been logged (`fullyWatched` in `src/lib/showLog.ts`; server wrappers `showFullyWatched` and `seasonFullyWatched` in `src/lib/fullyWatched.ts`). Then the show page's year line shows the green eye (watched) whatever shelf the show is on, and the show and season control reads **Review** instead of **Log**, with no date rows. An unknown answer (a TMDB failure) is "not fully watched", so the sheet keeps its date rows.
 
 ## "Today" is the server's UTC date
 

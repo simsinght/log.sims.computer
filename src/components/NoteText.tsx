@@ -1,3 +1,5 @@
+import { readingText } from "@/components/ui/text";
+
 /**
  * A note's text wherever notes are listed (the profile Notes list, Activity,
  * the notes sections on show / season / episode pages): at most six lines,
@@ -9,6 +11,7 @@
  * its own the clamp could end on (which left the ellipsis alone on an empty
  * line); single line breaks inside a paragraph are kept.
  */
+// Reading text, as the synopses (src/components/ui/text.ts).
 export default function NoteText({
   text,
   id,
@@ -22,10 +25,10 @@ export default function NoteText({
   return (
     <span
       id={id}
-      className={`note-clamp whitespace-pre-wrap break-words text-sm leading-relaxed text-gray-300 ${className}`}
+      className={`note-clamp whitespace-pre-wrap break-words ${readingText} ${className}`}
     >
       {paragraphs.map((p, i) => (
-        <span key={i} className={`block ${i > 0 ? "mt-[1.625em]" : ""}`}>
+        <span key={i} className={`block ${i > 0 ? "mt-[1.5em]" : ""}`}>
           {p}
         </span>
       ))}
