@@ -1,11 +1,24 @@
-import { CheckIcon } from "@/components/ui/icons/CheckIcon";
+import { EyeIcon } from "@/components/ui/icons/EyeIcon";
 import { LogPlusIcon } from "@/components/ui/icons/LogPlusIcon";
 
 // Watched-state markers shared by the season list, episode rows and the
 // episode page (moved here from ShowSeasons unchanged). No "use client": these
 // render from server and client components alike.
 
-// "<n> of <m> watched", a green check + "Watched" when every episode is, and
+/**
+ * The watched state as a mark: a green eye, labelled "Watched" (the show
+ * page's year line, season rows and list, episode rows and pages). Sized by
+ * `className` to its line.
+ */
+export function WatchedEye({ className = "h-4 w-4" }: { className?: string }) {
+  return (
+    <span role="img" aria-label="Watched" className="inline-flex shrink-0 items-center text-green-400">
+      <EyeIcon className={className} />
+    </span>
+  );
+}
+
+// "<n> of <m> watched", the green eye (WatchedEye) when every episode is, and
 // nothing at all when none are. Both callers pass the season's aired
 // episodes as `episodeCount` (src/lib/showLog.ts airedEpisodeCounts on the
 // show page, the episodes' air dates on the season page).
@@ -24,10 +37,7 @@ export function SeasonProgress({
   if (episodeCount <= 0 || watchedCount <= 0) return null;
   if (watchedCount >= episodeCount) {
     return (
-      <span className="flex shrink-0 items-center gap-1 text-xs font-medium text-green-400">
-        <CheckIcon strokeWidth={3} className="h-3.5 w-3.5" />
-        Watched
-      </span>
+      <WatchedEye className="h-4 w-4" />
     );
   }
   return (

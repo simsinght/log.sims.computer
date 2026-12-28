@@ -56,6 +56,7 @@ import PosterLightbox from "@/components/PosterLightbox";
 import RatingButton from "@/components/RatingButton";
 import { airedEpisodeCounts, airedSeasonNumbers, airedWatchedPercent } from "@/lib/showLog";
 import { EyeIcon } from "@/components/ui/icons/EyeIcon";
+import { WatchedEye } from "@/components/WatchedMarkers";
 import { ratingFor } from "@/lib/ratingState";
 import { readingText } from "@/components/ui/text";
 
@@ -127,8 +128,8 @@ type ShowProgress = { kind: "watched" } | { kind: "watching"; percent: number | 
 function ProgressMark({ progress }: { progress: ShowProgress }) {
   if (progress.kind === "watched") {
     return (
-      <span role="img" aria-label="Watched" className="inline-flex items-center align-[-2px] text-green-400">
-        <EyeIcon className="h-[18px] w-[18px]" />
+      <span className="inline-flex align-[-2px]">
+        <WatchedEye className="h-[18px] w-[18px]" />
       </span>
     );
   }
@@ -297,7 +298,7 @@ export default async function ShowPage({
   // eye and how much of the aired regular episodes you've logged ("43%",
   // specials never counted: airedWatchedPercent); Watched (the shelf, or
   // every aired regular episode logged: `done`) is the eye alone, in the
-  // green of SeasonProgress's "Watched". Neither: nothing.
+  // green of WatchedEye (src/components/WatchedMarkers.tsx). Neither: nothing.
   const progress: ShowProgress | null =
     listState === "watched"
       ? { kind: "watched" }

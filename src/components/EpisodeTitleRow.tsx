@@ -1,8 +1,7 @@
 "use client";
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { LogPill, iconsFootprint } from "@/components/WatchedMarkers";
-import { CheckIcon } from "@/components/ui/icons/CheckIcon";
+import { LogPill, WatchedEye, iconsFootprint } from "@/components/WatchedMarkers";
 import { useEpisodeLog, type EpisodeLogProps } from "@/components/EpisodeActions";
 import FavoriteButton from "@/components/FavoriteButton";
 import type { FavoriteSubject } from "@/lib/favorites";
@@ -125,10 +124,7 @@ export default function EpisodeTitleRow({
             <div className="mt-1 flex min-h-5 items-center gap-3">
               {meta}
               {isWatched && (
-                <span className="flex items-center gap-1 whitespace-nowrap text-sm font-medium text-green-300">
-                  <CheckIcon strokeWidth={3} className="h-3.5 w-3.5" />
-                  Watched
-                </span>
+                <WatchedEye className="h-[18px] w-[18px]" />
               )}
             </div>
           )}

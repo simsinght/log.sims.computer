@@ -8,11 +8,11 @@ import { readingText } from "@/components/ui/text";
 /**
  * A paragraph of reading text (src/components/ui/text.ts) clamped to four
  * lines, with a "more" toggle that only appears when the text actually
- * overflows the clamp. A tap on the clamped text expands it too (a pointer
- * convenience: "more" stays the accessible control, so nothing is announced
- * twice); once open, only "less" collapses it. A hold that opened the copy
- * menu swallows its click (CopyHold), a scroll never clicks, and a tap that
- * ends a text selection is left alone. With `hold`, holding the paragraph
+ * overflows the clamp. A tap on the text toggles it too, expanding or
+ * collapsing (a pointer convenience: "more" / "less" stays the accessible
+ * control, so nothing is announced twice). A hold that opened the copy menu
+ * swallows its click (CopyHold), a scroll never clicks, a tap that ends a
+ * text selection is left alone, and a link inside the text is followed. With `hold`, holding the paragraph
  * opens the copy menu (components/CopyHold).
  */
 export default function ClampedText({
@@ -53,12 +53,14 @@ export default function ClampedText({
       <p
         {...(hold ? copy.props : {})}
         ref={setRef}
-        onClick={() => {
-          if (expanded || !overflows) return;
+        onClick={(e) => {
+          if (!expanded && !overflows) return;
+          // A link inside the text is followed, not a toggle.
+          if ((e.target as HTMLElement).closest("a")) return;
           if (window.getSelection()?.toString()) return;
-          setExpanded(true);
+          setExpanded((v) => !v);
         }}
-        className={`${hold ? "hold-copy " : ""}${readingText} ${expanded ? "" : "line-clamp-4"} ${!expanded && overflows ? "cursor-pointer" : ""}`}
+        className={`${hold ? "hold-copy " : ""}${readingText} ${expanded ? "" : "line-clamp-4"} ${expanded || overflows ? "cursor-pointer" : ""}`}
       >
         {text}
       </p>

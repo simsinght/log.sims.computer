@@ -10,7 +10,7 @@ flowchart LR
   IMP["Trakt import"] -->|"every regular episode watched"| WD["watched_tv_shows"]
 ```
 
-The app never moves a show to `watched_tv_shows` itself (only the import and other clients do); the show page reads "Watched" once every aired regular episode is logged, whatever the shelf.
+The app never moves a show to `watched_tv_shows` itself (only the import and other clients do); the show page's year line shows the green eye once every aired regular episode is logged, whatever the shelf.
 
 ## The home: Next up
 

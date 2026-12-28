@@ -6,9 +6,8 @@ import { useRouter } from "next/navigation";
 import LogDialog, { LogTarget } from "@/components/LogDialog";
 import EpisodeArt from "@/components/EpisodeArt";
 import { HEART_ON } from "@/components/FavoriteButton";
-import { CheckIcon } from "@/components/ui/icons/CheckIcon";
 import { HeartIcon } from "@/components/ui/icons/HeartIcon";
-import { LogControl, episodeKey } from "@/components/WatchedMarkers";
+import { LogControl, WatchedEye, episodeKey } from "@/components/WatchedMarkers";
 import { episodeMetaLabel } from "@/lib/format";
 import { episodeHref } from "@/lib/routes";
 import type { EpisodeRef } from "@/lib/nextEpisode";
@@ -53,7 +52,7 @@ function earliest(a: WatchWhen | undefined, b: WatchWhen | undefined) {
   return earlierWhen(a, b);
 }
 
-// The first-watched date under "Watched": the earlier of the server's
+// The first-watched date under the green eye: the earlier of the server's
 // (streamed in from the diary index) and one just logged on this page.
 function FirstWatched({
   dates,
@@ -72,7 +71,7 @@ function FirstWatched({
  * One season's episodes as rows: a still thumbnail, number, title and air
  * date · runtime linking to the episode page, plus the Log / Watched control
  * on the right (outside the links). A watched episode's control is plain text
- * — a green "✓ Watched" over the date it was first watched, lined up with the
+ * — the green eye (WatchedEye) over the date it was first watched, lined up with the
  * title and air-date lines — and is still the button that logs it again. Used
  * by the season page and, for a show with a single season, inline on the show
  * page. Owns the log sheet, with the same in-place flip + refresh the old
@@ -219,9 +218,8 @@ export default function EpisodeList({
                       aria-label={`Log again ${label}`}
                       className="-my-2 -mr-2 flex shrink-0 flex-col items-end py-2 pl-2 pr-2 text-right transition-opacity active:opacity-70"
                     >
-                      <span className="flex h-[1.203125rem] items-center gap-1 text-xs font-medium text-green-300">
-                        <CheckIcon strokeWidth={3} className="h-3 w-3" />
-                        Watched
+                      <span className="flex h-[1.203125rem] items-center">
+                        <WatchedEye className="h-4 w-4" />
                       </span>
                       <span className="mt-0.5 h-4 whitespace-nowrap text-xs text-gray-500">
                         <Suspense fallback={<LocalDate when={justLogged[key]} />}>
