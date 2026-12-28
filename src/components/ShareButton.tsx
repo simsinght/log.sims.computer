@@ -27,35 +27,40 @@ export default function ShareButton({
   label?: string;
   className?: string;
 }) {
-  const share = async () => {
-    const url = new URL(path, window.location.origin).href;
-    if (typeof navigator.share === "function") {
-      try {
-        await navigator.share(sharePayload(title, url));
-      } catch (err) {
-        // Dismissing the sheet rejects with AbortError: nothing to report.
-        if ((err as Error)?.name !== "AbortError") {
-          showToast("Couldn't open the share sheet", "warning");
-        }
-      }
-      return;
-    }
-    try {
-      await navigator.clipboard.writeText(url);
-      showToast("Link copied");
-    } catch {
-      showToast("Couldn't copy the link", "warning");
-    }
-  };
-
   return (
     <button
       type="button"
       aria-label={label}
-      onClick={share}
+      onClick={() => void shareLink(title, path)}
       className={`text-gray-500 transition-colors hover:text-gray-300 active:text-gray-200 ${className}`}
     >
       <ShareIcon size={22} className="block" />
     </button>
   );
+}
+
+/**
+ * Share a tvlog page: the system share sheet with its link, or a copied link
+ * where there is none (ShareButton above; the show page's "..." sheet). Call
+ * it straight from a tap (the share sheet needs the user's gesture).
+ */
+export async function shareLink(title: string, path: string): Promise<void> {
+  const url = new URL(path, window.location.origin).href;
+  if (typeof navigator.share === "function") {
+    try {
+      await navigator.share(sharePayload(title, url));
+    } catch (err) {
+      // Dismissing the sheet rejects with AbortError: nothing to report.
+      if ((err as Error)?.name !== "AbortError") {
+        showToast("Couldn't open the share sheet", "warning");
+      }
+    }
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(url);
+    showToast("Link copied");
+  } catch {
+    showToast("Couldn't copy the link", "warning");
+  }
 }

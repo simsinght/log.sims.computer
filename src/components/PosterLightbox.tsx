@@ -51,10 +51,15 @@ export default function PosterLightbox({
   url,
   largeUrl,
   alt,
+  box = HEADER_POSTER_BOX,
+  sizes = "128px",
 }: {
   url: string;
   largeUrl: string | null;
   alt: string;
+  /** The page poster's box (size, radius, placeholder); the header's by default. */
+  box?: string;
+  sizes?: string;
 }) {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
@@ -70,7 +75,7 @@ export default function PosterLightbox({
         className="shrink-0 rounded-md transition-[opacity,transform] duration-100 active:scale-[0.97] active:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 [-webkit-tap-highlight-color:transparent]"
         data-poster-lightbox-trigger
       >
-        <Poster url={url} alt="" sizes="128px" box={HEADER_POSTER_BOX} priority />
+        <Poster url={url} alt="" sizes={sizes} box={box} priority />
       </button>
       {open && (
         <Lightbox

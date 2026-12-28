@@ -36,7 +36,8 @@ export default function AddToList({ tmdbId, title }: { tmdbId: number; title: st
   );
 }
 
-function ListSheet({ tmdbId, title, onClose }: { tmdbId: number; title: string; onClose: () => void }) {
+/** The list picker sheet itself (also opened from the show page's "..." sheet). Portal it to <body>. */
+export function ListSheet({ tmdbId, title, onClose }: { tmdbId: number; title: string; onClose: () => void }) {
   const router = useRouter();
   const headingId = useId();
   const panelRef = useRef<HTMLDivElement>(null);

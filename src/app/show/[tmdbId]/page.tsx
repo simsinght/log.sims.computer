@@ -62,14 +62,26 @@ import ShowTitleLogo from "@/components/ShowTitleLogo";
 import { ratingFor } from "@/lib/ratingState";
 import ClampedText from "@/components/ClampedText";
 import { showTagline } from "@/lib/showTagline";
+import ShowActions from "@/components/ShowActions";
+import { SHOW_HERO_BOX, SHOW_HERO_POSTER_BOX, SHOW_HERO_PULL, SHOW_HERO_TEXT_DROP } from "@/components/showHero";
 
 export const dynamic = "force-dynamic";
 
 const showSectionHeading = `mb-2 ${sectionHeading}`;
 
 /**
- * The header's layout (both kept so either can ship):
- * - "poster" (the default; Sim kept the poster after trying both): see below.
+ * The header's layout (all kept so any can ship):
+ * - "hero" (the default): the backdrop bright and tall (40% of the screen,
+ *   src/components/showHero.ts), up under the status bar in the installed
+ *   app, fading into the page over its lower part; a round glass "..." in
+ *   the header row at the right (src/components/ShowActions.tsx: Watchlist,
+ *   Add to list, Share, in a sheet); under it the title block at the left
+ *   (the title as the show's logo when there is a usable one, the year line,
+ *   then the heart, Log and Watched by on one row) and a larger poster at
+ *   the right, over the fade's lower part (the textless poster when the logo
+ *   is shown and the show has one; tap to enlarge). A show without a
+ *   backdrop: the same, under the plain header.
+ * - "poster" (the header before "hero"): see below.
  * - "backdrop": a show with a backdrop drops its poster from the header (it
  *   is usually the same artwork, title and all): a taller, brighter
  *   backdrop, the title large over its lower edge, the year · genres line
@@ -89,7 +101,7 @@ const TAGLINE_STYLE = {
   gap: "mt-2.5",
 } as const;
 
-type ShowHeaderLayout = "backdrop" | "poster";
+type ShowHeaderLayout = "hero" | "backdrop" | "poster";
 
 /**
  * The logo header: the title as the show's own title art (its TMDB logo,
@@ -105,8 +117,37 @@ const SHOW_LOGO_HEADER = false;
 // The logo's box: at most this tall, at most the title row's width (a wide
 // logo is shorter, a tall one capped here). Height is reserved from its
 // aspect ratio, so nothing moves when it loads.
-const TITLE_LOGO_MAX_HEIGHT = { poster: 60, backdrop: 64 } as const;
-const SHOW_HEADER_LAYOUT: ShowHeaderLayout = "poster";
+const TITLE_LOGO_MAX_HEIGHT = { poster: 60, backdrop: 64, hero: 64 } as const;
+const SHOW_HEADER_LAYOUT: ShowHeaderLayout = "hero";
+
+/**
+ * The header as rendered: the layout, and for "hero" whether the title is
+ * the logo (when usable) and whether the poster beside it is the textless
+ * one (when the logo is shown and there is one). The constants above, here
+ * so a preview build can swap them per request.
+ */
+type HeaderChoice = { layout: ShowHeaderLayout; logo: boolean; textless: boolean };
+const HEADER_CHOICE: HeaderChoice = { layout: SHOW_HEADER_LAYOUT, logo: true, textless: true };
+
+type HeaderArt = { logo: ShowLogo | null; poster: TextlessPoster | null };
+const NO_ART: HeaderArt = { logo: null, poster: null };
+
+/**
+ * The hero header's art: the logo whenever there is a usable one, and the
+ * textless poster only beside it (so the title isn't shown twice, and a
+ * text title keeps the poster people know).
+ */
+async function heroArt(
+  show: { tmdbId: number; originalLanguage: string | null },
+  choice: HeaderChoice,
+): Promise<HeaderArt> {
+  if (!choice.logo) return NO_ART;
+  const [logo, poster] = await Promise.all([
+    pickShowLogo(show),
+    choice.textless ? pickTextlessPoster(show) : Promise.resolve(null),
+  ]);
+  return { logo, poster: logo ? poster : null };
+}
 
 // Genres on the year line ("2023 · Crime · Drama"): at most this many. The
 // line wraps when they don't fit.
@@ -230,6 +271,11 @@ export default async function ShowPage({
       )
     : undefined;
 
+  const choice = HEADER_CHOICE;
+  // "backdrop" needs a backdrop; without one it is the "poster" header.
+  const layout: ShowHeaderLayout =
+    choice.layout === "backdrop" && !show.backdropUrl ? "poster" : choice.layout;
+
   // The account state, the cast and (for a one-season show) the episodes are
   // independent; none of them may take the page down.
   const [state, credits, inlineEpisodes, personFilter, rating, artHeader] = await Promise.all([
@@ -266,7 +312,11 @@ export default async function ShowPage({
           },
         ),
     ratingFor(agent, { tmdbId, season: null, episode: null }),
-    SHOW_LOGO_HEADER ? logoHeader(show) : Promise.resolve(null),
+    layout === "hero"
+      ? heroArt(show, choice)
+      : SHOW_LOGO_HEADER
+        ? logoHeader(show).then((a): HeaderArt => a ?? NO_ART)
+        : Promise.resolve(NO_ART),
   ]);
   const favorites = new Set(state.favorites);
   // Every aired regular episode logged (src/lib/fullyWatched.ts): the sheet
@@ -322,7 +372,7 @@ export default async function ShowPage({
       ]}
       className={className}
     >
-      {artHeader ? (
+      {artHeader.logo ? (
         <ShowTitleLogo logo={artHeader.logo} alt={show.title} maxHeight={maxHeight} priority />
       ) : (
         show.title
@@ -350,7 +400,6 @@ export default async function ShowPage({
         ? { kind: "watching", percent: airedWatchedPercent(show, state.watched, todayIso()) }
         : null;
   const tagline = showTagline(show.tagline, show.title, show.overview);
-  const layout: ShowHeaderLayout = show.backdropUrl ? SHOW_HEADER_LAYOUT : "poster";
   // The year and TMDB's genres (from the show detail already fetched: no
   // extra request), then the status: "2023 · Crime · Drama · [eye] 43%".
   const yearLine = (
@@ -397,8 +446,38 @@ export default async function ShowPage({
 
   return (
     <Page>
+      {layout === "hero" && (
+        // The "..." in the header row, at the right (phones; from `sm` up,
+        // over the backdrop's top right): above the header (z-40), which
+        // is transparent over the picture.
+        <div className="container relative z-50 mx-auto h-0 max-w-3xl px-4">
+          <div className="pointer-events-none absolute bottom-0 right-4 flex h-14 items-center sm:bottom-auto sm:top-3 sm:h-auto">
+            <ShowActions
+              tmdbId={show.tmdbId}
+              title={show.title}
+              year={show.year}
+              path={showHref(show.tmdbId)}
+              watchlist={state.signedIn && watchlistRow ? state.listState : null}
+              lists={state.signedIn}
+            />
+          </div>
+        </div>
+      )}
       {show.backdropUrl &&
-        (layout === "backdrop" ? (
+        (layout === "hero" ? (
+          <div className={SHOW_HERO_BOX} data-show-hero>
+            <Image
+              src={show.backdropUrl}
+              alt=""
+              fill
+              sizes="100vw"
+              className="object-cover object-center"
+              priority
+            />
+            <div className="show-hero-top absolute inset-x-0 top-0" />
+            <div className="show-hero-fade absolute inset-0" />
+          </div>
+        ) : layout === "backdrop" ? (
           <div className="hero-under-header relative h-64 w-full sm:h-80">
             <Image
               src={show.backdropUrl}
@@ -426,8 +505,48 @@ export default async function ShowPage({
         ))}
 
       <div className="container mx-auto max-w-3xl px-4 pb-16">
-        <div className={show.backdropUrl ? (layout === "backdrop" ? "relative -mt-16" : "relative -mt-7") : "pt-8"}>
-          {layout === "backdrop" ? (
+        <div
+          className={
+            layout === "hero"
+              ? show.backdropUrl
+                ? `relative ${SHOW_HERO_PULL}`
+                : "pt-4"
+              : show.backdropUrl
+                ? layout === "backdrop"
+                  ? "relative -mt-16"
+                  : "relative -mt-7"
+                : "pt-8"
+          }
+        >
+          {layout === "hero" ? (
+            // The title block at the left, the poster at the right; the
+            // block starts lower, where the fade is near the page colour.
+            <div className="flex items-start gap-4">
+              <div className={`min-w-0 flex-1 ${show.backdropUrl ? SHOW_HERO_TEXT_DROP : ""}`}>
+                {showTitle("text-[26px] font-bold leading-tight tracking-tight sm:text-4xl", TITLE_LOGO_MAX_HEIGHT.hero)}
+                <p className="mt-1.5 text-gray-400 empty:hidden" data-year-line>
+                  {yearLine}
+                </p>
+                {/* The heart and Log (the actions you take here most),
+                    then who you follow watched it, at the row's end. */}
+                {state.signedIn && (
+                  <div className="mt-4 flex items-center gap-5" data-show-controls>
+                    {heartAndRating}
+                    {watchedBy}
+                  </div>
+                )}
+              </div>
+              {show.posterUrl && (
+                <PosterLightbox
+                  url={artHeader.poster?.url ?? show.posterUrl}
+                  largeUrl={artHeader.poster?.largeUrl ?? tmdbImageUrl(show.posterPath, "w780")}
+                  alt={show.title}
+                  box={SHOW_HERO_POSTER_BOX}
+                  sizes="160px"
+                />
+              )}
+            </div>
+          ) : layout === "backdrop" ? (
             <>
               <div className="flex gap-3">
                 {showTitle("min-w-0 flex-1 text-3xl font-bold leading-tight tracking-tight sm:text-4xl", TITLE_LOGO_MAX_HEIGHT.backdrop)}
@@ -458,8 +577,8 @@ export default async function ShowPage({
           <div className="flex gap-4">
             {show.posterUrl && (
               <PosterLightbox
-                url={artHeader?.poster.url ?? show.posterUrl}
-                largeUrl={artHeader?.poster.largeUrl ?? tmdbImageUrl(show.posterPath, "w780")}
+                url={artHeader.poster?.url ?? show.posterUrl}
+                largeUrl={artHeader.poster?.largeUrl ?? tmdbImageUrl(show.posterPath, "w780")}
                 alt={show.title}
               />
             )}

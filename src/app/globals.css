@@ -247,6 +247,41 @@ a[target="_blank"] img,
 }
 
 /*
+ * The show page's "hero" backdrop (src/components/showHero.ts): the picture
+ * at full brightness, a light shade at the top for the clock, the wordmark
+ * and the "..." button, and a long eased fade over its lower 60% into the
+ * page colour (many small steps, so the fade has no visible band and the
+ * title over its last part reads on near-black).
+ */
+.show-hero-top {
+  background: linear-gradient(
+    to bottom,
+    rgb(0 0 0 / 0.42) 0%,
+    rgb(0 0 0 / 0.3) 35%,
+    rgb(0 0 0 / 0.14) 65%,
+    rgb(0 0 0 / 0.04) 85%,
+    rgb(0 0 0 / 0) 100%
+  );
+  height: calc(var(--sat) + 96px);
+}
+.show-hero-fade {
+  background: linear-gradient(
+    to bottom,
+    rgb(10 10 10 / 0) 40%,
+    rgb(10 10 10 / 0.03) 46%,
+    rgb(10 10 10 / 0.1) 52%,
+    rgb(10 10 10 / 0.21) 58%,
+    rgb(10 10 10 / 0.35) 64%,
+    rgb(10 10 10 / 0.5) 70%,
+    rgb(10 10 10 / 0.65) 76%,
+    rgb(10 10 10 / 0.78) 82%,
+    rgb(10 10 10 / 0.89) 88%,
+    rgb(10 10 10 / 0.96) 94%,
+    rgb(10 10 10) 100%
+  );
+}
+
+/*
  * Phones: a page's title block moves up into the app header's 56px row
  * (/history's "History", /profile's name), centred on the page beside the
  * wordmark instead of taking a row of its own. It stacks above the header's
