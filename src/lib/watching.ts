@@ -302,17 +302,25 @@ export async function watchingFrom(
   // watches beyond the 180-day window come from `olderLastWatched`, asked
   // only then (the index's whole-history query; the PDS map already holds
   // every dated watch it read).
+  // Every dated last watch, whole history, asked once (the floor's pool
+  // and the pool shows' recency).
+  let older: Map<number, number> | null = null;
+  const olderMap = () => (older ??= olderLastWatched ? olderLastWatched() : lastWatched);
+  const addedMs = new Map(recentAdds.map((a) => [a.tmdbId, a.addedMs]));
   const shows = await pickNextUpCards(
     candidates,
     ({ item, group }) => toCard(item, group !== "watching"),
-    () =>
-      floorPool(
-        shown,
-        olderLastWatched ? olderLastWatched() : lastWatched,
-        new Set(candidates.map((c) => c.item.tmdbId)),
-      ),
+    () => floorPool(shown, olderMap(), new Set(candidates.map((c) => c.item.tmdbId))),
     (item) => toCard(item, false),
     (card) => card.upcoming !== undefined,
+    // From place 3 on: the person's last action on the show.
+    ({ item, group }) =>
+      group === "add"
+        ? (addedMs.get(item.tmdbId) ?? 0)
+        : group === "bumped"
+          ? (item.nextUpBumpedMs ?? 0)
+          : (lastWatched.get(item.tmdbId) ?? 0),
+    (item) => olderMap().get(item.tmdbId) ?? 0,
   );
   return {
     shows,

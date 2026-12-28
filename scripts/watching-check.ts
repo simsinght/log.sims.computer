@@ -362,9 +362,16 @@ console.log("Next up: the three watching slots reach past caught-up recent shows
     () => ["lain", "bear", "old1", "old2"],
     (id) => look(id),
     (c) => !!c.up,
+    // Days ago of the last action: watches, adds (CSE 0.6 d, Fool Night 8.7 d).
+    (c) => -({ peep: 4.5, edge: 12, hunt: 17, body: 21, adults: 31, studio: 57, beef: 135, cse: 0.6, fool: 8.7 } as Record<string, number>)[c.item],
+    (id) => -({ lain: 315, bear: 500, old1: 600, old2: 700 } as Record<string, number>)[id],
   );
   const o = got.map((c) => c.id + (c.up ? "*" : "")).join(",");
-  check("three watching cards first (two from shows started long ago), then the adds: 5 cards", o === "peep,lain,bear,cse*,fool", o);
+  check(
+    "the owner's case: the two most recently watched first, then by last action (adds by add date); The Bear (Aug 2025) last; 5 cards",
+    o === "peep,lain,cse*,fool,bear",
+    o,
+  );
   check("…within the lookup ceiling", calls.length <= WATCHING_MAX_NEXT_LOOKUPS, calls.length);
   const two = await pickNextUpCards([cand("peep", "watching"), cand("fool", "add")], (c) => look(c.item), () => ["lain"], (id) => look(id), (c) => !!c.up);
   check("fewer started shows than three: as many as there are, then the adds (no padding by adds)", two.map((c) => c.id).join() === "peep,lain,fool", two.map((c) => c.id));
@@ -382,10 +389,28 @@ console.log("Next up: places (arrangeNextUp, placeUpcoming)");
   const place = (found: { group: "watching" | "add" | "bumped"; card: C }[]) =>
     placeUpcoming(arrangeNextUp(found), (c) => !!c.up).slice(0, WATCHING_MAX_CARDS);
   check(
-    "three watched first, then bumped, then up to 4 adds, then the other watched; cap 8",
-    order(place([w("w1"), w("w2"), w("w3"), b("b1"), a("a1"), a("a2"), a("a3"), a("a4"), a("a5"), w("w4"), w("w5")])) === "w1,w2,w3,b1,a1,a2,a3,a4",
+    "two watched first, then bumped, then the rest (at most 4 adds; equal recency keeps watched before adds); cap 8",
+    order(place([w("w1"), w("w2"), w("w3"), b("b1"), a("a1"), a("a2"), a("a3"), a("a4"), a("a5"), w("w4"), w("w5")])) === "w1,w2,b1,w3,w4,w5,a1,a2",
   );
-  check("the owner's case: 4 watched, a new upcoming add goes 4th (5 cards)", order(place([w("w1"), w("w2"), w("w3"), a("cse", true), w("w4")])) === "w1,w2,w3,cse*,w4");
+  const at = (f: { group: "watching" | "add" | "bumped"; card: C }, t: number) => ({ ...f, at: t });
+  check(
+    "from place 3, by last action: a fresh add before an older third watched show",
+    order(place([at(w("w1"), 10), at(w("w2"), 9), at(w("w3"), 3), at(a("cse", true), 11), at(w("w4"), 2)])) === "w1,w2,cse*,w3,w4",
+  );
+  check(
+    "a bumped show sits right after the first two, even an old bump before fresh adds",
+    order(place([at(w("w1"), 10), at(w("w2"), 9), at(w("w3"), 8), at(b("old"), 1), at(a("new"), 12)])) === "w1,w2,old,new,w3",
+  );
+  const { finishNextUp } = await import("../src/lib/watchingRank.ts");
+  const capped = finishNextUp(
+    [at(w("w1"), 100), at(w("w2"), 99), at(w("w3"), 1), ...[1, 2, 3].map((n) => at(b(`b${n}`), 50 - n)), ...[1, 2, 3, 4].map((n) => at(a(`a${n}`), 90 - n))],
+    (c: C) => !!c.up,
+  );
+  check("cap of 8 never cuts the third guaranteed watching card (oldest): it takes the last place", order(capped) === "w1,w2,b1,b2,b3,a1,a2,w3", order(capped));
+  check(
+    "fewer than two watching shows: the one there is, then the rest by recency",
+    order(place([at(w("w1"), 5), at(a("a1"), 9), at(a("a2"), 7)])) === "w1,a1,a2" && order(place([at(a("a1"), 9), at(a("a2"), 7)])) === "a1,a2",
+  );
   check("bumped shows don't count against the 4 adds", order(place([b("b1"), b("b2"), a("a1"), a("a2"), a("a3"), a("a4")])) === "b1,b2,a1,a2,a3,a4");
   check(`an upcoming card is never above place ${UPCOMING_HIGHEST}: watchable cards move up past it`, UPCOMING_HIGHEST === 3 && order(place([w("w1"), a("u", true), a("a1"), a("a2")])) === "w1,a1,u*,a2");
   check("…a bumped upcoming show too", order(place([b("u", true), a("a1"), a("a2")])) === "a1,a2,u*");

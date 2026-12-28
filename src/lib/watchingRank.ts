@@ -182,22 +182,48 @@ export function nextUpCandidates<T extends { tmdbId: number }>(
   ];
 }
 
+/** Next up's first places that always go to the most recently watched shows. */
+export const NEXT_UP_WATCHING_LEAD = 2;
+
 /**
- * The cards in their places, from the looked-up candidates (`found`, in
- * candidate order, caught-up ones already dropped): the first
- * NEXT_UP_WATCHING_FIRST "watching" cards, then the bumped ones, then at
- * most WATCHLIST_ADD_MAX "add" cards, then the other "watching" cards. Not
- * cut to the cap yet (the floor and placeUpcoming come first).
+ * The cards in their places, from the looked-up cards (`found`; "watching"
+ * ones most recently watched first, `at` = the person's last action on the
+ * show: last watch, add to the watchlist, bump):
+ *  1. the NEXT_UP_WATCHING_LEAD most recently watched "watching" cards;
+ *  2. the bumped ones, newest bump first (an explicit "put this up");
+ *  3. everything else by recency, newest first: the other "watching"
+ *     cards (the third guaranteed one included) and at most
+ *     WATCHLIST_ADD_MAX "add" cards.
+ * Not placed for upcoming cards or cut to the cap yet (finishNextUp).
  */
-export function arrangeNextUp<C>(found: { group: NextUpGroup; card: C }[]): C[] {
-  const of = (g: NextUpGroup) => found.filter((f) => f.group === g).map((f) => f.card);
+export function arrangeNextUp<C>(found: { group: NextUpGroup; card: C; at?: number }[]): C[] {
+  const of = (g: NextUpGroup) => found.filter((f) => f.group === g);
   const watching = of("watching");
-  return [
-    ...watching.slice(0, NEXT_UP_WATCHING_FIRST),
-    ...of("bumped"),
-    ...of("add").slice(0, WATCHLIST_ADD_MAX),
-    ...watching.slice(NEXT_UP_WATCHING_FIRST),
-  ];
+  const rest = [...watching.slice(NEXT_UP_WATCHING_LEAD), ...of("add").slice(0, WATCHLIST_ADD_MAX)]
+    .map((f, i) => ({ f, i }))
+    .sort((x, y) => (y.f.at ?? 0) - (x.f.at ?? 0) || x.i - y.i)
+    .map((x) => x.f);
+  return [...watching.slice(0, NEXT_UP_WATCHING_LEAD), ...of("bumped"), ...rest].map((f) => f.card);
+}
+
+/**
+ * The final list: arrangeNextUp, then placeUpcoming, then the cap of
+ * WATCHING_MAX_CARDS, which never cuts one of the NEXT_UP_WATCHING_FIRST
+ * guaranteed "watching" cards: one that would fall past it takes the last
+ * place.
+ */
+export function finishNextUp<C>(found: { group: NextUpGroup; card: C; at?: number }[], upcoming: (c: C) => boolean): C[] {
+  const placed = placeUpcoming(arrangeNextUp(found), upcoming);
+  const out = placed.slice(0, WATCHING_MAX_CARDS);
+  const kept = found.filter((f) => f.group === "watching").slice(0, NEXT_UP_WATCHING_FIRST).map((f) => f.card);
+  for (const card of kept) {
+    if (out.includes(card)) continue;
+    const drop = out.map((c, i) => ({ c, i })).reverse().find((x) => !kept.includes(x.c));
+    if (!drop) break;
+    out.splice(drop.i, 1);
+    out.push(card);
+  }
+  return out;
 }
 
 /**
@@ -274,15 +300,19 @@ export async function pickNextUpCards<T, P, C>(
   pool: () => P[],
   poolLookup: (item: P) => Promise<C | null>,
   upcoming: (c: C) => boolean = () => false,
+  // The person's last action on a candidate's / a pool show's show (ms): its
+  // last watch, its add to the watchlist, its bump. Orders from place 3 on.
+  recencyOf: (c: { item: T; group: NextUpGroup }) => number = () => 0,
+  poolRecency: (item: P) => number = () => 0,
 ): Promise<C[]> {
   let lookups = 0;
-  const found: { group: NextUpGroup; card: C }[] = [];
+  const found: { group: NextUpGroup; card: C; at: number }[] = [];
   const run = async (slice: { item: T; group: NextUpGroup }[]) => {
     lookups += slice.length;
     const cards = await Promise.all(slice.map(lookup));
     slice.forEach((c, i) => {
       const card = cards[i];
-      if (card !== null) found.push({ group: c.group, card });
+      if (card !== null) found.push({ group: c.group, card, at: recencyOf(c) });
     });
   };
   await run(candidates.slice(0, WATCHING_FIRST_WAVE));
@@ -294,14 +324,17 @@ export async function pickNextUpCards<T, P, C>(
   // up as many at once as cards are missing, within the same ceiling.
   let rest: P[] | null = null;
   let at = 0;
-  const fromPool = async (missing: () => number, take: (card: C) => void) => {
+  const fromPool = async (missing: () => number, take: (card: C, at: number) => void) => {
     rest ??= pool();
     while (missing() > 0 && at < rest.length && lookups < WATCHING_MAX_NEXT_LOOKUPS) {
       const n = Math.min(missing(), rest.length - at, WATCHING_MAX_NEXT_LOOKUPS - lookups);
       const wave = rest.slice(at, at + n);
       at += n;
       lookups += n;
-      for (const c of await Promise.all(wave.map(poolLookup))) if (c !== null) take(c);
+      const got = await Promise.all(wave.map(poolLookup));
+      got.forEach((c, i) => {
+        if (c !== null) take(c, poolRecency(wave[i]));
+      });
     }
   };
   // The first places are for shows being watched: when the recent ones are
@@ -310,15 +343,15 @@ export async function pickNextUpCards<T, P, C>(
   if (watchingFound() < NEXT_UP_WATCHING_FIRST) {
     await fromPool(
       () => NEXT_UP_WATCHING_FIRST - watchingFound(),
-      (card) => found.push({ group: "watching", card }),
+      (card, at) => found.push({ group: "watching", card, at }),
     );
   }
-  const cards = arrangeNextUp(found);
-  if (cards.length < NEXT_UP_FLOOR) {
+  // The floor: more started shows, as "watching" cards (placed by recency).
+  if (arrangeNextUp(found).length < NEXT_UP_FLOOR) {
     await fromPool(
-      () => NEXT_UP_FLOOR - cards.length,
-      (card) => cards.push(card),
+      () => NEXT_UP_FLOOR - arrangeNextUp(found).length,
+      (card, at) => found.push({ group: "watching", card, at }),
     );
   }
-  return placeUpcoming(cards, upcoming).slice(0, WATCHING_MAX_CARDS);
+  return finishNextUp(found, upcoming);
 }
