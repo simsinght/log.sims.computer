@@ -85,6 +85,7 @@ export default function SeasonsSection({
               watchedCount={counts.get(season.seasonNumber) ?? 0}
               episodeCount={aired[season.seasonNumber] ?? season.episodeCount}
               shownTotal={season.episodeCount}
+              word
             />
           </span>
         </span>

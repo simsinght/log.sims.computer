@@ -206,6 +206,7 @@ export default async function SeasonPage({
                 <SeasonProgress
                   watchedCount={watchedHere}
                   episodeCount={airedHere}
+                  shownTotal={season.episodeCount}
                 />
               </div>
               {state.signedIn && (

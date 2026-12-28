@@ -26,6 +26,7 @@ export function SeasonProgress({
   watchedCount,
   episodeCount,
   shownTotal,
+  word = false,
 }: {
   watchedCount: number;
   episodeCount: number;
@@ -33,11 +34,18 @@ export function SeasonProgress({
   // episodeCount, the partial text drops "of 7" ("2 watched"). A season
   // still airing (aired fewer than shown) keeps "2 of 5 watched".
   shownTotal?: number;
+  // The eye with a grey "Watched" after it (the show page's season poster
+  // cards, where the eye alone under the caption looked stranded).
+  word?: boolean;
 }) {
   if (episodeCount <= 0 || watchedCount <= 0) return null;
   if (watchedCount >= episodeCount) {
+    if (!word) return <WatchedEye className="h-4 w-4" />;
     return (
-      <WatchedEye className="h-4 w-4" />
+      <span className="flex shrink-0 items-center gap-1 text-xs text-gray-400">
+        <WatchedEye className="h-4 w-4" />
+        Watched
+      </span>
     );
   }
   return (

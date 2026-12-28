@@ -58,7 +58,7 @@ import { airedEpisodeCounts, airedSeasonNumbers, airedWatchedPercent } from "@/l
 import { EyeIcon } from "@/components/ui/icons/EyeIcon";
 import { WatchedEye } from "@/components/WatchedMarkers";
 import { ratingFor } from "@/lib/ratingState";
-import { readingText } from "@/components/ui/text";
+import ClampedText from "@/components/ClampedText";
 
 export const dynamic = "force-dynamic";
 
@@ -455,14 +455,13 @@ export default async function ShowPage({
           {/* Filtered to a person, the episodes are the point: the overview
               is left out so they start above the fold. */}
           {show.overview && !personGroups && (
-            <CopyHold
-              label={`${show.title}, synopsis`}
-              items={[{ label: "Copy synopsis", copy: show.overview }]}
-              // Legible: the page you open to learn what a show is about.
-              className={`mt-4 ${readingText}`}
-            >
-              {show.overview}
-            </CopyHold>
+            // Reading text, clamped to four lines like the season and episode
+            // synopses (more / less, or a tap on the text); hold to copy.
+            <ClampedText
+              text={show.overview}
+              className="mt-4"
+              hold={{ label: `${show.title}, synopsis`, items: [{ label: "Copy synopsis", copy: show.overview }] }}
+            />
           )}
           {/* Reference links, quiet, at the end of the synopsis: for judging
               a show before starting it. Left out with a person filter, like
