@@ -261,6 +261,20 @@ console.log("end to end: discoverRowDetailed (index + stubbed TMDB)");
   s.close();
 }
 
+console.log("the card leaves when the show gets a Next up card (source)");
+{
+  const fs = await import("node:fs");
+  const strip = (f: string) => fs.readFileSync(new URL(f, import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+  const row = strip("../src/components/DiscoverRow.tsx");
+  check("a season card's successful add makes it leave, with an Undo", /if \(!on && now && show\.season\?\.wide\) \{\s*leave\(id\);[\s\S]*?label: "Undo"/.test(row));
+  check("…a bump too", /if \(on\) \{\s*leave\(id\);[\s\S]*?"Bumped into Next up"/.test(row));
+  check("Dismiss and Not interested fold away through the same leave()", (row.match(/leave\(show\.tmdbId\)/g) ?? []).length === 2);
+  check("leaving: width, margin and opacity transition, none under reduced motion", /transition-\[width,margin,opacity\][^`]*motion-reduce:transition-none/.test(row) && /if \(reducedMotion\(\)\) return hide\(\);/.test(row));
+  const flip = strip("../src/lib/client/flipList.ts");
+  check("Next up's FLIP: nothing on first render or under reduced motion", /if \(!before \|\| reducedMotion\(\)/.test(flip));
+  check("…and Next up uses it", /useFlipList\(grid,/.test(strip("../src/components/Watching.tsx")));
+}
+
 if (failures > 0) {
   console.log(`\n${failures} check(s) FAILED`);
   process.exit(1);

@@ -16,6 +16,7 @@ import { createHoldTracker, isMenuKey, type HoldTracker } from "@/lib/discoverHo
 import { apiFetch, apiJson } from "@/lib/client/apiFetch";
 import { haptic } from "@/lib/client/haptic";
 import { showHref } from "@/lib/routes";
+import { LIST_MOVE_MS, reducedMotion } from "@/lib/client/flipList";
 
 type WatchState = "none" | "watchlist" | "busy";
 /** The wide season card's width: the poster (82) and the text beside it. */
@@ -108,9 +109,12 @@ export default function DiscoverRow({
   // Wide cards bumped ("Bump next") from this row: lit "Next up", undoable.
   const [bumps, setBumps] = useState<Map<number, boolean>>(new Map());
   const [bumping, setBumping] = useState<Set<number>>(new Set());
-  // A bumped show's card leaves the row when it is next served (it isn't
-  // news any more), but the row on screen keeps it, where it was, so the
-  // tap shows and can be undone.
+  // Cards on their way out (Dismiss, Not interested, a season card whose
+  // show now has a Next up card): they fold away (width and opacity, the
+  // neighbours closing the gap) for LIST_MOVE_MS, then are hidden.
+  const [leaving, setLeaving] = useState<Set<number>>(new Set());
+  // A card the viewer acted on, where it was: the server may stop serving it
+  // (now in Next up), but a toast's Undo brings it back here.
   const kept = useRef(new Map<number, { item: DiscoverItem; index: number }>());
   const [menu, setMenu] = useState<{ show: DiscoverItem; anchor: HTMLElement; keyboard: boolean } | null>(null);
   const trackers = useRef(new Map<number, HoldTracker>());
@@ -121,16 +125,38 @@ export default function DiscoverRow({
     if (li) setMenu({ show, anchor: li as HTMLElement, keyboard });
   }
 
+  function leave(id: number) {
+    const hide = () => {
+      setHidden((s) => new Set(s).add(id));
+      setLeaving((s) => {
+        const n = new Set(s);
+        n.delete(id);
+        return n;
+      });
+    };
+    if (reducedMotion()) return hide();
+    setLeaving((s) => new Set(s).add(id));
+    setTimeout(hide, LIST_MOVE_MS);
+  }
+
+  function unhide(id: number) {
+    setHidden((s) => {
+      const n = new Set(s);
+      n.delete(id);
+      return n;
+    });
+  }
+
   function notInterested(show: DiscoverItem) {
     setMenu(null);
-    setHidden((s) => new Set(s).add(show.tmdbId));
+    leave(show.tmdbId);
     void api.dismiss(show.tmdbId).catch(() => {});
   }
 
   // The wide card's Dismiss: this season's card only (a later season comes back).
   function dismissSeason(show: DiscoverItem) {
     if (!show.season) return;
-    setHidden((s) => new Set(s).add(show.tmdbId));
+    leave(show.tmdbId);
     void api.dismiss(show.tmdbId, show.season.number).catch(() => {});
   }
 
@@ -148,7 +174,16 @@ export default function DiscoverRow({
     setWatch((m) => new Map(m).set(id, "busy"));
     try {
       const body = on ? await api.removeFromWatchlist(id) : await api.addToWatchlist(id, show.title, show.season?.wide === true);
-      setWatch((m) => new Map(m).set(id, body.state === "watchlist" ? "watchlist" : "none"));
+      const now = body.state === "watchlist";
+      setWatch((m) => new Map(m).set(id, now ? "watchlist" : "none"));
+      if (!on && now && show.season?.wide) {
+        // A recent add has a Next up card now (upcoming until it airs): the
+        // season card leaves, Next up below takes the show (the refresh).
+        leave(id);
+        showToast(watchlistToast(on, body.state), "success", { label: "Undo", run: () => void undoAdd(show) });
+        router.refresh();
+        return true;
+      }
       showToast(watchlistToast(on, body.state));
       // Off the watchlist, a bump goes with it (Next up below changes).
       if (on && bumps.get(id)) {
@@ -160,6 +195,19 @@ export default function DiscoverRow({
       setWatch((m) => new Map(m).set(id, on ? "watchlist" : "none"));
       showToast(err instanceof Error && err.message ? err.message : "Something went wrong", "warning");
       return false;
+    }
+  }
+
+  // The toast's Undo after a season card's add: off the watchlist again,
+  // the card back where it was, Next up refreshed.
+  async function undoAdd(show: DiscoverItem) {
+    try {
+      await api.removeFromWatchlist(show.tmdbId);
+      setWatch((m) => new Map(m).set(show.tmdbId, "none"));
+      unhide(show.tmdbId);
+      router.refresh();
+    } catch (err) {
+      showToast(err instanceof Error && err.message ? err.message : "Couldn't undo", "warning");
     }
   }
 
@@ -178,11 +226,10 @@ export default function DiscoverRow({
   async function cardAction(show: DiscoverItem, index: number) {
     const id = show.tmdbId;
     const state = cardOf(show);
-    // The card stays where it is for this view, whatever the server serves
-    // next (a recent add or a bumped show has a Next up card now).
+    // Kept where it is, for an Undo after the server stops serving it.
     kept.current.set(id, { item: show, index });
     if (state === "none" || state === "added") {
-      if (await toggleWatchlist(show)) router.refresh();
+      await toggleWatchlist(show);
       return;
     }
     const on = state === "watchlist";
@@ -190,7 +237,22 @@ export default function DiscoverRow({
     try {
       await api.bump(id, on);
       setBumps((m) => new Map(m).set(id, on));
-      showToast(on ? "Bumped into Next up" : "Bump undone");
+      if (on) {
+        // Bumped, the show has a Next up card: the card leaves (Undo below).
+        leave(id);
+        showToast("Bumped into Next up", "success", {
+          label: "Undo",
+          run: () =>
+            void api
+              .bump(id, false)
+              .then(() => {
+                setBumps((m) => new Map(m).set(id, false));
+                unhide(id);
+                router.refresh();
+              })
+              .catch(() => showToast("Couldn't undo", "warning")),
+        });
+      } else showToast("Bump undone");
       // Next up below reads the bump.
       router.refresh();
     } catch (err) {
@@ -253,6 +315,10 @@ export default function DiscoverRow({
             posterUrl: show.posterUrl,
             label: labelFor(show),
             ...(wide ? { width: SEASON_CARD_WIDTH, art: <SeasonCardArt show={show} priority={i < 3} /> } : {}),
+            // Folding away: width to 0 and a -8px margin take the gap with it.
+            className: `transition-[width,margin,opacity] duration-[240ms] ease-out motion-reduce:transition-none ${
+              leaving.has(show.tmdbId) ? "pointer-events-none !w-0 -mr-2 overflow-hidden opacity-0" : ""
+            }`,
             linkProps: {
               draggable: false,
               className: "select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [-webkit-user-drag:none]",

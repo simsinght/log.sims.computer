@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useFlipList } from "@/lib/client/flipList";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import LogDialog, { LogTarget } from "@/components/LogDialog";
@@ -56,6 +57,7 @@ function WatchingCard({
     <div
       {...hold.cardProps}
       data-next-up-card
+      data-flip-key={show.tmdbId}
       className="press-card flex select-none flex-col overflow-hidden rounded-lg border border-gray-800 bg-surface [-webkit-touch-callout:none] [-webkit-user-select:none]"
     >
       <div className="relative">
@@ -229,6 +231,11 @@ export default function Watching({
   }
 
   const visible = shows.filter((s) => !removed.has(s.tmdbId));
+  // A card arriving (a watchlist add from Discover's season card, a bump)
+  // eases in at its place and the others slide to theirs; one leaving lets
+  // the rest slide up (lib/client/flipList; none under reduced motion).
+  const grid = useRef<HTMLDivElement>(null);
+  useFlipList(grid, visible.map((s) => s.tmdbId).join(","));
 
   return (
     <Page>
@@ -257,7 +264,7 @@ export default function Watching({
               })}
             />
           ) : (
-            <div className={WATCHING_GRID_CLASS}>
+            <div ref={grid} className={WATCHING_GRID_CLASS}>
               {visible.map((show) => (
                 <WatchingCard
                   key={show.tmdbId}
