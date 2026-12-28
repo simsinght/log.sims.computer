@@ -81,9 +81,10 @@ const SHOW_HEADER_LAYOUT: ShowHeaderLayout = "poster";
 const YEAR_LINE_GENRES = 3;
 
 /**
- * The year line's text: year · genres · status. It may wrap, but only before
- * a dot (each "· part" holds together, so no line ends on a dot), and the
- * status holds to the last part (the eye is never alone on a line).
+ * The year line's text: year · genres · status. It may wrap, but each dot
+ * stays at the end of the part before it ("2005 · Animation ·" /
+ * "Action & Adventure ·"), and the status holds to the last part (the eye
+ * is never alone on a line).
  */
 function YearLine({
   year,
@@ -101,10 +102,9 @@ function YearLine({
     <>
       {parts.map((part, i) => (
         <span key={i}>
-          {i > 0 && " "}
           <span className="whitespace-nowrap">
-            {i > 0 && "· "}
             {part}
+            {i < last && " ·"}
             {i === last && progress && (
               <>
                 {" · "}
@@ -112,6 +112,7 @@ function YearLine({
               </>
             )}
           </span>
+          {i < last && " "}
         </span>
       ))}
       {parts.length === 0 && progress && <ProgressMark progress={progress} />}
