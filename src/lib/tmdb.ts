@@ -553,6 +553,16 @@ export interface ShowImages {
   logos: ShowLogoCandidate[];
   // Posters with no language (usually textless), best first: raw paths.
   textlessPosters: string[];
+  // Backdrops in English, the original language or none, as TMDB lists them
+  // (the show page's backdrop pick ranks them: src/lib/showBackdrop.ts).
+  backdrops: {
+    filePath: string;
+    language: string | null;
+    voteAverage: number;
+    voteCount: number;
+    aspectRatio: number;
+    width: number;
+  }[];
 }
 
 interface TmdbImageRaw {
@@ -567,7 +577,7 @@ interface TmdbImageRaw {
 const showImagesCache = new Map<string, Hot<ShowImages>>();
 
 /**
- * A show's title logos and textless posters, from one request
+ * A show's title logos, textless posters and backdrops, from one request
  * (`/tv/<id>/images`, cached a week fresh, a month at most) made only by
  * the show and episode pages, `shared` so it never spends a guest's lookup
  * allowance; not appended to the show detail, whose key every row and page
@@ -588,7 +598,7 @@ export async function getShowImages(show: {
     path,
     path,
     (r) => {
-      const raw = r as { logos?: TmdbImageRaw[]; posters?: TmdbImageRaw[] };
+      const raw = r as { logos?: TmdbImageRaw[]; posters?: TmdbImageRaw[]; backdrops?: TmdbImageRaw[] };
       const logos = (raw.logos ?? []).filter(
         (l): l is TmdbImageRaw & { file_path: string; aspect_ratio: number } =>
           typeof l.file_path === "string" &&
@@ -620,6 +630,19 @@ export async function getShowImages(show: {
         textlessPosters: posters
           .sort((a, b) => (b.vote_average ?? 0) - (a.vote_average ?? 0) || (b.vote_count ?? 0) - (a.vote_count ?? 0))
           .map((p) => p.file_path),
+        backdrops: (raw.backdrops ?? [])
+          .filter(
+            (b): b is TmdbImageRaw & { file_path: string } =>
+              typeof b.file_path === "string" && /^\/[A-Za-z0-9]+\.(jpg|png)$/.test(b.file_path),
+          )
+          .map((b) => ({
+            filePath: b.file_path,
+            language: b.iso_639_1 ?? null,
+            voteAverage: b.vote_average ?? 0,
+            voteCount: b.vote_count ?? 0,
+            aspectRatio: b.aspect_ratio ?? 0,
+            width: b.width ?? 0,
+          })),
       };
     },
     { shared: true },

@@ -63,6 +63,7 @@ import { ratingFor } from "@/lib/ratingState";
 import ClampedText from "@/components/ClampedText";
 import { showTagline } from "@/lib/showTagline";
 import ShowActions from "@/components/ShowActions";
+import { pickShowBackdrop } from "@/lib/showBackdrop";
 import { SHOW_HERO_BOX, SHOW_HERO_POSTER_BOX, SHOW_HERO_PULL, SHOW_HERO_TEXT_DROP } from "@/components/showHero";
 
 export const dynamic = "force-dynamic";
@@ -71,17 +72,18 @@ const showSectionHeading = `mb-2 ${sectionHeading}`;
 
 /**
  * The header's layout (all kept so any can ship):
- * - "hero" (the default): the backdrop bright and tall (40% of the screen,
- *   src/components/showHero.ts), up under the status bar in the installed
- *   app, fading into the page over its lower part; a round glass "..." in
+ * - "hero" (the default): the backdrop tall (40% of the screen,
+ *   src/components/showHero.ts) and bright (a touch toned down), up under
+ *   the status bar in the installed app, fading into the page over its
+ *   lower part; another of the show's backdrops when TMDB's default is the
+ *   poster's art again (src/lib/showBackdrop.ts). A round glass "..." in
  *   the header row at the right (src/components/ShowActions.tsx: Watchlist,
- *   Add to list, Share, in a sheet); under it the title block at the left
- *   (the title as the show's logo when there is a usable one, the year line,
- *   then the heart, Log and Watched by on one row) and a larger poster at
- *   the right, over the fade's lower part: the show's usual poster, as
- *   everywhere else (Sim found the textless ones generally worse; tap to
- *   enlarge). A show without a
- *   backdrop: the same, under the plain header.
+ *   Add to list, Share, in a sheet); under the picture the title block at
+ *   the left (the text title, the year line, then the heart, Log and
+ *   Watched by on one row) and a larger poster at the right, over the
+ *   fade's lower part: the show's usual poster, as everywhere else (tap to
+ *   enlarge). A show without a backdrop: the same, under the plain header.
+ *   The logo title and textless poster stay behind HEADER_CHOICE.
  * - "poster" (the header before "hero"): see below.
  * - "backdrop": a show with a backdrop drops its poster from the header (it
  *   is usually the same artwork, title and all): a taller, brighter
@@ -122,18 +124,32 @@ const TITLE_LOGO_MAX_HEIGHT = { poster: 60, backdrop: 64, hero: 64 } as const;
 const SHOW_HEADER_LAYOUT: ShowHeaderLayout = "hero";
 
 /**
- * The header as rendered: the layout, and for "hero" whether the title is
- * the logo (when usable), the logo's height cap, and whether the poster
- * beside it is the textless one (off: the usual poster; on, only when the
- * logo is shown and there is one). The constants above, here so a preview
- * build can swap them per request.
+ * The header as rendered: the layout, and for "hero":
+ * - logo: the title as the show's logo when usable (off: Sim preferred the
+ *   text title after trying it); logoHeight, its height cap;
+ * - textless: the textless poster beside the logo (off: the usual poster);
+ * - dim: how far the backdrop is toned down (HERO_DIM);
+ * - backdrop: "pick" for src/lib/showBackdrop.ts (another backdrop when
+ *   TMDB's default is the poster's art again), "default" for TMDB's.
+ * The constants above, here so a preview build can swap them per request.
  */
-type HeaderChoice = { layout: ShowHeaderLayout; logo: boolean; logoHeight: number; textless: boolean };
+type HeaderChoice = {
+  layout: ShowHeaderLayout;
+  logo: boolean;
+  logoHeight: number;
+  textless: boolean;
+  dim: keyof typeof HERO_DIM;
+  backdrop: "pick" | "default";
+};
+/** The hero backdrop's tone: 0 as TMDB has it, 1 a touch down, 2 a bit more. */
+const HERO_DIM = { 0: "", 1: "opacity-[.86]", 2: "opacity-75" } as const;
 const HEADER_CHOICE: HeaderChoice = {
   layout: SHOW_HEADER_LAYOUT,
-  logo: true,
+  logo: false,
   logoHeight: TITLE_LOGO_MAX_HEIGHT.hero,
   textless: false,
+  dim: 1,
+  backdrop: "pick",
 };
 
 type HeaderArt = { logo: ShowLogo | null; poster: TextlessPoster | null };
@@ -284,7 +300,7 @@ export default async function ShowPage({
 
   // The account state, the cast and (for a one-season show) the episodes are
   // independent; none of them may take the page down.
-  const [state, credits, inlineEpisodes, personFilter, rating, artHeader] = await Promise.all([
+  const [state, credits, inlineEpisodes, personFilter, rating, artHeader, heroBackdropPath] = await Promise.all([
     getShowWatchState(tmdbId, "show"),
     getShowCredits(tmdbId, show.creators).catch((err): ShowCredits => {
       console.error("[show] credits failed; rendering without them", {
@@ -323,7 +339,10 @@ export default async function ShowPage({
       : SHOW_LOGO_HEADER
         ? logoHeader(show).then((a): HeaderArt => a ?? NO_ART)
         : Promise.resolve(NO_ART),
+    layout === "hero" && choice.backdrop === "pick" ? pickShowBackdrop(show) : Promise.resolve(show.backdropPath),
   ]);
+  // The hero's picture, at the size show.backdropUrl uses.
+  const heroBackdropUrl = tmdbImageUrl(heroBackdropPath, "original") ?? show.backdropUrl;
   const favorites = new Set(state.favorites);
   // Every aired regular episode logged (src/lib/fullyWatched.ts): the sheet
   // offers no dates, the control reads Review, and the year line says
@@ -473,11 +492,11 @@ export default async function ShowPage({
         (layout === "hero" ? (
           <div className={SHOW_HERO_BOX} data-show-hero>
             <Image
-              src={show.backdropUrl}
+              src={heroBackdropUrl ?? show.backdropUrl}
               alt=""
               fill
               sizes="100vw"
-              className="object-cover object-center"
+              className={`object-cover object-center ${HERO_DIM[choice.dim]}`}
               priority
             />
             <div className="show-hero-top absolute inset-x-0 top-0" />
@@ -529,7 +548,7 @@ export default async function ShowPage({
             // block starts lower, where the fade is near the page colour.
             <div className="flex items-start gap-4">
               <div className={`min-w-0 flex-1 ${show.backdropUrl ? SHOW_HERO_TEXT_DROP : ""}`}>
-                {showTitle("text-[26px] font-bold leading-tight tracking-tight sm:text-4xl", choice.logoHeight)}
+                {showTitle("text-[26px] font-bold leading-tight tracking-tight [overflow-wrap:anywhere] sm:text-4xl", choice.logoHeight)}
                 <p className="mt-1.5 text-gray-400 empty:hidden" data-year-line>
                   {yearLine}
                 </p>

@@ -1,0 +1,131 @@
+/**
+ * The show page's backdrop pick (src/lib/artSimilarity.ts, used by
+ * src/lib/showBackdrop.ts): a backdrop that is the poster's key art again
+ * scores over SAME_ART_THRESHOLD, different art and look-alike gradients
+ * under it, and the candidates rank textless first. Synthetic pictures, no
+ * network. Run: node scripts/backdrop-pick-check.ts.
+ *
+ * The threshold came from 51 popular shows (TMDB's w185 poster against its
+ * default w300 backdrop, judged by eye): the same key art scored The Office
+ * 0.97, The Mandalorian 0.97, Supernatural 0.97, Wednesday 0.95, Squid Game
+ * 0.93, Loki 0.92, The Crown 0.89, Black Mirror 0.87, Atlanta 0.83, Kohrra
+ * 0.83 (all switched), and, reframed further, Chernobyl 0.76, Westworld
+ * 0.72, Fleabag 0.69, Euphoria 0.69, House of the Dragon 0.69, Twin Peaks
+ * 0.60 (kept); different art scored at most 0.73 (Mr. Robot), then 0.68
+ * (Fullmetal Alchemist, Stranger Things), most 0.40-0.60.
+ */
+import { artSimilarity, rankBackdropCandidates, SAME_ART_THRESHOLD, type Pixels } from "../src/lib/artSimilarity.ts";
+
+let failures = 0;
+function check(name: string, cond: boolean, detail?: unknown): void {
+  if (cond) console.log(`  ok   ${name}`);
+  else {
+    failures++;
+    console.log(`  FAIL ${name}${detail === undefined ? "" : ` :: ${JSON.stringify(detail)}`}`);
+  }
+}
+
+// A small deterministic PRNG, so the pictures are the same every run.
+function rng(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 2 ** 32;
+  };
+}
+
+/** A "scene": a gradient ground with coloured blobs, RGB. */
+function scene(width: number, height: number, seed: number, blobs = 14): Pixels {
+  const r = rng(seed);
+  const data = new Uint8Array(width * height * 3);
+  const g0 = [r() * 255, r() * 255, r() * 255];
+  const g1 = [r() * 255, r() * 255, r() * 255];
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++) {
+      const t = y / height;
+      for (let c = 0; c < 3; c++) data[(y * width + x) * 3 + c] = g0[c] * (1 - t) + g1[c] * t;
+    }
+  for (let i = 0; i < blobs; i++) {
+    const cx = r() * width;
+    const cy = r() * height;
+    const rx = (0.05 + r() * 0.15) * width;
+    const ry = (0.05 + r() * 0.2) * height;
+    const col = [r() * 255, r() * 255, r() * 255];
+    for (let y = Math.max(0, Math.floor(cy - ry)); y < Math.min(height, cy + ry); y++)
+      for (let x = Math.max(0, Math.floor(cx - rx)); x < Math.min(width, cx + rx); x++)
+        if (((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1) data.set(col, (y * width + x) * 3);
+  }
+  return { data, width, height, channels: 3 };
+}
+
+/** A region of `img` resampled (nearest) to w x h. */
+function crop(img: Pixels, x0: number, y0: number, cw: number, ch: number, w: number, h: number): Pixels {
+  const data = new Uint8Array(w * h * 3);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const sx = Math.min(img.width - 1, Math.floor(x0 + ((x + 0.5) * cw) / w));
+      const sy = Math.min(img.height - 1, Math.floor(y0 + ((y + 0.5) * ch) / h));
+      const i = (sy * img.width + sx) * img.channels;
+      data.set([img.data[i], img.data[i + 1], img.data[i + 2]], (y * w + x) * 3);
+    }
+  return { data, width: w, height: h, channels: 3 };
+}
+
+/** A title band across the poster's lower part (white on the art). */
+function withTitle(p: Pixels): Pixels {
+  const data = Uint8Array.from(p.data);
+  for (let y = Math.floor(p.height * 0.8); y < Math.floor(p.height * 0.88); y++)
+    for (let x = Math.floor(p.width * 0.1); x < Math.floor(p.width * 0.9); x++) if ((x >> 3) % 2 === 0) data.set([245, 245, 245], (y * p.width + x) * 3);
+  return { ...p, data };
+}
+
+const SW = 900;
+const SH = 700;
+for (const seed of [1, 7, 42]) {
+  const world = scene(SW, SH, seed);
+  // The backdrop: a wide band of the scene; the poster: a taller, narrower
+  // part of it, overlapping, with a title.
+  const backdrop = crop(world, 0, 150, SW, SW * (9 / 16), 300, 169);
+  const poster = withTitle(crop(world, 300, 60, 380, 570, 185, 278));
+  const same = artSimilarity(poster, backdrop);
+  check(`seed ${seed}: the poster's art as the backdrop scores over the threshold (${same.toFixed(2)})`, same >= SAME_ART_THRESHOLD, same);
+  const other = crop(scene(SW, SH, seed + 1000), 0, 150, SW, SW * (9 / 16), 300, 169);
+  const diff = artSimilarity(poster, other);
+  check(`seed ${seed}: different art scores under it (${diff.toFixed(2)})`, diff < SAME_ART_THRESHOLD, diff);
+}
+
+// Two pictures that share only a smooth sky gradient (no blobs): not the same art.
+{
+  const sky = (seed: number, w: number, h: number) => scene(w, h, seed, 0);
+  const g = artSimilarity(sky(5, 185, 278), sky(5, 300, 169));
+  check(`gradients alone don't match (${g.toFixed(2)})`, g < SAME_ART_THRESHOLD, g);
+}
+
+// Ranking: 16:9 and wide enough only, the default left out, textless first,
+// enough votes before few, then the vote average.
+{
+  const c = (filePath: string, language: string | null, voteAverage: number, voteCount: number, aspectRatio = 1.778, width = 3840) => ({
+    filePath,
+    language,
+    voteAverage,
+    voteCount,
+    aspectRatio,
+    width,
+  });
+  const ranked = rankBackdropCandidates(
+    [
+      c("/default.jpg", null, 9, 50),
+      c("/en.jpg", "en", 8, 30),
+      c("/low.jpg", null, 9.5, 1),
+      c("/good.jpg", null, 6, 12),
+      c("/better.jpg", null, 7, 4),
+      c("/square.jpg", null, 10, 99, 1),
+      c("/small.jpg", null, 10, 99, 1.778, 1280),
+    ],
+    "/default.jpg",
+  ).map((x) => x.filePath);
+  check("candidates: textless by votes, then few votes, then titled; no default, odd shapes or small ones", JSON.stringify(ranked) === JSON.stringify(["/better.jpg", "/good.jpg", "/low.jpg", "/en.jpg"]), ranked);
+}
+
+console.log(failures === 0 ? "\nall backdrop-pick checks passed" : `\n${failures} backdrop-pick check(s) FAILED`);
+process.exit(failures === 0 ? 0 : 1);

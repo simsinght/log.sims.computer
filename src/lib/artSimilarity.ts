@@ -1,0 +1,233 @@
+/**
+ * Does a show's backdrop reuse its poster's key art? Pure (no I/O): the
+ * pixels come from src/lib/showBackdrop.ts, which decodes TMDB's small
+ * copies (w185 poster, w300 backdrops) with sharp.
+ *
+ * Poster and backdrop differ in shape, and when they share key art one is
+ * a crop or reframe of the other (the poster adds sky and a title, the
+ * backdrop more scene at the sides). So the score is the best match of a
+ * window of the poster against a window of the backdrop of the same shape
+ * (SHAPES), each at a few sizes and every position (12% steps). Each window
+ * is boiled down to a small grid (GRID cells across), less its best-fit
+ * plane (so a plain sky or sunset gradient can't match another), and
+ * compared with normalised cross-correlation on luminance and on two
+ * colour-opponent channels: a match needs the same layout of light and dark
+ * *and* of colour; brightness and contrast changes don't matter. 1 is
+ * identical, around 0.5 or less unrelated. About 70ms of CPU per pair.
+ */
+
+export interface Pixels {
+  /** RGB or RGBA, row-major. */
+  data: Uint8Array | Buffer;
+  width: number;
+  height: number;
+  channels: number;
+}
+
+/** Cells across a window's grid (rows follow its aspect ratio). */
+const GRID = 12;
+/**
+ * The window shapes compared (width / height): the poster's own 2:3, its
+ * upper or middle part (3:4, 10:9), and the backdrop's 16:9 (the backdrop
+ * a close-up of part of the poster).
+ */
+const SHAPES = [2 / 3, 3 / 4, 10 / 9, 16 / 9];
+/** Window sizes, as fractions of the largest window of that shape that fits. */
+const POSTER_SCALES = [1, 0.8, 0.62];
+const BACKDROP_SCALES = [1, 0.85, 0.7, 0.55];
+/** Window positions step by this share of the window's own size. */
+const STEP = 0.12;
+/** A channel whose detail (RMS, 0-255 scale) is under this is flat: it counts as zero. */
+const MIN_DETAIL = 6;
+/** Luminance counts this much; the two colour channels share the rest. */
+const LUMA_WEIGHT = 0.6;
+
+type Signature = { l: Float64Array; a: Float64Array; b: Float64Array };
+
+/** A window's grid signature: mean L, a, b per cell, each zero-mean, unit-norm. */
+function signature(img: Pixels, x0: number, y0: number, w: number, h: number, gw: number, gh: number): Signature {
+  const n = gw * gh;
+  const l = new Float64Array(n);
+  const a = new Float64Array(n);
+  const b = new Float64Array(n);
+  const { data, width, channels } = img;
+  // 3x3 samples per cell: enough for a box average at these sizes.
+  for (let gy = 0; gy < gh; gy++) {
+    for (let gx = 0; gx < gw; gx++) {
+      let sl = 0;
+      let sa = 0;
+      let sb = 0;
+      for (let sy = 0; sy < 3; sy++) {
+        for (let sx = 0; sx < 3; sx++) {
+          const px = Math.min(width - 1, Math.floor(x0 + ((gx + (sx + 0.5) / 3) * w) / gw));
+          const py = Math.min(img.height - 1, Math.floor(y0 + ((gy + (sy + 0.5) / 3) * h) / gh));
+          const i = (py * width + px) * channels;
+          const r = data[i];
+          const g = data[i + 1];
+          const bl = data[i + 2];
+          sl += 0.299 * r + 0.587 * g + 0.114 * bl;
+          sa += r - g;
+          sb += (r + g) / 2 - bl;
+        }
+      }
+      const k = gy * gw + gx;
+      l[k] = sl / 9;
+      a[k] = sa / 9;
+      b[k] = sb / 9;
+    }
+  }
+  return { l: normalise(detrend(l, gw, gh)), a: normalise(detrend(a, gw, gh)), b: normalise(detrend(b, gw, gh)) };
+}
+
+/**
+ * Less the best-fit plane (a + bx + cy): a smooth gradient (a sky, a
+ * sunset, a vignette) says nothing about whether two pictures are the same
+ * art, and would otherwise match any other gradient.
+ */
+function detrend(v: Float64Array, gw: number, gh: number): Float64Array {
+  // x and y centred, so the three fits are independent.
+  const cx = (gw - 1) / 2;
+  const cy = (gh - 1) / 2;
+  let mean = 0;
+  let sx = 0;
+  let sy = 0;
+  let xx = 0;
+  let yy = 0;
+  for (let y = 0; y < gh; y++) {
+    for (let x = 0; x < gw; x++) {
+      const val = v[y * gw + x];
+      mean += val;
+      sx += val * (x - cx);
+      sy += val * (y - cy);
+      xx += (x - cx) ** 2;
+      yy += (y - cy) ** 2;
+    }
+  }
+  mean /= v.length;
+  const bx = xx ? sx / xx : 0;
+  const by = yy ? sy / yy : 0;
+  for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) v[y * gw + x] -= mean + bx * (x - cx) + by * (y - cy);
+  return v;
+}
+
+/** Zero mean, unit length; a flat channel (no variation) stays all zero. */
+function normalise(v: Float64Array): Float64Array {
+  let mean = 0;
+  for (const x of v) mean += x;
+  mean /= v.length;
+  let ss = 0;
+  for (let i = 0; i < v.length; i++) {
+    v[i] -= mean;
+    ss += v[i] * v[i];
+  }
+  // Below this the channel is flat (one colour): it says nothing.
+  const norm = Math.sqrt(ss);
+  if (norm / Math.sqrt(v.length) < MIN_DETAIL) v.fill(0);
+  else for (let i = 0; i < v.length; i++) v[i] /= norm;
+  return v;
+}
+
+function dot(x: Float64Array, y: Float64Array): number {
+  let s = 0;
+  for (let i = 0; i < x.length; i++) s += x[i] * y[i];
+  return s;
+}
+
+function compare(p: Signature, q: Signature): number {
+  const c = (dot(p.a, q.a) + dot(p.b, q.b)) / 2;
+  return LUMA_WEIGHT * dot(p.l, q.l) + (1 - LUMA_WEIGHT) * c;
+}
+
+/** Every window of one shape at the given sizes, as grid signatures. */
+type Win = Signature & { box: [number, number, number, number] };
+function windows(img: Pixels, shape: number, scales: number[], gw: number, gh: number): Win[] {
+  const out: Win[] = [];
+  // The largest window of this shape that fits.
+  const fullH = Math.min(img.height, img.width / shape);
+  for (const scale of scales) {
+    const h = fullH * scale;
+    const w = h * shape;
+    const stepX = Math.max(1, w * STEP);
+    const stepY = Math.max(1, h * STEP);
+    for (let y = 0; y + h <= img.height + 0.5; y += stepY) {
+      for (let x = 0; x + w <= img.width + 0.5; x += stepX) {
+        const ww = Math.min(w, img.width - x);
+        const hh = Math.min(h, img.height - y);
+        out.push({ ...signature(img, x, y, ww, hh, gw, gh), box: [x, y, ww, hh].map(Math.round) as Win["box"] });
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * How much the backdrop looks like (a reframe of) the poster: the best
+ * match between a poster window and a backdrop window of the same shape,
+ * -1..1 (see SAME_ART_THRESHOLD).
+ */
+export function artSimilarity(poster: Pixels, backdrop: Pixels): number {
+  return artMatch(poster, backdrop).score;
+}
+
+/** artSimilarity with the windows that matched best (poster, backdrop: x, y, w, h). */
+export function artMatch(poster: Pixels, backdrop: Pixels): { score: number; poster: number[]; backdrop: number[] } {
+  let best = -1;
+  let at: { poster: number[]; backdrop: number[] } = { poster: [], backdrop: [] };
+  for (const shape of SHAPES) {
+    const gw = GRID;
+    const gh = Math.max(5, Math.round(GRID / shape));
+    const ps = windows(poster, shape, POSTER_SCALES, gw, gh);
+    const bs = windows(backdrop, shape, BACKDROP_SCALES, gw, gh);
+    for (const p of ps) {
+      for (const q of bs) {
+        const s = compare(p, q);
+        if (s > best) {
+          best = s;
+          at = { poster: p.box, backdrop: q.box };
+        }
+      }
+    }
+  }
+  return { score: best, ...at };
+}
+
+/**
+ * At or over this, the backdrop counts as the poster's art. Over 51 popular
+ * shows (scripts/backdrop-pick-check.ts has the numbers), the same key art
+ * scored 0.60-0.97 and different art 0.39-0.73; 0.8 takes only clear cases
+ * (it misses some reframed ones) and none that differ: a show should never
+ * lose its usual backdrop for nothing.
+ */
+export const SAME_ART_THRESHOLD = 0.8;
+
+export interface BackdropCandidate {
+  filePath: string;
+  /** TMDB's iso_639_1: null for a language-less (textless) one. */
+  language: string | null;
+  voteAverage: number;
+  voteCount: number;
+  aspectRatio: number;
+  /** Pixels across the original. */
+  width: number;
+}
+
+/**
+ * Candidates worth measuring, best first: 16:9 and at least MIN_WIDTH
+ * across, textless before titled, those with MIN_VOTES votes before those
+ * without, then the best voted, then the most votes.
+ */
+export function rankBackdropCandidates(list: BackdropCandidate[], exclude: string): BackdropCandidate[] {
+  return list
+    .filter((c) => c.filePath !== exclude && c.width >= MIN_WIDTH && Math.abs(c.aspectRatio - 16 / 9) < 0.03)
+    .sort(
+      (x, y) =>
+        Number(x.language !== null) - Number(y.language !== null) ||
+        Number(y.voteCount >= MIN_VOTES) - Number(x.voteCount >= MIN_VOTES) ||
+        y.voteAverage - x.voteAverage ||
+        y.voteCount - x.voteCount,
+    );
+}
+/** A candidate with fewer votes ranks after those with enough. */
+export const MIN_VOTES = 2;
+/** Narrower originals are left out (soft on a phone at 3x). */
+export const MIN_WIDTH = 1920;
