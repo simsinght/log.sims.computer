@@ -20,7 +20,7 @@
  */
 import "server-only";
 import sharp from "sharp";
-import { getShowLogoCandidates, tmdbImageUrl } from "@/lib/tmdb";
+import { getShowImages, tmdbImageUrl } from "@/lib/tmdb";
 import { errName } from "@/lib/errors";
 
 export interface ShowLogo {
@@ -112,7 +112,7 @@ function logoOf(c: { filePath: string; aspectRatio: number }, invert: boolean): 
 }
 
 async function pick(show: { tmdbId: number; originalLanguage: string | null }): Promise<ShowLogo | null> {
-  const candidates = (await getShowLogoCandidates(show)).slice(0, MAX_CANDIDATES);
+  const candidates = (await getShowImages(show)).logos.slice(0, MAX_CANDIDATES);
   // The best candidate drawn to read on a dark page; else the best dark
   // monochrome one, drawn white.
   let mono: (typeof candidates)[number] | null = null;
@@ -138,5 +138,27 @@ export async function pickShowLogo(show: { tmdbId: number; originalLanguage: str
     return await Promise.race([picked, late]);
   } finally {
     clearTimeout(timer);
+  }
+}
+
+export interface TextlessPoster {
+  url: string;
+  // TMDB's w780 copy, for the poster lightbox.
+  largeUrl: string;
+}
+
+/**
+ * The show's best language-less poster (usually textless: the art without
+ * the title), from the same cached images entry as the logo; null when it
+ * has none. Never throws.
+ */
+export async function pickTextlessPoster(show: { tmdbId: number; originalLanguage: string | null }): Promise<TextlessPoster | null> {
+  try {
+    const path = (await getShowImages(show)).textlessPosters[0];
+    const url = tmdbImageUrl(path, "w500");
+    const largeUrl = tmdbImageUrl(path, "w780");
+    return url && largeUrl ? { url, largeUrl } : null;
+  } catch {
+    return null;
   }
 }

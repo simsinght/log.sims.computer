@@ -27,7 +27,9 @@ export default function ShowTitleLogo({
   return (
     <span
       className="relative block"
-      style={{ aspectRatio: String(logo.aspectRatio), width: `min(${maxWidth}, ${natural}px)` }}
+      // A definite width (its natural size at maxHeight), capped by the
+      // container: a percentage alone would collapse in a shrink-to-fit row.
+      style={{ aspectRatio: String(logo.aspectRatio), width: `${natural}px`, maxWidth }}
     >
       <Image
         src={logo.url}
