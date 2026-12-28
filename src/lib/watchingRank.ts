@@ -259,11 +259,14 @@ export function floorPool<T extends { tmdbId: number; watchedEpisodes: unknown[]
  * Next up's cards: the candidates (nextUpCandidates) looked up in order,
  * WATCHING_FIRST_WAVE at once, then up to WATCHING_MAX_NEXT_LOOKUPS in all
  * when that left the grid short or found fewer than
- * NEXT_UP_WATCHING_FIRST "watching" cards; placed by arrangeNextUp; then,
- * only when that gives fewer than NEXT_UP_FLOOR, cards from `pool()`
- * (floorPool, called only then) appended until there are NEXT_UP_FLOOR,
- * looked up one missing card at a time within the same lookup ceiling;
- * then placeUpcoming, then the cap of WATCHING_MAX_CARDS.
+ * NEXT_UP_WATCHING_FIRST "watching" cards. Still fewer than that many
+ * "watching" cards (the recent shows caught up): the shows started long ago
+ * (`pool()`, floorPool, called only then) fill them, most recently watched
+ * first, as "watching" cards, so adds and bumped shows come in addition
+ * and after them. Placed by arrangeNextUp; then, only when that gives
+ * fewer than NEXT_UP_FLOOR, more pool cards appended up to NEXT_UP_FLOOR;
+ * every lookup within the same ceiling; then placeUpcoming, then the cap
+ * of WATCHING_MAX_CARDS.
  */
 export async function pickNextUpCards<T, P, C>(
   candidates: { item: T; group: NextUpGroup }[],
@@ -287,17 +290,35 @@ export async function pickNextUpCards<T, P, C>(
   if (arrangeNextUp(found).length < WATCHING_MAX_CARDS || watchingFound() < NEXT_UP_WATCHING_FIRST) {
     await run(candidates.slice(WATCHING_FIRST_WAVE, WATCHING_MAX_NEXT_LOOKUPS));
   }
-  const cards = arrangeNextUp(found);
-  if (cards.length < NEXT_UP_FLOOR) {
-    const rest = pool();
-    let at = 0;
-    while (cards.length < NEXT_UP_FLOOR && at < rest.length && lookups < WATCHING_MAX_NEXT_LOOKUPS) {
-      const n = Math.min(NEXT_UP_FLOOR - cards.length, rest.length - at, WATCHING_MAX_NEXT_LOOKUPS - lookups);
+  // The shows started long ago (floorPool, asked only when needed), looked
+  // up as many at once as cards are missing, within the same ceiling.
+  let rest: P[] | null = null;
+  let at = 0;
+  const fromPool = async (missing: () => number, take: (card: C) => void) => {
+    rest ??= pool();
+    while (missing() > 0 && at < rest.length && lookups < WATCHING_MAX_NEXT_LOOKUPS) {
+      const n = Math.min(missing(), rest.length - at, WATCHING_MAX_NEXT_LOOKUPS - lookups);
       const wave = rest.slice(at, at + n);
       at += n;
       lookups += n;
-      for (const c of await Promise.all(wave.map(poolLookup))) if (c !== null) cards.push(c);
+      for (const c of await Promise.all(wave.map(poolLookup))) if (c !== null) take(c);
     }
+  };
+  // The first places are for shows being watched: when the recent ones are
+  // caught up (or fewer than NEXT_UP_WATCHING_FIRST), the next most recently
+  // watched started shows take them, however long ago, before any add.
+  if (watchingFound() < NEXT_UP_WATCHING_FIRST) {
+    await fromPool(
+      () => NEXT_UP_WATCHING_FIRST - watchingFound(),
+      (card) => found.push({ group: "watching", card }),
+    );
+  }
+  const cards = arrangeNextUp(found);
+  if (cards.length < NEXT_UP_FLOOR) {
+    await fromPool(
+      () => NEXT_UP_FLOOR - cards.length,
+      (card) => cards.push(card),
+    );
   }
   return placeUpcoming(cards, upcoming).slice(0, WATCHING_MAX_CARDS);
 }

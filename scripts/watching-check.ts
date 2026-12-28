@@ -338,6 +338,40 @@ console.log("Next up: recent watchlist adds");
   check("addedMs parsed", edge.addedMs === ms(ago(0, 2)));
 }
 
+console.log("Next up: the three watching slots reach past caught-up recent shows (the owner's Dec 28 home)");
+{
+  // Seven shows watched in the last 180 days, only Peep Show with an aired
+  // next episode; Lain and The Bear started long ago with episodes to
+  // watch; two recent adds, Common Side Effects upcoming, Fool Night S1E1.
+  type K = { id: string; up?: boolean };
+  const cards: Record<string, K | null> = {
+    peep: { id: "peep" }, edge: null, hunt: null, body: null, adults: null, studio: null, beef: null,
+    cse: { id: "cse", up: true }, fool: { id: "fool" },
+    lain: { id: "lain" }, bear: { id: "bear" }, old1: null, old2: { id: "old2" },
+  };
+  const calls: string[] = [];
+  const look = async (id: string) => {
+    calls.push(id);
+    return cards[id];
+  };
+  const cand = (id: string, group: "watching" | "add") => ({ item: id, group });
+  const got = await pickNextUpCards(
+    [cand("peep", "watching"), cand("edge", "watching"), cand("hunt", "watching"), cand("cse", "add"), cand("fool", "add"),
+      cand("body", "watching"), cand("adults", "watching"), cand("studio", "watching"), cand("beef", "watching")],
+    (c) => look(c.item),
+    () => ["lain", "bear", "old1", "old2"],
+    (id) => look(id),
+    (c) => !!c.up,
+  );
+  const o = got.map((c) => c.id + (c.up ? "*" : "")).join(",");
+  check("three watching cards first (two from shows started long ago), then the adds: 5 cards", o === "peep,lain,bear,cse*,fool", o);
+  check("…within the lookup ceiling", calls.length <= WATCHING_MAX_NEXT_LOOKUPS, calls.length);
+  const two = await pickNextUpCards([cand("peep", "watching"), cand("fool", "add")], (c) => look(c.item), () => ["lain"], (id) => look(id), (c) => !!c.up);
+  check("fewer started shows than three: as many as there are, then the adds (no padding by adds)", two.map((c) => c.id).join() === "peep,lain,fool", two.map((c) => c.id));
+  const floor = await pickNextUpCards([cand("fool", "add")], (c) => look(c.item), () => ["lain", "bear", "old2"], (id) => look(id), (c) => !!c.up);
+  check("the floor of four still holds: watching cards first, then the add", floor.map((c) => c.id).join() === "lain,bear,old2,fool", floor.map((c) => c.id));
+}
+
 console.log("Next up: places (arrangeNextUp, placeUpcoming)");
 {
   type C = { id: string; up?: boolean };
