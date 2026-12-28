@@ -224,6 +224,8 @@ export default async function SeasonPage({
               </CopyHold>
               <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-gray-500">
                 <span>
+                  {/* Each part whole on its line ("10 episodes" never splits),
+                      the dot at the end of the part before it. */}
                   {[
                     titled ? `Season ${seasonNumber}` : null,
                     season.airYear,
@@ -231,8 +233,16 @@ export default async function SeasonPage({
                       ? `${season.episodeCount} ${season.episodeCount === 1 ? "episode" : "episodes"}`
                       : null,
                   ]
-                    .filter(Boolean)
-                    .join(" · ")}
+                    .filter((p): p is string => Boolean(p))
+                    .map((part, i, all) => (
+                      <span key={i}>
+                        <span className="whitespace-nowrap">
+                          {part}
+                          {i < all.length - 1 && " ·"}
+                        </span>
+                        {i < all.length - 1 && " "}
+                      </span>
+                    ))}
                 </span>
                 <SeasonProgress
                   watchedCount={watchedHere}
@@ -273,12 +283,13 @@ export default async function SeasonPage({
                 </div>
               )}
             </div>
-            {/* Level with the season's title (under the show's name), at the
-                column's right edge; the 44px tap target is pulled back in. */}
+            {/* Level with the season's title (under the show's name; in the
+                hero, after the column's drop), at the column's right edge;
+                the 44px tap target is pulled back in. */}
             <ShareButton
               title={showSeasonText(show.title, season.name)}
               path={seasonHref(show.tmdbId, seasonNumber)}
-              className="-mx-[11px] -mb-[11px] ml-auto mt-[17px] shrink-0 self-start p-[11px]"
+              className={`-mx-[11px] -mb-[11px] ml-auto shrink-0 self-start p-[11px] ${hero && show.backdropUrl ? "mt-[75px]" : "mt-[17px]"}`}
             />
           </div>
 
