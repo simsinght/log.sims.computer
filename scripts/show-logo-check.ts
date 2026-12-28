@@ -48,8 +48,33 @@ check("black with a fifth white: dark", toneOfPixels(mix(px([0, 0, 0], 80, 0), p
 
 console.log("the images request's cache");
 const key = cacheKey("/tv/1396/images?include_image_language=en,null");
-check("cached, a week fresh", policyFor(key)?.freshMs === 7 * 24 * 3600 * 1000, key);
+const DAY = 24 * 3600 * 1000;
+check("cached, a month fresh and five more months served while refreshed", policyFor(key)?.freshMs === 30 * DAY && policyFor(key)?.graceMs === 150 * DAY, key);
 check("with the original language too", policyFor(cacheKey("/tv/230034/images?include_image_language=en,hi,null")) !== null);
+
+console.log("the sweep keeps images rows past the usual 30 days");
+{
+  const { openCacheStore } = await import("../src/lib/tmdbCache/store.ts");
+  const { LONG_LIVED, HARD_MAX_AGE_MS } = await import("../src/lib/tmdbCache/cache.ts");
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "show-logo-check-"));
+  const store = openCacheStore(path.join(dir, "c.db"));
+  const now = Date.now();
+  const imagesKey = cacheKey("/tv/1/images?include_image_language=en,null");
+  store.put("/tv/1?append_to_response=external_ids", "{}", now - 40 * DAY);
+  store.put(imagesKey, "{}", now - 40 * DAY);
+  store.put(cacheKey("/tv/2/images?include_image_language=en,null"), "{}", now - 200 * DAY);
+  // The sweep's two passes (cache.ts sweep).
+  store.pruneFetchedBefore(now - HARD_MAX_AGE_MS, { notLike: LONG_LIVED.map((l) => l.like) });
+  for (const l of LONG_LIVED) store.pruneFetchedBefore(now - l.maxAgeMs, { like: l.like });
+  check("a 40-day show detail row is pruned", store.get("/tv/1?append_to_response=external_ids") === null);
+  check("a 40-day images row is kept", store.get(imagesKey) !== null, imagesKey);
+  check("a 200-day images row is pruned", store.get(cacheKey("/tv/2/images?include_image_language=en,null")) === null);
+  store.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+}
 
 if (failures > 0) {
   console.log(`\n${failures} check(s) failed`);
