@@ -270,8 +270,13 @@ export default async function ShowPage({
   const yearLine = (yearText || progress) && (
     <>
       {yearText}
-      {yearText && progress && " · "}
-      {progress && <ProgressMark progress={progress} />}
+      {/* The dot stays with the mark: a wrap never leaves it dangling. */}
+      {progress && (
+        <span className="whitespace-nowrap">
+          {yearText && " · "}
+          <ProgressMark progress={progress} />
+        </span>
+      )}
     </>
   );
   const layout: ShowHeaderLayout = show.backdropUrl ? SHOW_HEADER_LAYOUT : "poster";
