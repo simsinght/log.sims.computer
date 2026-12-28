@@ -58,6 +58,7 @@ import { airedEpisodeCounts, airedSeasonNumbers, airedWatchedPercent } from "@/l
 import { EyeIcon } from "@/components/ui/icons/EyeIcon";
 import { WatchedEye } from "@/components/WatchedMarkers";
 import { pickShowLogo } from "@/lib/showLogo";
+import ShowTitleLogo from "@/components/ShowTitleLogo";
 import { ratingFor } from "@/lib/ratingState";
 import { readingText } from "@/components/ui/text";
 
@@ -80,10 +81,12 @@ type ShowHeaderLayout = "backdrop" | "poster";
 
 /**
  * The title as the show's own title art (its TMDB logo, src/lib/showLogo.ts)
- * when it has one that reads on the dark page; else the text title. The h1
+ * when it has one that reads on the dark page; else the text title. Off:
+ * beside the poster, which usually carries the same logo, it repeated it
+ * (the episode page, with no poster, uses the logo for the show's name). The h1
  * stays (the logo is its image, alt = the title) and keeps its hold menu.
  */
-const SHOW_TITLE_LOGO = true;
+const SHOW_TITLE_LOGO = false;
 // The logo's box: at most this tall, at most the title row's width (a wide
 // logo is shorter, a tall one capped here). Height is reserved from its
 // aspect ratio, so nothing moves when it loads.
@@ -296,20 +299,7 @@ export default async function ShowPage({
       className={className}
     >
       {logo ? (
-        <span
-          className="relative block max-w-full"
-          style={{ aspectRatio: String(logo.aspectRatio), width: `min(100%, ${Math.round(maxHeight * logo.aspectRatio)}px)` }}
-        >
-          <Image
-            src={logo.url}
-            alt={show.title}
-            fill
-            sizes={`${Math.min(400, Math.round(maxHeight * logo.aspectRatio))}px`}
-            priority
-            draggable={false}
-            className={`object-contain object-left ${logo.invert ? "brightness-0 invert" : ""}`}
-          />
-        </span>
+        <ShowTitleLogo logo={logo} alt={show.title} maxHeight={maxHeight} priority />
       ) : (
         show.title
       )}
