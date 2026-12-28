@@ -344,6 +344,8 @@ So the practical form of "compatible" is **the same field names and shapes**, wh
 
 The diary has a counterpart now, too: Popfeed published `social.popfeed.feed.log` ("one dated experience of a creative work": `identifiers` with `seasonNumber`/`episodeNumber`, `creativeWorkType: tv_episode`, `experiencedOn` as a local date, `isRevisit`, `tags`, `rating`, `historical` for backfills). `at.stim.tv.log` maps onto it approximately (`watchedAt` → `experiencedOn` as a date only; `rewatch` → `isRevisit`; precision and private notes have no counterpart). Not adopted; noted for a future mirror.
 
+> **Late December 2026:** tvlog no longer copies and will not mirror. It reads an account's Popfeed TV records where they live and never writes a `social.popfeed.*` record ([records](./records.md#popfeed-read-where-it-lives)). The two sections below describe the mirror idea and the one-time copy as they were; records the copy made stay in those accounts.
+
 ### How a Popfeed mirror could be added (not built)
 
 A one-way mirror would write, beside each own record, a `social.popfeed.feed.list` / `.listItem` with the mapped fields above (`$type` and `listUri` rewritten, shelf lists found or created by `listType`). It needs `repo:social.popfeed.feed.list` and `.listItem` back in the scopes (they can't go in tvlog's permission set: an include may only grant its own namespace), so the consent screen grows two Popfeed rows and users re-consent; a write path that writes both in one `applyWrites` (one commit), plus a reconcile for drift when Popfeed's app edits its copy; and a choice about the frozen snapshot (adopt the existing Popfeed records by `identifiers.tmdbId` rather than duplicating them). Best done as an opt-in Settings switch, off by default.

@@ -38,7 +38,7 @@ sequenceDiagram
   Pg-->>P: HTML / RSC payload
 ```
 
-The middleware is `src/middleware.ts` (with `src/lib/authGate.ts`), the agent `src/lib/atproto/agent.ts`, the index seam `src/lib/appview/readers.ts`. Signed-out visitors get the sign-in screen at `/`, or a [link preview](./link-previews.md) for a public show, person, profile or note link. More: [appview](./appview.md#readers-and-readiness), [sign-in](./auth.md).
+The middleware is `src/middleware.ts` (with `src/lib/authGate.ts`), the agent `src/lib/atproto/agent.ts`, the index seam `src/lib/appview/readers.ts`. Other apps' records are a second source behind the same readers: the account's Popfeed TV shelves and ratings are read from its repo where they live and merged with its tvlog records (`src/lib/sources/`; never copied, never written; [records](./records.md#popfeed-read-where-it-lives)). While an account's Popfeed adds shows, its list reads take the PDS branch above. Signed-out visitors get the sign-in screen at `/`, or a [link preview](./link-previews.md) for a public show, person, profile or note link. More: [appview](./appview.md#readers-and-readiness), [sign-in](./auth.md).
 
 ### Logging an episode
 
