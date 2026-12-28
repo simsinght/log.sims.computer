@@ -57,6 +57,7 @@ import RatingButton from "@/components/RatingButton";
 import { airedEpisodeCounts, airedSeasonNumbers, airedWatchedPercent } from "@/lib/showLog";
 import { EyeIcon } from "@/components/ui/icons/EyeIcon";
 import { ratingFor } from "@/lib/ratingState";
+import { readingText } from "@/components/ui/text";
 
 export const dynamic = "force-dynamic";
 
@@ -457,7 +458,7 @@ export default async function ShowPage({
               label={`${show.title}, synopsis`}
               items={[{ label: "Copy synopsis", copy: show.overview }]}
               // Legible: the page you open to learn what a show is about.
-              className="mt-4 text-[17px] leading-normal text-foreground"
+              className={`mt-4 ${readingText}`}
             >
               {show.overview}
             </CopyHold>

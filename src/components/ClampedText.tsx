@@ -3,12 +3,17 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { useCopyHold, type CopyHoldItem } from "@/components/CopyHold";
 import { holdTouchGuard } from "@/components/HoldMenu";
+import { readingText } from "@/components/ui/text";
 
 /**
- * A paragraph clamped to four lines, with a "more" toggle that only appears
- * when the text actually overflows the clamp. With `hold`, holding the
- * paragraph opens the copy menu (components/CopyHold); the toggle is apart
- * from it, so a tap on "more" still expands.
+ * A paragraph of reading text (src/components/ui/text.ts) clamped to four
+ * lines, with a "more" toggle that only appears when the text actually
+ * overflows the clamp. A tap on the clamped text expands it too (a pointer
+ * convenience: "more" stays the accessible control, so nothing is announced
+ * twice); once open, only "less" collapses it. A hold that opened the copy
+ * menu swallows its click (CopyHold), a scroll never clicks, and a tap that
+ * ends a text selection is left alone. With `hold`, holding the paragraph
+ * opens the copy menu (components/CopyHold).
  */
 export default function ClampedText({
   text,
@@ -48,7 +53,12 @@ export default function ClampedText({
       <p
         {...(hold ? copy.props : {})}
         ref={setRef}
-        className={`${hold ? "hold-copy " : ""}text-sm leading-relaxed text-gray-300 ${expanded ? "" : "line-clamp-4"}`}
+        onClick={() => {
+          if (expanded || !overflows) return;
+          if (window.getSelection()?.toString()) return;
+          setExpanded(true);
+        }}
+        className={`${hold ? "hold-copy " : ""}${readingText} ${expanded ? "" : "line-clamp-4"} ${!expanded && overflows ? "cursor-pointer" : ""}`}
       >
         {text}
       </p>
