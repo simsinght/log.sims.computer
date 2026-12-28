@@ -80,20 +80,14 @@ const showSectionHeading = `mb-2 ${sectionHeading}`;
  */
 /**
  * The tagline's look (above the synopsis), set apart from the synopsis
- * under it; `gap` is the synopsis's top margin after it.
- * 0: the synopsis's size, grey. 1: the same, italic, a lighter grey (the
- *    body font is Arial / Helvetica, which have true italics on iOS and
- *    macOS: no faked slant). 2: small all-caps monospace, letter-spaced (the
- *    system mono stack, Tailwind's font-mono, as Settings' space ids).
- * Italic: it reads as a tagline at once and stays a sentence, where caps
- * mono turns a long one (Supernatural's) into a block.
+ * under it: small all-caps monospace, letter-spaced, grey (the system mono
+ * stack, Tailwind's font-mono, as Settings' space ids). `gap` is the
+ * synopsis's top margin after it.
  */
-const TAGLINE_STYLES = [
-  { line: "text-[17px] leading-normal text-gray-400", gap: "mt-1.5" },
-  { line: "text-[17px] italic leading-normal text-gray-300", gap: "mt-1.5" },
-  { line: "font-mono text-xs uppercase leading-5 tracking-widest text-gray-400", gap: "mt-2.5" },
-] as const;
-const TAGLINE_STYLE: 0 | 1 | 2 = 1;
+const TAGLINE_STYLE = {
+  line: "font-mono text-xs uppercase leading-5 tracking-widest text-gray-400",
+  gap: "mt-2.5",
+} as const;
 
 type ShowHeaderLayout = "backdrop" | "poster";
 
@@ -516,7 +510,7 @@ export default async function ShowPage({
             <CopyHold
               label={`${show.title}, tagline`}
               items={[{ label: "Copy tagline", copy: tagline }]}
-              className={`mt-4 ${TAGLINE_STYLES[TAGLINE_STYLE].line}`}
+              className={`mt-4 ${TAGLINE_STYLE.line}`}
             >
               {tagline}
             </CopyHold>
@@ -526,7 +520,7 @@ export default async function ShowPage({
             // synopses (more / less, or a tap on the text); hold to copy.
             <ClampedText
               text={show.overview}
-              className={tagline ? TAGLINE_STYLES[TAGLINE_STYLE].gap : "mt-4"}
+              className={tagline ? TAGLINE_STYLE.gap : "mt-4"}
               hold={{ label: `${show.title}, synopsis`, items: [{ label: "Copy synopsis", copy: show.overview }] }}
             />
           )}
