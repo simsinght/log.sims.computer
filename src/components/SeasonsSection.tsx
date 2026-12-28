@@ -2,7 +2,7 @@
 
 import { useLayoutEffect, useState } from "react";
 import SeasonList from "@/components/SeasonList";
-import { PosterRow, POSTER_ROW_HEADING_GAP, type PosterRowItem } from "@/components/PosterRow";
+import { PosterRow, type PosterRowItem } from "@/components/PosterRow";
 import { SeasonProgress } from "@/components/WatchedMarkers";
 import { sectionHeading } from "@/components/ui/headings";
 import { ChevronDownIcon } from "@/components/ui/icons/ChevronDownIcon";
@@ -94,8 +94,10 @@ export default function SeasonsSection({
   return (
     <section aria-labelledby={headingId} className="mt-8" data-seasons-view={view}>
       {/* The whole heading row is the switch (44pt tall), the chevron at
-          the page's right inset, lined up with the list rows' chevrons. */}
-      <h2 id={headingId} className={`${POSTER_ROW_HEADING_GAP} -my-3`}>
+          the page's right inset, lined up with the list rows' chevrons. Its
+          margins take back the extra height: 8px to the row, as
+          POSTER_ROW_HEADING_GAP. */}
+      <h2 id={headingId} className="-mb-1 -mt-3">
         <button
           type="button"
           onClick={toggle}
