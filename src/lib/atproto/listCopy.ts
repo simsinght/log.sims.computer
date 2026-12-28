@@ -46,6 +46,8 @@ import {
   rateLimitResetAt,
 } from "./writeBudget.ts";
 import { ReauthRequiredError, scopeCanWriteLists } from "./scopes.ts";
+import { popfeedLists, popfeedReadOn } from "../sources/read.ts";
+import { mergeListSources } from "../sources/popfeed.ts";
 import { invalidateListItems } from "./listItemCache.ts";
 import {
   LIST_COLLECTION,
@@ -196,6 +198,18 @@ export async function readListRecords(
   agent: Agent,
   did: string,
 ): Promise<{ lists: ReadRecord[]; items: ReadRecord[]; copied: boolean }> {
+  // Read-through (src/lib/sources): the account's own records with its
+  // Popfeed ones merged in where they live, never copied.
+  if (popfeedReadOn()) {
+    const [ownLists, ownItems, popfeed] = await Promise.all([
+      listAll(agent, did, LIST_COLLECTION),
+      listAll(agent, did, LIST_ITEM_COLLECTION),
+      popfeedLists(agent, did),
+    ]);
+    const strip = (r: ListedRecord): ReadRecord => ({ uri: r.uri, cid: r.cid, value: r.value });
+    const merged = mergeListSources({ lists: ownLists.map(strip), items: ownItems.map(strip) }, popfeed);
+    return { ...merged, copied: ownLists.length > 0 };
+  }
   const own = await listAll(agent, did, LIST_COLLECTION);
   if (own.length > 0) {
     noteCopied(did);
@@ -269,6 +283,8 @@ export async function sessionCanWriteLists(agent: Agent): Promise<boolean> {
  */
 export async function ensureOwnLists(agent: Agent, did: string): Promise<void> {
   if (!(await sessionCanWriteLists(agent))) throw new ReauthRequiredError();
+  // Read-through: Popfeed's records are read where they live; nothing to copy.
+  if (popfeedReadOn()) return;
   if (G.copied.has(did)) return;
   let p = G.inflight.get(did);
   if (!p) {

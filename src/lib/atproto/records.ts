@@ -32,6 +32,7 @@ import {
   type ListType,
 } from "@/lib/lists";
 import { ensureOwnLists, isKnownCopied, readListRecords } from "@/lib/atproto/listCopy";
+import { popfeedReadOn } from "@/lib/sources/read";
 import { spaceMemberDids } from "@/lib/atproto/spaces";
 import {
   invalidateListItems,
@@ -196,6 +197,11 @@ export async function getShowListItem(
   did: string,
   tmdbId: number,
 ): Promise<ShowListItem | null> {
+  // Read-through: the merged view (src/lib/sources).
+  if (popfeedReadOn()) {
+    const item = pickShowItem((await readListRecords(agent, did)).items, tmdbId);
+    return item ? toShowListItem(item) : null;
+  }
   if (!isKnownCopied(did)) {
     const r = await readListRecords(agent, did);
     if (!r.copied) {

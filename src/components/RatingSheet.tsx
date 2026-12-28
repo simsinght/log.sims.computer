@@ -29,6 +29,9 @@ export interface RatingValue {
   finishedAt: string;
   finishedAtPrecision?: WatchPrecision;
   review: string | null;
+  // Read from the account's Popfeed review (src/lib/sources), not a tvlog
+  // record: a quiet "From Popfeed" under the review, and nothing to clear.
+  source?: "popfeed";
 }
 
 // After "Sign in again" (a session from before ratings): the unsaved rating,
@@ -630,6 +633,11 @@ export default function RatingSheet({
                 {reviewCount}/{MAX_REVIEW_GRAPHEMES}
               </p>
             )}
+            {initial?.source === "popfeed" && (
+              <p className="pb-1 text-xs text-gray-600" data-rating-source>
+                From Popfeed
+              </p>
+            )}
           </div>
 
           {error && (
@@ -646,7 +654,7 @@ export default function RatingSheet({
         <button type="button" onClick={() => void save()} disabled={!canSave} className={primaryClass} data-rating-save>
           {busy ? busyLabel : "Save"}
         </button>
-        {initial && (
+        {initial && initial.source !== "popfeed" && (
           <button type="button" onClick={() => void clear()} disabled={busy} className={`${textButtonClass} -mb-2 mt-1 w-full`}>
             {initial.rating ? "Clear rating" : "Clear"}
           </button>

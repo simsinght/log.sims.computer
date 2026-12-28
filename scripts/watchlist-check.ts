@@ -18,6 +18,9 @@
  * No network, no accounts: an in-memory PDS behind a fake agent. Run: node
  * scripts/watchlist-check.ts (Node >= 22.18). Exits non-zero on any failure.
  */
+// These checks cover the one-time list copy, which runs only with the
+// Popfeed read-through off (src/lib/sources; scripts/popfeed-read-check.ts).
+process.env.TVLOG_POPFEED = "off";
 import "./app-loader.ts";
 
 let failures = 0;

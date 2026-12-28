@@ -22,6 +22,9 @@
  *
  * No network, no accounts. Run: node scripts/list-copy-check.ts (Node >= 22.18).
  */
+// These checks cover the one-time list copy, which runs only with the
+// Popfeed read-through off (src/lib/sources; scripts/popfeed-read-check.ts).
+process.env.TVLOG_POPFEED = "off";
 import "./app-loader.ts";
 
 let failures = 0;
@@ -164,6 +167,29 @@ const NOW = "2026-12-08T12:00:00.000Z";
 
   const empty = L.planListCopy(DID, [], [], NOW);
   check("an account with nothing: the three empty shelves (the finished mark)", empty.lists.length === 3 && empty.items.length === 0 && empty.lists.every((r) => r.value.createdAt === NOW));
+}
+
+console.log("shelf items with no listType of their own (Popfeed writes it on the list only)");
+{
+  const { lists, items } = popfeedAccount();
+  // Seen in about a third of Popfeed TV accounts: the shelf is the list's.
+  items["3i20"] = tv2("2316", "3lcw", { watchedEpisodes: [{ seasonNumber: 1, episodeNumber: 1 }, { seasonNumber: 1, episodeNumber: 2 }] });
+  items["3i21"] = tv2("1668", "3lws", { watchedEpisodes: [{ seasonNumber: 1, episodeNumber: 1 }] });
+  items["3i22"] = tv2("4607", "3lwl");
+  // On a movie shelf, or a list that isn't there: not a TV shelf item.
+  items["3i23"] = tv2("4608", "3lwm");
+  items["3i24"] = tv2("4609", "3lgone");
+  const plan = L.planListCopy(DID, keyed(lists), keyed(items), NOW);
+  const byKey = new Map(plan.items.map((r) => [r.rkey, r.value]));
+  check("each is copied on its list's shelf", byKey.get("2316")?.listType === "currently_watching_tv_shows" && byKey.get("1668")?.listType === "watched_tv_shows" && byKey.get("4607")?.listType === "tv_show_watchlist", [...byKey.keys()]);
+  check("with its episodes and its shelf's list URI", (byKey.get("2316")?.watchedEpisodes as unknown[]).length === 2 && byKey.get("2316")?.listUri === ownUri("currently_watching_tv_shows"));
+  check("not one on a movie shelf or an unknown list", !byKey.has("4608") && !byKey.has("4609"));
+  check("custom lists unchanged (no shelf item taken for a list member)", byKey.has("3mkids0000000-1396") && byKey.has("3mkids0000000-1399"));
+  check("popfeedShelfType: own type first, a non-shelf own type is not overridden", L.popfeedShelfType({ listType: "watched_tv_shows", listUri: pfUri("3lwl") }, new Map([[pfUri("3lwl"), "tv_show_watchlist"]])) === "watched_tv_shows" && L.popfeedShelfType({ listType: "default", listUri: pfUri("3lwl") }, new Map([[pfUri("3lwl"), "tv_show_watchlist"]])) === undefined);
+}
+
+function tv2(id: string, listRkey: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return { $type: PF_ITEM, creativeWorkType: "tv_show", identifiers: { tmdbId: id }, listUri: pfUri(listRkey), title: `Show ${id}`, addedAt: "2026-08-02T00:00:00.000Z", ...extra };
 }
 
 // ===========================================================================

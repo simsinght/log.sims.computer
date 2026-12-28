@@ -498,12 +498,29 @@ function mergeEpisodes(a: unknown, b: unknown): unknown {
 }
 
 /**
+ * A Popfeed listItem's TV shelf type: its own listType when that is a shelf
+ * type, else the shelf type of the list its listUri names (`shelfTypeByUri`:
+ * Popfeed list URI -> listType, shelf lists only), else undefined. Popfeed
+ * writes many shelf items with no listType of their own; before 2026-12-28
+ * the copy read the item's field only and left those shows behind.
+ */
+export function popfeedShelfType(
+  value: Record<string, unknown>,
+  shelfTypeByUri: ReadonlyMap<string, string>,
+): string | undefined {
+  if (isShelfListType(value.listType)) return value.listType as string;
+  if (value.listType !== undefined && value.listType !== null && value.listType !== "") return undefined;
+  return typeof value.listUri === "string" ? shelfTypeByUri.get(value.listUri) : undefined;
+}
+
+/**
  * Pure: what the one-time copy writes for an account, from its Popfeed list
  * and listItem records (in listRecords order, newest key first). The rule:
  *
  *  - the three TV shelves: always written (empty or not; they are also the
  *    mark that the copy has finished). Each Popfeed TV shelf item (a
- *    "tv_show" on one of the three shelf types, with a usable tmdbId)
+ *    "tv_show" on one of the three shelf types, by its own listType or,
+ *    lacking one, its list's: popfeedShelfType; with a usable tmdbId)
  *    becomes the show's shelf item, key "<tmdbId>", on the same shelf. A show
  *    with several shelf items (another client's duplicate) gets one: the
  *    first in listRecords order decides the shelf and display fields, as the
@@ -540,6 +557,14 @@ export function planListCopy(
   const outItems: KeyedRecord[] = [];
   const copiedItemKeys = new Set<string>();
 
+  // An item's shelf: its own listType, else (Popfeed often writes it on
+  // the list record only) the listType of the shelf list it names.
+  const shelfTypeByUri = new Map<string, string>();
+  for (const l of lists) {
+    if (isShelfListType(l.value.listType)) shelfTypeByUri.set(popfeedUri(l.rkey), l.value.listType as string);
+  }
+  const shelfOf = (it: KeyedRecord): string | undefined => popfeedShelfType(it.value, shelfTypeByUri);
+
   // Shelves.
   const shelfCreated = new Map<string, string>();
   for (const l of lists) {
@@ -553,7 +578,8 @@ export function planListCopy(
   }
   const shelfByShow = new Map<number, KeyedRecord>();
   for (const it of items) {
-    if (!isShelfItem(it.value)) continue;
+    const listType = shelfOf(it);
+    if (!listType || !isTvShowItem(it.value)) continue;
     const id = itemTmdbId(it.value);
     if (id === null) continue;
     copiedItemKeys.add(it.rkey);
@@ -563,7 +589,6 @@ export function planListCopy(
       if (eps) prev.value.watchedEpisodes = eps;
       continue;
     }
-    const listType = it.value.listType as string;
     shelfByShow.set(id, {
       rkey: shelfItemRkey(id),
       value: ownItemFromPopfeed(it.value, id, listUriFor(did, shelfListRkey(listType)), listType, now),
@@ -583,7 +608,7 @@ export function planListCopy(
       skipped.olderCustomLists++;
       continue;
     }
-    const members = (byListUri.get(popfeedUri(l.rkey)) ?? []).filter((it) => !isShelfListType(it.value.listType));
+    const members = (byListUri.get(popfeedUri(l.rkey)) ?? []).filter((it) => !shelfOf(it));
     if (members.some((it) => itemTmdbId(it.value) === null)) {
       skipped.mixedCustomLists++;
       continue;

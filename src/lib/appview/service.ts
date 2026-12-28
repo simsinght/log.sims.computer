@@ -15,6 +15,7 @@
  * copy of this module, and dev HMR reloads it; there must be one DB handle and
  * one Jetstream socket per process.
  */
+import { popfeedListsPresent, popfeedReadOn } from "@/lib/sources/read";
 import path from "node:path";
 import type { Agent } from "@atproto/api";
 import { dataDir } from "@/lib/durableStore";
@@ -497,6 +498,9 @@ function migrateLists(agent: Agent, routing: RecordRouting, store: Store | null)
   // showing the Popfeed records through the plan; a list write still runs
   // the copy for its own account first, ensureOwnLists).
   if (listCopyOff()) return;
+  // Read-through (src/lib/sources): Popfeed's records are read where they
+  // live; nothing is copied.
+  if (popfeedReadOn()) return;
   try {
     if (S.migrating.has(did)) return;
     if (store ? store.migrationCompletedAt(did, LIST_COPY_MIGRATION) !== null : S.migratedNoStore.has(did)) {
@@ -670,6 +674,7 @@ export type Readiness =
         | "backfill-not-complete"
         | "stale"
         | "lists-not-copied"
+        | "popfeed-source"
         | "routing-mismatch"
         | "spaces-not-served"
         | "ingest-down"
@@ -760,6 +765,10 @@ export function readyStore(did: string, routing?: RecordRouting): Store | null {
 export function listReadiness(did: string, routing?: RecordRouting): Readiness {
   const r = indexReadiness(did, routing);
   if (!r.ready) return r;
+  // The index holds tvlog's own records only: an account whose Popfeed
+  // records hold shelves (or not read yet in this process) reads its lists
+  // from the PDS path, where the sources are merged (src/lib/sources).
+  if (popfeedListsPresent(did) !== false) return { ready: false, reason: "popfeed-source" };
   try {
     return S.store?.hasOwnLists(did) ? r : { ready: false, reason: "lists-not-copied" };
   } catch (err) {

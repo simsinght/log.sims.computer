@@ -56,6 +56,10 @@ Favorites, ratings and follows aren't in the picture because they don't point at
 
 Since December 2026 every record tvlog writes is its own. The shelves and lists keep [Popfeed](https://popfeed.social)'s field names, so a mapping to Popfeed's records is mechanical; until 8 December 2026 the shelves were Popfeed's own `social.popfeed.feed.list` / `.listItem`, which tvlog now only reads once, to copy an account's lists ([lexicons §11](./lexicons.md#11-own-lists-december-2026)).
 
+## Popfeed, read where it lives (December 2026, `popfeed-read`)
+
+A signed-in account's Popfeed records are read from its own repo, never copied (`src/lib/sources/`): `popfeed.ts` maps `social.popfeed.feed.list` / `.listItem` to the shelf records tvlog's readers already take (the copy's mapping, `planListCopy`, which also resolves a shelf item's missing `listType` through its list; cid `""`, never written) and `social.popfeed.feed.review` of a show or season to ratings; `read.ts` reads them on demand (public `listRecords`, no scope) and caches them per account for a minute. The merge (`mergeListSources`): by record key, tvlog's own wins (shelf, display fields), the episode ticks are the union, so an account the old copy ran for shows each show once; a Popfeed rating shows only where tvlog has none, with a quiet "From Popfeed" in the rating sheet. The index holds tvlog's own records only, so list reads for an account with Popfeed shelves take the PDS path (`listReadiness`, reason `popfeed-source`). With it on, the one-time copy no longer runs (`migrateLists`, `ensureOwnLists`); `TVLOG_POPFEED=off` brings back the old behaviour. Writes are unchanged: a tvlog action writes `at.stim.tv.*` only. Check: `node scripts/popfeed-read-check.ts`.
+
 ## Rules
 
 - The shelves are list membership on `at.stim.tv.list` / `.listItem` (Popfeed's model and field names); `at.stim.tv.log` adds the per-play diary (tags, notes, dates). Until December 2026 this read "anything Popfeed's lexicon can express lives in Popfeed records"; tvlog now keeps its own records instead ([lexicons §11](./lexicons.md#11-own-lists-december-2026)).

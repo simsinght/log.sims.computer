@@ -86,6 +86,14 @@ export function friendsEnabled(env: Env = process.env): boolean {
   return !(v === "off" || v === "0" || v === "false");
 }
 
+/**
+ * TVLOG_POPFEED=off stops reading the account's Popfeed records where they
+ * live (src/lib/sources); the one-time list copy then runs as before.
+ */
+export function popfeedReadOff(): boolean {
+  return lower(process.env.TVLOG_POPFEED) === "off";
+}
+
 /** TVLOG_LIST_COPY=off holds the background copy of Popfeed lists. */
 export function listCopyOff(): boolean {
   return lower(process.env.TVLOG_LIST_COPY) === "off";

@@ -76,6 +76,8 @@ import { privateNotesFor } from "@/lib/privateNotesIndex";
 import type { RawRecord, Store } from "./store";
 import { listFavorites } from "@/lib/atproto/favorites";
 import { getRatingRecord } from "@/lib/atproto/ratings";
+import { popfeedRatingsOf } from "@/lib/sources/read";
+import type { SourcedRating } from "@/lib/sources/popfeed";
 import { parseRatingRkey, ratingRkey, type Rating, type RatingSubject } from "@/lib/ratings";
 import { ownListView, pdsPublicRecords, type OwnListView } from "@/lib/atproto/lists";
 import {
@@ -765,15 +767,24 @@ export async function favorites(agent: Caller): Promise<Favorite[]> {
  * the subject's key (the key is the subject). Public repo under either
  * routing, like favorites.
  */
-export async function ownRating(agent: Caller, subject: RatingSubject): Promise<Rating | null> {
+export async function ownRating(agent: Caller, subject: RatingSubject): Promise<Rating | SourcedRating | null> {
   const did = agent.did;
   const store = ratingsStore(did);
-  return indexOrPds(
+  const own = await indexOrPds(
     "rating",
     store,
     (store) => store.ratingOf(did, ratingRkey(subject)),
     async () => (await getRatingRecord(agent, did, subject))?.rating ?? null,
   );
+  if (own || subject.episode !== null) return own;
+  // None in tvlog: the account's Popfeed review of it, read where it lives
+  // (src/lib/sources). tvlog's own always wins.
+  try {
+    return (await popfeedRatingsOf(agent, did)).get(ratingRkey(subject)) ?? null;
+  } catch (err) {
+    console.warn("[sources] popfeed ratings read failed", { error: err instanceof Error ? err.name : "unknown" });
+    return null;
+  }
 }
 
 /** The store when it holds `did`'s ratings (ratingsIndexedAt), else null. */

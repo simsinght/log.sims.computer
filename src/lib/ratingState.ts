@@ -20,6 +20,7 @@ export async function ratingFor(agent: Agent & { did: string }, subject: RatingS
       finishedAt: r.finishedAt,
       ...(r.finishedAtPrecision ? { finishedAtPrecision: r.finishedAtPrecision } : {}),
       review: r.review,
+      ...("source" in r && r.source === "popfeed" ? { source: "popfeed" as const } : {}),
     };
   } catch (err) {
     console.error("[rating] read failed; rendering unrated", { error: errName(err) });
