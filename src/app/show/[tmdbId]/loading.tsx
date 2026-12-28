@@ -12,12 +12,12 @@ export default function Loading() {
       <div className="container mx-auto max-w-3xl px-4 pb-16">
         <div className={`relative ${SHOW_HERO_PULL}`}>
           <div className="flex items-start gap-4">
+            <div className={SHOW_HERO_POSTER_BOX.replace("bg-gray-800", "bg-raised")} />
             <div className={`min-w-0 flex-1 ${SHOW_HERO_TEXT_DROP}`}>
               <div className="h-7 w-3/4 rounded bg-raised" />
               <div className="mt-3 h-4 w-32 rounded bg-raised" />
-              <div className="mt-5 h-6 w-24 rounded bg-raised" />
+              <div className="mt-5 h-6 w-28 rounded bg-raised" />
             </div>
-            <div className={SHOW_HERO_POSTER_BOX.replace("bg-gray-800", "bg-raised")} />
           </div>
 
           <div className="mt-4 space-y-2">

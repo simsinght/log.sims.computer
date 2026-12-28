@@ -1,19 +1,21 @@
 import { Page } from "@/components/ui/Page";
 import NavHold from "@/components/NavHold";
+import { SHOW_HERO_BOX, SHOW_HERO_POSTER_BOX, SHOW_HERO_PULL, SHOW_HERO_TEXT_DROP } from "@/components/showHero";
 
 export default function Loading() {
   return (
     <Page pulse>
       <NavHold />
-      <div className="hero-under-header h-48 w-full bg-surface sm:h-64" />
+      {/* The default header (page.tsx's "hero", src/components/showHero.ts). */}
+      <div className={`${SHOW_HERO_BOX} bg-surface`} />
 
       <div className="container mx-auto max-w-3xl px-4 pb-16">
-        <div className="relative -mt-7">
-          <div className="flex gap-4">
-            <div className="aspect-[2/3] w-24 shrink-0 rounded-md bg-raised sm:w-32" />
-            <div className="min-w-0 flex-1 pt-0.5">
+        <div className={`relative ${SHOW_HERO_PULL}`}>
+          <div className="flex items-start gap-4">
+            <div className={SHOW_HERO_POSTER_BOX.replace("bg-gray-800", "bg-raised")} />
+            <div className={`min-w-0 flex-1 ${SHOW_HERO_TEXT_DROP}`}>
               <div className="h-4 w-24 rounded bg-raised" />
-              <div className="mt-2.5 h-7 w-40 rounded bg-raised" />
+              <div className="mt-2.5 h-7 w-32 rounded bg-raised" />
               <div className="mt-2.5 h-4 w-32 rounded bg-surface" />
             </div>
           </div>

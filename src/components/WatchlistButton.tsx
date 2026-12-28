@@ -8,7 +8,7 @@ import { apiJson } from "@/lib/client/apiFetch";
 
 /**
  * The watchlist toggle's state and requests, shared by the pill below and
- * the show page's "..." sheet (src/components/ShowActions.tsx). `state`
+ * the show page's list button (src/components/ShowListButton.tsx). `state`
  * "watched" means there is no watchlist action (a fully watched show).
  */
 export function useWatchlist(tmdbId: number, title: string, initialState: ShowListState) {

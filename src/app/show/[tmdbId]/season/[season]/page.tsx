@@ -40,6 +40,9 @@ import {
 import { requireAgent } from "@/lib/requireAuth";
 import { Page } from "@/components/ui/Page";
 import PosterLightbox from "@/components/PosterLightbox";
+import HeroBackdrop, { type HeroDim } from "@/components/HeroBackdrop";
+import { SHOW_HERO_POSTER_BOX, SHOW_HERO_PULL, SHOW_HERO_TEXT_DROP } from "@/components/showHero";
+import { pickShowBackdrop } from "@/lib/showBackdrop";
 import { showSeasonText } from "@/lib/seasonTitle";
 import { CrumbLink } from "@/components/ui/CrumbLink";
 import RatingButton from "@/components/RatingButton";
@@ -47,6 +50,18 @@ import { lastAiredDate, ratingFor, remainingEpisodes } from "@/lib/ratingState";
 import { aired } from "@/lib/showLog";
 
 export const dynamic = "force-dynamic";
+
+/**
+ * The header (both kept): "hero", the show page's (HeroBackdrop: the
+ * backdrop tall, up under the status bar, a touch toned down, a long fade;
+ * the season's poster larger at the left over the fade; another of the
+ * show's backdrops when the default is the season poster's art again,
+ * src/lib/showBackdrop.ts), or "poster", the header before it (a dim
+ * 192px backdrop, the 96px poster). A preview build can swap these per
+ * request.
+ */
+type SeasonHeaderChoice = { layout: "hero" | "poster"; dim: HeroDim; backdrop: "pick" | "default" };
+const SEASON_HEADER_CHOICE: SeasonHeaderChoice = { layout: "hero", dim: 1, backdrop: "pick" };
 
 export default async function SeasonPage({
   params,
@@ -95,9 +110,15 @@ export default async function SeasonPage({
     return { cast: [], crew: [] };
   });
 
+  const choice = SEASON_HEADER_CHOICE;
+  const hero = choice.layout === "hero";
+  // The poster beside the title: the season's, else the show's (as the
+  // backdrop pick compares against what is on screen).
+  const shownPosterPath = season.posterPath ?? show.posterPath;
+
   let slowedDown = false;
   const ratingSubject = { tmdbId, season: seasonNumber, episode: null };
-  const [state, episodes, rating] = await Promise.all([
+  const [state, episodes, rating, heroBackdropPath] = await Promise.all([
     getShowWatchState(tmdbId, "season"),
     getSeasonEpisodes(tmdbId, seasonNumber).catch((err) => {
       if (isSlowDown(err)) {
@@ -112,7 +133,11 @@ export default async function SeasonPage({
       return null;
     }),
     ratingFor(agent, ratingSubject),
+    hero && choice.backdrop === "pick"
+      ? pickShowBackdrop({ ...show, posterPath: shownPosterPath })
+      : Promise.resolve(show.backdropPath),
   ]);
+  const heroBackdropUrl = tmdbImageUrl(heroBackdropPath, "original") ?? show.backdropUrl;
   // The rating sheet's date picker "Air date": the season's last aired episode.
   const seasonAir = lastAiredDate(episodes, todayIso());
   // Every aired episode of the season logged: the sheet offers no dates and
@@ -150,7 +175,8 @@ export default async function SeasonPage({
 
   return (
     <Page>
-      {show.backdropUrl && (
+      {show.backdropUrl && hero && <HeroBackdrop url={heroBackdropUrl ?? show.backdropUrl} dim={choice.dim} />}
+      {show.backdropUrl && !hero && (
         <div className="hero-under-header relative h-48 w-full sm:h-64">
           <Image
             src={show.backdropUrl}
@@ -165,16 +191,17 @@ export default async function SeasonPage({
       )}
 
       <div className="container mx-auto max-w-3xl px-4 pb-16">
-        <div className={show.backdropUrl ? "relative -mt-7" : "pt-8"}>
-          <div className="flex gap-4">
+        <div className={show.backdropUrl ? (hero ? `relative ${SHOW_HERO_PULL}` : "relative -mt-7") : hero ? "pt-4" : "pt-8"}>
+          <div className={hero ? "flex items-start gap-4" : "flex gap-4"}>
             {posterUrl && (
               <PosterLightbox
                 url={posterUrl}
                 largeUrl={tmdbImageUrl(season.posterPath, "w780") ?? tmdbImageUrl(show.posterPath, "w780")}
                 alt={showSeasonText(show.title, season.name, " ")}
+                {...(hero ? { box: SHOW_HERO_POSTER_BOX, sizes: "160px" } : {})}
               />
             )}
-            <div className="min-w-0 flex-1">
+            <div className={`min-w-0 flex-1 ${hero && show.backdropUrl ? SHOW_HERO_TEXT_DROP : ""}`}>
               {/* Always the show's line, also when the season's name repeats
                   it: the way back to the show. */}
               <CrumbLink href={showHref(show.tmdbId)} className="w-fit max-w-full text-sm">
@@ -187,7 +214,11 @@ export default async function SeasonPage({
                   { label: "Copy title", copy: season.name },
                   { label: "Copy show and season", copy: showSeasonText(show.title, season.name, " ") },
                 ]}
-                className="mt-1 text-2xl font-bold leading-tight tracking-tight sm:text-3xl"
+                className={
+                  hero
+                    ? "mt-1 text-[26px] font-bold leading-tight tracking-tight [overflow-wrap:anywhere] sm:text-4xl"
+                    : "mt-1 text-2xl font-bold leading-tight tracking-tight sm:text-3xl"
+                }
               >
                 {season.name}
               </CopyHold>

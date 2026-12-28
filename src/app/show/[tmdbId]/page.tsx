@@ -62,9 +62,10 @@ import ShowTitleLogo from "@/components/ShowTitleLogo";
 import { ratingFor } from "@/lib/ratingState";
 import ClampedText from "@/components/ClampedText";
 import { showTagline } from "@/lib/showTagline";
-import ShowActions from "@/components/ShowActions";
+import ShowListButton from "@/components/ShowListButton";
+import HeroBackdrop, { type HeroDim } from "@/components/HeroBackdrop";
 import { pickShowBackdrop } from "@/lib/showBackdrop";
-import { SHOW_HERO_BOX, SHOW_HERO_POSTER_BOX, SHOW_HERO_PULL, SHOW_HERO_TEXT_DROP } from "@/components/showHero";
+import { SHOW_HERO_POSTER_BOX, SHOW_HERO_PULL, SHOW_HERO_TEXT_DROP } from "@/components/showHero";
 
 export const dynamic = "force-dynamic";
 
@@ -76,13 +77,13 @@ const showSectionHeading = `mb-2 ${sectionHeading}`;
  *   src/components/showHero.ts) and bright (a touch toned down), up under
  *   the status bar in the installed app, fading into the page over its
  *   lower part; another of the show's backdrops when TMDB's default is the
- *   poster's art again (src/lib/showBackdrop.ts). A round glass "..." in
- *   the header row at the right (src/components/ShowActions.tsx: Watchlist,
- *   Add to list, Share, in a sheet); under the picture the title block at
- *   the left (the text title, the year line, then the heart, Log and
- *   Watched by on one row) and a larger poster at the right, over the
- *   fade's lower part: the show's usual poster, as everywhere else (tap to
- *   enlarge). A show without a backdrop: the same, under the plain header.
+ *   poster's art again (src/lib/showBackdrop.ts; src/components/HeroBackdrop.tsx,
+ *   shared with the season page). Under it a larger poster at the left, over
+ *   the fade's lower part (the show's usual poster; tap to enlarge), and
+ *   beside it the text title with Share at the row's end, the year line,
+ *   then one list button (src/components/ShowListButton.tsx: the watchlist
+ *   and custom lists in one picker), the heart, Log and Watched by. A show
+ *   without a backdrop: the same, under the plain header.
  *   The logo title and textless poster stay behind HEADER_CHOICE.
  * - "poster" (the header before "hero"): see below.
  * - "backdrop": a show with a backdrop drops its poster from the header (it
@@ -128,7 +129,9 @@ const SHOW_HEADER_LAYOUT: ShowHeaderLayout = "hero";
  * - logo: the title as the show's logo when usable (off: Sim preferred the
  *   text title after trying it); logoHeight, its height cap;
  * - textless: the textless poster beside the logo (off: the usual poster);
- * - dim: how far the backdrop is toned down (HERO_DIM);
+ * - dim: how far the backdrop is toned down (HERO_DIM, HeroBackdrop);
+ * - add: the list button's first tap on a show that is on nothing: "auto"
+ *   puts it on the watchlist, "confirm" only suggests it (ShowListButton);
  * - backdrop: "pick" for src/lib/showBackdrop.ts (another backdrop when
  *   TMDB's default is the poster's art again), "default" for TMDB's.
  * The constants above, here so a preview build can swap them per request.
@@ -138,11 +141,10 @@ type HeaderChoice = {
   logo: boolean;
   logoHeight: number;
   textless: boolean;
-  dim: keyof typeof HERO_DIM;
+  dim: HeroDim;
   backdrop: "pick" | "default";
+  add: "auto" | "confirm";
 };
-/** The hero backdrop's tone: 0 as TMDB has it, 1 a touch down, 2 a bit more. */
-const HERO_DIM = { 0: "", 1: "opacity-[.86]", 2: "opacity-75" } as const;
 const HEADER_CHOICE: HeaderChoice = {
   layout: SHOW_HEADER_LAYOUT,
   logo: false,
@@ -150,6 +152,7 @@ const HEADER_CHOICE: HeaderChoice = {
   textless: false,
   dim: 1,
   backdrop: "pick",
+  add: "auto",
 };
 
 type HeaderArt = { logo: ShowLogo | null; poster: TextlessPoster | null };
@@ -471,37 +474,9 @@ export default async function ShowPage({
 
   return (
     <Page>
-      {layout === "hero" && (
-        // The "..." in the header row, at the right (phones; from `sm` up,
-        // over the backdrop's top right): above the header (z-40), which
-        // is transparent over the picture.
-        <div className="container relative z-50 mx-auto h-0 max-w-3xl px-4">
-          <div className="pointer-events-none absolute bottom-0 right-4 flex h-14 items-center sm:bottom-auto sm:top-3 sm:h-auto">
-            <ShowActions
-              tmdbId={show.tmdbId}
-              title={show.title}
-              year={show.year}
-              path={showHref(show.tmdbId)}
-              watchlist={state.signedIn && watchlistRow ? state.listState : null}
-              lists={state.signedIn}
-            />
-          </div>
-        </div>
-      )}
       {show.backdropUrl &&
         (layout === "hero" ? (
-          <div className={SHOW_HERO_BOX} data-show-hero>
-            <Image
-              src={heroBackdropUrl ?? show.backdropUrl}
-              alt=""
-              fill
-              sizes="100vw"
-              className={`object-cover object-center ${HERO_DIM[choice.dim]}`}
-              priority
-            />
-            <div className="show-hero-top absolute inset-x-0 top-0" />
-            <div className="show-hero-fade absolute inset-0" />
-          </div>
+          <HeroBackdrop url={heroBackdropUrl ?? show.backdropUrl} dim={choice.dim} />
         ) : layout === "backdrop" ? (
           <div className="hero-under-header relative h-64 w-full sm:h-80">
             <Image
@@ -544,23 +519,9 @@ export default async function ShowPage({
           }
         >
           {layout === "hero" ? (
-            // The title block at the left, the poster at the right; the
-            // block starts lower, where the fade is near the page colour.
+            // The poster at the left, over the fade; the title block beside
+            // it starts lower, where the fade is near the page colour.
             <div className="flex items-start gap-4">
-              <div className={`min-w-0 flex-1 ${show.backdropUrl ? SHOW_HERO_TEXT_DROP : ""}`}>
-                {showTitle("text-[26px] font-bold leading-tight tracking-tight [overflow-wrap:anywhere] sm:text-4xl", choice.logoHeight)}
-                <p className="mt-1.5 text-gray-400 empty:hidden" data-year-line>
-                  {yearLine}
-                </p>
-                {/* The heart and Log (the actions you take here most),
-                    then who you follow watched it, at the row's end. */}
-                {state.signedIn && (
-                  <div className="mt-4 flex items-center gap-5" data-show-controls>
-                    {heartAndRating}
-                    {watchedBy}
-                  </div>
-                )}
-              </div>
               {show.posterUrl && (
                 <PosterLightbox
                   url={artHeader.poster?.url ?? show.posterUrl}
@@ -570,6 +531,31 @@ export default async function ShowPage({
                   sizes="160px"
                 />
               )}
+              <div className={`min-w-0 flex-1 ${show.backdropUrl ? SHOW_HERO_TEXT_DROP : ""}`}>
+                {/* Share at the title row's right end; the year line and the
+                    controls use the column's full width. */}
+                <div className="flex gap-3">
+                  {showTitle("min-w-0 flex-1 text-[26px] font-bold leading-tight tracking-tight [overflow-wrap:anywhere] sm:text-4xl", choice.logoHeight)}
+                  {share}
+                </div>
+                <p className="mt-1.5 text-gray-400 empty:hidden" data-year-line>
+                  {yearLine}
+                </p>
+                {/* The list button (watchlist and lists in one), the heart
+                    and Log; who you follow watched it at the row's end. */}
+                {state.signedIn && (
+                  <div className="mt-4 flex items-center gap-5" data-show-controls>
+                    <ShowListButton
+                      tmdbId={show.tmdbId}
+                      title={show.title}
+                      watchlist={watchlistRow ? state.listState : null}
+                      mode={choice.add}
+                    />
+                    {heartAndRating}
+                    {watchedBy}
+                  </div>
+                )}
+              </div>
             </div>
           ) : layout === "backdrop" ? (
             <>

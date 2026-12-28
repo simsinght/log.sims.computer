@@ -10,6 +10,7 @@ import type { ListMembership } from "@/lib/lists";
 import { CheckIcon } from "@/components/ui/icons/CheckIcon";
 import { HomeLabel, ListGrantLine, ListVisibilityPicker, NO_HOMES, type Homes, type ListHome } from "@/components/ListVisibility";
 import { ListAddIcon } from "@/components/ui/icons/ListAddIcon";
+import { BookmarkIcon } from "@/components/ui/icons/BookmarkIcon";
 import { apiError, apiFetch } from "@/lib/client/apiFetch";
 
 /**
@@ -36,22 +37,66 @@ export default function AddToList({ tmdbId, title }: { tmdbId: number; title: st
   );
 }
 
-/** The list picker sheet itself (also opened from the show page's "..." sheet). Portal it to <body>. */
-export function ListSheet({ tmdbId, title, onClose }: { tmdbId: number; title: string; onClose: () => void }) {
+/** What GET /api/lists?tmdbId= answers: each list and whether the show is on it. */
+export type ListsAnswer = { lists: ListMembership[]; homes?: Homes };
+
+/** The watchlist row at the top of the picker (the show page's list button). */
+export interface WatchlistRow {
+  on: boolean;
+  busy: boolean;
+  error: string | null;
+  toggle: () => void;
+  /** Marked as the suggestion (lit row), nothing written yet. */
+  suggested?: boolean;
+}
+
+/**
+ * The list picker sheet itself (AddToList's; the show page's list button,
+ * ShowListButton, adds a Watchlist row at the top and passes the lists it
+ * already read). Portal it to <body>.
+ */
+export function ListSheet({
+  tmdbId,
+  title,
+  onClose,
+  watchlist,
+  preloaded,
+  onLists,
+}: {
+  tmdbId: number;
+  title: string;
+  onClose: () => void;
+  watchlist?: WatchlistRow;
+  /** The lists already read: shown at once, no request. */
+  preloaded?: ListsAnswer | null;
+  /** Called with the lists whenever their ticks change (and once loaded). */
+  onLists?: (lists: ListMembership[]) => void;
+}) {
   const router = useRouter();
   const headingId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
-  const [lists, setLists] = useState<ListMembership[] | null>(null);
+  // What was already read when the sheet opened (later changes are the sheet's own).
+  const [initial] = useState(preloaded ?? null);
+  const [lists, setLists] = useState<ListMembership[] | null>(initial?.lists ?? null);
   const [loadError, setLoadError] = useState(false);
   const [pending, setPending] = useState<Set<string>>(new Set());
   const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [homes, setHomes] = useState<Homes>(NO_HOMES);
+  const [homes, setHomes] = useState<Homes>(initial?.homes ?? NO_HOMES);
   const [visibility, setVisibility] = useState<ListHome>("public");
   const changed = useRef(false);
 
+  const onListsRef = useRef(onLists);
   useEffect(() => {
+    onListsRef.current = onLists;
+  });
+  useEffect(() => {
+    if (lists) onListsRef.current?.(lists);
+  }, [lists]);
+
+  useEffect(() => {
+    if (initial) return;
     let live = true;
     fetch(`/api/lists?tmdbId=${tmdbId}`)
       .then(async (res) => {
@@ -66,7 +111,7 @@ export function ListSheet({ tmdbId, title, onClose }: { tmdbId: number; title: s
     return () => {
       live = false;
     };
-  }, [tmdbId]);
+  }, [tmdbId, initial]);
 
   const close = useCallback(() => {
     // Drop cached pages (profile, /lists) that predate the change.
@@ -137,6 +182,26 @@ export function ListSheet({ tmdbId, title, onClose }: { tmdbId: number; title: s
       </div>
 
       <div className="sheet-pad-bottom min-h-0 flex-1 overflow-y-auto overscroll-contain px-5">
+        {watchlist && (
+          <button
+            onClick={watchlist.toggle}
+            disabled={watchlist.busy}
+            aria-pressed={watchlist.on}
+            className={`flex min-h-12 w-full items-center gap-3 border-b border-white/5 py-2 text-left transition-colors ${
+              watchlist.suggested && !watchlist.on ? "-mx-2 w-[calc(100%+1rem)] rounded-lg bg-white/[0.06] px-2" : ""
+            }`}
+            data-watchlist-row
+          >
+            <BookmarkIcon filled={watchlist.on} className="h-5 w-5 shrink-0 text-gray-300" />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[15px] text-gray-100">Watchlist</span>
+              {watchlist.error && <span className="block text-xs text-red-300">{watchlist.error}</span>}
+            </span>
+            <span className={`shrink-0 ${watchlist.on ? "text-white" : "text-transparent"}`}>
+              <CheckIcon strokeWidth={2.2} className="h-5 w-5" />
+            </span>
+          </button>
+        )}
         {lists === null && !loadError && <p className="py-3 text-sm text-gray-500">Loading…</p>}
         {loadError && <p className="py-3 text-sm text-red-300">Couldn&apos;t load your lists.</p>}
         {lists && lists.length > 0 && (
