@@ -63,6 +63,7 @@ import { ratingFor } from "@/lib/ratingState";
 import ClampedText from "@/components/ClampedText";
 import { showTagline } from "@/lib/showTagline";
 import ShowListButton from "@/components/ShowListButton";
+import { yearLineGenres } from "@/lib/yearLineGenres";
 import HeroBackdrop, { type HeroDim } from "@/components/HeroBackdrop";
 import { pickShowBackdrop } from "@/lib/showBackdrop";
 import { SHOW_HERO_POSTER_BOX, SHOW_HERO_PULL, SHOW_HERO_TEXT_DROP } from "@/components/showHero";
@@ -174,9 +175,6 @@ async function heroArt(
   return { logo, poster: logo ? poster : null };
 }
 
-// Genres on the year line ("2023 · Crime · Drama"): at most this many. The
-// line wraps when they don't fit.
-const YEAR_LINE_GENRES = 3;
 
 /**
  * The year line's text: year · genres · status. It may wrap, but each dot
@@ -193,7 +191,7 @@ function YearLine({
   genres: string[];
   progress: ShowProgress | null;
 }) {
-  const parts = [year, ...genres.slice(0, YEAR_LINE_GENRES)].filter((p): p is string => Boolean(p));
+  const parts = [year, ...genres].filter((p): p is string => Boolean(p));
   if (parts.length === 0 && !progress) return null;
   const last = parts.length - 1;
   return (
@@ -433,7 +431,7 @@ export default async function ShowPage({
   const yearLine = (
     <YearLine
       year={show.year}
-      genres={show.genres.map((g) => g.name)}
+      genres={yearLineGenres(show.genres)}
       progress={progress}
     />
   );
