@@ -62,7 +62,7 @@ import ShowTitleLogo from "@/components/ShowTitleLogo";
 import { ratingFor } from "@/lib/ratingState";
 import ClampedText from "@/components/ClampedText";
 import { showTagline } from "@/lib/showTagline";
-import ShowListButton from "@/components/ShowListButton";
+import ShowListButton, { type ListPlacement } from "@/components/ShowListButton";
 import { yearLineGenres } from "@/lib/yearLineGenres";
 import HeroBackdrop, { type HeroDim } from "@/components/HeroBackdrop";
 import { pickShowBackdrop } from "@/lib/showBackdrop";
@@ -147,6 +147,10 @@ type HeaderChoice = {
   /** Keep the default while a season airs or premiered lately (freshBackdrop). */
   fresh: boolean;
   add: "auto" | "confirm";
+  /** The list control: one button, or the bookmark and the list glyph side by side (ShowListButton). */
+  listButton: "single" | "combo";
+  /** Preview builds only: the list control's placement faked for display. */
+  listPreview?: ListPlacement;
 };
 const HEADER_CHOICE: HeaderChoice = {
   layout: SHOW_HEADER_LAYOUT,
@@ -157,6 +161,7 @@ const HEADER_CHOICE: HeaderChoice = {
   backdrop: "pick",
   fresh: true,
   add: "auto",
+  listButton: "single",
 };
 
 type HeaderArt = { logo: ShowLogo | null; poster: TextlessPoster | null };
@@ -542,17 +547,19 @@ export default async function ShowPage({
                 <p className="mt-1.5 text-gray-400 empty:hidden" data-year-line>
                   {yearLine}
                 </p>
-                {/* The list button (watchlist and lists in one), the heart
-                    and Log; who you follow watched it at the row's end. */}
+                {/* The heart and Log, then the list control (the watchlist
+                    and lists); who you follow watched it at the row's end. */}
                 {state.signedIn && (
                   <div className="mt-4 flex items-center gap-5" data-show-controls>
+                    {heartAndRating}
                     <ShowListButton
                       tmdbId={show.tmdbId}
                       title={show.title}
                       watchlist={watchlistRow ? state.listState : null}
+                      variant={choice.listButton}
                       mode={choice.add}
+                      preview={choice.listPreview}
                     />
-                    {heartAndRating}
                     {watchedBy}
                   </div>
                 )}
