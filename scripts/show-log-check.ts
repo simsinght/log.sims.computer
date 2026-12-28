@@ -124,6 +124,26 @@ console.log("the season list's aired counts (N of M watched)");
     /episodeCount=\{airedHere\}/.test(seasonPage));
 }
 
+console.log("the year line's watched percentage (specials never count)");
+{
+  const today = "2026-12-21";
+  const s = (seasonNumber: number, episodeCount: number, airDate: string | null) => ({ seasonNumber, episodeCount, airDate });
+  // 8 + 5 aired regular episodes (season 2 airing), 3 specials.
+  const show = { seasons: [s(1, 8, "2024-01-01"), s(2, 10, "2026-11-20"), s(0, 3, "2023-01-01")], lastAired: { season: 2, episode: 5 }, nextToAir: { season: 2, episode: 6 } };
+  const ep = (seasonNumber: number, episodeNumber: number) => ({ seasonNumber, episodeNumber });
+  const pct = (w: { seasonNumber: number; episodeNumber: number }[]) => L.airedWatchedPercent(show, w, today);
+  check("nothing logged: 0", pct([]) === 0);
+  check("specials alone: 0", pct([ep(0, 1), ep(0, 2), ep(0, 3)]) === 0);
+  check("unaired episodes don't count", pct([ep(2, 7)]) === 0);
+  check("rounded down: 6 of 13 is 46", pct([1, 2, 3, 4, 5, 6].map((n) => ep(1, n))) === 46);
+  check("repeats count once", pct([ep(1, 1), ep(1, 1), ep(1, 2)]) === 15);
+  const all = [...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => ep(1, n)), ...[1, 2, 3, 4, 5].map((n) => ep(2, n))];
+  check("every aired episode: still 99 (only fullyWatched says done)", pct(all) === 99);
+  const big = { seasons: [s(1, 500, "2000-01-01")], lastAired: { season: 1, episode: 500 } };
+  check("one of 500: at least 1", L.airedWatchedPercent(big, [ep(1, 1)], today) === 1);
+  check("nothing aired: null", L.airedWatchedPercent({ seasons: [s(1, 8, "2027-01-01")], lastAired: null }, [], today) === null);
+}
+
 // --- an in-memory PDS behind a fake agent ------------------------------------
 const DID = "did:plc:showlogcheck";
 const repo = new Map<string, Record<string, unknown>>();

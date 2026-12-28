@@ -212,6 +212,33 @@ export function airedEpisodeCounts(
 }
 
 /**
+ * How much of a show's aired regular episodes are logged, 0–100, rounded
+ * down (the show page's year line: "[eye] 43%"). Specials (season 0) count
+ * in neither part; aired is airedEpisodeCounts' (the season list's "of M"),
+ * and a logged episode counts when its number is within its season's aired
+ * count. Never 100: only fullyWatched (season details) says a show is done,
+ * so a summary that rounds up to every episode reads 99. At least 1 once
+ * anything counted is logged. null when nothing regular has aired.
+ */
+export function airedWatchedPercent(
+  show: Parameters<typeof airedEpisodeCounts>[0],
+  watched: readonly { seasonNumber: number; episodeNumber: number }[],
+  today: string,
+): number | null {
+  const aired = airedEpisodeCounts(show, today);
+  let total = 0;
+  for (const s of show.seasons) if (s.seasonNumber >= 1) total += aired[s.seasonNumber] ?? 0;
+  if (total === 0) return null;
+  const seen = new Set<string>();
+  for (const w of watched) {
+    if (w.seasonNumber < 1 || w.episodeNumber < 1 || w.episodeNumber > (aired[w.seasonNumber] ?? 0)) continue;
+    seen.add(`${w.seasonNumber}-${w.episodeNumber}`);
+  }
+  if (seen.size === 0) return 0;
+  return Math.min(99, Math.max(1, Math.floor((seen.size * 100) / total)));
+}
+
+/**
  * Fully watched: every aired regular episode logged (the marking's own
  * definition: seasonCounts, so specials and unaired episodes never count).
  * Nothing aired is never fully watched. For a show pass every aired regular

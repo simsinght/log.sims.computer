@@ -54,7 +54,8 @@ import { Page } from "@/components/ui/Page";
 import { sectionHeading } from "@/components/ui/headings";
 import PosterLightbox from "@/components/PosterLightbox";
 import RatingButton from "@/components/RatingButton";
-import { airedEpisodeCounts, airedSeasonNumbers } from "@/lib/showLog";
+import { airedEpisodeCounts, airedSeasonNumbers, airedWatchedPercent } from "@/lib/showLog";
+import { EyeIcon } from "@/components/ui/icons/EyeIcon";
 import { ratingFor } from "@/lib/ratingState";
 
 export const dynamic = "force-dynamic";
@@ -77,6 +78,30 @@ const SHOW_HEADER_LAYOUT: ShowHeaderLayout = "poster";
 
 // Genres on the year line ("2023 · Crime · Drama"): at most this many.
 const YEAR_LINE_GENRES = 3;
+
+type ShowProgress = { kind: "watched" } | { kind: "watching"; percent: number | null };
+
+/** The year line's status: an eye, with the percentage while watching. */
+function ProgressMark({ progress }: { progress: ShowProgress }) {
+  if (progress.kind === "watched") {
+    return (
+      <span role="img" aria-label="Watched" className="inline-flex items-center align-[-2px] text-green-400">
+        <EyeIcon className="h-[18px] w-[18px]" />
+      </span>
+    );
+  }
+  const { percent } = progress;
+  return (
+    <span
+      role="img"
+      aria-label={percent === null ? "Watching" : `Watching, ${percent}% watched`}
+      className="inline-flex items-center gap-1 align-[-2px]"
+    >
+      <EyeIcon className="h-[18px] w-[18px]" />
+      {percent !== null && <span className="tabular-nums">{percent}%</span>}
+    </span>
+  );
+}
 
 export default async function ShowPage({
   params,
@@ -226,17 +251,29 @@ export default async function ShowPage({
       className="-mx-[11px] -mb-[11px] -mt-[7px] ml-auto shrink-0 self-start p-[11px]"
     />
   );
-  // The show's status, quiet, on the year line.
-  const status = listState === "watching" ? "Watching" : listState === "watched" ? "Watched" : null;
-  // The year, TMDB's genres (from the show detail already fetched: no extra
-  // request), then the status: "2023 · Crime · Drama · Watching".
-  const yearLine = [
-    show.year,
-    ...show.genres.slice(0, YEAR_LINE_GENRES).map((g) => g.name),
-    status,
-  ]
+  // The show's status, quiet, at the end of the year line: Watching is an
+  // eye and how much of the aired regular episodes you've logged ("43%",
+  // specials never counted: airedWatchedPercent); Watched (the shelf, or
+  // every aired regular episode logged: `done`) is the eye alone, in the
+  // green of SeasonProgress's "Watched". Neither: nothing.
+  const progress: ShowProgress | null =
+    listState === "watched"
+      ? { kind: "watched" }
+      : listState === "watching"
+        ? { kind: "watching", percent: airedWatchedPercent(show, state.watched, todayIso()) }
+        : null;
+  // The year and TMDB's genres (from the show detail already fetched: no
+  // extra request): "2023 · Crime · Drama", then the status.
+  const yearText = [show.year, ...show.genres.slice(0, YEAR_LINE_GENRES).map((g) => g.name)]
     .filter(Boolean)
     .join(" · ");
+  const yearLine = (yearText || progress) && (
+    <>
+      {yearText}
+      {yearText && progress && " · "}
+      {progress && <ProgressMark progress={progress} />}
+    </>
+  );
   const layout: ShowHeaderLayout = show.backdropUrl ? SHOW_HEADER_LAYOUT : "poster";
 
   // null (a regular, too many episodes, unknown person): the plain page.
