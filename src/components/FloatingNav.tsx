@@ -25,8 +25,8 @@ import { SettingsIcon } from "@/components/ui/icons/SettingsIcon";
  * - /note/…: the same, for the reply composer fixed at the bottom
  *   (NoteReplies; the page keeps its own room for it).
  *
- * The look: frosted glass (a grey tint over a dimmed blur of what passes beneath,
- * so it stays dark over white or bright images; a hairline rim, a soft shadow; .glass-float in globals.css, shared with
+ * The look: frosted glass (a faint tint over a blur of what passes beneath that
+ * takes on its colour but never goes white, a dark halo behind the icon; a hairline rim, a soft shadow; .glass-float in globals.css, shared with
  * /history's bar), the same on both buttons, so they read over posters. Sizes and spots are the old pair's: a 56px main button
  * 1.5rem in from the edges, and a 40px corner one (48px tap ring) centred
  * 14px right of and 58px above it. Pages clear the stack with body padding
@@ -138,7 +138,7 @@ const CORNER_POSITION = {
 // The fade sits on each button, not on a wrapper: iOS skips a
 // backdrop-filter under a translucent ancestor until its fade ends.
 const buttonClass =
-  "glass-float fixed z-50 flex items-center justify-center rounded-full transition-[opacity,transform] duration-200 motion-reduce:transition-none";
+  "glass-float glass-float-icon fixed z-50 flex items-center justify-center rounded-full transition-[opacity,transform] duration-200 motion-reduce:transition-none";
 const mainClass = `${buttonClass} h-14 w-14 hover:scale-105 active:scale-95`;
 const cornerClass = `${buttonClass} h-10 w-10 before:absolute before:-inset-1 before:content-[''] active:scale-95`;
 

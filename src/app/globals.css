@@ -386,26 +386,37 @@ body:has(.hero-under-header) .top-edge-strip {
 
 /*
  * The phone's floating glass (FloatingNav's corner buttons, /history's bottom
- * bar, the note reply composer): a blur of what passes beneath under a grey
- * tint, a hairline rim, a soft shadow. The blur is dimmed to a third
- * (brightness) and the tint is a mid grey, not white, so the glass can't wash
- * out over a white or bright image (it stays a dark grey there, the white
- * icon at 5:1 or better) while over the near-black page it renders the same
- * #2d2d2d as the old white 14% tint did.
+ * bar, the note reply composer): a blur of what passes beneath, a faint
+ * light tint, a hairline rim, a soft shadow. The glass takes on the colour
+ * behind it (saturate after the dimming, so a red poster reads a deeper red),
+ * but brightness + contrast below 1 put a ceiling on it: over white it is a
+ * soft light grey, never white, and over the near-black page a dark grey
+ * close to the old look.
  */
 .glass-float {
-  background: rgb(120 120 120 / 0.36);
-  -webkit-backdrop-filter: blur(20px) saturate(180%) brightness(0.33);
-  backdrop-filter: blur(20px) saturate(180%) brightness(0.33);
+  background-color: rgb(255 255 255 / 0.09);
+  -webkit-backdrop-filter: blur(20px) brightness(0.7) contrast(0.85) saturate(220%);
+  backdrop-filter: blur(20px) brightness(0.7) contrast(0.85) saturate(220%);
   border: 0.5px solid rgb(255 255 255 / 0.28);
   box-shadow:
     0 4px 16px rgb(0 0 0 / 0.35),
     inset 0 0.5px 0 rgb(255 255 255 / 0.25);
   color: #f5f5f7;
 }
+/* Round icon buttons on the glass: a soft dark halo behind the icon keeps
+   the white icon readable over the lightest glass (white, yellow) without
+   darkening the whole disc. Not on the wide bars, where it would be a blob. */
+.glass-float-icon {
+  background-image: radial-gradient(
+    circle closest-side,
+    rgb(0 0 0 / 0.3),
+    rgb(0 0 0 / 0.12) 60%,
+    rgb(0 0 0 / 0)
+  );
+}
 /* Holds the icon's edge where the glass passes over something light. */
 .glass-float svg {
-  filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.35));
+  filter: drop-shadow(0 0 1.5px rgb(0 0 0 / 0.5)) drop-shadow(0 1px 1px rgb(0 0 0 / 0.35));
 }
 
 /*

@@ -71,7 +71,7 @@ function clearSheet(f: HistoryFilter): HistoryFilter {
 const fieldClass =
   "glass-float flex h-12 min-w-0 flex-1 items-center rounded-full pl-4";
 const roundClass =
-  "glass-float relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full";
+  "glass-float glass-float-icon relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full";
 
 /** Holds the controls' place while /history loads (loading.tsx), so nothing moves when it lands. */
 export function HistoryControlsPlaceholder() {
