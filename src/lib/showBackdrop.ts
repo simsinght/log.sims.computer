@@ -10,7 +10,9 @@
  * it matches is the show's images list read (the cached `tv-images`
  * request the logo uses, so no new kind of API call) and up to
  * MAX_ALTERNATIVES candidates measured, best first, until one doesn't match.
- * None qualifies: the default stays. The answer is kept durably
+ * None qualifies: the default stays. Nor is anything measured while a season
+ * airs or premiered lately (freshBackdrop): TMDB's images carry no date or
+ * season, and the default is then the new season's art. The answer is kept durably
  * (`<TVLOG_DATA_DIR>/show-backdrops.json`; in memory without a data dir),
  * so nothing is measured per page view or on a timer. A page waits at most
  * PICK_BUDGET_MS for a show's first answer, then shows the default while
@@ -21,11 +23,15 @@ import sharp from "sharp";
 import { getShowImages, tmdbImageUrl } from "@/lib/tmdb";
 import { errName } from "@/lib/errors";
 import { openKeyValueMap, type KeyValueMap } from "@/lib/durableStore";
-import { artSimilarity, rankBackdropCandidates, SAME_ART_THRESHOLD, type Pixels } from "@/lib/artSimilarity";
+import { artSimilarity, freshBackdrop, rankBackdropCandidates, SAME_ART_THRESHOLD, type Pixels } from "@/lib/artSimilarity";
+import { todayIso } from "@/lib/showPages";
 
 const PICK_BUDGET_MS = 1000;
 const FETCH_TIMEOUT_MS = 4000;
 const MAX_ALTERNATIVES = 4;
+// Part of every stored answer's key: bump it when the measure, the
+// threshold or the candidate rules change, so old answers are measured again.
+const PICK_VERSION = "v2";
 
 /** The pick: the backdrop path to show instead of the default, or null (the default). */
 type Pick = { path: string | null; score: number };
@@ -75,15 +81,22 @@ type Show = { tmdbId: number; originalLanguage: string | null; posterPath: strin
  * (`show.backdropPath`) unless it repeats the poster's art and a better one
  * exists. Never throws; waits at most PICK_BUDGET_MS.
  */
-export async function pickShowBackdrop(show: {
-  tmdbId: number;
-  originalLanguage: string | null;
-  posterPath: string | null;
-  backdropPath: string | null;
-}): Promise<string | null> {
+export async function pickShowBackdrop(
+  show: {
+    tmdbId: number;
+    originalLanguage: string | null;
+    posterPath: string | null;
+    backdropPath: string | null;
+    nextToAir: unknown;
+    seasons: { seasonNumber: number; airDate: string | null }[];
+  },
+  { fresh = true }: { fresh?: boolean } = {},
+): Promise<string | null> {
   const { posterPath, backdropPath } = show;
   if (!posterPath || !backdropPath) return backdropPath;
-  const key = `${show.tmdbId}:${posterPath}:${backdropPath}`;
+  // A season airing now or lately: the default is its key art; keep it.
+  if (fresh && freshBackdrop(show, todayIso())) return backdropPath;
+  const key = `${PICK_VERSION}:${show.tmdbId}:${posterPath}:${backdropPath}`;
   const kept = picks().get(key);
   if (kept) return kept.path ?? backdropPath;
   let job = inFlight.get(key);

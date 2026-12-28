@@ -60,8 +60,8 @@ export const dynamic = "force-dynamic";
  * 192px backdrop, the 96px poster). A preview build can swap these per
  * request.
  */
-type SeasonHeaderChoice = { layout: "hero" | "poster"; dim: HeroDim; backdrop: "pick" | "default" };
-const SEASON_HEADER_CHOICE: SeasonHeaderChoice = { layout: "hero", dim: 1, backdrop: "pick" };
+type SeasonHeaderChoice = { layout: "hero" | "poster"; dim: HeroDim; backdrop: "pick" | "default"; fresh: boolean };
+const SEASON_HEADER_CHOICE: SeasonHeaderChoice = { layout: "hero", dim: 1, backdrop: "pick", fresh: true };
 
 export default async function SeasonPage({
   params,
@@ -134,7 +134,7 @@ export default async function SeasonPage({
     }),
     ratingFor(agent, ratingSubject),
     hero && choice.backdrop === "pick"
-      ? pickShowBackdrop({ ...show, posterPath: shownPosterPath })
+      ? pickShowBackdrop({ ...show, posterPath: shownPosterPath }, { fresh: choice.fresh })
       : Promise.resolve(show.backdropPath),
   ]);
   const heroBackdropUrl = tmdbImageUrl(heroBackdropPath, "original") ?? show.backdropUrl;

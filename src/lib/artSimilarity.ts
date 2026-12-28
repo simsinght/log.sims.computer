@@ -192,13 +192,13 @@ export function artMatch(poster: Pixels, backdrop: Pixels): { score: number; pos
 }
 
 /**
- * At or over this, the backdrop counts as the poster's art. Over 51 popular
- * shows (scripts/backdrop-pick-check.ts has the numbers), the same key art
- * scored 0.60-0.97 and different art 0.39-0.73; 0.8 takes only clear cases
- * (it misses some reframed ones) and none that differ: a show should never
- * lose its usual backdrop for nothing.
+ * At or over this, the backdrop counts as the poster's art. From 71 shows
+ * by eye (scripts/backdrop-pick-check.ts has the numbers): every repeat
+ * that is a re-crop scores at least 0.68; a few different-art pairs do too
+ * (Mr. Robot 0.73), which Sim accepts: missing an obvious repeat is the
+ * worse error, and the replacement must be a good backdrop anyway.
  */
-export const SAME_ART_THRESHOLD = 0.8;
+export const SAME_ART_THRESHOLD = 0.68;
 
 export interface BackdropCandidate {
   filePath: string;
@@ -212,22 +212,41 @@ export interface BackdropCandidate {
 }
 
 /**
- * Candidates worth measuring, best first: 16:9 and at least MIN_WIDTH
- * across, textless before titled, those with MIN_VOTES votes before those
- * without, then the best voted, then the most votes.
+ * Candidates worth measuring, best first: 16:9, at least MIN_WIDTH across
+ * and MIN_VOTES votes; textless before titled, then the best voted, then
+ * the most votes.
  */
 export function rankBackdropCandidates(list: BackdropCandidate[], exclude: string): BackdropCandidate[] {
   return list
-    .filter((c) => c.filePath !== exclude && c.width >= MIN_WIDTH && Math.abs(c.aspectRatio - 16 / 9) < 0.03)
+    .filter((c) => c.filePath !== exclude && c.voteCount >= MIN_VOTES && c.width >= MIN_WIDTH && Math.abs(c.aspectRatio - 16 / 9) < 0.03)
     .sort(
       (x, y) =>
         Number(x.language !== null) - Number(y.language !== null) ||
-        Number(y.voteCount >= MIN_VOTES) - Number(x.voteCount >= MIN_VOTES) ||
         y.voteAverage - x.voteAverage ||
         y.voteCount - x.voteCount,
     );
 }
-/** A candidate with fewer votes ranks after those with enough. */
+/** Fewer votes than this: not a candidate (unrated uploads are often stills or odd crops). */
 export const MIN_VOTES = 2;
 /** Narrower originals are left out (soft on a phone at 3x). */
 export const MIN_WIDTH = 1920;
+
+/** A season that premiered within this many days (or is still to come) makes the default backdrop current art. */
+export const FRESH_DAYS = 183;
+
+/**
+ * Is TMDB's default backdrop likely the show's current promotional art? Yes
+ * when an episode is scheduled (`nextToAir`) or a regular season premiered
+ * within FRESH_DAYS of `today` or is dated later. TMDB's images carry no
+ * season or date, so this is what dates them: a show between seasons keeps
+ * its new key art even when it repeats a poster (Edgerunners' season 2).
+ */
+export function freshBackdrop(
+  show: { nextToAir: unknown; seasons: { seasonNumber: number; airDate: string | null }[] },
+  today: string,
+): boolean {
+  if (show.nextToAir) return true;
+  const cutoff = new Date(Date.parse(`${today}T00:00:00Z`) - FRESH_DAYS * 86_400_000).toISOString().slice(0, 10);
+  return show.seasons.some((s) => s.seasonNumber >= 1 && s.airDate !== null && s.airDate >= cutoff);
+}
+

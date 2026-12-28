@@ -5,16 +5,20 @@
  * under it, and the candidates rank textless first. Synthetic pictures, no
  * network. Run: node scripts/backdrop-pick-check.ts.
  *
- * The threshold came from 51 popular shows (TMDB's w185 poster against its
- * default w300 backdrop, judged by eye): the same key art scored The Office
- * 0.97, The Mandalorian 0.97, Supernatural 0.97, Wednesday 0.95, Squid Game
- * 0.93, Loki 0.92, The Crown 0.89, Black Mirror 0.87, Atlanta 0.83, Kohrra
- * 0.83 (all switched), and, reframed further, Chernobyl 0.76, Westworld
- * 0.72, Fleabag 0.69, Euphoria 0.69, House of the Dragon 0.69, Twin Peaks
- * 0.60 (kept); different art scored at most 0.73 (Mr. Robot), then 0.68
- * (Fullmetal Alchemist, Stranger Things), most 0.40-0.60.
+ * The threshold came from 71 shows (TMDB's w185 poster against its default
+ * w300 backdrop, labelled by eye), Sim's call being that missing an
+ * obvious repeat is worse than swapping a backdrop that only looks alike:
+ * the same key art scored The Office 0.97, Mandalorian 0.97, Supernatural
+ * 0.97, Wednesday 0.95, Attack on Titan 0.94, Squid Game 0.93, Loki 0.92,
+ * White Lotus 0.89, The Crown 0.89, Black Mirror 0.87, Only Murders 0.86,
+ * Kohrra 0.83, Atlanta 0.83, Rick and Morty 0.82, Chernobyl 0.76,
+ * Westworld 0.72, Fleabag 0.69, Euphoria 0.69, Lost 0.68 (all over 0.68);
+ * missed: Twin Peaks 0.60 and House of the Dragon 0.43 (re-composed, not
+ * re-cropped). Different art over the bar: Mr. Robot 0.73 (dark hood on
+ * black vs a dark jumper on red) and Fullmetal Alchemist 0.68; just under
+ * it Dexter 0.68, Stranger Things 0.68, Reacher 0.66, The Witcher 0.66.
  */
-import { artSimilarity, rankBackdropCandidates, SAME_ART_THRESHOLD, type Pixels } from "../src/lib/artSimilarity.ts";
+import { artSimilarity, freshBackdrop, rankBackdropCandidates, SAME_ART_THRESHOLD, type Pixels } from "../src/lib/artSimilarity.ts";
 
 let failures = 0;
 function check(name: string, cond: boolean, detail?: unknown): void {
@@ -124,7 +128,18 @@ for (const seed of [1, 7, 42]) {
     ],
     "/default.jpg",
   ).map((x) => x.filePath);
-  check("candidates: textless by votes, then few votes, then titled; no default, odd shapes or small ones", JSON.stringify(ranked) === JSON.stringify(["/better.jpg", "/good.jpg", "/low.jpg", "/en.jpg"]), ranked);
+  check("candidates: textless by votes, then titled; no default, few votes, odd shapes or small ones", JSON.stringify(ranked) === JSON.stringify(["/better.jpg", "/good.jpg", "/en.jpg"]), ranked);
+}
+
+// Fresh art: a season airing or premiered within FRESH_DAYS keeps the default.
+{
+  const season = (n: number, airDate: string | null) => ({ seasonNumber: n, airDate });
+  const today = "2026-12-28";
+  check("an episode scheduled: fresh", freshBackdrop({ nextToAir: { season: 3 }, seasons: [season(1, "2010-01-01")] }, today));
+  check("a season premiered two months ago: fresh (Edgerunners' season 2)", freshBackdrop({ nextToAir: null, seasons: [season(1, "2022-09-13"), season(2, "2026-10-20")] }, today));
+  check("a season dated later: fresh", freshBackdrop({ nextToAir: null, seasons: [season(1, "2027-03-01")] }, today));
+  check("last season over six months ago: not fresh", !freshBackdrop({ nextToAir: null, seasons: [season(1, "2019-04-26"), season(2, "2026-06-01")] }, today));
+  check("specials don't count", !freshBackdrop({ nextToAir: null, seasons: [season(0, "2026-12-01"), season(1, "2015-01-01")] }, today));
 }
 
 console.log(failures === 0 ? "\nall backdrop-pick checks passed" : `\n${failures} backdrop-pick check(s) FAILED`);

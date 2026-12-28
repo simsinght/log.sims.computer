@@ -144,6 +144,8 @@ type HeaderChoice = {
   textless: boolean;
   dim: HeroDim;
   backdrop: "pick" | "default";
+  /** Keep the default while a season airs or premiered lately (freshBackdrop). */
+  fresh: boolean;
   add: "auto" | "confirm";
 };
 const HEADER_CHOICE: HeaderChoice = {
@@ -153,6 +155,7 @@ const HEADER_CHOICE: HeaderChoice = {
   textless: false,
   dim: 1,
   backdrop: "pick",
+  fresh: true,
   add: "auto",
 };
 
@@ -340,7 +343,7 @@ export default async function ShowPage({
       : SHOW_LOGO_HEADER
         ? logoHeader(show).then((a): HeaderArt => a ?? NO_ART)
         : Promise.resolve(NO_ART),
-    layout === "hero" && choice.backdrop === "pick" ? pickShowBackdrop(show) : Promise.resolve(show.backdropPath),
+    layout === "hero" && choice.backdrop === "pick" ? pickShowBackdrop(show, { fresh: choice.fresh }) : Promise.resolve(show.backdropPath),
   ]);
   // The hero's picture, at the size show.backdropUrl uses.
   const heroBackdropUrl = tmdbImageUrl(heroBackdropPath, "original") ?? show.backdropUrl;
