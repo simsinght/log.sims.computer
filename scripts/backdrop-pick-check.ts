@@ -108,6 +108,27 @@ for (const seed of [1, 7, 42]) {
   check(`seed ${seed}: different art scores under it (${diff.toFixed(2)})`, diff < SAME_ART_THRESHOLD, diff);
 }
 
+// Near-greyscale art (ink on white, as Psycho-Pass): the colour channels
+// are mostly noise, and must not pull a re-cropped copy under the bar.
+{
+  const grey = (img: Pixels, noiseSeed: number, noise: number): Pixels => {
+    const r = rng(noiseSeed);
+    const data = new Uint8Array(img.width * img.height * 3);
+    for (let i = 0; i < img.width * img.height; i++) {
+      const l = 0.3 * img.data[i * 3] + 0.59 * img.data[i * 3 + 1] + 0.11 * img.data[i * 3 + 2];
+      for (let c = 0; c < 3; c++) data[i * 3 + c] = Math.max(0, Math.min(255, l + (r() - 0.5) * noise));
+    }
+    return { ...img, data };
+  };
+  const world = scene(SW, SH, 11);
+  const backdrop = grey(crop(world, 0, 150, SW, SW * (9 / 16), 300, 169), 1, 24);
+  const poster = withTitle(grey(crop(world, 300, 60, 380, 570, 185, 278), 2, 24));
+  const s1 = artSimilarity(poster, backdrop);
+  check(`greyscale art with colour noise, re-cropped: still the same art (${s1.toFixed(2)})`, s1 >= SAME_ART_THRESHOLD, s1);
+  const s2 = artSimilarity(poster, grey(crop(scene(SW, SH, 1011), 0, 150, SW, SW * (9 / 16), 300, 169), 3, 24));
+  check(`greyscale, different art: under it (${s2.toFixed(2)})`, s2 < SAME_ART_THRESHOLD, s2);
+}
+
 // Two pictures that share only a smooth sky gradient (no blobs): not the same art.
 {
   const sky = (seed: number, w: number, h: number) => scene(w, h, seed, 0);
