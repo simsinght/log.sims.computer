@@ -250,3 +250,39 @@ export function freshBackdrop(
   return show.seasons.some((s) => s.seasonNumber >= 1 && s.airDate !== null && s.airDate >= cutoff);
 }
 
+/**
+ * At or over this close-up score (src/lib/faceCloseUp.ts: one face, its
+ * height that share of the picture's), a backdrop is a head-and-shoulders
+ * portrait of one person: the poster's job already. The bar sits just
+ * under the portraits in a 99-show sample (0.35 and up) and over the
+ * waist-up shots (about 0.3).
+ */
+export const CLOSE_UP_THRESHOLD = 0.32;
+
+/** A backdrop as the pick sees it: like the poster (artSimilarity), and how much one face fills it. */
+export interface MeasuredBackdrop {
+  similarity: number;
+  closeUp: number;
+}
+
+/**
+ * Which candidate (index into `candidates`, best first) to show instead of
+ * the default, or null to keep it. The default is replaced when it repeats
+ * the poster's art or is a one-face close-up. The choice: the first
+ * candidate that is neither; failing that, for a default that repeats the
+ * poster, the least close-up of the candidates that don't (earlier first
+ * on a tie); otherwise the default stays.
+ */
+export function chooseBackdrop(def: MeasuredBackdrop, candidates: MeasuredBackdrop[]): number | null {
+  const similar = def.similarity >= SAME_ART_THRESHOLD;
+  if (!similar && def.closeUp < CLOSE_UP_THRESHOLD) return null;
+  const both = candidates.findIndex((c) => c.similarity < SAME_ART_THRESHOLD && c.closeUp < CLOSE_UP_THRESHOLD);
+  if (both >= 0) return both;
+  if (!similar) return null;
+  let best: number | null = null;
+  candidates.forEach((c, i) => {
+    if (c.similarity < SAME_ART_THRESHOLD && (best === null || c.closeUp < candidates[best].closeUp)) best = i;
+  });
+  return best;
+}
+

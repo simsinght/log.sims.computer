@@ -18,7 +18,17 @@
  * black vs a dark jumper on red) and Fullmetal Alchemist 0.68; just under
  * it Dexter 0.68, Stranger Things 0.68, Reacher 0.66, The Witcher 0.66.
  */
-import { artSimilarity, freshBackdrop, rankBackdropCandidates, SAME_ART_THRESHOLD, type Pixels } from "../src/lib/artSimilarity.ts";
+import fs from "node:fs";
+import {
+  artSimilarity,
+  chooseBackdrop,
+  CLOSE_UP_THRESHOLD,
+  freshBackdrop,
+  rankBackdropCandidates,
+  SAME_ART_THRESHOLD,
+  type Pixels,
+} from "../src/lib/artSimilarity.ts";
+import { closeUpScore } from "../src/lib/faceCloseUp.ts";
 
 let failures = 0;
 function check(name: string, cond: boolean, detail?: unknown): void {
@@ -140,6 +150,24 @@ for (const seed of [1, 7, 42]) {
   check("a season dated later: fresh", freshBackdrop({ nextToAir: null, seasons: [season(1, "2027-03-01")] }, today));
   check("last season over six months ago: not fresh", !freshBackdrop({ nextToAir: null, seasons: [season(1, "2019-04-26"), season(2, "2026-06-01")] }, today));
   check("specials don't count", !freshBackdrop({ nextToAir: null, seasons: [season(0, "2026-12-01"), season(1, "2015-01-01")] }, today));
+}
+
+// Close-ups: the choice between the default and the candidates.
+{
+  const m = (similarity: number, closeUp: number) => ({ similarity, closeUp });
+  const near = SAME_ART_THRESHOLD + 0.1;
+  const far = SAME_ART_THRESHOLD - 0.2;
+  const close = CLOSE_UP_THRESHOLD + 0.05;
+  check("a wide default unlike the poster stays", chooseBackdrop(m(far, 0.1), [m(far, 0)]) === null);
+  check("a one-face close-up default is replaced by a wide candidate", chooseBackdrop(m(far, close), [m(far, 0.1)]) === 0);
+  check("...but not by another close-up or a poster look-alike", chooseBackdrop(m(far, close), [m(far, close + 0.1), m(near, 0)]) === null);
+  check("Sort Of: like the poster; the first candidate a close-up, the second wide: the second", chooseBackdrop(m(near, 0), [m(far, 0.35), m(far, 0)]) === 1);
+  check("like the poster and only close-ups left: the least close-up (the old rule's answer otherwise)", chooseBackdrop(m(near, 0), [m(far, 0.5), m(far, 0.4)]) === 1);
+  check("like the poster, nothing unlike it: the default", chooseBackdrop(m(near, 0), [m(near, 0)]) === null);
+  // The face finder: no face in a picture of blobs (and the cascade loads).
+  const blobs = crop(scene(SW, SH, 3), 0, 150, SW, SW * (9 / 16), 300, 169);
+  check("no face in abstract art: close-up 0", closeUpScore(blobs) === 0);
+  check("the cascade ships with the show routes", /"\/show\/\*\*\/\*": \["\.\/assets\/face\/facefinder"\]/.test(fs.readFileSync("next.config.ts", "utf8")) && fs.statSync("assets/face/facefinder").size > 200_000);
 }
 
 console.log(failures === 0 ? "\nall backdrop-pick checks passed" : `\n${failures} backdrop-pick check(s) FAILED`);
