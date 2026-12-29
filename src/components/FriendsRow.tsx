@@ -19,6 +19,7 @@ import { HeartIcon } from "@/components/ui/icons/HeartIcon";
 import EpisodeArt from "@/components/EpisodeArt";
 import { POSTER_ROW_STILL_SIZES } from "@/components/PosterRow";
 import { SE_FACE, TileTitle } from "@/components/NextUpTile";
+import { shownEpisodeTitle } from "@/lib/episodeTitle";
 import { ACTIVITY_LOGO } from "@/lib/logoSize";
 import { useActivityHold, type ActivityHoldSubject } from "@/components/ActivityMenu";
 import { holdTouchGuard } from "@/components/HoldMenu";
@@ -83,8 +84,20 @@ function Avatar({ url, name }: { url: string | null; name: string }) {
 // A suggested person's tile: narrow, so several fit before the first card.
 const TILE_WIDTH = "w-[88px]";
 
-/** A long display name keeps at least this much of an Activity card's line (avatar included). */
-const NAME_FLOOR = "5.5rem";
+/**
+ * A single episode's second line: its title alone, at the card's left edge,
+ * cut with an ellipsis at the card's width, in Next up's episode-title
+ * colour. None for a missing or stand-in title.
+ */
+function episodeTitleLine(title: string | null | undefined, episode: number | null) {
+  const shown = shownEpisodeTitle(title, episode);
+  if (!shown) return undefined;
+  return (
+    <span data-episode-title className="mt-0.5 block truncate text-xs leading-4 text-gray-300">
+      {shown}
+    </span>
+  );
+}
 
 /** The tile's quiet line: why they are here. */
 function captionFor(p: Suggestion): string {
@@ -195,18 +208,12 @@ export default function FriendsRow({
    * A card's one line under the picture: the person (avatar and name, to
    * their profile), then what they did (to the entry on /activity) and the
    * glyphs, right after it. The name takes all the room the rest doesn't
-   * need; only when the line is full does it give way, first (it shrinks
-   * 100x faster) and down to its floor (a short name whole, a long one its
-   * first ~10 characters, nameFloor), then an episode's title gives way;
-   * "4 eps" / "Season 2" / "S2E4" and the glyphs never truncate. One 16px
-   * line whatever the name holds (emoji included: fixed and clipped).
+   * need and is the only thing that gives way (down to about 2.5rem, then
+   * an ellipsis) when the line is full; "4 eps" / "Season 2" / "S2E4" and
+   * the glyphs never truncate. One 16px line whatever the name holds (emoji
+   * included: fixed and clipped). A single episode's title is a second
+   * line (episodeTitleLine), never on this one.
    */
-  // Width a name needs, roughly (12px text: ~0.55em a character, an emoji
-  // two), plus the avatar and its gap; never more than NAME_FLOOR.
-  const nameFloor = (name: string) => {
-    const units = [...name].reduce((n, ch) => n + (/\p{Extended_Pictographic}/u.test(ch) ? 2 : 1), 0);
-    return `min(calc(20px + ${units * 0.55}em), ${NAME_FLOOR})`;
-  };
   const line = (
     it: { did: string; handle: string | null; avatar: string | null; name: string },
     what: React.ReactNode,
@@ -216,11 +223,7 @@ export default function FriendsRow({
       <Link
         href={profileHref(it.handle ?? it.did)}
         prefetch={false}
-        className="flex shrink-[100] items-center gap-1 text-gray-400 hover:text-gray-200"
-        // The name's floor while it gives way: a short name whole, a long
-        // one its first ~10 characters (NAME_FLOOR); past that the episode
-        // title gives way instead.
-        style={{ minWidth: nameFloor(it.name) }}
+        className="flex min-w-[2.5rem] shrink-[100] items-center gap-1 text-gray-400 hover:text-gray-200"
       >
         <Avatar url={it.avatar} name={it.name} />
         <span className="block min-w-0 truncate leading-4">{it.name}</span>
@@ -256,10 +259,7 @@ export default function FriendsRow({
         it.count > 1 ? (
           <span className="shrink-0 text-gray-400">{`${it.count} favorites`}</span>
         ) : sj.episode !== null ? (
-          <>
-            <span className={`shrink-0 text-gray-200 ${SE_FACE}`}>{`S${sj.season}E${sj.episode}`}</span>
-            {sj.episodeTitle && <span className="min-w-0 truncate text-gray-200">{sj.episodeTitle}</span>}
-          </>
+          <span className={`shrink-0 text-gray-200 ${SE_FACE}`}>{`S${sj.season}E${sj.episode}`}</span>
         ) : sj.season !== null ? (
           <span className="shrink-0 text-gray-400">{`Season ${sj.season}`}</span>
         ) : null;
@@ -277,6 +277,7 @@ export default function FriendsRow({
             {part}
           </Link>,
         ),
+        caption: sj.episode !== null && it.count === 1 ? episodeTitleLine(sj.episodeTitle, sj.episode) : undefined,
         linkProps: hold.linkProps(subject),
         overlay: hold.menuButton(subject, sj.title),
         art: <LogoStill tmdbId={sj.tmdbId} title={sj.title} logo={it.logo} stillUrl={sj.stillUrl} backdropUrl={sj.backdropUrl} posterUrl={sj.posterUrl} priority={i < 3} />,
@@ -295,9 +296,6 @@ export default function FriendsRow({
       episode: it.episodes > 1 ? null : it.episode,
       person: { name: it.name, actor: it.handle ?? it.did },
     };
-    // With the logo the show's name is on the picture: a single episode's
-    // line gives its title instead.
-    const after = it.episodes === 1 && !it.runLabel && it.episodeTitle ? it.episodeTitle : "";
     return {
       key: subject.key,
       href: `/activity#${activityAnchor(it.key)}`,
@@ -311,13 +309,10 @@ export default function FriendsRow({
           {binge > 0 && (
             <span className="shrink-0 whitespace-nowrap text-gray-500">{bingeDrawn ? <BingeBadge level={binge} /> : "binged"}</span>
           )}
-          {/* "S2E4 Title": the label in Next up's S#E# face, the title last
-              to give way; otherwise the quiet "3 eps" / "Season 2". */}
+          {/* "S2E4" in Next up's S#E# face (its title is the second line);
+              otherwise the quiet "3 eps" / "Season 2". */}
           {it.episodes === 1 && !it.runLabel ? (
-            <>
-              <span className={`shrink-0 text-gray-200 ${SE_FACE}`}>{what}</span>
-              {after && <span className="min-w-0 truncate text-gray-200">{after}</span>}
-            </>
+            <span className={`shrink-0 text-gray-200 ${SE_FACE}`}>{what}</span>
           ) : (
             <span className="shrink-0 text-gray-400">{what}</span>
           )}
@@ -327,6 +322,9 @@ export default function FriendsRow({
         </Link>,
         binge > 0 && bingeDrawn,
       ),
+      // With the logo the show's name is on the picture: a single episode
+      // gives its title instead, on a second line of its own.
+      caption: it.episodes === 1 && !it.runLabel ? episodeTitleLine(it.episodeTitle, it.episode) : undefined,
       linkProps: hold.linkProps(subject),
       overlay: hold.menuButton(subject, it.title),
       art: <LogoStill tmdbId={it.tmdbId} title={it.title} logo={it.logo} stillUrl={it.stillUrl} backdropUrl={it.backdropUrl} posterUrl={it.posterUrl} priority={i < 3} />,

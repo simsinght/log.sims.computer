@@ -148,9 +148,19 @@ console.log("Activity uses the same lookup, and a hold menu of existing actions 
   const row = read("../src/components/FriendsRow.tsx");
   check("Activity cards: the logo on the still (TileTitle, text fallback), the hold on every card", /<TileTitle /.test(row) && (row.match(/linkProps: hold\.linkProps\(subject\)/g) ?? []).length === 2);
   check(
-    "Activity cards: one line (the name gives way first, never the what), no 'The show'",
+    "Activity cards: the name's line (only the name gives way, never the what), no 'The show'",
     /shrink-\[100\]/.test(row) && !/max-w-\[\d+%\] shrink-\[100\]/.test(row) && !/"The show"/.test(row) && !/caption: \(\s*<p className="flex h-4 items-center gap-1(\.5)? text-xs leading-4 text-gray-200">/.test(row),
   );
+  check(
+    "a single episode's title is a second line of its own (log and favorite), never on the name's line",
+    (row.match(/caption: [^\n]*episodeTitleLine\(/g) ?? []).length === 2 && !/truncate text-gray-200">\{(after|sj\.episodeTitle)\}/.test(row),
+  );
+  const { shownEpisodeTitle } = await import("../src/lib/episodeTitle.ts");
+  const shown = [
+    shownEpisodeTitle("A Stranger Comes to Town", 2), shownEpisodeTitle("Episode 4", 4), shownEpisodeTitle("Ep. 4", 4),
+    shownEpisodeTitle(" ", 1), shownEpisodeTitle(null, 1), shownEpisodeTitle("Episode 9", 4),
+  ];
+  check("…none for a missing, blank or stand-in title ('Episode 4')", JSON.stringify(shown) === JSON.stringify(["A Stranger Comes to Town", null, null, null, null, "Episode 9"]), shown);
   const menu = read("../src/components/ActivityMenu.tsx");
   const calls = [...menu.matchAll(/"\/api\/[a-z/-]+"/g)].map((m) => m[0]);
   check("the Activity menu writes nothing new: only the existing POST /api/watchlist", calls.join() === '"/api/watchlist"', calls);
