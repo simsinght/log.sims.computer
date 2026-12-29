@@ -33,6 +33,70 @@ export interface ShowLogo {
   aspectRatio: number;
   // Dark monochrome art, drawn white.
   invert: boolean;
+  // Where the art is inside the image (fractions of its width and height,
+  // transparent padding trimmed), when measured: home tiles size and crop
+  // by it, so a padded logo isn't drawn small. Absent: the whole image.
+  box?: LogoBox;
+}
+
+/** A logo's content box inside its image, as fractions (0-1) of the width and height. */
+export interface LogoBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * Pure: the box around a logo's visible pixels (alpha at least 24 of 255)
+ * in an RGBA image `width` wide, as fractions rounded to 3 decimals; null
+ * when nothing is visible. One pass over the pixels (a w185 copy: about
+ * 13k pixels, a fraction of a millisecond).
+ */
+export function contentBox(rgba: Uint8Array | Buffer, width: number, height: number): LogoBox | null {
+  let minX = width, minY = height, maxX = -1, maxY = -1;
+  for (let y = 0; y < height; y++) {
+    const row = y * width * 4;
+    for (let x = 0; x < width; x++) {
+      if (rgba[row + x * 4 + 3] < 24) continue;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+  }
+  if (maxX < 0) return null;
+  const r = (v: number) => Math.round(v * 1000) / 1000;
+  return { x: r(minX / width), y: r(minY / height), w: r((maxX - minX + 1) / width), h: r((maxY - minY + 1) / height) };
+}
+
+// Content boxes measured alongside the tones in this process (by file path), so
+// a home pick right after a tone measurement needs no second decode.
+const BOXES_MAX = 2000;
+const boxes = new Map<string, LogoBox | null>();
+function rememberBox(filePath: string, box: LogoBox | null): void {
+  if (boxes.size >= BOXES_MAX) boxes.delete(boxes.keys().next().value as string);
+  boxes.set(filePath, box);
+}
+
+/** A logo's content box: from this process's tone measurement, else one small fetch and decode. Never throws. */
+async function boxOf(filePath: string): Promise<LogoBox | null> {
+  if (boxes.has(filePath)) return boxes.get(filePath) ?? null;
+  const url = tmdbImageUrl(filePath, "w185");
+  if (!url) return null;
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+    if (!res.ok) return null;
+    const { data, info } = await sharp(Buffer.from(await res.arrayBuffer()))
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const box = contentBox(data, info.width, info.height);
+    rememberBox(filePath, box);
+    return box;
+  } catch {
+    return null;
+  }
 }
 
 type Tone = "light" | "dark-mono" | "dark-colour" | "unknown";
@@ -91,10 +155,12 @@ async function measure(filePath: string): Promise<Tone> {
   try {
     const res = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
     if (!res.ok) return "unknown";
-    const { data } = await sharp(Buffer.from(await res.arrayBuffer()))
+    const { data, info } = await sharp(Buffer.from(await res.arrayBuffer()))
       .ensureAlpha()
       .raw()
       .toBuffer({ resolveWithObject: true });
+    // The same decode gives the content box (home tiles: boxOf).
+    rememberBox(filePath, contentBox(data, info.width, info.height));
     return toneOfPixels(data);
   } catch (err) {
     console.error("[show-logo] tone failed", { error: errName(err) });
@@ -227,6 +293,8 @@ interface StoredHomeLogo {
   p?: string;
   r?: number;
   i?: 1;
+  // The content box (LogoBox) as [x, y, w, h]; absent on picks stored before it.
+  b?: [number, number, number, number];
   at: number;
 }
 function fromStored(v: StoredHomeLogo | undefined): HomeLogo | undefined {
@@ -234,7 +302,12 @@ function fromStored(v: StoredHomeLogo | undefined): HomeLogo | undefined {
   if (v.p === undefined) return { logo: null, at: v.at };
   if (typeof v.p !== "string" || !/^\/[A-Za-z0-9]+\.png$/.test(v.p) || typeof v.r !== "number" || !(v.r > 0)) return undefined;
   const logo = logoOf({ filePath: v.p, aspectRatio: v.r }, v.i === 1);
-  return logo ? { logo, at: v.at } : undefined;
+  const b = v.b;
+  const box =
+    Array.isArray(b) && b.length === 4 && b.every((n) => typeof n === "number" && n >= 0 && n <= 1) && b[2] > 0 && b[3] > 0
+      ? { x: b[0], y: b[1], w: b[2], h: b[3] }
+      : undefined;
+  return logo ? { logo: box ? { ...logo, box } : logo, at: v.at } : undefined;
 }
 // The picks by show id, kept across restarts and deploys
 // (<TVLOG_DATA_DIR>/home-logos.json, written soon and coalesced by
@@ -246,10 +319,20 @@ const memoryHomeLogos = singleton("__tvlogHomeLogosMemory", () => new Map<number
 function homeLogoOf(tmdbId: number): HomeLogo | undefined {
   return memoryHomeLogos.get(tmdbId) ?? fromStored(storedHomeLogos().get(String(tmdbId)));
 }
-function rememberHomeLogo(tmdbId: number, picked: { filePath: string; aspectRatio: number; invert: boolean } | null): void {
+function rememberHomeLogo(
+  tmdbId: number,
+  picked: { filePath: string; aspectRatio: number; invert: boolean } | null,
+  box: LogoBox | null = null,
+): void {
   const at = Date.now();
   const stored: StoredHomeLogo = picked
-    ? { p: picked.filePath, r: Math.round(picked.aspectRatio * 1000) / 1000, ...(picked.invert ? { i: 1 as const } : {}), at }
+    ? {
+        p: picked.filePath,
+        r: Math.round(picked.aspectRatio * 1000) / 1000,
+        ...(picked.invert ? { i: 1 as const } : {}),
+        ...(box ? { b: [box.x, box.y, box.w, box.h] as [number, number, number, number] } : {}),
+        at,
+      }
     : { at };
   const store = storedHomeLogos();
   if ((store.size ?? 0) < HOME_LOGO_MAX || store.get(String(tmdbId)) !== undefined) {
@@ -257,7 +340,8 @@ function rememberHomeLogo(tmdbId: number, picked: { filePath: string; aspectRati
     memoryHomeLogos.delete(tmdbId);
   } else {
     if (memoryHomeLogos.size >= HOME_LOGO_MAX) memoryHomeLogos.delete(memoryHomeLogos.keys().next().value as number);
-    const logo = picked ? logoOf(picked, picked.invert) : null;
+    const base = picked ? logoOf(picked, picked.invert) : null;
+    const logo = base && box ? { ...base, box } : base;
     memoryHomeLogos.set(tmdbId, { logo, at });
   }
 }
@@ -273,7 +357,11 @@ function pumpHomeLogos(): void {
     void (async () => {
       try {
         const detail = await getShowDetailShared(tmdbId);
-        rememberHomeLogo(tmdbId, await pickCandidate({ tmdbId, originalLanguage: detail.originalLanguage }));
+        const picked = await pickCandidate({ tmdbId, originalLanguage: detail.originalLanguage });
+        // No box (nothing visible, or the fetch failed): the whole image, so
+        // the pick isn't asked again for a box.
+        const box = picked ? ((await boxOf(picked.filePath)) ?? { x: 0, y: 0, w: 1, h: 1 }) : null;
+        rememberHomeLogo(tmdbId, picked, box);
       } catch (err) {
         console.error("[show-logo] home pick failed", { tmdbId, error: errName(err) });
       } finally {
@@ -294,7 +382,10 @@ function pumpHomeLogos(): void {
  */
 export function peekShowLogo(tmdbId: number): ShowLogo | null {
   const known = homeLogoOf(tmdbId);
-  if (known && (known.logo || Date.now() - known.at < HOME_LOGO_NONE_MS)) return known.logo;
+  // A logo picked before content boxes were measured: shown as it is, and
+  // picked again in the background (once) to add its box.
+  const needsBox = !!known?.logo && !known.logo.box;
+  if (known && !needsBox && (known.logo || Date.now() - known.at < HOME_LOGO_NONE_MS)) return known.logo;
   if (!homeQueued.has(tmdbId) && homeQueue.length < HOME_LOGO_QUEUE) {
     homeQueued.add(tmdbId);
     homeQueue.push(tmdbId);

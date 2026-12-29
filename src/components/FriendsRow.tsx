@@ -19,6 +19,7 @@ import { HeartIcon } from "@/components/ui/icons/HeartIcon";
 import EpisodeArt from "@/components/EpisodeArt";
 import { POSTER_ROW_STILL_SIZES } from "@/components/PosterRow";
 import { SE_FACE, TileTitle } from "@/components/NextUpTile";
+import { ACTIVITY_LOGO } from "@/lib/logoSize";
 import { useActivityHold, type ActivityHoldSubject } from "@/components/ActivityMenu";
 import { holdTouchGuard } from "@/components/HoldMenu";
 import type { ShowLogo } from "@/lib/showLogo";
@@ -59,7 +60,7 @@ function LogoStill({
         className="pointer-events-none absolute inset-x-0 bottom-0 h-3/4 bg-gradient-to-t from-background via-background/40 to-transparent"
       />
       <span className="absolute inset-x-0 bottom-0 px-2 pb-1.5">
-        <TileTitle title={title} logo={logo} height={18} textClass="text-sm font-semibold leading-tight text-white" lines={2} />
+        <TileTitle title={title} logo={logo} sizing={ACTIVITY_LOGO} height={18} textClass="text-sm font-semibold leading-tight text-white" lines={2} />
       </span>
     </span>
   );

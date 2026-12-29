@@ -112,6 +112,9 @@ console.log("kept across restarts (durable store)");
   await sleep(200);
   check("…no pick ran again", askedImages() === imagesBefore, [before, asked.size]);
   console.log(`  (loading ${Object.keys(saved).length} stored picks: ${loadMs.toFixed(2)} ms)`);
+  flushPendingWritesSync();
+  const reread = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, { b?: number[] }>;
+  check("a stored pick carries its content box", Array.isArray(reread["100"]?.b) && reread["100"].b!.length === 4, reread["100"]);
 
   // A "no logo" answer older than 6 h is asked again (show 501: it has one now).
   delete g.__tvlogHomeLogos;
@@ -152,6 +155,32 @@ console.log("Activity uses the same lookup, and a hold menu of existing actions 
   const calls = [...menu.matchAll(/"\/api\/[a-z/-]+"/g)].map((m) => m[0]);
   check("the Activity menu writes nothing new: only the existing POST /api/watchlist", calls.join() === '"/api/watchlist"', calls);
   check("…with the hold gesture, haptic and click swallow the other menus use", /createHoldTracker\(/.test(menu) && /haptic\(\)/.test(menu) && /swallowNextClick\(\)/.test(menu));
+}
+
+console.log("logo size by area, by its content box (lib/logoSize, contentBox)");
+{
+  const { logoLayout, NEXT_UP_LOGO, ACTIVITY_LOGO } = await import("../src/lib/logoSize.ts");
+  const { contentBox } = await import("../src/lib/showLogo.ts");
+  const wide = logoLayout(6, undefined, NEXT_UP_LOGO);
+  check("a wide wordmark is capped by width (as before)", wide.w === NEXT_UP_LOGO.maxW && wide.h < 24, wide);
+  const square = logoLayout(1.2, undefined, NEXT_UP_LOGO);
+  check(`a squarish logo grows taller, up to ${NEXT_UP_LOGO.maxH}px`, square.h === NEXT_UP_LOGO.maxH && square.w > 50, square);
+  const mid = logoLayout(2, undefined, NEXT_UP_LOGO);
+  check("a mid logo: about the target area, at least the minimum width", Math.abs(mid.w * mid.h - NEXT_UP_LOGO.area) < 200 && mid.w >= NEXT_UP_LOGO.minW, mid);
+  const padded = logoLayout(2, { x: 0.25, y: 0.25, w: 0.5, h: 0.5 }, NEXT_UP_LOGO);
+  check("padding inside the image doesn't shrink it: sized by the content, the image larger and shifted", padded.w === mid.w && padded.h === mid.h && Math.abs(padded.imgW - 2 * padded.w) < 0.3 && padded.left > 0 && padded.top > 0, padded);
+  check("Activity's cards: their own, smaller caps", logoLayout(1.2, undefined, ACTIVITY_LOGO).h === ACTIVITY_LOGO.maxH);
+  // A 10x4 image, visible pixels in columns 2-6, rows 1-2.
+  const W = 10, Hh = 4, px = new Uint8Array(W * Hh * 4);
+  for (let y = 1; y <= 2; y++) for (let x = 2; x <= 6; x++) px[(y * W + x) * 4 + 3] = 255;
+  const box = contentBox(px, W, Hh);
+  check("contentBox: the visible pixels' box, as fractions", JSON.stringify(box) === JSON.stringify({ x: 0.2, y: 0.25, w: 0.5, h: 0.5 }), box);
+  check("…null when nothing is visible", contentBox(new Uint8Array(16), 2, 2) === null);
+  // Its cost on a real-size logo (185 x 60, all visible): one pass.
+  const big = new Uint8Array(185 * 60 * 4).fill(255);
+  const t0 = performance.now();
+  for (let i = 0; i < 20; i++) contentBox(big, 185, 60);
+  console.log(`  (contentBox on a 185x60 logo: ${((performance.now() - t0) / 20).toFixed(3)} ms here)`);
 }
 
 fs.rmSync(DATA, { recursive: true, force: true });

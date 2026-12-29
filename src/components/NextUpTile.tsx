@@ -7,6 +7,7 @@ import EpisodeArt from "@/components/EpisodeArt";
 import { WATCHING_IMAGE_SIZES } from "@/components/watchingGrid";
 import { CheckIcon } from "@/components/ui/icons/CheckIcon";
 import type { ShowLogo } from "@/lib/showLogo";
+import { NEXT_UP_LOGO, logoLayout, type LogoSizing } from "@/lib/logoSize";
 import type { WatchingShow } from "@/lib/watching";
 import type { useNextUpHold } from "@/components/NextUpMenu";
 
@@ -22,10 +23,13 @@ export function TileTitle({
   height,
   textClass,
   lines = 1,
+  sizing = NEXT_UP_LOGO,
 }: {
   title: string;
   logo?: ShowLogo;
   height: number;
+  // How big the logo is drawn (lib/logoSize: by area, by its content box).
+  sizing?: LogoSizing;
   textClass: string;
   // The text title's lines: 2 lets a long name wrap, growing upward over
   // the picture from where a logo's foot would be (the box keeps the logo's
@@ -38,7 +42,9 @@ export function TileTitle({
     // Already in the cache (a client navigation back home): no fade.
     if (img.current?.complete && img.current.naturalWidth > 0) setLoaded(true);
   }, [logo?.url]);
-  const natural = logo ? Math.round(height * logo.aspectRatio) : 0;
+  // The logo's content sized by area (lib/logoSize), anchored bottom-left,
+  // growing upward over the picture; the text box below keeps `height`.
+  const fit = logo ? logoLayout(logo.aspectRatio, logo.box, sizing) : null;
   return (
     <span className="relative flex min-w-0 items-end" style={{ height }}>
       <span
@@ -48,23 +54,28 @@ export function TileTitle({
       >
         {title}
       </span>
-      {logo && (
-        // Width and height, not `fill`: next/image then offers a 1x and a 2x
-        // copy only (two possible optimizer jobs per logo, a short srcset).
-        <Image
-          ref={img}
-          src={logo.url}
-          alt=""
+      {logo && fit && (
+        <span
           aria-hidden
-          width={natural}
-          height={height}
-          draggable={false}
-          onLoad={() => setLoaded(true)}
-          style={{ maxWidth: "100%" }}
-          className={`absolute bottom-0 left-0 h-full w-auto object-contain object-left-bottom drop-shadow-[0_1px_2px_rgb(0_0_0_/_0.6)] transition-opacity duration-150 motion-reduce:transition-none ${
-            logo.invert ? "brightness-0 invert" : ""
-          } ${loaded ? "opacity-100" : "opacity-0"}`}
-        />
+          className="absolute bottom-0 left-0 block overflow-hidden drop-shadow-[0_1px_2px_rgb(0_0_0_/_0.6)]"
+          style={{ width: fit.w, height: fit.h, maxWidth: "100%" }}
+        >
+          {/* Width and height, not `fill`: a 1x and a 2x copy only. The
+              image is the content box plus its padding, shifted to it. */}
+          <Image
+            ref={img}
+            src={logo.url}
+            alt=""
+            width={Math.round(fit.imgW)}
+            height={Math.round(fit.imgH)}
+            draggable={false}
+            onLoad={() => setLoaded(true)}
+            style={{ position: "absolute", left: -fit.left, top: -fit.top, width: fit.imgW, height: fit.imgH, maxWidth: "none" }}
+            className={`transition-opacity duration-150 motion-reduce:transition-none ${logo.invert ? "brightness-0 invert" : ""} ${
+              loaded ? "opacity-100" : "opacity-0"
+            }`}
+          />
+        </span>
       )}
     </span>
   );
