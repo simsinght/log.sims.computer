@@ -10,10 +10,13 @@ import { useHistoryBack } from "@/lib/useHistoryBack";
  * wordmark (41px): the floating corner button's twin (the 40px glass disc
  * with its 48px tap ring, a 20px icon, the same tucking as the stack while
  * the page scrolls down or a field has focus), its left edge on the
- * wordmark's. For anyone who doesn't know the iOS edge swipe. Back in history
- * with the scroll put back as any back does (no animation of its own; the
- * press shrinks it), or home when there is no page of ours behind this one
- * (useHistoryBack). AppChrome shows it on every page but the home, /search,
+ * wordmark's. For anyone who doesn't know the iOS edge swipe. A tap is a
+ * real history back, or home in place of a page opened directly
+ * (useHistoryBack), and plays a native pop: the page slides off to the
+ * right over the one Back lands on, its scroll already back (PagePush's
+ * popOnTap; the swipe and browser back never get it). The button stays put,
+ * as Home does during a push.
+ * AppChrome shows it on every page but the home, /search,
  * /welcome and /install (backButtonShown), signed in or out.
  *
  * Placement (BACK_PLACEMENT, src/lib/client/backButton.ts): "under" sits it
@@ -31,7 +34,7 @@ const TOP: Record<BackPlacement, string> = {
 };
 
 export default function BackButton({ placement = BACK_PLACEMENT }: { placement?: BackPlacement }) {
-  const back = useHistoryBack();
+  const back = useHistoryBack({ pop: true });
   const tucked = useTucked(true);
   const fade = tucked ? "pointer-events-none opacity-0" : "opacity-100";
 

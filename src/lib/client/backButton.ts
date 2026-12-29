@@ -4,6 +4,8 @@
  * scripts/back-button-check.ts can run it without a browser.
  */
 
+import { entryIndex } from "./historyIndex.ts";
+
 /** Where the button sits: just under the wordmark, overlapping the header
  *  row's lower edge ("under"), or over the wordmark, which then hides
  *  ("cover"). */
@@ -20,21 +22,12 @@ export function backButtonShown(pathname: string): boolean {
   return !NO_BACK.has(pathname);
 }
 
-type NavigationLike = { canGoBack?: boolean } | undefined;
-type HistoryLike = { length: number };
-
 /**
- * True when Back lands on a page of ours. The Navigation API's `canGoBack`
- * counts only this tab's same-origin entries before the current one, so a
- * page opened from a shared link, a fresh launch of the installed app or a
- * return from the OAuth sign-in (another origin in between) has none, where
- * `history.length` would count the other site's pages too. Without the API
- * (older browsers), `history.length > 1`, as before.
+ * True when the entry before this one is a page of ours, so Back can be a
+ * real history back (src/lib/client/historyIndex.ts keeps the count in
+ * history.state). A page opened from a shared link, a fresh launch or a
+ * full page load (the return from sign-in) has none.
  */
-export function hasInAppHistory(
-  nav: NavigationLike = (globalThis as { navigation?: { canGoBack?: boolean } }).navigation,
-  history: HistoryLike = window.history,
-): boolean {
-  if (nav && typeof nav.canGoBack === "boolean") return nav.canGoBack;
-  return history.length > 1;
+export function hasInAppHistory(state: unknown = window.history.state): boolean {
+  return (entryIndex(state) ?? 0) > 0;
 }

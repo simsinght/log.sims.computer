@@ -6,6 +6,7 @@
  */
 import fs from "node:fs";
 import { backButtonShown, hasInAppHistory } from "../src/lib/client/backButton.ts";
+import { TVLOG_FROM, TVLOG_IDX, entryFrom, entryIndex, stampPush, stampReplace } from "../src/lib/client/historyIndex.ts";
 
 let failures = 0;
 function check(name: string, cond: boolean): void {
@@ -25,12 +26,28 @@ for (const p of ["/show/1399", "/show/1399/season/1", "/show/1399/season/1/episo
 }
 
 console.log("back stays in the app");
-check("Navigation API: an entry of ours behind", hasInAppHistory({ canGoBack: true }, { length: 1 }));
-check("Navigation API: none behind (shared link, fresh launch), whatever history.length says", !hasInAppHistory({ canGoBack: false }, { length: 7 }));
-check("no Navigation API: history.length > 1", hasInAppHistory(undefined, { length: 2 }) && !hasInAppHistory(undefined, { length: 1 }));
-check("no canGoBack on the object: falls back", !hasInAppHistory({}, { length: 1 }));
+// Next's own state on each entry; ours rides along.
+const nextState = (tree: string) => ({ __NA: true, __PRIVATE_NEXTJS_INTERNALS_TREE: tree });
+const first = stampReplace(nextState("home"), { [TVLOG_IDX]: 0 });
+check("first entry: index 0, nothing of ours behind", entryIndex(first) === 0 && !hasInAppHistory(first) && entryFrom(first) === null);
+const second = stampPush(nextState("show"), first, "/");
+check("a push: one more, from the page it left; Next's keys kept", entryIndex(second) === 1 && entryFrom(second) === "/" && hasInAppHistory(second) && (second as { __NA?: boolean }).__NA === true);
+const third = stampPush(nextState("season"), second, "/show/1");
+check("another push", entryIndex(third) === 2 && entryFrom(third) === "/show/1");
+const replaced = stampReplace(nextState("season-refreshed"), third);
+check("Next's replace (fresh object) keeps the stamp", entryIndex(replaced) === 2 && entryFrom(replaced) === "/show/1" && (replaced as { __PRIVATE_NEXTJS_INTERNALS_TREE?: string }).__PRIVATE_NEXTJS_INTERNALS_TREE === "season-refreshed");
+check("back/forward: the entry carries its own stamp (no counting)", hasInAppHistory(second) && !hasInAppHistory(first));
+check("no stamp (a page opened directly, before install): no history of ours", !hasInAppHistory(null) && !hasInAppHistory({ __NA: true }) && !hasInAppHistory({ [TVLOG_IDX]: -1 }) && !hasInAppHistory({ [TVLOG_IDX]: "3" }));
+check("a replace with no stamp yet stays as Next wrote it", stampReplace(nextState("x"), null) !== null && entryIndex(stampReplace(nextState("x"), null)) === null);
+check("from is a path only", entryFrom({ [TVLOG_IDX]: 1, [TVLOG_FROM]: "https://evil.example/" }) === null);
 const hook = src("src/lib/useHistoryBack.ts");
-check("useHistoryBack: back when there is history, else home", /if \(hasInAppHistory\(\)\) router\.back\(\);\s*else router\.push\("\/"\);/.test(hook));
+check("useHistoryBack: a real back when there is history, else home in place (replace)", /if \(hasInAppHistory\(state\)\) \{[^}]*router\.back\(\);/.test(hook) && /router\.replace\("\/"\);/.test(hook) && !/router\.push/.test(hook));
+check("the pop is asked for only by the button", /useHistoryBack\(\{ pop: true \}\)/.test(src("src/components/BackButton.tsx")) && !/pop: true/.test(src("src/components/SearchOverlay.tsx")));
+check("installed from AppChrome (home included)", /useEffect\(\(\) => installHistoryIndex\(\), \[\]\)/.test(src("src/components/AppChrome.tsx")));
+const push = src("src/components/PagePush.tsx");
+check("pop: one-shot, dropped by a push, a forward tap, a second popstate, a failsafe", /if \(pop && !pop\.popped\) pop\.popped = true;\s*else dropPop\(\);/.test(push) && /\/\/ A push is never the page a pop waits for\.\s*dropPop\(\);/.test(push) && /if \(!PAGE_PUSH \|\| !mountedWrapper\) return;\s*dropPop\(\);/.test(push) && /failsafe: window\.setTimeout\(dropPop, EARLY_MAX_MS\)/.test(push));
+check("pop: consumed by the next commit, animated only on its own destination", /const p = pop;\s*pop = null;/.test(push) && /p\.popped && samePath\(p\.to, pathname\)/.test(push));
+check("pop: no reduced motion (canAnimate)", /if \(!canAnimate\(el\)\) return;\s*cancelEarly\(\);\s*let copy/.test(push));
 
 console.log("the corner button's twin");
 const btn = src("src/components/BackButton.tsx");

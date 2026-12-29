@@ -12,6 +12,7 @@ import FloatingNav, {
 import BackButton from "@/components/BackButton";
 import { useHistoryBarShown } from "@/lib/client/historyBar";
 import { backButtonShown } from "@/lib/client/backButton";
+import { installHistoryIndex } from "@/lib/client/historyIndex";
 
 // Pages with no floating corner: /search has its own Close button in that
 // spot, and sign-in and install are reached signed out.
@@ -33,6 +34,9 @@ export default function AppChrome({ signedIn }: { signedIn: boolean }) {
   const pathname = usePathname();
   const historyBar = useHistoryBarShown();
   const [isPhone, setIsPhone] = useState(false);
+
+  // From the first page on (home included), so Back knows its way.
+  useEffect(() => installHistoryIndex(), []);
 
   useEffect(() => {
     const mq = window.matchMedia("(max-width: 639.98px)");
