@@ -36,6 +36,8 @@ const PUBLIC_EXACT = new Set<string>([
   // Resource metrics: checks the owner's session or the operator's bearer
   // token itself and answers everyone else 404 (src/lib/metrics/auth.ts).
   "/api/metrics",
+  // The operator's Popfeed backfill: the same owner-or-token check, 404 otherwise.
+  "/api/admin/popfeed-backfill",
   "/manifest.webmanifest",
   "/icon.svg",
   "/apple-icon.png",

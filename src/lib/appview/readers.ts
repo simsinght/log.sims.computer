@@ -70,6 +70,8 @@ import {
 } from "@/lib/watching";
 import { watchingCutoffMs, watchlistAddsSinceMs } from "@/lib/watchingRank";
 import { getStore, indexReadiness, noteIndexReadFailure, readyListStore, readyStore } from "./service";
+import { withPopfeedHistory } from "./withSources";
+import { POPFEED_LOG } from "@/lib/sources/popfeedNotes";
 import { overlayFriendsNotes, overlayNotes } from "@/lib/atproto/privateNotes";
 import { ownFriendsNotesFor } from "@/lib/friendsNotes/server";
 import { privateNotesFor } from "@/lib/privateNotesIndex";
@@ -126,7 +128,14 @@ function watchUri(did: string, rkey: string): string {
 }
 
 function asWatchRecords(did: string, records: RawRecord[]) {
-  return records.flatMap((r) => toWatchRecord({ uri: watchUri(did, r.rkey), value: r.value }) ?? []);
+  // A Popfeed log merged into History (withPopfeedHistory) keeps its own uri.
+  return records.flatMap(
+    (r) =>
+      toWatchRecord({
+        uri: r.cid === "" && r.value.$type === POPFEED_LOG ? `at://${did}/${POPFEED_LOG}/${r.rkey}` : watchUri(did, r.rkey),
+        value: r.value,
+      }) ?? [],
+  );
 }
 
 // For continuing a walk the index started: the rows are still valid while a
@@ -209,7 +218,7 @@ export async function historyPage(
     "history",
     store,
     async (store) => {
-      const page = store.watchRecordsPage(did, {
+      const page = withPopfeedHistory(store, did).watchRecordsPage(did, {
         limit: HISTORY_PAGE_SIZE,
         cursor: fromIndex ? cursor!.slice(INDEX_CURSOR.length) : null,
       });
@@ -252,10 +261,11 @@ export async function historyShowsPage(
 }
 
 export async function showsPageFromIndex(
-  store: Store,
+  base: Store,
   did: string,
   cursor?: string,
 ): Promise<HistoryShowsPage> {
+  const store = withPopfeedHistory(base, did);
   const after = cursor ? decodeShowsCursor(cursor) : null;
   const rows = store.showsByLastEpisodeWatch(did, {
     limit: SHOWS_PAGE_SIZE + 1,
@@ -320,10 +330,11 @@ export async function historySeasonsPage(
 }
 
 export async function seasonsPageFromIndex(
-  store: Store,
+  base: Store,
   did: string,
   cursor?: string,
 ): Promise<HistorySeasonsPage> {
+  const store = withPopfeedHistory(base, did);
   const after = cursor ? decodeSeasonsCursor(cursor) : null;
   const rows = store.seasonsByLastEpisodeWatch(did, {
     limit: SEASONS_PAGE_SIZE + 1,
@@ -420,7 +431,7 @@ export async function episodeWatchFacts(
 function factsFromIndex(store: Store, did: string): { watches: EpisodeWatch[]; key: string } {
   const key = `g${store.changeGeneration(did)}`;
   const watches = cachedWatches(did, key, () =>
-    store.episodeWatchFacts(did).map((r) => ({
+    withPopfeedHistory(store, did).episodeWatchFacts(did).map((r) => ({
       rkey: r.rkey,
       tmdbId: r.tmdbId,
       season: r.season,
@@ -603,7 +614,7 @@ export async function publicHistoryPage(
       ordered: true,
     };
   }
-  const page = store.watchRecordsPage(did, {
+  const page = withPopfeedHistory(store, did).watchRecordsPage(did, {
     limit: HISTORY_PAGE_SIZE,
     cursor: cursor?.startsWith(INDEX_CURSOR) ? cursor.slice(INDEX_CURSOR.length) : null,
   });
@@ -705,7 +716,7 @@ export async function recentSeasons(
 }
 
 export function recentSeasonKeysFromIndex(store: Store, did: string, limit: number) {
-  return pickRecentSeasons(episodeWatchesForCards(store, did), limit);
+  return pickRecentSeasons(episodeWatchesForCards(withPopfeedHistory(store, did), did), limit);
 }
 
 // isEpisodeWatch's rule (records.ts / recentWatches.ts) over the index's

@@ -32,6 +32,9 @@ import type { EpisodeWatch } from "@/lib/watchIndex";
 import type { HereNote } from "@/lib/notesHereCore";
 import { ratingRkey } from "@/lib/ratings";
 import { favoriteKind } from "@/lib/favorites";
+import { popfeedReadOn } from "@/lib/sources/read";
+import { hiddenDids } from "@/lib/sources/popfeedIngest";
+import type { PopfeedNoteFull } from "@/lib/appview/popfeedStore";
 export { PREVIEW_ROWS, mergeNotes, previewRows, type HereNote } from "@/lib/notesHereCore";
 
 
@@ -77,32 +80,81 @@ async function episodeNames(tmdbId: number, seasons: number[]): Promise<Map<stri
 
 type Store = NonNullable<ReturnType<typeof store>>;
 
-async function withNames(
-  st: Store,
-  where: Where,
-  rows: { did: string; rkey: string; season: number; episode: number; note: string; watchedMs: number }[],
-): Promise<HereNote[]> {
+// A note row's line for what it is on, on a show or season page: an
+// episode's "S2 · E4 — Title", a season note's "Season 2" (on the show page
+// only), nothing for a note on the show itself.
+function subjectLabel(where: Where, season: number | null, episode: number | null, names: Map<string, string>): string | undefined {
+  if (where.episode !== undefined || season === null) return undefined;
+  if (episode === null) return where.season === undefined ? (season === 0 ? "Specials" : `Season ${season}`) : undefined;
+  return episodeLabel(season, episode, names.get(`${season}-${episode}`));
+}
+
+interface NoteIn {
+  did: string;
+  rkey: string;
+  season: number | null;
+  episode: number | null;
+  note: string;
+  watchedMs: number;
+  // Popfeed-sourced (src/lib/sources/popfeedNotes.ts): dated to the day of
+  // its log, and text its author flagged as a spoiler.
+  day?: boolean;
+  spoiler?: boolean;
+}
+
+async function withNames(st: Store, where: Where, rows: NoteIn[]): Promise<HereNote[]> {
   if (rows.length === 0) return [];
   const onEpisode = where.episode !== undefined;
   const [profiles, names] = await Promise.all([
     profilesFor([...new Set(rows.map((r) => r.did))], 800).catch(() => new Map()),
-    onEpisode ? Promise.resolve(new Map<string, string>()) : episodeNames(where.tmdbId, rows.map((r) => r.season)),
+    onEpisode
+      ? Promise.resolve(new Map<string, string>())
+      : episodeNames(where.tmdbId, rows.flatMap((r) => (r.season !== null && r.episode !== null ? [r.season] : []))),
   ]);
   return rows.map((r) => {
     const p = profiles.get(r.did) ?? null;
     const handle = p?.handle ?? accountHandle(st, r.did);
+    const label = subjectLabel(where, r.season, r.episode, names);
     return {
       key: `${r.did}/${r.rkey}`,
       author: r.did,
       rkey: r.rkey,
-      text: r.note,
+      // A spoiler's text never leaves the server on a list: the row says
+      // "Contains spoilers" and the note's page shows it on a tap.
+      text: r.spoiler ? "" : r.note,
       at: new Date(r.watchedMs).toISOString(),
+      ...(r.day ? { atPrecision: "day" as const } : {}),
       name: friendName(p) ?? handleAsName(handle) ?? "Someone",
       avatar: p?.avatar ?? null,
       home: "public" as const,
-      ...(!onEpisode ? { label: episodeLabel(r.season, r.episode, names.get(`${r.season}-${r.episode}`)) } : {}),
+      ...(label ? { label } : {}),
+      ...(r.spoiler ? { spoiler: true } : {}),
     };
   });
+}
+
+function popfeedNoteIn(n: PopfeedNoteFull): NoteIn {
+  return {
+    did: n.did,
+    rkey: n.rkey,
+    season: n.season,
+    episode: n.episode,
+    note: n.text,
+    watchedMs: n.atMs,
+    ...(n.dayPrecision ? { day: true } : {}),
+    ...(n.spoiler ? { spoiler: true } : {}),
+  };
+}
+
+/**
+ * Popfeed TV reviews and notes with text here (src/lib/appview/
+ * popfeedStore.ts), as notes: none with TVLOG_POPFEED=off, none by a hidden
+ * account. Index only.
+ */
+function popfeedNotesHere(st: Store, viewer: string | null, where: Where, limit: number, audience: "all" | "following"): NoteIn[] {
+  if (!popfeedReadOn()) return [];
+  const hidden = hiddenDids();
+  return st.popfeedNotesHere(viewer, where, limit, audience).filter((n) => !hidden.has(n.did)).map(popfeedNoteIn);
 }
 
 /**
@@ -120,7 +172,11 @@ export async function publicNotesHere(
   const st = store();
   if (!st || (audience === "following" && !viewer)) return [];
   try {
-    const rows = st.publicNotesHere(viewer, where, full ? FULL_LIMIT : PREVIEW_READ, audience);
+    const limit = full ? FULL_LIMIT : PREVIEW_READ;
+    // tvlog's public notes and Popfeed's, one list newest first.
+    const rows: NoteIn[] = [...st.publicNotesHere(viewer, where, limit, audience), ...popfeedNotesHere(st, viewer, where, limit, audience)]
+      .sort((x, y) => y.watchedMs - x.watchedMs || (x.did < y.did ? -1 : x.did > y.did ? 1 : x.rkey < y.rkey ? -1 : 1))
+      .slice(0, limit);
     const items = await withNames(st, where, rows);
     count("notesHere.publicRows", items.length);
     return items;
@@ -191,19 +247,49 @@ export async function ownAsAuthor(viewer: string, mine: readonly HereNote[]): Pr
   return mine.map((m) => ({ ...m, name, avatar: p?.avatar ?? null, own: true }));
 }
 
-/** The viewer's own notes here, newest watch first. */
+/**
+ * The viewer's own Popfeed notes here (their reviews and notes with text):
+ * in You, and among everyone's in All, like their tvlog notes. Index only.
+ */
+export async function ownPopfeedNotesHere(viewer: string, where: Where): Promise<HereNote[]> {
+  const st = store();
+  if (!st || !popfeedReadOn() || hiddenDids().has(viewer)) return [];
+  try {
+    const rows = st.popfeedNotesBy(viewer, where).map(popfeedNoteIn);
+    const names = where.episode !== undefined ? new Map<string, string>() : await episodeNames(where.tmdbId, rows.flatMap((r) => (r.season !== null && r.episode !== null ? [r.season] : [])));
+    return rows.map((r) => {
+      const label = subjectLabel(where, r.season, r.episode, names);
+      return {
+        key: `${r.did}/${r.rkey}`,
+        author: viewer,
+        rkey: r.rkey,
+        text: r.note,
+        at: new Date(r.watchedMs).toISOString(),
+        ...(r.day ? { atPrecision: "day" as const } : {}),
+        home: "public" as const,
+        ...(label ? { label } : {}),
+      };
+    });
+  } catch {
+    count("notesHere.publicReadFailures");
+    return [];
+  }
+}
+
+/** The viewer's own notes here (their tvlog logs' and their Popfeed ones), newest first. */
 export async function ownNotesHere(
   author: string,
   where: Where,
   diary?: Promise<EpisodeWatch[]>,
 ): Promise<HereNote[]> {
-  const watches = (await (diary ?? getShowDiaryWatches(where.tmdbId, "notes"))).filter(
+  const [all, popfeed] = await Promise.all([diary ?? getShowDiaryWatches(where.tmdbId, "notes"), ownPopfeedNotesHere(author, where)]);
+  const watches = all.filter(
     (w) =>
       w.note &&
       (where.season === undefined || w.season === where.season) &&
       (where.episode === undefined || w.episode === where.episode),
   );
-  if (watches.length === 0) return [];
+  if (watches.length === 0) return popfeed;
   const names = where.episode !== undefined ? new Map<string, string>() : await episodeNames(where.tmdbId, watches.map((w) => w.season));
   return watches
     .map((w) => ({
@@ -217,6 +303,7 @@ export async function ownNotesHere(
       ...(where.episode === undefined ? { label: episodeLabel(w.season, w.episode, names.get(`${w.season}-${w.episode}`)) } : {}),
       ...(w.tags && w.tags.length > 0 ? { tags: w.tags } : {}),
     }))
+    .concat(popfeed)
     .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
 }
 

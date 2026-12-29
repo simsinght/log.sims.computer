@@ -5,7 +5,7 @@
  * snapshot: no network.
  */
 import { SHELF_LIST_TYPES, WATCHLIST_LIST_TYPE } from "../lists.ts";
-import { popfeedListsNow } from "../sources/read.ts";
+import { popfeedListsNow, popfeedReadOn } from "../sources/read.ts";
 import type { Store } from "./store.ts";
 import type { RawRecord } from "./storeRows.ts";
 
@@ -63,3 +63,50 @@ export function withPopfeed(store: Store, did: string): Store {
   });
 }
 
+
+/**
+ * The store as History's readers see `did`'s diary: with the account's
+ * dated Popfeed episode logs merged in (watchesStore HISTORY_WATCHES: day
+ * precision, a log tvlog already has for that episode and day left out),
+ * for the History views, their search and filters, and Recently watched.
+ * Only those reads change, only for `did`, and only when Popfeed is on and
+ * the account has such logs here; everything else (Next up, show pages,
+ * ticks, the A/B check) keeps tvlog's own diary.
+ */
+export function withPopfeedHistory(store: Store, did: string): Store {
+  if (!popfeedReadOn()) return store;
+  let has: boolean | null = null;
+  const on = (d: string): boolean => {
+    if (d !== did) return false;
+    if (has === null) {
+      try {
+        has = store.hasPopfeedEpisodeLogs(did);
+      } catch {
+        has = false;
+      }
+    }
+    return has;
+  };
+  return new Proxy(store, {
+    get(target, prop, receiver) {
+      switch (prop) {
+        case "watchRecordsPage":
+          return (d: string, opts: Parameters<Store["watchRecordsPage"]>[1]) => target.watchRecordsPage(d, { ...opts, sources: on(d) });
+        case "showsByLastEpisodeWatch":
+          return (d: string, opts: Parameters<Store["showsByLastEpisodeWatch"]>[1]) =>
+            target.showsByLastEpisodeWatch(d, { ...opts, sources: on(d) });
+        case "seasonsByLastEpisodeWatch":
+          return (d: string, opts: Parameters<Store["seasonsByLastEpisodeWatch"]>[1]) =>
+            target.seasonsByLastEpisodeWatch(d, { ...opts, sources: on(d) });
+        case "firstEpisodeWatches":
+          return (d: string, ids: (number | string)[]) => target.firstEpisodeWatches(d, ids, on(d));
+        case "episodeWatchesByTime":
+          return (d: string) => target.episodeWatchesByTime(d, on(d));
+        case "episodeWatchFacts":
+          return (d: string) => target.episodeWatchFacts(d, on(d));
+      }
+      const v = Reflect.get(target, prop, receiver);
+      return typeof v === "function" ? v.bind(target) : v;
+    },
+  });
+}

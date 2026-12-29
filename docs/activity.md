@@ -57,7 +57,7 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-  JS2["Jetstream socket #2<br/>log · follow · favorites · listItem · like · reply<br/>no DID filter"] -->|"logs: tracked accounts only"| NL[("network_logs<br/>30 days · ≤30/account")]
+  JS2["Jetstream socket #2<br/>log · follow · favorites · listItem · like · reply<br/>(+ Popfeed review · note · log)<br/>no DID filter"] -->|"logs: tracked accounts only"| NL[("network_logs<br/>30 days · ≤30/account")]
   JS2 -->|"follows touching a member"| TV
   PDS2[("a tracked account's PDS")] -->|"catch-up: 1 page of 20"| NL
   BSKY[("public.api.bsky.app")] -->|"getFollows (opted-in viewer only)<br/>getProfiles (row authors)"| FC[("bsky_follows · network_profiles")]

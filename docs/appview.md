@@ -27,6 +27,7 @@ flowchart LR
 3. **Write-through** — every successful create/put/delete/applyWrites in `src/lib/atproto/write.ts` is reported to the appview (`writeObserver.ts`) and applied at once; Jetstream delivers the same commit later and it is a no-op.
 4. **Reconcile** — public-routed accounts are re-read daily (a 30-min timer checks), and on sign-in if the last read is over 6 h old; a Jetstream `#sync` event or an applyWrites without per-record results re-reads that account.
 5. **Popfeed snapshot** — on a signed-in request, when the account's stored Popfeed snapshot is missing or an hour old (a day when it has no Popfeed TV records), it is refreshed in the background, never awaited ([records](./records.md#popfeed-read-where-it-lives)); kept in `account_migrations` (name `popfeed-source`). List readers on the index get the snapshot merged in (`withSources.ts`, through `readyListStore`), with no network. (The one-time copy of Popfeed lists that used to run here, and the 2026-12-01 lexicon-rename migration before it, were retired.)
+6. **Popfeed notes and logs, every account** — the network socket (no DID filter, [Activity](./activity.md#network-log-index-the-activity-row)) also carries `social.popfeed.feed.review`, `.note` and `.log`; TV reviews and notes with text go to `pf_notes`, dated TV logs to `pf_logs`, everything else is dropped before it is stored, and deletes remove rows ([records](./records.md#popfeed-notes-and-history)). What predates the socket is read by the [operator's backfill](./operations.md#popfeed-backfill). History's readers merge a signed-in account's episode logs into its diary through `withPopfeedHistory` (`withSources.ts`, `HISTORY_WATCHES` in `watchesStore.ts`).
 
 **Spaces accounts.** A diary space is not on any firehose, so for these accounts the index is refreshed by an authenticated re-read whenever the user is active (`resolveRouting`) and the last one is over 15 min old — the same cadence as the in-memory watch index. Between visits nothing refreshes it, and another member's shared-watchlist entries are not indexed (cross-member reads need the credential dance; a later slice).
 
@@ -79,7 +80,7 @@ Readiness covers the index being absent, incomplete or stale. Separately, every 
 
 ## Schema and migrations
 
-All SQL is in `src/lib/appview/store.ts` and the per-area store modules it composes. The schema version is SQLite's `PRAGMA user_version`, and `MIGRATIONS` is a ladder of steps: opening the store (on the first use, which `src/instrumentation.ts` makes happen at startup) runs every missing step, one `BEGIN IMMEDIATE` transaction each, and refuses a file from a newer build. The current version is **19**.
+All SQL is in `src/lib/appview/store.ts` and the per-area store modules it composes. The schema version is SQLite's `PRAGMA user_version`, and `MIGRATIONS` is a ladder of steps: opening the store (on the first use, which `src/instrumentation.ts` makes happen at startup) runs every missing step, one `BEGIN IMMEDIATE` transaction each, and refuses a file from a newer build. The current version is **20**.
 
 | Version | What it added or changed |
 | --- | --- |
@@ -102,6 +103,7 @@ All SQL is in `src/lib/appview/store.ts` and the per-area store modules it compo
 | v17 | `show_meta`, `show_genres`, `genre_names` (History's genre filter) |
 | v18 | `ratings`, `accounts.ratings_indexed_at` |
 | v19 | `ratings` rebuilt so `rating` can be null |
+| v20 | `pf_notes`, `pf_logs` (Popfeed TV notes with text and dated TV logs, every account; new tables only, filled by the network socket and the operator's backfill) |
 
 ```mermaid
 erDiagram

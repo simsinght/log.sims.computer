@@ -249,7 +249,20 @@ export interface Digest {
   http: Record<string, { requests: number; errors: number; avgMs: number | null }>;
   imports: { started: number; finished: number; failed: number; recordsWritten: number; resumed: number; stopped: number; retryPasses: number; ratingsWritten: number; ratingsNeedSignIn: number };
   /** Reading signed-in accounts' Popfeed records where they live (src/lib/sources). */
-  sources: { popfeedPages: number; popfeedRefreshes: number; popfeedFailures: number };
+  sources: {
+    popfeedPages: number;
+    popfeedRefreshes: number;
+    popfeedFailures: number;
+    popfeedEvents: number;
+    popfeedStored: number;
+    popfeedDropped: number;
+    popfeedRemoved: number;
+    popfeedHidden: number;
+    popfeedIngestFailures: number;
+    popfeedBackfillRepos: number;
+    popfeedBackfillPages: number;
+    popfeedBackfillFailures: number;
+  };
   /** Failed OAuth session restores and cleared cookies, by class; "try again" pages shown. */
   auth: { restoreFailed: Record<string, number>; cookieCleared: Record<string, number>; retryShown: number };
   db: {
@@ -404,6 +417,15 @@ export function summarize(samples: Sample[]): Digest {
       popfeedPages: get("sources.popfeedPages"),
       popfeedRefreshes: get("sources.popfeedRefreshes"),
       popfeedFailures: get("sources.popfeedFailures"),
+      popfeedEvents: get("popfeed.events"),
+      popfeedStored: get("popfeed.stored"),
+      popfeedDropped: get("popfeed.dropped"),
+      popfeedRemoved: get("popfeed.removed"),
+      popfeedHidden: get("popfeed.hidden"),
+      popfeedIngestFailures: get("popfeed.failures"),
+      popfeedBackfillRepos: get("popfeed.backfillRepos"),
+      popfeedBackfillPages: get("popfeed.backfillPages"),
+      popfeedBackfillFailures: get("popfeed.backfillFailures"),
     },
     db: {
       mb: typeof lastG.dbMb === "number" ? lastG.dbMb : null,

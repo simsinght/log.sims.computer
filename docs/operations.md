@@ -29,6 +29,17 @@ Sign-ins survive restarts and redeploys as long as the volume does (the session 
 
 Some releases need an order (publish lexicons, then deploy, sometimes a flag after). Each lexicon change in [lexicons.md](./lexicons.md) has its own "Deploy order".
 
+## Popfeed backfill
+
+Popfeed TV notes and dated logs ([records](./records.md#popfeed-notes-and-history)) reach the index live over the network socket, which only carries new events. What was written before is read once by an explicit operator action, never on a timer or at boot:
+
+```sh
+curl -s -X POST -H "Authorization: Bearer $TVLOG_METRICS_TOKEN" 'https://<your host>/api/admin/popfeed-backfill'   # start or continue
+curl -s -H "Authorization: Bearer $TVLOG_METRICS_TOKEN" 'https://<your host>/api/admin/popfeed-backfill'           # progress
+```
+
+The owner's signed-in session works too; anyone else gets a bare 404. It runs inside the server (its one SQLite connection), in the background: the relay's `listReposByCollection` for `social.popfeed.feed.review`, `.note` and `.log` (3 requests; about 1,200 repos in December 2026), then each repo's public `listRecords` (100 a page), 4 repos at a time with 200 ms between one worker's requests, through the same filter as the socket. Its place is kept in the index after every repo (`ingest_state` `popfeed.backfill`), so a restart or deploy mid-way continues from there with the next POST; a finished walk runs again only with `?restart=1` (a re-run also drops rows for records a repo no longer has); `?max=N` stops after N repos. Measured from a laptop: about 1,200 repos, 5,000 requests (one DID resolution per repo plus the pages; Popfeed is mostly movies, so most pages hold nothing kept), 12 minutes; a few percent of repos fail (deleted accounts, unreachable servers) and are counted, not retried. Logs and the GET carry counts only. With the server stopped, `TVLOG_DATA_DIR=<dir> node scripts/popfeed-backfill.ts [--max N] [--restart] [--profiles]` does the same against the data directory.
+
 ## Adding a domain
 
 1. **DNS**: a record for the name, proxied through the CDN.

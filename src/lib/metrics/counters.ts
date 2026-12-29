@@ -251,6 +251,21 @@ export const COUNTERS = [
   "sources.popfeedPages",
   "sources.popfeedRefreshes",
   "sources.popfeedFailures",
+  // Popfeed TV notes and dated logs from every account (src/lib/sources/
+  // popfeedIngest.ts): commits seen on the network socket for those
+  // collections, rows stored / updated, records dropped by the filter (not
+  // TV, no text, no day), rows removed (a delete, or an update the filter
+  // drops), records of a hidden account, failures; the operator's backfill:
+  // repos read, listRecords pages, failures (counts only).
+  "popfeed.events",
+  "popfeed.stored",
+  "popfeed.dropped",
+  "popfeed.removed",
+  "popfeed.hidden",
+  "popfeed.failures",
+  "popfeed.backfillRepos",
+  "popfeed.backfillPages",
+  "popfeed.backfillFailures",
   // Sign-in sessions (src/lib/atproto/agent.ts, /api/auth/expired): every
   // failed restore of an OAuth session by class, every cookie cleared
   // because of one, and every "try again" page shown instead of signing

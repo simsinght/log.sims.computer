@@ -20,6 +20,7 @@
  *   ./discoverStore.ts       the home's Discover row (its reads, dismissals)
  *   ./membersStore.ts        profiles and the members directory (network_profiles)
  *   ./socialStore.ts         likes on notes, notifications
+ *   ./popfeedStore.ts        Popfeed TV notes and dated logs, every account (pf_notes, pf_logs)
  *   ./storeRows.ts           what they share: the q/tx types, the row mappers
  *
  * Each module is a function of the cached prepare (`q`) and, when it
@@ -60,6 +61,7 @@ import { REPLIES_MIGRATION, repliesStore } from "./repliesStore.ts";
 import { SHOW_META_MIGRATION, showMetaStore } from "./showMetaStore.ts";
 import { SOCIAL_MIGRATION, socialStore } from "./socialStore.ts";
 import { RATINGS_MIGRATION, RATINGS_OPTIONAL_MIGRATION, ratingsStore } from "./ratingsStore.ts";
+import { POPFEED_MIGRATION, popfeedStore } from "./popfeedStore.ts";
 
 export type { AccountRow, BackfillState, RoutingKind } from "./accountsStore.ts";
 export type { ListItemWithEpisodes } from "./listsStore.ts";
@@ -560,6 +562,10 @@ const MIGRATIONS: string[] = [
   // 19: a rating without stars (a review or a finished date alone):
   // ratings.rating may be NULL (./ratingsStore.ts; the table is rebuilt).
   RATINGS_OPTIONAL_MIGRATION,
+  // 20: Popfeed TV reviews/notes with text and dated TV logs, from every
+  // account on the network (./popfeedStore.ts): pf_notes, pf_logs. New
+  // tables only; filled by the network socket and the operator's backfill.
+  POPFEED_MIGRATION,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
@@ -690,6 +696,7 @@ function makeStore(db: DatabaseSync, file: string) {
     ...networkStore(q, tx),
     ...discoverStore(q, tx),
     ...recordsStore(q, tx, bump),
+    ...popfeedStore(q, tx, bump),
 
     schemaVersion(): number {
       return userVersion(db);

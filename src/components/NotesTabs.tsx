@@ -51,7 +51,7 @@ export function HereRow({ it, short }: { it: HereNote; short?: boolean }) {
       {!it.label && !date && " "}
     </span>
   );
-  return <NoteRow href={noteHref(it.author, it.rkey)} note={it.text} tags={it.tags} meta={meta} short={short} />;
+  return <NoteRow href={noteHref(it.author, it.rkey)} note={it.text} tags={it.tags} meta={meta} short={short} spoiler={it.spoiler === true && !it.own} />;
 }
 
 const SEGMENTS: Segment<NotesTab>[] = [

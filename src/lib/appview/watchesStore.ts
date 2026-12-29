@@ -9,6 +9,30 @@
  */
 import { WATCH, type WatchRow } from "./derive.ts";
 import { byRkeyDesc, precisionOf, toRaw, type Q, type RawRecord, type Row } from "./storeRows.ts";
+import { SAME_DAY_AFTER_MS, SAME_DAY_BEFORE_MS } from "../sources/popfeedNotes.ts";
+
+/**
+ * The diary as History reads it when the account has dated Popfeed episode
+ * logs (./popfeedStore.ts pf_logs): tvlog's own watches plus those logs at
+ * day precision, each left out when tvlog has a log of the same episode on
+ * that calendar day (in some timezone: noon - 26 h .. noon + 24 h). Same
+ * columns as `watches`, plus pf_json (the log read as an at.stim.tv.log
+ * value; NULL on tvlog's own rows). The outer `did = ?` is pushed into both
+ * arms, so each reads its own index.
+ */
+export const HISTORY_WATCHES = `(
+  SELECT did, rkey, tmdb_id, media_type, season, episode, watched_at, watched_ms, rewatch, tags, note, has_note,
+    subject_uri, created_at, watched_precision, NULL AS pf_json FROM watches
+  UNION ALL
+  SELECT p.did, p.rkey, p.tmdb_id, 'tv', p.season, p.episode, p.watched_at, p.day_ms, p.revisit, '[]', NULL, 0,
+    NULL, NULL, 'day', p.json FROM pf_logs p
+   WHERE p.season IS NOT NULL AND p.episode IS NOT NULL
+     AND NOT EXISTS (SELECT 1 FROM watches o WHERE o.did = p.did AND o.tmdb_id = p.tmdb_id AND o.season = p.season
+       AND o.episode = p.episode AND o.watched_ms BETWEEN p.day_ms - ${SAME_DAY_BEFORE_MS} AND p.day_ms + ${SAME_DAY_AFTER_MS})
+)`;
+
+// History's readers pass `sources` (readers.ts historyStore) to read HISTORY_WATCHES.
+const from = (sources?: boolean) => (sources ? HISTORY_WATCHES : "watches");
 
 export interface ShowSummary {
   tmdbId: string;
@@ -248,13 +272,18 @@ export function watchesStore(q: Q) {
      * import wrote) stay in the index but are never on a page
      * (src/lib/mediaType.ts), so a page is full of rows the reader shows.
      */
-    watchRecordsPage(did: string, opts: { limit: number; cursor?: string | null }): {
+    watchRecordsPage(did: string, opts: { limit: number; cursor?: string | null; sources?: boolean }): {
       records: RawRecord[];
       cursor: string | null;
     } {
       const limit = Math.min(Math.max(Math.trunc(opts.limit) || 1, 1), 500);
       const c = decodeCursor(opts.cursor);
-      const cols = `w.rkey AS rkey, w.watched_ms AS watched_ms, r.cid AS cid, r.json AS json
+      // With sources, a Popfeed row has no stored record: its value is pf_json, cid "".
+      const cols = opts.sources
+        ? `w.rkey AS rkey, w.watched_ms AS watched_ms, COALESCE(r.cid, '') AS cid, COALESCE(r.json, w.pf_json) AS json
+        FROM ${HISTORY_WATCHES} w LEFT JOIN records r
+          ON w.pf_json IS NULL AND r.did = w.did AND r.collection = '${WATCH}' AND r.rkey = w.rkey`
+        : `w.rkey AS rkey, w.watched_ms AS watched_ms, r.cid AS cid, r.json AS json
         FROM watches w JOIN records r
           ON r.did = w.did AND r.collection = '${WATCH}' AND r.rkey = w.rkey`;
       const rows = (
@@ -267,8 +296,8 @@ export function watchesStore(q: Q) {
               `SELECT ${cols} WHERE w.did = ? AND w.media_type = 'tv'
                ORDER BY w.watched_ms DESC, w.rkey DESC LIMIT ?`,
             ).all(did, limit + 1)
-      ) as { rkey: string; watched_ms: number; cid: string; json: string }[];
-      const page = rows.slice(0, limit);
+      ) as { rkey: string; watched_ms: number; cid: string; json: string | null }[];
+      const page = rows.slice(0, limit).filter((r): r is { rkey: string; watched_ms: number; cid: string; json: string } => r.json !== null);
       const last = page[page.length - 1];
       return {
         records: page.map(toRaw),
@@ -350,7 +379,7 @@ export function watchesStore(q: Q) {
      */
     showsByLastEpisodeWatch(
       did: string,
-      opts: { limit: number; after?: { lastMs: number | null; tmdbId: number } | null },
+      opts: { limit: number; after?: { lastMs: number | null; tmdbId: number } | null; sources?: boolean },
     ): {
       tmdbId: number;
       lastMs: number | null;
@@ -359,7 +388,7 @@ export function watchesStore(q: Q) {
     }[] {
       const base = `SELECT tmdb_id, MAX(NULLIF(watched_ms, 0)) AS last_ms, watched_at AS last_at,
           watched_precision AS last_precision
-        FROM watches
+        FROM ${from(opts.sources)}
         WHERE did = ? AND media_type = 'tv' AND season IS NOT NULL AND episode IS NOT NULL
           AND tmdb_id GLOB '[1-9]*' AND tmdb_id NOT GLOB '*[^0-9]*'
         GROUP BY tmdb_id`;
@@ -397,6 +426,7 @@ export function watchesStore(q: Q) {
       opts: {
         limit: number;
         after?: { lastMs: number | null; tmdbId: number; season: number } | null;
+        sources?: boolean;
       },
     ): {
       tmdbId: number;
@@ -407,7 +437,7 @@ export function watchesStore(q: Q) {
     }[] {
       const base = `SELECT tmdb_id, season, MAX(NULLIF(watched_ms, 0)) AS last_ms, watched_at AS last_at,
           watched_precision AS last_precision
-        FROM watches
+        FROM ${from(opts.sources)}
         WHERE did = ? AND media_type = 'tv' AND season IS NOT NULL AND episode IS NOT NULL
           AND season >= 0
           AND tmdb_id GLOB '[1-9]*' AND tmdb_id NOT GLOB '*[^0-9]*'
@@ -457,6 +487,7 @@ export function watchesStore(q: Q) {
     firstEpisodeWatches(
       did: string,
       tmdbIds: (number | string)[],
+      sources?: boolean,
     ): {
       tmdbId: string;
       season: number;
@@ -471,7 +502,7 @@ export function watchesStore(q: Q) {
           `SELECT tmdb_id, season, episode,
              CASE WHEN SUM(watched_ms = 0) > 0 THEN NULL ELSE MIN(watched_ms) END AS first_ms,
              watched_precision
-           FROM watches
+           FROM ${from(sources)}
            WHERE did = ? AND tmdb_id IN (SELECT value FROM json_each(?))
              AND media_type = 'tv' AND season IS NOT NULL AND episode IS NOT NULL
            GROUP BY tmdb_id, season, episode`,
@@ -495,7 +526,7 @@ export function watchesStore(q: Q) {
      * TV episode watches in true watched order (newest first), lightweight
      * columns only, read lazily: the caller stops when it has enough.
      */
-    *episodeWatchesByTime(did: string): Generator<{
+    *episodeWatchesByTime(did: string, sources?: boolean): Generator<{
       tmdbId: string;
       season: number;
       episode: number;
@@ -503,7 +534,7 @@ export function watchesStore(q: Q) {
       watchedAtPrecision: WatchRow["watchedAtPrecision"];
     }> {
       const it = q(
-        `SELECT tmdb_id, season, episode, watched_at, watched_precision FROM watches
+        `SELECT tmdb_id, season, episode, watched_at, watched_precision FROM ${from(sources)}
          WHERE did = ? AND media_type = 'tv' AND season IS NOT NULL AND episode IS NOT NULL
          ORDER BY watched_ms DESC, rkey DESC`,
       ).iterate(did) as Iterable<{
@@ -530,7 +561,7 @@ export function watchesStore(q: Q) {
      * last). What /history's search and filters match over
      * (src/lib/historySearch.ts); ~5,000 rows for the largest account.
      */
-    episodeWatchFacts(did: string): {
+    episodeWatchFacts(did: string, sources?: boolean): {
       rkey: string;
       tmdbId: string;
       season: number;
@@ -543,7 +574,7 @@ export function watchesStore(q: Q) {
       return (
         q(
           `SELECT rkey, tmdb_id, season, episode, watched_at, watched_ms, watched_precision, note, tags
-           FROM watches
+           FROM ${from(sources)}
            WHERE did = ? AND media_type = 'tv' AND season IS NOT NULL AND episode IS NOT NULL
            ORDER BY watched_ms DESC, rkey DESC`,
         ).all(did) as {

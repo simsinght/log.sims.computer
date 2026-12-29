@@ -30,7 +30,10 @@ import { getRecord } from "@/lib/atproto/write";
 import { LOG_COLLECTION } from "@/lib/likes";
 import type { EpisodeWatch } from "@/lib/watchIndex";
 import type { WatchPrecision } from "@/lib/watchDate";
+import { popfeedReadOn } from "@/lib/sources/read";
+import { hiddenDids } from "@/lib/sources/popfeedIngest";
 import {
+  compareNewest,
   NOTES_PAGE_SIZE,
   episodeLine,
   homeCounts,
@@ -80,10 +83,45 @@ async function candidates(agent: Caller, routing: RecordRouting): Promise<NoteCa
       ? ownFriendsNoteKeys(agent, did)
       : Promise.resolve(new Set<string>()),
   ]);
+  // Merged History rows (dated Popfeed logs) carry no note; the owner's
+  // Popfeed reviews and notes on episodes are their own candidates.
   const cands = noteCandidates(watches.filter(isFilterableWatch), { privateNotes, friends });
   // A diary kept in a space has no public log: its notes are as private as
   // the diary (the note page labels them so too, src/lib/notePage.ts).
-  return repo ? cands : cands.map((c) => ({ ...c, home: "private" as const }));
+  const own = repo ? cands : cands.map((c) => ({ ...c, home: "private" as const }));
+  const pf = popfeedCandidates(did);
+  return pf.length === 0 ? own : [...own, ...pf].sort((a, b) => compareNewest(a.watch, b.watch));
+}
+
+// The owner's Popfeed reviews and notes with text on an episode (the list is
+// of episode notes, as for tvlog's own), public: they are public records.
+function popfeedCandidates(did: string): NoteCandidate<EpisodeWatch>[] {
+  if (!popfeedReadOn() || hiddenDids().has(did)) return [];
+  try {
+    const st = getStore();
+    if (!st) return [];
+    return st.popfeedNotesBy(did).flatMap((n) =>
+      n.season !== null && n.episode !== null
+        ? [
+            {
+              watch: {
+                rkey: n.rkey,
+                tmdbId: String(n.tmdbId),
+                season: n.season,
+                episode: n.episode,
+                watchedAt: new Date(n.atMs).toISOString(),
+                ...(n.dayPrecision ? { watchedAtPrecision: "day" as const } : {}),
+              },
+              home: "public" as const,
+              text: n.text,
+              popfeed: true as const,
+            },
+          ]
+        : [],
+    );
+  } catch {
+    return [];
+  }
 }
 
 // Notes this sign-in can't read but a new sign-in would (by the indexes,
@@ -177,7 +215,8 @@ export interface OwnNote {
  * public log: its notes count as private (as candidates() does).
  */
 export async function ownNote(agent: Caller, routing: RecordRouting, rkey: string): Promise<OwnNote | null> {
-  const c = (await candidates(agent, routing)).find((x) => x.watch.rkey === rkey);
+  // (A Popfeed note is never edited here: the note page shows it read only.)
+  const c = (await candidates(agent, routing)).find((x) => x.watch.rkey === rkey && !x.popfeed);
   if (c) {
     const text =
       c.home === "friends" ? ((await ownFriendsNoteTexts(agent, agent.did, [rkey])).get(rkey) ?? null) : (c.text ?? null);

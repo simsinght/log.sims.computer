@@ -33,6 +33,9 @@ export interface NoteCandidate<W extends NoteSource> {
   // Known without a fetch: the public text, or the private one (the
   // private-notes index). Friends text is fetched per page.
   text?: string;
+  // The owner's Popfeed review or note on an episode (src/lib/sources/
+  // popfeedNotes.ts): listed like a public note, opened read only.
+  popfeed?: true;
 }
 
 /**

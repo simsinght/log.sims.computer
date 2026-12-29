@@ -23,6 +23,9 @@ export interface HereNote {
   // row names where it is kept when that isn't public.
   own?: boolean;
   tags?: string[];
+  // Its author flagged the text as a spoiler (a Popfeed review or note):
+  // a list row says so instead of showing it; the note's page shows it on a tap.
+  spoiler?: boolean;
 }
 
 // How many rows the page sections preview.

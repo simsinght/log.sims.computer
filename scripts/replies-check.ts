@@ -460,7 +460,7 @@ console.log("the note page: who reads which note");
   check("a private note gets no likes or replies (none read, none shown)", /const social = audience !== "private"/.test(wire) && /like: social \?/.test(wire));
   const view = src("src/components/NotePage.tsx");
   check("the page: likes, replies and the composer only on a public or friends note", /const social = note\.audience !== "private"/.test(view) && /\{social && note\.like && \([^\n]*\) && \(\s*<div className=\{noteControlsEnd\}/.test(view) && /\{social && \(\s*<div className=\{`mt-3 border-t/.test(view));
-  check("the page: editing only on your own note, with the rows' old editor (NoteEditor)", /\{note\.own && \(/.test(view) && /<NoteEditor/.test(view));
+  check("the page: editing only on your own note, with the rows' old editor (NoteEditor)", /\{note\.own && !note\.readOnly && \(/.test(view) && /<NoteEditor/.test(view));
 }
 
 console.log("wiring (source)");
