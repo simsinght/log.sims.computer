@@ -8,6 +8,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
+  HOT_MAX,
+  hotSet,
   HARD_MAX_AGE_MS,
   CIRCUIT_OPEN_MS,
   TIMEOUT_MS,
@@ -337,6 +339,23 @@ console.log("eviction");
   await cb.memo(new Map(), 1, "/tv/1", derive);
   cb.sweep();
   check("byte cap enforced", cb.stats().rows === 0);
+}
+
+console.log("hot maps: bounded, least recently used out first");
+{
+  const m = new Map<number, string>();
+  for (let i = 0; i < 10; i++) hotSet(m, i, `v${i}`, 5);
+  check("never past its bound", m.size === 5, m.size);
+  check("the oldest went first", [...m.keys()].join() === "5,6,7,8,9", [...m.keys()]);
+  hotSet(m, 5, "v5", 5); // used again
+  hotSet(m, 10, "v10", 5);
+  check("a re-used entry stays", m.has(5) && !m.has(6), [...m.keys()]);
+  check("default bound is HOT_MAX", HOT_MAX >= 1000);
+  // memo keeps the call's map under HOT_MAX too.
+  const c = make(path.join(tmp, "h.sqlite"), fakeTmdb());
+  const hot = new Map<number, Hot<ReturnType<typeof derive>>>();
+  for (let i = 0; i < HOT_MAX + 25; i++) await c.memo(hot, i, `/tv/${i}`, derive);
+  check("memo's hot map stays at HOT_MAX", hot.size === HOT_MAX, hot.size);
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });
