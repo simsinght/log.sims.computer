@@ -43,6 +43,8 @@ export interface BackfillStore extends PopfeedIngestStore {
   ): number;
   // Runs `fn` in one transaction (the appview store's own); absent: no batching.
   popfeedTx?<T>(fn: () => T): T;
+  // Keeps the WAL small between transactions (no long automatic checkpoint mid-walk).
+  popfeedCheckpoint?(): void;
 }
 
 // Hands the event loop back (pages and timers waiting run first).
@@ -169,9 +171,7 @@ function saveProgress(store: BackfillStore, s: WalkState): void {
 }
 
 /** The stored walk's progress (counts only), or null when none ever ran. */
-export function backfillStatus(
-  store: BackfillStore
-):
+export function backfillStatus(store: BackfillStore):
   | (BackfillTotals & {
       complete: boolean;
       startedMs: number;
@@ -294,6 +294,7 @@ export async function runPopfeedBackfill(
           };
           if (deps.store.popfeedTx) deps.store.popfeedTx(applyPage);
           else applyPage();
+          deps.store.popfeedCheckpoint?.();
           await yieldNow();
         }
         if (!r.cursor || r.records.length === 0) {
