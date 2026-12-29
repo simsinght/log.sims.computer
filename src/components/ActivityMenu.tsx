@@ -93,7 +93,10 @@ export function useActivityHold(known: ReadonlySet<number>) {
         e.preventDefault();
         t().cancel();
         swallowNextClick();
-        setMenu((m) => m ?? { subject, target: cardOf(e.currentTarget), point: { x: e.clientX, y: e.clientY }, keyboard: false });
+        // Read now: React clears currentTarget before a state updater runs.
+        const target = cardOf(e.currentTarget);
+        const point = { x: e.clientX, y: e.clientY };
+        setMenu((m) => m ?? { subject, target, point, keyboard: false });
       },
       onKeyDown: (e) => {
         if (!isMenuKey(e)) return;
