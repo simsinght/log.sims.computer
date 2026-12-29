@@ -85,13 +85,15 @@ function Avatar({ url, name }: { url: string | null; name: string }) {
 const TILE_WIDTH = "w-[88px]";
 
 /**
- * A single episode's second line: its title alone, at the card's left edge,
- * cut with an ellipsis at the card's width, in Next up's episode-title
- * colour. None for a missing or stand-in title.
+ * Every card's second line. A single episode's: its title alone, at the
+ * card's left edge, cut with an ellipsis at the card's width, in Next up's
+ * episode-title colour. Every other card (and a missing or stand-in title):
+ * the same 18px left empty, so the strip is always one height and nothing
+ * moves when a single episode arrives.
  */
 function episodeTitleLine(title: string | null | undefined, episode: number | null) {
   const shown = shownEpisodeTitle(title, episode);
-  if (!shown) return undefined;
+  if (!shown) return <span aria-hidden className="mt-0.5 block h-4" />;
   return (
     <span data-episode-title className="mt-0.5 block truncate text-xs leading-4 text-gray-300">
       {shown}
@@ -277,7 +279,7 @@ export default function FriendsRow({
             {part}
           </Link>,
         ),
-        caption: sj.episode !== null && it.count === 1 ? episodeTitleLine(sj.episodeTitle, sj.episode) : undefined,
+        caption: episodeTitleLine(sj.episode !== null && it.count === 1 ? sj.episodeTitle : null, sj.episode),
         linkProps: hold.linkProps(subject),
         overlay: hold.menuButton(subject, sj.title),
         art: <LogoStill tmdbId={sj.tmdbId} title={sj.title} logo={it.logo} stillUrl={sj.stillUrl} backdropUrl={sj.backdropUrl} posterUrl={sj.posterUrl} priority={i < 3} />,
@@ -324,7 +326,7 @@ export default function FriendsRow({
       ),
       // With the logo the show's name is on the picture: a single episode
       // gives its title instead, on a second line of its own.
-      caption: it.episodes === 1 && !it.runLabel ? episodeTitleLine(it.episodeTitle, it.episode) : undefined,
+      caption: episodeTitleLine(it.episodes === 1 && !it.runLabel ? it.episodeTitle : null, it.episode),
       linkProps: hold.linkProps(subject),
       overlay: hold.menuButton(subject, it.title),
       art: <LogoStill tmdbId={it.tmdbId} title={it.title} logo={it.logo} stillUrl={it.stillUrl} backdropUrl={it.backdropUrl} posterUrl={it.posterUrl} priority={i < 3} />,
