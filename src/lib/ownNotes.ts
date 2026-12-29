@@ -23,7 +23,8 @@ import { privateNotesFor } from "@/lib/privateNotesIndex";
 import { ownFriendsNoteCount, ownFriendsNoteKeys, ownFriendsNoteTexts } from "@/lib/friendsNotes/server";
 import { asWatchRecord, isFilterableWatch } from "@/lib/historySearch";
 import { historyEntries } from "@/lib/history";
-import { episodeHref } from "@/lib/routes";
+import { episodeHref, seasonHref, showHref } from "@/lib/routes";
+import { getShowDetailShared } from "@/lib/tmdb";
 import { getStore } from "@/lib/appview/service";
 import { deriveWatch } from "@/lib/appview/derive";
 import { getRecord } from "@/lib/atproto/write";
@@ -93,32 +94,31 @@ async function candidates(agent: Caller, routing: RecordRouting): Promise<NoteCa
   return pf.length === 0 ? own : [...own, ...pf].sort((a, b) => compareNewest(a.watch, b.watch));
 }
 
-// The owner's Popfeed reviews and notes with text on an episode (the list is
-// of episode notes, as for tvlog's own), public: they are public records.
-function popfeedCandidates(did: string): NoteCandidate<EpisodeWatch>[] {
+// The owner's Popfeed reviews and notes with text, public (they are public
+// records): on an episode like tvlog's own; on a season or a whole show too
+// (most of what Popfeed authors wrote), the row naming the season or nothing.
+export function popfeedCandidates(did: string): NoteCandidate<EpisodeWatch>[] {
   if (!popfeedReadOn() || hiddenDids().has(did)) return [];
   try {
     const st = getStore();
     if (!st) return [];
-    return st.popfeedNotesBy(did).flatMap((n) =>
-      n.season !== null && n.episode !== null
-        ? [
-            {
-              watch: {
-                rkey: n.rkey,
-                tmdbId: String(n.tmdbId),
-                season: n.season,
-                episode: n.episode,
-                watchedAt: new Date(n.atMs).toISOString(),
-                ...(n.dayPrecision ? { watchedAtPrecision: "day" as const } : {}),
-              },
-              home: "public" as const,
-              text: n.text,
-              popfeed: true as const,
-            },
-          ]
-        : [],
-    );
+    return st.popfeedNotesBy(did).map((n) => {
+      const episodeLevel = n.season !== null && n.episode !== null;
+      return {
+        watch: {
+          rkey: n.rkey,
+          tmdbId: String(n.tmdbId),
+          season: episodeLevel ? (n.season as number) : -1,
+          episode: episodeLevel ? (n.episode as number) : -1,
+          watchedAt: new Date(n.atMs).toISOString(),
+          ...(n.dayPrecision ? { watchedAtPrecision: "day" as const } : {}),
+        },
+        home: "public" as const,
+        text: n.text,
+        popfeed: true as const,
+        ...(episodeLevel ? {} : { level: { season: n.season } }),
+      };
+    });
   } catch {
     return [];
   }
@@ -149,8 +149,30 @@ async function entriesFor(agent: Caller, items: NoteCandidate<EpisodeWatch>[]): 
     ownFriendsNoteTexts(agent, did, friendsKeys),
   ]);
   const byUri = new Map(rows.map((r) => [r.uri, r]));
+  // Season- and show-level Popfeed notes: the show's title (shared TMDB, cached).
+  const titles = new Map<string, string>();
+  await Promise.all(
+    [...new Set(items.filter((c) => c.level).map((c) => c.watch.tmdbId))].map(async (id) => {
+      const d = await getShowDetailShared(Number(id)).catch(() => null);
+      if (d?.title) titles.set(id, d.title);
+    }),
+  );
   return items.map((c) => {
     const w = c.watch;
+    if (c.level) {
+      const s = c.level.season;
+      return {
+        author: did,
+        rkey: w.rkey,
+        title: titles.get(w.tmdbId) ?? "",
+        episodeLine: s === null ? "" : s === 0 ? "Specials" : `Season ${s}`,
+        href: s === null ? showHref(Number(w.tmdbId)) : seasonHref(Number(w.tmdbId), s),
+        watchedAt: w.watchedAt,
+        ...(w.watchedAtPrecision ? { watchedAtPrecision: w.watchedAtPrecision } : {}),
+        note: c.text ?? null,
+        home: c.home,
+      };
+    }
     const row = byUri.get(asWatchRecord(did, w).uri);
     const note = c.home === "friends" ? (friendsTexts.get(w.rkey) ?? null) : (c.text ?? null);
     return {

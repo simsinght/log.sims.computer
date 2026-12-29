@@ -60,9 +60,10 @@ flowchart LR
   M -->|"one page"| T["friends text for that page<br/>owner's session, memory only"]
 ```
 
+- **Popfeed notes** (the owner's reviews and notes with text, `popfeedCandidates`) are entries too, public, at every level: an episode note like tvlog's, a season note's line "Season 2", a show note's none; they open read-only.
 - **Feeding it** (`src/lib/ownNotes.ts`): the logs come from `readers.episodeWatchFacts` (the appview's light watch rows, cached per account until its next write; else the in-memory diary index); Private from `privateNotesFor` only when routing says this sign-in reaches the diary space; which logs have a Friends note from `friend_notes` (one re-list of the space first if it was never listed). The merge (Private over Friends over the public text, as `withPrivateNotes`), the order (watchedAt descending, undated last, ties by rkey) and the keyset pages are pure (`ownNotesCore.ts`). Friends-note **text** is fetched only for the entries on the page shown (`ownFriendsNoteTexts`: the in-memory copy when fresh, else one `getRecord` per note, 4 at a time, held in memory 10 minutes); nothing new goes to SQLite.
 - **Notes this sign-in can't read** (friends notes without the grant, private notes without a readable space) are left out, with one quiet "Some of your notes need a new sign-in. **Sign in**" line when a sign-in would help.
-- **Other people's profiles have no Notes section** (not built; the same for Popfeed authors). Their Popfeed ratings and notes show as watch history instead ([records](./records.md#popfeed-notes-and-history)).
+- **Other people's profiles have no Notes section** (not built), whoever they are: a tvlog member or someone known here from Popfeed. It would take: their public notes from the network log index (it holds no note text today, so a bounded read of their repo or a new opt-in text column), and for a viewer who is their mutual, their friends notes fetched with the viewer's own credential exactly as `FriendNotes` does per show (`friend_notes` metadata ordered by `updated_ms`, text per page, the mutual check per render). Private stays owner-only. Popfeed ratings and notes show on any profile as watch history instead ([records](./records.md#popfeed-notes-and-history)).
 - Checks: `node scripts/notes-page-check.ts`.
 
 ## Has a note on /history

@@ -36,6 +36,9 @@ export interface NoteCandidate<W extends NoteSource> {
   // The owner's Popfeed review or note on an episode (src/lib/sources/
   // popfeedNotes.ts): listed like a public note, opened read only.
   popfeed?: true;
+  // A Popfeed note on a whole season ("Season 2") or show (no line): what
+  // it is on, since its watch's season/episode are placeholders (-1).
+  level?: { season: number | null };
 }
 
 /**

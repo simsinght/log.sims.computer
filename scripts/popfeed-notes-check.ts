@@ -298,7 +298,14 @@ console.log("profile and history from ratings and notes");
     const r = readers.ratingValuesFor(R);
     return r.get("66732") === 9 && !r.has("1399-s1");
   })());
-  check("a bare rating and an episode note are no profile notes (Notes stays text only)", ps.popfeedNotesBy(R).map((n) => n.rkey).join() === "3r4");
+  check("a bare rating is no note (notes stay text only)", ps.popfeedNotesBy(R).map((n) => n.rkey).join() === "3r4");
+  const own = await import("../src/lib/ownNotes.ts");
+  const oc = own.popfeedCandidates(Q);
+  check(
+    "the owner's notes list (/profile/notes, their profile's Notes row) takes their Popfeed notes at every level: episode as tvlog's, season and show labelled",
+    oc.length === 2 && oc.some((c) => c.level?.season === 1) && oc.some((c) => !c.level && c.watch.episode === 4) && oc.every((c) => c.popfeed && c.home === "public"),
+    oc,
+  );
   process.env.TVLOG_HIDDEN_DIDS = R;
   check("a hidden author: no cards, no History, no stars", cards(R).length === 0 && readers.publicHistoryStore(R) === null && !readers.ratingValuesFor(R).has("66732"));
   delete process.env.TVLOG_HIDDEN_DIDS;
