@@ -18,7 +18,7 @@ import type { BingeLevel } from "@/lib/showStats";
 import { HeartIcon } from "@/components/ui/icons/HeartIcon";
 import EpisodeArt from "@/components/EpisodeArt";
 import { POSTER_ROW_STILL_SIZES } from "@/components/PosterRow";
-import { TileTitle } from "@/components/NextUpTile";
+import { TileTitle, seClass, type SeStyle } from "@/components/NextUpTile";
 import { useActivityHold, type ActivityHoldSubject } from "@/components/ActivityMenu";
 import { holdTouchGuard } from "@/components/HoldMenu";
 import type { ShowLogo } from "@/lib/showLogo";
@@ -115,7 +115,10 @@ export default function FriendsRow({
   bingeDrawn = BINGE_DRAWN,
   look = ACTIVITY_LOOK,
   known = [],
+  se,
 }: {
+  // The S#E# face on a single episode's line (NextUpTile SeStyle).
+  se?: SeStyle;
   // The cards' look (ActivityLook).
   look?: ActivityLook;
   // Shows the viewer has logged or shelved (the hold menu offers "Add to
@@ -298,7 +301,9 @@ export default function FriendsRow({
             <span className="shrink-0 whitespace-nowrap text-gray-500">{bingeDrawn ? <BingeBadge level={binge} /> : "binged"}</span>
           )}
           <span className="min-w-0 truncate">
-            <span className="text-gray-500">{what}</span>
+            {/* "S2E4 Title" (logo look): the label in Next up's S#E# face,
+                at the title's colour; otherwise the quiet "3 eps" / label. */}
+            {after && it.episodes === 1 ? <span className={seClass(se)}>{what}</span> : <span className="text-gray-500">{what}</span>}
             {after ? ` ${after}` : ""}
           </span>
           <ActivityGlyphs flags={it.flags} />

@@ -73,17 +73,33 @@ export function TileTitle({
   );
 }
 
-/** How "S7E2" is set apart from the episode's title on the line under a tile. */
-export type SeStyle = 1 | 2;
-/** The default (the owner may pick 2 in the preview). */
-export const SE_STYLE: SeStyle = 1;
+/**
+ * How "S7E2" is set apart from the episode's title on the line under a tile:
+ * by its face, never by dimming (both at the line's colour). The app's
+ * monospace stack (Tailwind's font-mono, as the show page's id line) with
+ * tabular figures: 1 normal weight; 2 semibold, a little tracked; 3 medium
+ * at 12px, so its x-height sits with the 13px title.
+ */
+export type SeStyle = 1 | 2 | 3;
+/** The default (the owner may pick another in the preview). */
+export const SE_STYLE: SeStyle = 3;
+
+const SE_CLASS: Record<SeStyle, string> = {
+  1: "font-mono text-[13px] font-normal tabular-nums",
+  2: "font-mono text-[13px] font-semibold tracking-[0.03em] tabular-nums",
+  3: "font-mono text-[12px] font-medium tabular-nums",
+};
+
+/** The S#E# label's classes for `se` (also Activity's single-episode line). */
+export function seClass(se: SeStyle = SE_STYLE): string {
+  return SE_CLASS[se];
+}
 
 /**
- * "S7E2" always in full, then the episode's title (or "Upcoming · Jan 24")
- * cut at the end. `se` 1: S7E2 in the primary text colour, medium, the title
- * in the quieter grey, no dot between; 2: S7E2 in tabular figures in a small
- * outlined tag (the Follow chip's shape, FollowButton), the title as 1.
- * Without `se`: as before (one colour, a dot).
+ * "S7E2" always in full, then the episode's title (or "Upcoming · Jan 24",
+ * quieter) cut at the end, both at the line's colour; with `se` the label is
+ * set in the monospace face (SeStyle), on the title's baseline, no dot.
+ * Without `se`: as before (a medium label, a dot).
  */
 function EpisodeLine({
   label,
@@ -98,17 +114,11 @@ function EpisodeLine({
   className: string;
   se?: SeStyle;
 }) {
-  if (se === 1 || se === 2) {
+  if (se) {
     return (
-      <span className={`flex min-w-0 items-center gap-1.5 text-[13px] ${se === 2 ? "leading-5" : "leading-[18px]"}`}>
-        {se === 1 ? (
-          <span className="shrink-0 font-medium text-gray-100">{label}</span>
-        ) : (
-          <span className="shrink-0 rounded-[4px] border border-gray-600 px-[5px] py-px text-[11px] font-semibold leading-[13px] tabular-nums text-gray-200">
-            {label}
-          </span>
-        )}
-        <span className={`min-w-0 truncate text-gray-400 ${quiet ? "opacity-80" : ""}`}>{name}</span>
+      <span className={`flex min-w-0 items-baseline gap-1.5 text-[13px] leading-[18px] ${className}`}>
+        <span className={`shrink-0 ${seClass(se)}`}>{label}</span>
+        <span className={`min-w-0 truncate ${quiet ? "opacity-70" : ""}`}>{name}</span>
       </span>
     );
   }
@@ -258,7 +268,7 @@ export default function NextUpTile(p: TileProps) {
           {check}
         </div>
         {link(
-          <EpisodeLine label={label} name={episodeName} quiet={upcoming} className="text-xs text-gray-300" se={p.se ?? SE_STYLE} />,
+          <EpisodeLine label={label} name={episodeName} quiet={upcoming} className="text-gray-300" se={p.se ?? SE_STYLE} />,
           // 10px more under the line than the grid's own 12px gap gives: the
           // next row (or the page's end) sits clear of the text.
           "mt-1.5 mb-2.5 block px-0.5",
