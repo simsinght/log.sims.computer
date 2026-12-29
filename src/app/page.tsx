@@ -5,7 +5,8 @@ import { resolveRouting } from "@/lib/atproto/routing";
 import { errFields } from "@/lib/errors";
 import type { WatchingResult } from "@/lib/watching";
 import { watching as readWatching } from "@/lib/appview/readers";
-import { peekShowLogo } from "@/lib/showLogo";
+import { knownHomeLogo, peekShowLogo } from "@/lib/showLogo";
+import { HomeLogos } from "@/components/HomeLogos";
 import type { WatchingShow } from "@/lib/watching";
 import Watching from "@/components/Watching";
 import DiscoverRow from "@/components/DiscoverRow";
@@ -139,16 +140,26 @@ function HomeView({
         known={watching.knownTmdbIds}
       />
     ) : null;
+  // Tiles whose logo was still being picked as this rendered: the client
+  // asks for them once the picks have had time (HomeLogos).
+  const pending = [
+    ...new Set([
+      ...watching.shows.map((s) => s.tmdbId),
+      ...friends.map((f) => (f.kind === "favorite" ? f.subject.tmdbId : f.tmdbId)),
+    ]),
+  ].filter((id) => knownHomeLogo(id) === undefined);
   return (
-    <Watching
-      shows={watching.shows}
-      inProgressCount={watching.inProgressCount}
-      recentCount={watching.recentCount}
-      // Unknown (the read failed): no Trakt pointer, no watchlist pointer.
-      hasLogs={watching.hasLogs ?? true}
-      hasWatchlist={watching.hasWatchlist ?? false}
-      discover={discover.length > 0 ? <DiscoverRow key="discover" shows={discover} /> : null}
-      friends={social}
-    />
+    <HomeLogos pending={pending}>
+      <Watching
+        shows={watching.shows}
+        inProgressCount={watching.inProgressCount}
+        recentCount={watching.recentCount}
+        // Unknown (the read failed): no Trakt pointer, no watchlist pointer.
+        hasLogs={watching.hasLogs ?? true}
+        hasWatchlist={watching.hasWatchlist ?? false}
+        discover={discover.length > 0 ? <DiscoverRow key="discover" shows={discover} /> : null}
+        friends={social}
+      />
+    </HomeLogos>
   );
 }

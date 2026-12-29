@@ -393,3 +393,16 @@ export function peekShowLogo(tmdbId: number): ShowLogo | null {
   }
   return known?.logo ?? null;
 }
+
+/**
+ * What this process already knows about a home tile's logo, without
+ * queuing anything: the logo, null for "no usable logo" (a fresh answer),
+ * undefined when not known yet (a pick queued or still to come). For the
+ * home's settle request (GET /api/home-logos): Map lookups only.
+ */
+export function knownHomeLogo(tmdbId: number): ShowLogo | null | undefined {
+  const known = homeLogoOf(tmdbId);
+  if (!known) return undefined;
+  if (known.logo) return known.logo;
+  return Date.now() - known.at < HOME_LOGO_NONE_MS ? null : undefined;
+}

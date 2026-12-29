@@ -229,6 +229,8 @@ export const COUNTERS = [
   "backdrop.skipped", // a measurement not queued: MAX_WAITING already waiting (src/lib/pickQueue.ts)
   "backdrop.backoff", // a view inside a failed measurement's backoff: no new attempt
   "backdrop.settleRefused", // /api/backdrop over its per-account rate limit (429)
+  "homeLogos.settle", // home's settle ask for tile logos (/api/home-logos)
+  "homeLogos.settleRefused", // /api/home-logos over its per-account rate limit (429)
   "backdrop.jobs", // measurements run by the queue (src/lib/pickQueue.ts)
   "backdrop.jobMs", // their wall time (TMDB fetches and pauses included)
   "backdrop.stepMs", // the maths's main-thread time, summed over its steps (src/lib/artSimilarity.ts runStepsAsync)

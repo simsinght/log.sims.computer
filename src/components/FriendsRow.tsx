@@ -38,6 +38,7 @@ export type FriendsRowEntry = HomeRowItem & { logo?: ShowLogo };
  * tiles (NextUpTile, TileTitle).
  */
 function LogoStill({
+  tmdbId,
   title,
   logo,
   stillUrl,
@@ -45,6 +46,7 @@ function LogoStill({
   posterUrl,
   priority,
 }: {
+  tmdbId: number;
   title: string;
   logo?: ShowLogo;
   stillUrl: string | null;
@@ -60,7 +62,7 @@ function LogoStill({
         className="pointer-events-none absolute inset-x-0 bottom-0 h-3/4 bg-gradient-to-t from-background via-background/40 to-transparent"
       />
       <span className="absolute inset-x-0 bottom-0 px-2 pb-1.5">
-        <TileTitle title={title} logo={logo} sizing={ACTIVITY_LOGO} height={18} textClass="text-sm font-semibold leading-tight text-white" lines={2} />
+        <TileTitle title={title} logo={logo} tmdbId={tmdbId} sizing={ACTIVITY_LOGO} height={18} textClass="text-sm font-semibold leading-tight text-white" lines={2} />
       </span>
     </span>
   );
@@ -262,7 +264,7 @@ export default function FriendsRow({
         ),
         linkProps: hold.linkProps(subject),
         overlay: hold.menuButton(subject, sj.title),
-        art: <LogoStill title={sj.title} logo={it.logo} stillUrl={sj.stillUrl} backdropUrl={sj.backdropUrl} posterUrl={sj.posterUrl} priority={i < 3} />,
+        art: <LogoStill tmdbId={sj.tmdbId} title={sj.title} logo={it.logo} stillUrl={sj.stillUrl} backdropUrl={sj.backdropUrl} posterUrl={sj.posterUrl} priority={i < 3} />,
       };
     }
     const what = friendsWhat(it);
@@ -312,7 +314,7 @@ export default function FriendsRow({
       ),
       linkProps: hold.linkProps(subject),
       overlay: hold.menuButton(subject, it.title),
-      art: <LogoStill title={it.title} logo={it.logo} stillUrl={it.stillUrl} backdropUrl={it.backdropUrl} posterUrl={it.posterUrl} priority={i < 3} />,
+      art: <LogoStill tmdbId={it.tmdbId} title={it.title} logo={it.logo} stillUrl={it.stillUrl} backdropUrl={it.backdropUrl} posterUrl={it.posterUrl} priority={i < 3} />,
     };
   });
 

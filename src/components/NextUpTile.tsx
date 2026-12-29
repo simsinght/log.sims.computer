@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import EpisodeArt from "@/components/EpisodeArt";
 import { WATCHING_IMAGE_SIZES } from "@/components/watchingGrid";
+import { useSettledLogo } from "@/components/HomeLogos";
 import { CheckIcon } from "@/components/ui/icons/CheckIcon";
 import type { ShowLogo } from "@/lib/showLogo";
 import { NEXT_UP_LOGO, logoLayout, type LogoSizing } from "@/lib/logoSize";
@@ -19,7 +20,8 @@ import type { useNextUpHold } from "@/components/NextUpMenu";
  */
 export function TileTitle({
   title,
-  logo,
+  logo: given,
+  tmdbId,
   height,
   textClass,
   lines = 1,
@@ -27,6 +29,9 @@ export function TileTitle({
 }: {
   title: string;
   logo?: ShowLogo;
+  // The show: a logo that arrives after the page rendered (HomeLogos) is
+  // faded in over the text title.
+  tmdbId?: number;
   height: number;
   // How big the logo is drawn (lib/logoSize: by area, by its content box).
   sizing?: LogoSizing;
@@ -36,6 +41,8 @@ export function TileTitle({
   // height, so nothing below moves); an ellipsis only past two lines.
   lines?: 1 | 2;
 }) {
+  const settled = useSettledLogo(tmdbId);
+  const logo = given ?? settled;
   const [loaded, setLoaded] = useState(false);
   const img = useRef<HTMLImageElement>(null);
   useLayoutEffect(() => {
@@ -179,6 +186,7 @@ export default function NextUpTile(p: TileProps) {
               <TileTitle
                 title={show.title}
                 logo={show.logo}
+                tmdbId={show.tmdbId}
                 height={24}
                 textClass="text-sm font-semibold leading-tight text-white"
                 lines={2}

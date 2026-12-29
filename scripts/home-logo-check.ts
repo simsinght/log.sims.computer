@@ -183,6 +183,30 @@ console.log("logo size by area, by its content box (lib/logoSize, contentBox)");
   console.log(`  (contentBox on a 185x60 logo: ${((performance.now() - t0) / 20).toFixed(3)} ms here)`);
 }
 
+console.log("the home's settle ask (GET /api/home-logos)");
+{
+  const { knownHomeLogo } = await import("../src/lib/showLogo.ts");
+  check("knownHomeLogo: a known logo", knownHomeLogo(200001)?.url.endsWith(".png") === true);
+  check("…undefined for a show not known yet, and nothing queued by asking", knownHomeLogo(999001) === undefined && knownHomeLogo(999001) === undefined && !asked.has("/tv/999001"));
+  (globalThis as { __tvlogFakeAgent?: unknown }).__tvlogFakeAgent = { did: "did:plc:homelogos", assertDid: "did:plc:homelogos" };
+  const { NextRequest } = await import("next/server");
+  const { GET } = await import("../src/app/api/home-logos/route.ts");
+  const call = (q: string) => GET(new NextRequest(`http://x/api/home-logos?${q}`));
+  const t0 = performance.now();
+  const res = await call("ids=200001,999001");
+  const ms = performance.now() - t0;
+  const body = (await res.json()) as { logos: Record<string, unknown> };
+  check("answers what is known, leaves out what isn't", "200001" in body.logos && !("999001" in body.logos), body);
+  check("never cached", res.headers.get("cache-control") === "no-store");
+  console.log(`  (one ask: ${ms.toFixed(2)} ms here, Map lookups only)`);
+  check("bad ids refused; more than 30 refused", (await call("ids=a,b")).status === 400 && (await call(`ids=${Array.from({ length: 31 }, (_, i) => i + 1).join(",")}`)).status === 400);
+  let refused = 0;
+  for (let i = 0; i < 8; i++) if ((await call("ids=1")).status === 429) refused++;
+  check("rate limited per account", refused > 0, refused);
+  const settle = fs.readFileSync(new URL("../src/components/HomeLogos.tsx", import.meta.url), "utf8");
+  check("the client asks at most twice, on timers, never an interval", (settle.match(/setTimeout\(/g) ?? []).length === 2 && !/setInterval/.test(settle));
+}
+
 fs.rmSync(DATA, { recursive: true, force: true });
 
 if (failures > 0) {
