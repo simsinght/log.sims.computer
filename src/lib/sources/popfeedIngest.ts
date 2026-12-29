@@ -8,7 +8,7 @@
  *
  * Off with TVLOG_POPFEED=off (nothing ingested, nothing shown). Accounts on
  * the operator's denylist (TVLOG_HIDDEN_DIDS) are dropped here, purged from
- * the index at start, and filtered again on read (./popfeedShown.ts).
+ * the index at start, and filtered again on read (src/lib/notesHere.ts, notePage.ts, ownNotes.ts).
  * Counts only in metrics; nothing here logs a DID, a key or text.
  *
  * Relative imports only (with .ts): the backfill script loads it under
