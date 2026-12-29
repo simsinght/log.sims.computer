@@ -32,6 +32,8 @@ check("...nor an unvoted one", !supportedAfterRepeat({ voteAverage: 0, voteCount
 check("...but supported key art is (White Lotus S2 1.43/5, The Bear S5 3.33/1, Edgerunners S2 2.07/5)", supportedAfterRepeat({ voteAverage: 1.43, voteCount: 5 }) && supportedAfterRepeat({ voteAverage: 3.33, voteCount: 1 }) && supportedAfterRepeat({ voteAverage: 2.07, voteCount: 5 }));
 const pick = fs.readFileSync("src/lib/seasonBackdrop.ts", "utf8");
 check("the pick applies it only after a repeat", /if \(passedRepeat && !supportedAfterRepeat\(c\)\) continue;/.test(pick) && /SAME_ART_THRESHOLD\) \{\s*passedRepeat = true;/.test(pick));
+check("one season measured at a time; a second view joins the one under way", /const MAX_CONCURRENT = 1;/.test(pick) && /limited\(\(\) => measure\(/.test(pick) && /let job = inFlight\.get\(key\);/.test(pick));
+check("a failure isn't stored and isn't retried for 10 minutes", /failedUntil\.set\(key, Date\.now\(\) \+ RETRY_AFTER_MS\)/.test(pick) && /RETRY_AFTER_MS = 10 \* 60_000/.test(pick) && /if \(a\) \{\s*count\("backdrop\.measured"\);\s*answers\(\)\.set\(key, a\);/.test(pick));
 const page = fs.readFileSync("src/app/show/[tmdbId]/season/[season]/page.tsx", "utf8");
 check("the season page tries the season's own art first, else today's choice", /pickSeasonArtState\(show, season/.test(page) && /path: seasonArt\.path \?\? showBackdrop\.path/.test(page));
 

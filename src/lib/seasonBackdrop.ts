@@ -25,7 +25,10 @@
  * of up to MAX_TRIED backdrops and the season poster, measured with the
  * show pick's stepped maths (it gives way to other requests). Stored in
  * `<TVLOG_DATA_DIR>/season-backdrops.json`; the page waits at most
- * PICK_BUDGET_MS and settles in place afterwards (BackdropSettle).
+ * PICK_BUDGET_MS and settles in place afterwards (BackdropSettle). One
+ * season is measured at a time (MAX_CONCURRENT; a second view of the same
+ * season joins the one under way); a failure is never stored and the season
+ * isn't tried again for RETRY_AFTER_MS.
  */
 import "server-only";
 import sharp from "sharp";
@@ -64,10 +67,32 @@ export function darkShare(img: Pixels): number {
   return n ? dark / n : 0;
 }
 
+// Seasons measured at once (others wait their turn): the work is
+// background, and a slow CPU shouldn't run several at a time.
+const MAX_CONCURRENT = 1;
+// After a failure (TMDB error, 429, an image that didn't load), a season is
+// not tried again for this long; nothing is stored, so a later view retries.
+const RETRY_AFTER_MS = 10 * 60_000;
+
 type Answer = { path: string | null; v: string };
 let store: KeyValueMap<Answer> | null = null;
 const answers = () => (store ??= openKeyValueMap<Answer>("season-backdrops"));
 const inFlight = new Map<string, Promise<Answer | null>>();
+const failedUntil = new Map<string, number>();
+
+let running = 0;
+const waiting: (() => void)[] = [];
+/** Runs `job` when fewer than MAX_CONCURRENT are running, in arrival order. */
+async function limited<T>(job: () => Promise<T>): Promise<T> {
+  if (running >= MAX_CONCURRENT) await new Promise<void>((resolve) => waiting.push(resolve));
+  running++;
+  try {
+    return await job();
+  } finally {
+    running--;
+    waiting.shift()?.();
+  }
+}
 
 async function pixels(path: string, size: string): Promise<Pixels | null> {
   const url = tmdbImageUrl(path, size);
@@ -134,12 +159,18 @@ export async function pickSeasonArtState(
   const key = `${show.tmdbId}:${season.seasonNumber}:${posterPath}:${window.start}:${window.end}`;
   const kept = answers().get(key);
   if (kept && kept.v === VERSION) return { path: kept.path, settled: true };
+  // A recent failure: today's choice, no new attempt until RETRY_AFTER_MS.
+  if ((failedUntil.get(key) ?? 0) > Date.now()) return { path: null, settled: true };
   let job = inFlight.get(key);
   if (!job) {
-    job = measure(show, posterPath, window).then((a) => {
+    job = limited(() => measure(show, posterPath, window)).then((a) => {
       if (a) {
         count("backdrop.measured");
         answers().set(key, a);
+        failedUntil.delete(key);
+      } else {
+        if (failedUntil.size > 1000) failedUntil.clear();
+        failedUntil.set(key, Date.now() + RETRY_AFTER_MS);
       }
       return a;
     });
