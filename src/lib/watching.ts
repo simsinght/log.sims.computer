@@ -11,6 +11,7 @@ import {
 } from "@/lib/atproto/write";
 import { isTvMediaType } from "@/lib/mediaType";
 import { airedToday } from "@/lib/airedToday";
+import type { ShowLogo } from "@/lib/showLogo";
 import {
   getSeasonEpisodes,
   getShowDetail,
@@ -51,6 +52,14 @@ export interface WatchingShow {
   // TMDB calls.
   stillUrl: string | null;
   backdropUrl: string | null;
+  // The still of the episode after `next` (what this card shows once `next`
+  // is logged), when the season already read has it and it has aired:
+  // prefetched as the log is confirmed, so the moved-on card's image is
+  // there when it appears. From the season listing the walk already read.
+  afterStillUrl?: string;
+  // The show's title logo, when this server already knows it (home adds it:
+  // src/lib/showLogo.ts peekShowLogo); the tile shows the text title until then.
+  logo?: ShowLogo;
   next: NextEpisode;
   // What the log sheet needs to tell whether "Catch up" would backfill
   // anything, without a request: the watched episodes and TMDB's per-season
@@ -122,6 +131,7 @@ async function computeNext(
   seasonEpisodeCounts: Record<number, number>;
   stillUrl: string | null;
   backdropUrl: string | null;
+  afterStillUrl?: string;
   upcoming?: boolean;
 } | null> {
   // Never watched (a watchlist add): an imaginary S1E0 as the start, so the
@@ -164,11 +174,19 @@ async function computeNext(
             .find((s) => s.seasonNumber === next.seasonNumber)
             ?.episodes.find((e) => e.episodeNumber === next.episodeNumber)
             ?.stillPath ?? null;
+        // The one after it, by the same rule, from the seasons read so far.
+        const after = pickNextEpisode([...watched, next], loaded, today);
+        const afterPath = after
+          ? (loaded.find((s) => s.seasonNumber === after.seasonNumber)?.episodes.find((e) => e.episodeNumber === after.episodeNumber)
+              ?.stillPath ?? null)
+          : null;
+        const afterStillUrl = tmdbImageUrl(afterPath, CARD_IMAGE_SIZE);
         return {
           next,
           seasonEpisodeCounts,
           stillUrl: tmdbImageUrl(stillPath, CARD_IMAGE_SIZE),
           backdropUrl: tmdbImageUrl(detail.backdropPath, CARD_IMAGE_SIZE),
+          ...(afterStillUrl ? { afterStillUrl } : {}),
         };
       }
     }
@@ -291,6 +309,7 @@ export async function watchingFrom(
       posterUrl: item.posterUrl,
       stillUrl: computed.stillUrl,
       backdropUrl: computed.backdropUrl,
+      ...(computed.afterStillUrl ? { afterStillUrl: computed.afterStillUrl } : {}),
       next: computed.next,
       watched: item.watchedEpisodes,
       seasonEpisodeCounts: computed.seasonEpisodeCounts,

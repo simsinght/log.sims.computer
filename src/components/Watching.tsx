@@ -5,7 +5,6 @@ import { useFlipList } from "@/lib/client/flipList";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import LogDialog, { LogTarget } from "@/components/LogDialog";
-import EpisodeArt from "@/components/EpisodeArt";
 import {
   WATCHING_GRID_CLASS,
   WATCHING_IMAGE_SIZES,
@@ -17,12 +16,13 @@ import {
 } from "@/components/PosterRow";
 import { emptyKind, emptyLine, type EmptyPart } from "@/lib/homeEmpty";
 import type { WatchingShow } from "@/lib/watching";
-import { CheckIcon } from "@/components/ui/icons/CheckIcon";
 import { Page } from "@/components/ui/Page";
 import { sectionHeading } from "@/components/ui/headings";
 import { useNextUpHold } from "@/components/NextUpMenu";
 import { showToast } from "@/components/Toaster";
 import { apiJson } from "@/lib/client/apiFetch";
+import { prefetchArt } from "@/lib/client/prefetchArt";
+import NextUpTile from "@/components/NextUpTile";
 
 function WatchingCard({
   show,
@@ -53,87 +53,45 @@ function WatchingCard({
   const href = upcoming
     ? seasonHref(show.tmdbId, show.next.seasonNumber)
     : episodeHref(show.tmdbId, show.next.seasonNumber, show.next.episodeNumber);
-  return (
-    <div
-      {...hold.cardProps}
-      data-next-up-card
-      data-flip-key={show.tmdbId}
-      className="press-card flex select-none flex-col overflow-hidden rounded-lg border border-gray-800 bg-surface [-webkit-touch-callout:none] [-webkit-user-select:none]"
+  const log = () =>
+    onLog({
+      tmdbId: show.tmdbId,
+      mediaType: "tv",
+      title: show.title,
+      year: show.year,
+      season: show.next.seasonNumber,
+      episode: show.next.episodeNumber,
+      episodeName: show.next.name,
+      airDate: show.next.airDate,
+      progress: {
+        watched: show.watched,
+        seasonEpisodeCounts: show.seasonEpisodeCounts,
+      },
+    });
+  // For screen readers (swipe or browse to it); not a tab stop.
+  const menuButton = (
+    <button
+      type="button"
+      tabIndex={-1}
+      aria-haspopup="menu"
+      onClick={(e) => hold.openFromButton(e.currentTarget)}
+      className="sr-only"
     >
-      <div className="relative">
-        <Link
-          href={href}
-          prefetch={false}
-          draggable={false}
-          aria-label={`${show.title} ${label}${upcoming ? `, ${upcoming.label}` : ""}`}
-          className="block [-webkit-user-drag:none]"
-        >
-          <EpisodeArt
-            stillUrl={show.stillUrl}
-            backdropUrl={show.backdropUrl}
-            posterUrl={show.posterUrl}
-            sizes={WATCHING_IMAGE_SIZES}
-          />
-        </Link>
-        {!upcoming && (
-          <button
-            onClick={() =>
-              onLog({
-                tmdbId: show.tmdbId,
-                mediaType: "tv",
-                title: show.title,
-                year: show.year,
-                season: show.next.seasonNumber,
-                episode: show.next.episodeNumber,
-                episodeName: show.next.name,
-                airDate: show.next.airDate,
-                progress: {
-                  watched: show.watched,
-                  seasonEpisodeCounts: show.seasonEpisodeCounts,
-                },
-              })
-            }
-            aria-label={`Log ${label}`}
-            className="absolute bottom-2 right-2 z-10 flex h-10 w-10 items-center justify-center rounded-full glass-on-image text-white press-grow"
-          >
-            <CheckIcon strokeWidth={2.5} className="h-5 w-5" />
-          </button>
-        )}
-      </div>
-      <Link
-        href={href}
-        prefetch={false}
-        draggable={false}
-        className="group flex flex-1 flex-col gap-0.5 p-3 [-webkit-user-drag:none]"
-      >
-        {/* The title gives way (ellipsis) so S#E# always shows in full. */}
-        <p className="flex min-w-0 text-sm">
-          <span className="truncate font-medium transition-colors group-hover:text-white">
-            {show.title}
-          </span>
-          <span className="shrink-0 whitespace-pre text-gray-500">
-            {" · "}
-            {label}
-          </span>
-        </p>
-        <p
-          className={`truncate text-xs ${upcoming ? "text-gray-500" : "text-gray-300"}`}
-        >
-          {episodeName}
-        </p>
-      </Link>
-      {/* For screen readers (swipe or browse to it); not a tab stop. */}
-      <button
-        type="button"
-        tabIndex={-1}
-        aria-haspopup="menu"
-        onClick={(e) => hold.openFromButton(e.currentTarget)}
-        className="sr-only"
-      >
-        {`More for ${show.title}`}
-      </button>
-      {hold.menu}
-    </div>
+      {`More for ${show.title}`}
+    </button>
+  );
+  return (
+    <NextUpTile
+      show={show}
+      href={href}
+      label={label}
+      episodeName={episodeName}
+      upcoming={!!upcoming}
+      onLog={log}
+      cardProps={hold.cardProps}
+      menuButton={menuButton}
+      menu={hold.menu}
+    />
   );
 }
 
@@ -282,6 +240,18 @@ export default function Watching({
         <LogDialog
           target={logTarget}
           onClose={() => setLogTarget(null)}
+          // Log tapped (not the check that opened the sheet, so a cancelled
+          // sheet costs nothing): the card's next image starts loading, the
+          // same /_next/image URL its EpisodeArt will ask for.
+          onSubmitting={() => {
+            const card = shows.find(
+              (s) =>
+                s.tmdbId === logTarget.tmdbId &&
+                s.next.seasonNumber === logTarget.season &&
+                s.next.episodeNumber === logTarget.episode,
+            );
+            prefetchArt(card?.afterStillUrl, WATCHING_IMAGE_SIZES);
+          }}
           onLogged={() => router.refresh()}
           // From home a log is nearly always "just watched this": the
           // picker opens on Time.

@@ -23,7 +23,7 @@
  */
 import "server-only";
 import sharp from "sharp";
-import { getShowImages, tmdbImageUrl } from "@/lib/tmdb";
+import { getShowDetailShared, getShowImages, tmdbImageUrl } from "@/lib/tmdb";
 import { errName } from "@/lib/errors";
 import { openKeyValueMap, type KeyValueMap } from "@/lib/durableStore";
 import { singleton } from "@/lib/singleton";
@@ -140,17 +140,26 @@ function logoOf(c: { filePath: string; aspectRatio: number }, invert: boolean): 
   return url ? { url, aspectRatio: c.aspectRatio, invert } : null;
 }
 
-async function pick(show: { tmdbId: number; originalLanguage: string | null }): Promise<ShowLogo | null> {
+/** The chosen candidate (its file path, aspect ratio, whether drawn white), or null. */
+async function pickCandidate(show: {
+  tmdbId: number;
+  originalLanguage: string | null;
+}): Promise<{ filePath: string; aspectRatio: number; invert: boolean } | null> {
   const candidates = (await getShowImages(show)).logos.slice(0, MAX_CANDIDATES);
   // The best candidate drawn to read on a dark page; else the best dark
   // monochrome one, drawn white.
   let mono: (typeof candidates)[number] | null = null;
   for (const c of candidates) {
     const tone = await toneOf(c.filePath);
-    if (tone === "light") return logoOf(c, false);
+    if (tone === "light") return { filePath: c.filePath, aspectRatio: c.aspectRatio, invert: false };
     if (tone === "dark-mono" && !mono) mono = c;
   }
-  return mono ? logoOf(mono, true) : null;
+  return mono ? { filePath: mono.filePath, aspectRatio: mono.aspectRatio, invert: true } : null;
+}
+
+async function pick(show: { tmdbId: number; originalLanguage: string | null }): Promise<ShowLogo | null> {
+  const c = await pickCandidate(show);
+  return c ? logoOf(c, c.invert) : null;
 }
 
 /** The show's title logo, or null (none, none readable, or not ready in time). Never throws. */
@@ -190,4 +199,106 @@ export async function pickTextlessPoster(show: { tmdbId: number; originalLanguag
   } catch {
     return null;
   }
+}
+
+// ---------------------------------------------------------------------------
+// Home's Next up tiles: the logo without ever waiting for it.
+
+// Most background logo picks running at once (each: the cached images
+// entry, then up to MAX_CANDIDATES small PNG fetches + sharp decodes, those
+// tones kept by `tones` above).
+const HOME_LOGO_JOBS = 2;
+// Most waiting; more are simply asked for again on a later view.
+const HOME_LOGO_QUEUE = 24;
+// Shows kept (~200 bytes each in the file).
+const HOME_LOGO_MAX = 5000;
+// A show with no usable logo is asked again after this long (a new one may
+// have been added on TMDB, or a fetch failed).
+const HOME_LOGO_NONE_MS = 6 * 60 * 60 * 1000;
+
+interface HomeLogo {
+  logo: ShowLogo | null;
+  // When it was picked (ms): a "no logo" answer is asked again after HOME_LOGO_NONE_MS.
+  at: number;
+}
+// On disk, compact (~60 bytes): TMDB's file path, the aspect ratio, 1 when
+// drawn white, the time; no `p` = no usable logo.
+interface StoredHomeLogo {
+  p?: string;
+  r?: number;
+  i?: 1;
+  at: number;
+}
+function fromStored(v: StoredHomeLogo | undefined): HomeLogo | undefined {
+  if (!v || typeof v !== "object" || typeof v.at !== "number") return undefined;
+  if (v.p === undefined) return { logo: null, at: v.at };
+  if (typeof v.p !== "string" || !/^\/[A-Za-z0-9]+\.png$/.test(v.p) || typeof v.r !== "number" || !(v.r > 0)) return undefined;
+  const logo = logoOf({ filePath: v.p, aspectRatio: v.r }, v.i === 1);
+  return logo ? { logo, at: v.at } : undefined;
+}
+// The picks by show id, kept across restarts and deploys
+// (<TVLOG_DATA_DIR>/home-logos.json, written soon and coalesced by
+// ../durableStore.ts; read once, at the first home view). Past
+// HOME_LOGO_MAX entries new picks stay in memory only.
+const storedHomeLogos = (): KeyValueMap<StoredHomeLogo> =>
+  singleton("__tvlogHomeLogos", () => openKeyValueMap<StoredHomeLogo>("home-logos"));
+const memoryHomeLogos = singleton("__tvlogHomeLogosMemory", () => new Map<number, HomeLogo>());
+function homeLogoOf(tmdbId: number): HomeLogo | undefined {
+  return memoryHomeLogos.get(tmdbId) ?? fromStored(storedHomeLogos().get(String(tmdbId)));
+}
+function rememberHomeLogo(tmdbId: number, picked: { filePath: string; aspectRatio: number; invert: boolean } | null): void {
+  const at = Date.now();
+  const stored: StoredHomeLogo = picked
+    ? { p: picked.filePath, r: Math.round(picked.aspectRatio * 1000) / 1000, ...(picked.invert ? { i: 1 as const } : {}), at }
+    : { at };
+  const store = storedHomeLogos();
+  if ((store.size ?? 0) < HOME_LOGO_MAX || store.get(String(tmdbId)) !== undefined) {
+    store.set(String(tmdbId), stored);
+    memoryHomeLogos.delete(tmdbId);
+  } else {
+    if (memoryHomeLogos.size >= HOME_LOGO_MAX) memoryHomeLogos.delete(memoryHomeLogos.keys().next().value as number);
+    const logo = picked ? logoOf(picked, picked.invert) : null;
+    memoryHomeLogos.set(tmdbId, { logo, at });
+  }
+}
+
+const homeQueue: number[] = [];
+const homeQueued = new Set<number>();
+let homeRunning = 0;
+
+function pumpHomeLogos(): void {
+  while (homeRunning < HOME_LOGO_JOBS && homeQueue.length > 0) {
+    const tmdbId = homeQueue.shift() as number;
+    homeRunning++;
+    void (async () => {
+      try {
+        const detail = await getShowDetailShared(tmdbId);
+        rememberHomeLogo(tmdbId, await pickCandidate({ tmdbId, originalLanguage: detail.originalLanguage }));
+      } catch (err) {
+        console.error("[show-logo] home pick failed", { tmdbId, error: errName(err) });
+      } finally {
+        homeRunning--;
+        homeQueued.delete(tmdbId);
+        pumpHomeLogos();
+      }
+    })();
+  }
+}
+
+/**
+ * The show's title logo for a home tile, only if it is already known in
+ * this process: a Map lookup, never a wait. Unknown: null now, and a pick is
+ * queued in the background (at most HOME_LOGO_JOBS at once, HOME_LOGO_QUEUE
+ * waiting), so a later view has it. The tile shows the text title until
+ * then. Never throws.
+ */
+export function peekShowLogo(tmdbId: number): ShowLogo | null {
+  const known = homeLogoOf(tmdbId);
+  if (known && (known.logo || Date.now() - known.at < HOME_LOGO_NONE_MS)) return known.logo;
+  if (!homeQueued.has(tmdbId) && homeQueue.length < HOME_LOGO_QUEUE) {
+    homeQueued.add(tmdbId);
+    homeQueue.push(tmdbId);
+    pumpHomeLogos();
+  }
+  return known?.logo ?? null;
 }

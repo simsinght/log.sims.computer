@@ -5,9 +5,11 @@ import { resolveRouting } from "@/lib/atproto/routing";
 import { errFields } from "@/lib/errors";
 import type { WatchingResult } from "@/lib/watching";
 import { watching as readWatching } from "@/lib/appview/readers";
+import { peekShowLogo } from "@/lib/showLogo";
+import type { WatchingShow } from "@/lib/watching";
 import Watching from "@/components/Watching";
 import DiscoverRow from "@/components/DiscoverRow";
-import FriendsRow from "@/components/FriendsRow";
+import FriendsRow, { type FriendsRowEntry } from "@/components/FriendsRow";
 import HomeFreshness from "@/components/HomeFreshness";
 import PullToRefresh from "@/components/PullToRefresh";
 import { notificationsStamp } from "@/lib/notifications/server";
@@ -25,6 +27,16 @@ import { hasDid } from "@/lib/authedAgent";
 import SignInScreen, { type SearchParams } from "@/app/login/SignInScreen";
 
 export const dynamic = "force-dynamic";
+
+function withActivityLogo(item: HomeRowItem): FriendsRowEntry {
+  const logo = peekShowLogo(item.kind === "favorite" ? item.subject.tmdbId : item.tmdbId);
+  return logo ? { ...item, logo } : item;
+}
+
+function withLogo(show: WatchingShow): WatchingShow {
+  const logo = peekShowLogo(show.tmdbId);
+  return logo ? { ...show, logo } : show;
+}
 
 export default async function Home({
   searchParams,
@@ -66,6 +78,9 @@ export default async function Home({
   try {
     routing = await resolveRouting(agent, session);
     watching = await readWatching(agent, routing);
+    // Title logos already known here (a Map lookup); unknown ones are picked
+    // in the background for a later view, never waited for.
+    watching = { ...watching, shows: watching.shows.map((s) => withLogo(s)) };
   } catch (err) {
     console.error("[home] watching failed; rendering empty", {
       ...errFields(err),
@@ -115,7 +130,14 @@ function HomeView({
   // activity of people followed); at the top when there is no Discover row.
   const social =
     friends.length > 0 || people.length > 0 ? (
-      <FriendsRow key="activity" items={friends} people={people} first={discover.length === 0} />
+      <FriendsRow
+        key="activity"
+        // Title logos already known here (a Map lookup, as Next up's).
+        items={friends.map(withActivityLogo)}
+        people={people}
+        first={discover.length === 0}
+        known={watching.knownTmdbIds}
+      />
     ) : null;
   return (
     <Watching
