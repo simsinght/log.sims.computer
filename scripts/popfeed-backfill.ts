@@ -9,6 +9,7 @@
  *  --max N      stop after N repos (the walk resumes there next time)
  *  --restart    walk again from the start even if a walk finished
  *  --profiles   also fetch the note authors' public profiles (names, avatars)
+ *  --measure    also print the longest event-loop block and the slowest page transaction
  *
  * Reads only public, unauthenticated endpoints (the relay, PLC, each
  * account's PDS, the public Bluesky AppView for --profiles) and writes only
@@ -48,12 +49,32 @@ async function pdsFor(did: string): Promise<string> {
 }
 
 const store = openStore(path.join(dir, "appview.sqlite"));
+const { monitorEventLoopDelay } = process.getBuiltinModule("node:perf_hooks");
+const loop = monitorEventLoopDelay({ resolution: 10 });
+if (flag("--measure")) loop.enable();
+let slowestTxMs = 0;
+let slowestStateMs = 0;
+const measured = Object.assign(Object.create(store) as typeof store, {
+  popfeedTx<T>(fn: () => T): T {
+    const t = performance.now();
+    try {
+      return store.popfeedTx(fn);
+    } finally {
+      slowestTxMs = Math.max(slowestTxMs, performance.now() - t);
+    }
+  },
+  setState(key: string, value: string): void {
+    const t = performance.now();
+    store.setState(key, value);
+    slowestStateMs = Math.max(slowestStateMs, performance.now() - t);
+  },
+});
 const pds = new Map<string, Promise<string>>();
 let profileRequests = 0;
 const t0 = Date.now();
 const totals = await runPopfeedBackfill(
   {
-    store,
+    store: measured,
     async listRepos(collection, cursor) {
       const url = new URL("/xrpc/com.atproto.sync.listReposByCollection", RELAY);
       url.searchParams.set("collection", collection);
@@ -124,6 +145,14 @@ console.log(
       index: c,
       seconds: Math.round((Date.now() - t0) / 1000),
       dbBytes: store.fileBytes(),
+      ...(flag("--measure")
+        ? {
+            eventLoopMaxMs: +(loop.max / 1e6).toFixed(1),
+            eventLoopP99Ms: +(loop.percentile(99) / 1e6).toFixed(1),
+            slowestPageTxMs: +slowestTxMs.toFixed(1),
+            slowestStateSaveMs: +slowestStateMs.toFixed(1),
+          }
+        : {}),
     },
     null,
     2,
