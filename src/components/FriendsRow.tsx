@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { PosterRowSection, POSTER_ROW_SECTION_GAP, type PosterRowItem } from "@/components/PosterRow";
@@ -16,9 +16,57 @@ import ActivityGlyphs from "@/components/ActivityGlyphs";
 import BingeBadge from "@/components/BingeBadge";
 import type { BingeLevel } from "@/lib/showStats";
 import { HeartIcon } from "@/components/ui/icons/HeartIcon";
+import EpisodeArt from "@/components/EpisodeArt";
+import { POSTER_ROW_STILL_SIZES } from "@/components/PosterRow";
+import { TileTitle } from "@/components/NextUpTile";
+import { useActivityHold, type ActivityHoldSubject } from "@/components/ActivityMenu";
+import { holdTouchGuard } from "@/components/HoldMenu";
+import type { ShowLogo } from "@/lib/showLogo";
 
-/** What the row needs per item (src/lib/friends/server.ts HomeRowItem). */
-export type FriendsRowEntry = HomeRowItem;
+/**
+ * What the row needs per item (src/lib/friends/server.ts HomeRowItem), and
+ * the show's title logo when the server already knew it (src/app/page.tsx,
+ * showLogo.ts peekShowLogo).
+ */
+export type FriendsRowEntry = HomeRowItem & { logo?: ShowLogo };
+
+/** The cards' look: "logo", the show's title logo on the still (Next up's tiles); "now", as before. */
+export type ActivityLook = "now" | "logo";
+export const ACTIVITY_LOOK: ActivityLook = "logo";
+
+/**
+ * A card's picture in the "logo" look: the still, the show hero's gradient
+ * at its foot, the title logo (or the show's name, bold) on it, as Next up's
+ * tiles (NextUpTile, TileTitle).
+ */
+function LogoStill({
+  title,
+  logo,
+  stillUrl,
+  backdropUrl,
+  posterUrl,
+  priority,
+}: {
+  title: string;
+  logo?: ShowLogo;
+  stillUrl: string | null;
+  backdropUrl: string | null;
+  posterUrl: string | null;
+  priority: boolean;
+}) {
+  return (
+    <span className="relative block overflow-hidden rounded-md">
+      <EpisodeArt stillUrl={stillUrl} backdropUrl={backdropUrl} posterUrl={posterUrl} sizes={POSTER_ROW_STILL_SIZES} priority={priority} />
+      <span
+        aria-hidden
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-3/5 bg-gradient-to-t from-background via-background/40 to-transparent"
+      />
+      <span className="absolute inset-x-0 bottom-0 px-2 pb-1.5">
+        <TileTitle title={title} logo={logo} height={18} textClass="text-sm font-bold leading-none tracking-tight text-white" />
+      </span>
+    </span>
+  );
+}
 
 function Avatar({ url, name }: { url: string | null; name: string }) {
   return (
@@ -65,7 +113,14 @@ export default function FriendsRow({
   people = [],
   first = false,
   bingeDrawn = BINGE_DRAWN,
+  look = ACTIVITY_LOOK,
+  known = [],
 }: {
+  // The cards' look (ActivityLook).
+  look?: ActivityLook;
+  // Shows the viewer has logged or shelved (the hold menu offers "Add to
+  // watchlist" for the others).
+  known?: number[];
   // History's drawn binge word (BingeBadge), else the plain word.
   bingeDrawn?: boolean;
   items: FriendsRowEntry[];
@@ -84,6 +139,17 @@ export default function FriendsRow({
     setHidden((s) => new Set(s).add(did));
     pressed(did);
   }
+
+  const knownSet = useMemo(() => new Set(known), [known]);
+  const hold = useActivityHold(knownSet);
+  // The page stays put under a finger dragging from a held card to a row of the menu (HoldMenu).
+  const hasCards = items.length > 0;
+  useEffect(() => {
+    if (!hasCards) return;
+    const row = document.querySelector<HTMLElement>("[data-activity]");
+    return row ? (holdTouchGuard(row) ?? undefined) : undefined;
+  }, [hasCards]);
+  const logoLook = look === "logo";
 
   const tiles: PosterRowItem[] = people.filter((p) => !hidden.has(p.did)).map((p) => ({
     key: `person-${p.did}`,
@@ -151,18 +217,44 @@ export default function FriendsRow({
             : sj.season !== null
               ? `Season ${sj.season} ${sj.title}`
               : sj.title;
-      return {
+      const subject: ActivityHoldSubject = {
         key: `fav-${it.key}-${i}`,
+        tmdbId: sj.tmdbId,
+        title: sj.title,
+        season: sj.season,
+        episode: sj.episode,
+        person: { name: it.name, actor: it.handle ?? it.did },
+      };
+      // With the logo the show's name is on the picture: the line says which part.
+      const part =
+        it.count > 1
+          ? `${it.count} favorites`
+          : sj.episode !== null
+            ? `S${sj.season}E${sj.episode}${sj.episodeTitle ? ` ${sj.episodeTitle}` : ""}`
+            : sj.season !== null
+              ? `Season ${sj.season}`
+              : "The show";
+      return {
+        key: subject.key,
         href: `/activity#${activityAnchor(it.key)}`,
         posterUrl: sj.posterUrl,
         stillUrl: sj.stillUrl,
         backdropUrl: sj.backdropUrl,
         label: `${it.name} favorited ${label}`,
         byline: byline(it),
+        linkProps: hold.linkProps(subject),
+        overlay: hold.menuButton(subject, sj.title),
+        ...(logoLook
+          ? {
+              art: (
+                <LogoStill title={sj.title} logo={it.logo} stillUrl={sj.stillUrl} backdropUrl={sj.backdropUrl} posterUrl={sj.posterUrl} priority={i < 3} />
+              ),
+            }
+          : {}),
         caption: (
           <p className="flex h-4 items-center gap-1 text-xs leading-4 text-gray-200">
             <HeartIcon filled className="h-3 w-3 shrink-0 text-gray-500" />
-            <span className="min-w-0 truncate">{label}</span>
+            <span className="min-w-0 truncate">{logoLook ? part : label}</span>
           </p>
         ),
       };
@@ -172,21 +264,42 @@ export default function FriendsRow({
     // drawn (BingeBadge, outside its line box, so outside the truncating
     // span), unless the card already says what it finished.
     const binge = !it.runLabel && (it.binge ?? 0) > 0 ? (it.binge as BingeLevel) : 0;
-    return {
+    const subject: ActivityHoldSubject = {
       key: `${it.tmdbId}-${it.createdMs}-${i}`,
+      tmdbId: it.tmdbId,
+      title: it.title,
+      season: it.season,
+      episode: it.episodes > 1 ? null : it.episode,
+      person: { name: it.name, actor: it.handle ?? it.did },
+    };
+    // With the logo the show's name is on the picture: a single episode's
+    // line gives its title instead.
+    const after = logoLook ? (it.episodes === 1 && !it.runLabel && it.episodeTitle ? it.episodeTitle : "") : it.title;
+    return {
+      key: subject.key,
       href: `/activity#${activityAnchor(it.key)}`,
       posterUrl: it.posterUrl,
       stillUrl: it.stillUrl,
       backdropUrl: it.backdropUrl,
       label: `${it.name}: ${it.title}, ${binge ? "binged " : ""}${what}`,
       byline: byline(it, binge > 0 && bingeDrawn),
+      linkProps: hold.linkProps(subject),
+      overlay: hold.menuButton(subject, it.title),
+      ...(logoLook
+        ? {
+            art: (
+              <LogoStill title={it.title} logo={it.logo} stillUrl={it.stillUrl} backdropUrl={it.backdropUrl} posterUrl={it.posterUrl} priority={i < 3} />
+            ),
+          }
+        : {}),
       caption: (
         <p className="flex h-4 items-center gap-1.5 text-xs leading-4 text-gray-200">
           {binge > 0 && (
             <span className="shrink-0 whitespace-nowrap text-gray-500">{bingeDrawn ? <BingeBadge level={binge} /> : "binged"}</span>
           )}
           <span className="min-w-0 truncate">
-            <span className="text-gray-500">{what}</span> {it.title}
+            <span className="text-gray-500">{what}</span>
+            {after ? ` ${after}` : ""}
           </span>
           <ActivityGlyphs flags={it.flags} />
         </p>
@@ -195,6 +308,7 @@ export default function FriendsRow({
   });
 
   return (
+    <>
     <PosterRowSection
       id="activity"
       heading="Activity"
@@ -205,5 +319,7 @@ export default function FriendsRow({
       data-activity
       items={[...tiles, ...cards]}
     />
+    {hold.menu}
+    </>
   );
 }

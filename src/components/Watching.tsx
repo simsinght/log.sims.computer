@@ -24,18 +24,20 @@ import { useNextUpHold } from "@/components/NextUpMenu";
 import { showToast } from "@/components/Toaster";
 import { apiJson } from "@/lib/client/apiFetch";
 import { prefetchArt } from "@/lib/client/prefetchArt";
-import NextUpTile, { type TileVariant } from "@/components/NextUpTile";
+import NextUpTile, { type SeStyle, type TileVariant } from "@/components/NextUpTile";
 
 function WatchingCard({
   show,
   onLog,
   onRemove,
   variant,
+  se,
 }: {
   show: WatchingShow;
   onLog: (target: LogTarget) => void;
   onRemove: () => void;
   variant: TileVariant;
+  se?: SeStyle;
 }) {
   // Press and hold (components/NextUpMenu): Go to show / season, Remove.
   const hold = useNextUpHold({
@@ -93,6 +95,7 @@ function WatchingCard({
         label={label}
         episodeName={episodeName}
         upcoming={!!upcoming}
+        se={se}
         onLog={log}
         cardProps={hold.cardProps}
         menuButton={menuButton}
@@ -221,6 +224,7 @@ export default function Watching({
   discover,
   friends,
   tiles = NEXT_UP_TILES,
+  se,
 }: {
   shows: WatchingShow[];
   inProgressCount: number;
@@ -235,6 +239,8 @@ export default function Watching({
   friends?: ReactNode;
   // The tiles' look (components/NextUpTile); the default is the app's.
   tiles?: TileVariant;
+  // Variant c's S#E# treatment (NextUpTile SeStyle); default SE_STYLE.
+  se?: SeStyle;
 }) {
   const router = useRouter();
   const [logTarget, setLogTarget] = useState<LogTarget | null>(null);
@@ -325,6 +331,7 @@ export default function Watching({
                   onLog={setLogTarget}
                   onRemove={() => void remove(show)}
                   variant={tiles}
+                  se={se}
                 />
               ))}
             </div>

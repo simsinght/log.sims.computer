@@ -19,7 +19,7 @@ export type TileVariant = "now" | "a" | "b" | "c";
  * loaded) the text title, truncated. The box never changes size, so nothing
  * moves when the logo arrives; the text fades out under it.
  */
-function TileTitle({
+export function TileTitle({
   title,
   logo,
   height,
@@ -68,8 +68,45 @@ function TileTitle({
   );
 }
 
-/** "S7E2" always in full, then the episode's title (or "Upcoming · Jan 24") cut at the end. */
-function EpisodeLine({ label, name, quiet, className }: { label: string; name: string; quiet: boolean; className: string }) {
+/** How "S7E2" is set apart from the episode's title on the line under a tile. */
+export type SeStyle = 1 | 2;
+/** The default (the owner may pick 2 in the preview). */
+export const SE_STYLE: SeStyle = 1;
+
+/**
+ * "S7E2" always in full, then the episode's title (or "Upcoming · Jan 24")
+ * cut at the end. `se` 1: S7E2 in the primary text colour, medium, the title
+ * in the quieter grey, no dot between; 2: S7E2 in tabular figures in a small
+ * outlined tag (the Follow chip's shape, FollowButton), the title as 1.
+ * Without `se`: as before (one colour, a dot).
+ */
+function EpisodeLine({
+  label,
+  name,
+  quiet,
+  className,
+  se,
+}: {
+  label: string;
+  name: string;
+  quiet: boolean;
+  className: string;
+  se?: SeStyle;
+}) {
+  if (se === 1 || se === 2) {
+    return (
+      <span className={`flex min-w-0 items-center gap-1.5 text-xs ${se === 2 ? "leading-5" : ""}`}>
+        {se === 1 ? (
+          <span className="shrink-0 font-medium text-gray-100">{label}</span>
+        ) : (
+          <span className="shrink-0 rounded-[4px] border border-gray-600 px-[5px] py-px text-[11px] font-semibold leading-[13px] tabular-nums text-gray-200">
+            {label}
+          </span>
+        )}
+        <span className={`min-w-0 truncate text-gray-400 ${quiet ? "opacity-80" : ""}`}>{name}</span>
+      </span>
+    );
+  }
   return (
     <span className={`flex min-w-0 ${className}`}>
       <span className="shrink-0 font-medium">{label}</span>
@@ -109,6 +146,8 @@ export interface TileProps {
   label: string;
   episodeName: string;
   upcoming: boolean;
+  // Variant c's line: how S#E# is set apart (SeStyle).
+  se?: SeStyle;
   onLog: () => void;
   // The hold menu's handlers and its pieces (NextUpMenu), as today's card.
   cardProps: ReturnType<typeof useNextUpHold>["cardProps"];
@@ -206,14 +245,16 @@ export default function NextUpTile(p: TileProps) {
               {art()}
               <span aria-hidden className={`${gradient} h-1/2`} />
               <span className={`absolute inset-x-0 bottom-0 pb-2 pl-2.5 ${upcoming ? "pr-2.5" : "pr-12"}`}>
-                {title(24, "text-sm font-semibold leading-tight text-white")}
+                {/* The text title stands in for a logo: the app's 17px
+                    reading size, bold and a little tight, one line. */}
+                {title(24, "text-[17px] font-bold leading-none tracking-tight text-white")}
               </span>
             </>,
           )}
           {check}
         </div>
         {link(
-          <EpisodeLine label={label} name={episodeName} quiet={upcoming} className="text-xs text-gray-300" />,
+          <EpisodeLine label={label} name={episodeName} quiet={upcoming} className="text-xs text-gray-300" se={p.se ?? SE_STYLE} />,
           // 10px more under the line than the grid's own 12px gap gives: the
           // next row (or the page's end) sits clear of the text.
           "mt-1.5 mb-2.5 block px-0.5",

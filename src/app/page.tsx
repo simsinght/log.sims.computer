@@ -9,7 +9,7 @@ import { peekShowLogo } from "@/lib/showLogo";
 import type { WatchingShow } from "@/lib/watching";
 import Watching from "@/components/Watching";
 import DiscoverRow from "@/components/DiscoverRow";
-import FriendsRow from "@/components/FriendsRow";
+import FriendsRow, { type FriendsRowEntry } from "@/components/FriendsRow";
 import HomeFreshness from "@/components/HomeFreshness";
 import PullToRefresh from "@/components/PullToRefresh";
 import { notificationsStamp } from "@/lib/notifications/server";
@@ -27,6 +27,11 @@ import { hasDid } from "@/lib/authedAgent";
 import SignInScreen, { type SearchParams } from "@/app/login/SignInScreen";
 
 export const dynamic = "force-dynamic";
+
+function withActivityLogo(item: HomeRowItem): FriendsRowEntry {
+  const logo = peekShowLogo(item.kind === "favorite" ? item.subject.tmdbId : item.tmdbId);
+  return logo ? { ...item, logo } : item;
+}
 
 function withLogo(show: WatchingShow): WatchingShow {
   const logo = peekShowLogo(show.tmdbId);
@@ -125,7 +130,14 @@ function HomeView({
   // activity of people followed); at the top when there is no Discover row.
   const social =
     friends.length > 0 || people.length > 0 ? (
-      <FriendsRow key="activity" items={friends} people={people} first={discover.length === 0} />
+      <FriendsRow
+        key="activity"
+        // Title logos already known here (a Map lookup, as Next up's).
+        items={friends.map(withActivityLogo)}
+        people={people}
+        first={discover.length === 0}
+        known={watching.knownTmdbIds}
+      />
     ) : null;
   return (
     <Watching

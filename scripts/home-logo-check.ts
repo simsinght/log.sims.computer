@@ -137,6 +137,19 @@ console.log("kept across restarts (durable store)");
   check("a full store loads well under 200 ms even at 15x", bigMs * 15 < 200, bigMs);
   flushPendingWritesSync();
 }
+console.log("Activity uses the same lookup, and a hold menu of existing actions (source)");
+{
+  const read = (f: string) => fs.readFileSync(new URL(f, import.meta.url), "utf8");
+  const page = read("../src/app/page.tsx");
+  check("home adds Activity's logos with peekShowLogo (no await: a Map lookup)", /function withActivityLogo[\s\S]*?const logo = peekShowLogo\(/.test(page) && !/await peekShowLogo/.test(page));
+  const row = read("../src/components/FriendsRow.tsx");
+  check("Activity cards: the logo on the still (TileTitle, text fallback), the hold on every card", /<TileTitle /.test(row) && (row.match(/linkProps: hold\.linkProps\(subject\)/g) ?? []).length === 2);
+  const menu = read("../src/components/ActivityMenu.tsx");
+  const calls = [...menu.matchAll(/"\/api\/[a-z/-]+"/g)].map((m) => m[0]);
+  check("the Activity menu writes nothing new: only the existing POST /api/watchlist", calls.join() === '"/api/watchlist"', calls);
+  check("…with the hold gesture, haptic and click swallow the other menus use", /createHoldTracker\(/.test(menu) && /haptic\(\)/.test(menu) && /swallowNextClick\(\)/.test(menu));
+}
+
 fs.rmSync(DATA, { recursive: true, force: true });
 
 if (failures > 0) {
