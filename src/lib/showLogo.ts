@@ -45,6 +45,27 @@ export interface LogoBox {
   y: number;
   w: number;
   h: number;
+  // How heavy the art looks on a dark tile, 0-1 (visualWeight): a solid
+  // light shape (Peep Show's eye) ~0.5, a wordmark or outline ~0.1-0.3.
+  // Absent on picks stored before it; 0 when unknown (no reduction).
+  weight?: number;
+}
+
+/** What one pass over a logo's pixels measures: its box, plus its ink. */
+export interface LogoPixels extends LogoBox {
+  // Share of the box's pixels that are visible (alpha at least 24).
+  ink: number;
+  // Mean light over the box: each visible pixel's luminance times its
+  // alpha, /255, transparent ones 0.
+  light: number;
+}
+
+/**
+ * The weight a logo is sized by: how much light it puts on the tile. Its
+ * own light, or for dark monochrome art drawn white (invert) its ink.
+ */
+export function visualWeight(px: LogoPixels, invert: boolean): number {
+  return Math.round((invert ? px.ink : px.light) * 1000) / 1000;
 }
 
 /**
@@ -53,12 +74,16 @@ export interface LogoBox {
  * when nothing is visible. One pass over the pixels (a w185 copy: about
  * 13k pixels, a fraction of a millisecond).
  */
-export function contentBox(rgba: Uint8Array | Buffer, width: number, height: number): LogoBox | null {
-  let minX = width, minY = height, maxX = -1, maxY = -1;
+export function contentBox(rgba: Uint8Array | Buffer, width: number, height: number): LogoPixels | null {
+  let minX = width, minY = height, maxX = -1, maxY = -1, ink = 0, light = 0;
   for (let y = 0; y < height; y++) {
     const row = y * width * 4;
     for (let x = 0; x < width; x++) {
-      if (rgba[row + x * 4 + 3] < 24) continue;
+      const i = row + x * 4;
+      const a = rgba[i + 3];
+      if (a < 24) continue;
+      ink++;
+      light += (0.2126 * rgba[i] + 0.7152 * rgba[i + 1] + 0.0722 * rgba[i + 2]) * a;
       if (x < minX) minX = x;
       if (x > maxX) maxX = x;
       if (y < minY) minY = y;
@@ -67,20 +92,28 @@ export function contentBox(rgba: Uint8Array | Buffer, width: number, height: num
   }
   if (maxX < 0) return null;
   const r = (v: number) => Math.round(v * 1000) / 1000;
-  return { x: r(minX / width), y: r(minY / height), w: r((maxX - minX + 1) / width), h: r((maxY - minY + 1) / height) };
+  const area = (maxX - minX + 1) * (maxY - minY + 1);
+  return {
+    x: r(minX / width),
+    y: r(minY / height),
+    w: r((maxX - minX + 1) / width),
+    h: r((maxY - minY + 1) / height),
+    ink: r(ink / area),
+    light: r(light / (255 * 255 * area)),
+  };
 }
 
 // Content boxes measured alongside the tones in this process (by file path), so
 // a home pick right after a tone measurement needs no second decode.
 const BOXES_MAX = 2000;
-const boxes = new Map<string, LogoBox | null>();
-function rememberBox(filePath: string, box: LogoBox | null): void {
+const boxes = new Map<string, LogoPixels | null>();
+function rememberBox(filePath: string, box: LogoPixels | null): void {
   if (boxes.size >= BOXES_MAX) boxes.delete(boxes.keys().next().value as string);
   boxes.set(filePath, box);
 }
 
 /** A logo's content box: from this process's tone measurement, else one small fetch and decode. Never throws. */
-async function boxOf(filePath: string): Promise<LogoBox | null> {
+async function boxOf(filePath: string): Promise<LogoPixels | null> {
   if (boxes.has(filePath)) return boxes.get(filePath) ?? null;
   const url = tmdbImageUrl(filePath, "w185");
   if (!url) return null;
@@ -293,8 +326,9 @@ interface StoredHomeLogo {
   p?: string;
   r?: number;
   i?: 1;
-  // The content box (LogoBox) as [x, y, w, h]; absent on picks stored before it.
-  b?: [number, number, number, number];
+  // The content box (LogoBox) as [x, y, w, h, weight]; absent on picks
+  // stored before it, and the weight on picks stored before that.
+  b?: [number, number, number, number] | [number, number, number, number, number];
   at: number;
 }
 function fromStored(v: StoredHomeLogo | undefined): HomeLogo | undefined {
@@ -304,8 +338,8 @@ function fromStored(v: StoredHomeLogo | undefined): HomeLogo | undefined {
   const logo = logoOf({ filePath: v.p, aspectRatio: v.r }, v.i === 1);
   const b = v.b;
   const box =
-    Array.isArray(b) && b.length === 4 && b.every((n) => typeof n === "number" && n >= 0 && n <= 1) && b[2] > 0 && b[3] > 0
-      ? { x: b[0], y: b[1], w: b[2], h: b[3] }
+    Array.isArray(b) && (b.length === 4 || b.length === 5) && b.every((n) => typeof n === "number" && n >= 0 && n <= 1) && b[2] > 0 && b[3] > 0
+      ? { x: b[0], y: b[1], w: b[2], h: b[3], ...(b.length === 5 ? { weight: b[4] } : {}) }
       : undefined;
   return logo ? { logo: box ? { ...logo, box } : logo, at: v.at } : undefined;
 }
@@ -330,7 +364,7 @@ function rememberHomeLogo(
         p: picked.filePath,
         r: Math.round(picked.aspectRatio * 1000) / 1000,
         ...(picked.invert ? { i: 1 as const } : {}),
-        ...(box ? { b: [box.x, box.y, box.w, box.h] as [number, number, number, number] } : {}),
+        ...(box ? { b: [box.x, box.y, box.w, box.h, box.weight ?? 0] as [number, number, number, number, number] } : {}),
         at,
       }
     : { at };
@@ -358,9 +392,14 @@ function pumpHomeLogos(): void {
       try {
         const detail = await getShowDetailShared(tmdbId);
         const picked = await pickCandidate({ tmdbId, originalLanguage: detail.originalLanguage });
-        // No box (nothing visible, or the fetch failed): the whole image, so
-        // the pick isn't asked again for a box.
-        const box = picked ? ((await boxOf(picked.filePath)) ?? { x: 0, y: 0, w: 1, h: 1 }) : null;
+        // No box (nothing visible, or the fetch failed): the whole image at
+        // weight 0 (sized as before), so the pick isn't asked again.
+        const px = picked ? await boxOf(picked.filePath) : null;
+        const box: LogoBox | null = !picked
+          ? null
+          : px
+            ? { x: px.x, y: px.y, w: px.w, h: px.h, weight: visualWeight(px, picked.invert) }
+            : { x: 0, y: 0, w: 1, h: 1, weight: 0 };
         rememberHomeLogo(tmdbId, picked, box);
       } catch (err) {
         console.error("[show-logo] home pick failed", { tmdbId, error: errName(err) });
@@ -382,9 +421,9 @@ function pumpHomeLogos(): void {
  */
 export function peekShowLogo(tmdbId: number): ShowLogo | null {
   const known = homeLogoOf(tmdbId);
-  // A logo picked before content boxes were measured: shown as it is, and
-  // picked again in the background (once) to add its box.
-  const needsBox = !!known?.logo && !known.logo.box;
+  // A logo picked before content boxes (or their weight) were measured:
+  // shown as it is, and picked again in the background (once) to add them.
+  const needsBox = !!known?.logo && known.logo.box?.weight === undefined;
   if (known && !needsBox && (known.logo || Date.now() - known.at < HOME_LOGO_NONE_MS)) return known.logo;
   if (!homeQueued.has(tmdbId) && homeQueue.length < HOME_LOGO_QUEUE) {
     homeQueued.add(tmdbId);

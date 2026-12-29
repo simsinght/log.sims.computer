@@ -114,7 +114,7 @@ console.log("kept across restarts (durable store)");
   console.log(`  (loading ${Object.keys(saved).length} stored picks: ${loadMs.toFixed(2)} ms)`);
   flushPendingWritesSync();
   const reread = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, { b?: number[] }>;
-  check("a stored pick carries its content box", Array.isArray(reread["100"]?.b) && reread["100"].b!.length === 4, reread["100"]);
+  check("a stored pick carries its content box and weight", Array.isArray(reread["100"]?.b) && reread["100"].b!.length === 5, reread["100"]);
 
   // A "no logo" answer older than 6 h is asked again (show 501: it has one now).
   delete g.__tvlogHomeLogos;
@@ -124,6 +124,20 @@ console.log("kept across restarts (durable store)");
   check("…one within 6 h: not asked", peekShowLogo(502) === null);
   await sleep(300);
   check("…and the new answer is there", peekShowLogo(501)?.url.endsWith("/w500/logo501.png") === true && !asked.has("/tv/502/images"));
+
+  // A pick stored with a box but no weight (4 numbers): shown at once, and
+  // picked again once in the background, gaining its weight.
+  delete g.__tvlogHomeLogos;
+  delete g.__tvlogHomeLogosMemory;
+  fs.writeFileSync(file, JSON.stringify({ "503": { p: "/logo503.png", r: 4, b: [0, 0, 1, 1], at: Date.now() } }));
+  const old = peekShowLogo(503);
+  check("a pick stored without its weight: shown at once (box, no weight)", old?.url.endsWith("/w500/logo503.png") === true && old?.box?.weight === undefined, old);
+  await sleep(300);
+  const reweighed = peekShowLogo(503);
+  check("…picked again once, now with its weight", typeof reweighed?.box?.weight === "number" && asked.get("/tv/503/images") === 1, [reweighed, asked.get("/tv/503/images")]);
+  peekShowLogo(503);
+  await sleep(100);
+  check("…and not again", asked.get("/tv/503/images") === 1);
 
   // A full store (5,000 picks) loads in a few milliseconds.
   delete g.__tvlogHomeLogos;
@@ -180,11 +194,32 @@ console.log("logo size by area, by its content box (lib/logoSize, contentBox)");
   const padded = logoLayout(2, { x: 0.25, y: 0.25, w: 0.5, h: 0.5 }, NEXT_UP_LOGO);
   check("padding inside the image doesn't shrink it: sized by the content, the image larger and shifted", padded.w === mid.w && padded.h === mid.h && Math.abs(padded.imgW - 2 * padded.w) < 0.3 && padded.left > 0 && padded.top > 0, padded);
   check("Activity's cards: their own, smaller caps", logoLayout(1.2, undefined, ACTIVITY_LOGO).h === ACTIVITY_LOGO.maxH);
+  // Heavy, compact logos (Peep Show's solid white eye) drawn smaller.
+  const { heavyFactor } = await import("../src/lib/logoSize.ts");
+  const peep = (weight?: number) => logoLayout(1.48, { x: 0.005, y: 0, w: 0.989, h: 0.992, weight }, ACTIVITY_LOGO);
+  check("Peep Show (weight 0.5) on an Activity card: about 48x32, not 59x40", Math.abs(peep(0.502).w - 48) <= 1.5 && Math.abs(peep(0.502).h - 32) <= 1.5 && peep(undefined).h === 40, [peep(0.502), peep(undefined)]);
+  check(
+    "…light or outlined logos, and every wide wordmark, unchanged",
+    heavyFactor(1.95, 0.216) === 1 && heavyFactor(1.5, 0.3) === 1 && heavyFactor(4.7, 0.6) === 1 && heavyFactor(3, 0.9) === 1 && heavyFactor(1.5, undefined) === 1,
+  );
+  check("…at most 40% less", heavyFactor(1, 1) === 0.6 && heavyFactor(2.5, 1) === 0.8);
   // A 10x4 image, visible pixels in columns 2-6, rows 1-2.
   const W = 10, Hh = 4, px = new Uint8Array(W * Hh * 4);
   for (let y = 1; y <= 2; y++) for (let x = 2; x <= 6; x++) px[(y * W + x) * 4 + 3] = 255;
   const box = contentBox(px, W, Hh);
-  check("contentBox: the visible pixels' box, as fractions", JSON.stringify(box) === JSON.stringify({ x: 0.2, y: 0.25, w: 0.5, h: 0.5 }), box);
+  check(
+    "contentBox: the visible pixels' box, as fractions, with its ink and light (black here)",
+    JSON.stringify(box) === JSON.stringify({ x: 0.2, y: 0.25, w: 0.5, h: 0.5, ink: 1, light: 0 }),
+    box,
+  );
+  // Half the box white and opaque, half transparent: ink 0.5, light 0.5.
+  const half = new Uint8Array(4 * 2 * 4);
+  for (let x = 0; x < 2; x++) half.set([255, 255, 255, 255], x * 4);
+  half[3 * 4 * 2 + 1 * 4 + 3] = 255; // one black pixel in the last row's corner, so the box is the whole image
+  const hp = contentBox(half, 4, 2);
+  check("…ink is the share visible, light the mean light", hp?.ink === 0.375 && hp?.light === 0.25, hp);
+  const { visualWeight } = await import("../src/lib/showLogo.ts");
+  check("visualWeight: its light, or for art drawn white its ink", hp !== null && visualWeight(hp, false) === 0.25 && visualWeight(hp, true) === 0.375);
   check("…null when nothing is visible", contentBox(new Uint8Array(16), 2, 2) === null);
   // Its cost on a real-size logo (185 x 60, all visible): one pass.
   const big = new Uint8Array(185 * 60 * 4).fill(255);
