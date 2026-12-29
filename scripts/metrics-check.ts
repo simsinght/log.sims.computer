@@ -362,6 +362,12 @@ console.log("stalls and peaks: event-loop max, per-group slow responses, write-t
   peak("appview.writeTxMaxMs", 40);
   peak("appview.writeTxMaxMs", 2600);
   peak("appview.writeTxMaxMs", 10);
+  // The backdrop picker: jobs, summed step time, the longest step.
+  count("backdrop.jobs", 2);
+  count("backdrop.jobMs", 9000);
+  count("backdrop.stepMs", 3000);
+  peak("backdrop.stepMaxMs", 45);
+  peak("backdrop.stepMaxMs", 310);
 
   let clock = Date.UTC(2026, 11, 7, 12, 0, 0);
   let elMax = 30;
@@ -376,6 +382,7 @@ console.log("stalls and peaks: event-loop max, per-group slow responses, write-t
   const s1 = sampler.tick();
   check("sample: per-group max as gauges", s1?.g["http.pages.maxMs"] === 1800 && s1?.g["http.og.maxMs"] === 3100 && s1?.g["http.image.maxMs"] === 1400, s1?.g);
   check("sample: longest write tx", s1?.g["appview.writeTxMaxMs"] === 2600, s1?.g);
+  check("sample: picker jobs, step time and longest step", s1?.d["backdrop.jobs"] === 2 && s1?.d["backdrop.stepMs"] === 3000 && s1?.g["backdrop.stepMaxMs"] === 310, { d: s1?.d, g: s1?.g });
   check("sample: a stall over 250 ms counted in this sample", s1?.d["metrics.eventLoopStalls"] === 1, s1?.d);
   check("sample: slow deltas", s1?.d["http.pages.slow"] === 1 && s1?.d["http.og.slow"] === 1, s1?.d);
   check("sample passes the privacy scan", s1 !== null && findIdentifiers(s1).length === 0, s1 && findIdentifiers(s1));
@@ -391,6 +398,11 @@ console.log("stalls and peaks: event-loop max, per-group slow responses, write-t
   check("digest: event-loop max line", dg.lines.some((l) => l.startsWith("event-loop max peak: 3400 ms; 1 samples with a stall over 250 ms")), dg.lines);
   check("digest: http max and slow", dg.http.og?.maxMs === 3100 && dg.http.og?.slow === 1 && dg.lines.some((l) => l.includes("og 1 (1 5xx, 3100 ms avg, 3100 ms max, 1 over 1 s)")), dg.http);
   check("digest: longest write tx", dg.db.writeTxMaxMs === 2600 && dg.lines.some((l) => l.includes("longest 2600 ms")), dg.db);
+  check(
+    "digest: backdrop picker line",
+    dg.backdrop.jobs === 2 && dg.backdrop.stepMaxMs === 310 && dg.lines.some((l) => l.startsWith("backdrop picker: 2 jobs (4500 ms avg), 3000 ms of maths (") && l.includes("longest step 310 ms")),
+    dg.lines,
+  );
   const hourly = rollupHourly([s1!, s2!]);
   const dh = summarize(hourly);
   check("hourly roll-up keeps the stall and the peak", dh.process.eventLoopMaxMsPeak === 3400 && dh.process.eventLoopStalls === 1, dh.process);

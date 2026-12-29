@@ -75,6 +75,9 @@ export const GAUGE_KEYS = [
   "imports.running",
   "imports.guestRunning",
   "imports.guestQueued",
+  // the backdrop picker's queue at the sample (src/lib/pickQueue.ts)
+  "backdrop.running", // 1 or 0
+  "backdrop.waiting",
   // peaks since the last sample (./counters.ts PEAKS): the slowest response
   // per HTTP route group, the longest appview write transaction (ms)
   ...PEAKS,
@@ -258,6 +261,18 @@ export interface Digest {
   sources: { popfeedPages: number; popfeedRefreshes: number; popfeedFailures: number };
   /** Failed OAuth session restores and cleared cookies, by class; "try again" pages shown. */
   auth: { restoreFailed: Record<string, number>; cookieCleared: Record<string, number>; retryShown: number };
+  /** The backdrop picker (src/lib/pickQueue.ts, src/lib/artSimilarity.ts): jobs, their main-thread step time, the longest step. */
+  backdrop: {
+    jobs: number;
+    stepMs: number;
+    stepCpuPct: number;
+    stepMaxMs: number | null;
+    jobMsAvg: number | null;
+    measured: number;
+    failed: number;
+    skipped: number;
+    waitingPeak: number | null;
+  };
   db: {
     mb: number | null;
     walMb: number | null;
@@ -309,6 +324,8 @@ export function summarize(samples: Sample[]): Digest {
   const elPeak = stats(gauge("elP99Ms", true));
   const elMaxPeak = stats(gauge("elMaxMs", true));
   const txMaxPeak = stats(gauge("appview.writeTxMaxMs", true));
+  const stepMaxPeak = stats(gauge("backdrop.stepMaxMs", true));
+  const waitingPeak = stats(gauge("backdrop.waiting", true));
 
   const upstreamByKind: Record<string, number> = {};
   let upstream = 0;
@@ -350,6 +367,7 @@ export function summarize(samples: Sample[]): Digest {
     { name: "appview write transactions", pctOfWall: pctWall(get("appview.writeTxMs")) },
     { name: "appview backfills (incl. PDS wait)", pctOfWall: pctWall(get("appview.backfillMs")) },
     { name: "tmdb upstream (wait)", pctOfWall: pctWall(get("tmdb.upstreamMs")) },
+    { name: "backdrop picker maths", pctOfWall: pctWall(get("backdrop.stepMs")) },
     ...HTTP_GROUPS.map((grp) => ({ name: `http ${grp}`, pctOfWall: pctWall(get(`http.${grp}.ms`)) })),
     { name: "metrics sampler", pctOfWall: pctWall(get("metrics.sampleMs")) },
   ]
@@ -423,6 +441,17 @@ export function summarize(samples: Sample[]): Digest {
       popfeedRefreshes: get("sources.popfeedRefreshes"),
       popfeedFailures: get("sources.popfeedFailures"),
     },
+    backdrop: {
+      jobs: get("backdrop.jobs"),
+      stepMs: round(get("backdrop.stepMs"), 0),
+      stepCpuPct: pctWall(get("backdrop.stepMs")),
+      stepMaxMs: stepMaxPeak.peak,
+      jobMsAvg: get("backdrop.jobs") > 0 ? round(get("backdrop.jobMs") / get("backdrop.jobs"), 0) : null,
+      measured: get("backdrop.measured"),
+      failed: get("backdrop.failed"),
+      skipped: get("backdrop.skipped"),
+      waitingPeak: waitingPeak.peak,
+    },
     db: {
       mb: typeof lastG.dbMb === "number" ? lastG.dbMb : null,
       walMb: typeof lastG.dbWalMb === "number" ? lastG.dbWalMb : null,
@@ -470,6 +499,10 @@ export function summarize(samples: Sample[]): Digest {
   L.push(
     `db: ${db.mb === null ? "off" : `${fmt(db.mb)} MB`}${db.mbPerDay === null ? "" : `, ${db.mbPerDay >= 0 ? "+" : ""}${fmt(db.mbPerDay)} MB/day`}; ${db.writeTx} write tx (${fmt(db.writeTxCpuPct)}% of wall${db.writeTxMaxMs === null ? "" : `, longest ${fmt(db.writeTxMaxMs)} ms`}), ${db.backfills} backfills (${db.backfillRecords} records), ${db.reconciles} reconciles`,
   );
+  const bd = digest.backdrop;
+  L.push(
+    `backdrop picker: ${bd.jobs} jobs (${bd.jobMsAvg === null ? "none run" : `${fmt(bd.jobMsAvg)} ms avg`}), ${fmt(bd.stepMs)} ms of maths (${fmt(bd.stepCpuPct)}% of wall${bd.stepMaxMs === null ? "" : `, longest step ${fmt(bd.stepMaxMs)} ms`}); ${bd.measured} measured, ${bd.failed} failed, ${bd.skipped} skipped; queue peak ${bd.waitingPeak ?? 0} waiting`,
+  );
   const au = digest.auth;
   const nonZero = (r: Record<string, number>) =>
     Object.entries(r).filter(([, n]) => n > 0).map(([k, n]) => `${k} ${n}`).join(", ") || "none";
@@ -516,6 +549,9 @@ export const SERIES_FIELDS = [
   "elP99Ms",
   "elMaxMs",
   "appview.writeTxMaxMs",
+  "backdrop.stepMaxMs",
+  "d.backdrop.stepMs",
+  "d.backdrop.jobs",
   "dbMb",
   "d.jetstream.messages",
   "d.jetstream.handleMs",

@@ -88,6 +88,8 @@ Everything the server keeps is under `TVLOG_DATA_DIR`, created with mode 0700; J
 | `tmdb-cache.sqlite` | TMDB responses (no user data, at most 50 MB) | yes |
 | `show-links.sqlite` | cached Wikipedia links per show | yes |
 | `logo-tones.json` | each measured title logo's tone (light / dark), by TMDB file path | yes, measured again |
+| `show-backdrops.json` | the backdrop picker's answer per show and poster (which TMDB backdrop the hero shows, its score, the pick version), by TMDB ids and file paths | yes, measured again (first views show TMDB's default until then) |
+| `season-backdrops.json` | the season art answer per season and air window (the season's own backdrop path, or none) | yes, measured again |
 | `metrics.sqlite` | resource-metrics history (counts and sizes only) | yes |
 | `og-cache/` | drawn link-preview cards | yes |
 | `image-cache/` | Next's optimized posters (in the container, `.next/cache/images` links here; at most 512 MB) | yes |

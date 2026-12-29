@@ -42,6 +42,7 @@ import {
 import { closeUpScoreAsync } from "@/lib/faceCloseUp";
 import { todayIso } from "@/lib/showPages";
 import { pickQueueHealth, runPicker } from "@/lib/pickQueue";
+import { singleton } from "@/lib/singleton";
 
 // A page doesn't wait for a show never measured: it shows TMDB's default
 // and settles in place when the pick is ready (BackdropSettle). Waiting
@@ -65,10 +66,13 @@ const LEGACY_VERSIONS = ["v5", "v4", "v3", "v2"];
 /** The pick: the backdrop path to show instead of the default, or null (the default); `v`, the version that measured it. */
 type Pick = { path: string | null; score: number; closeUp?: number; v?: string };
 
-let store: KeyValueMap<Pick> | null = null;
-const picks = () => (store ??= openKeyValueMap<Pick>("show-backdrops"));
-const inFlight = new Map<string, Promise<Pick | null>>();
-const failedUntil = new Map<string, number>();
+// One per process (singleton): a second copy of this module (another route
+// bundle) must not hold its own copy of the file, or a page would not see an
+// answer /api/backdrop just saved and the two copies would overwrite each
+// other's answers on disk.
+const picks = (): KeyValueMap<Pick> => singleton("__tvlogShowBackdrops", () => openKeyValueMap<Pick>("show-backdrops"));
+const inFlight = singleton("__tvlogShowBackdropsInFlight", () => new Map<string, Promise<Pick | null>>());
+const failedUntil = singleton("__tvlogShowBackdropsFailed", () => new Map<string, number>());
 
 /** The stored answer for a key: this version's or an older one (v absent: from a legacy key). */
 function storedPick(key: string): Pick | undefined {
@@ -84,7 +88,9 @@ function storedPick(key: string): Pick | undefined {
 /**
  * Counts only, for /api/healthz: answers stored, and since the process
  * started how many were measured, failed, missed a first view's wait, and
- * how often an older version's answer was served while re-measuring.
+ * how often an older version's answer was served while re-measuring; the
+ * queue's jobs run, their main-thread maths time (ms, summed over steps) and
+ * wall time (ms) since the start.
  */
 export function backdropPickHealth(): {
   saved: number | null;
@@ -94,6 +100,9 @@ export function backdropPickHealth(): {
   staleServed: number;
   skipped: number;
   backoff: number;
+  jobs: number;
+  stepMs: number;
+  jobMs: number;
   queue: ReturnType<typeof pickQueueHealth>;
 } {
   const size = (picks() as { size?: number }).size;
@@ -106,6 +115,9 @@ export function backdropPickHealth(): {
     staleServed: t["backdrop.staleServed"] ?? 0,
     skipped: t["backdrop.skipped"] ?? 0,
     backoff: t["backdrop.backoff"] ?? 0,
+    jobs: t["backdrop.jobs"] ?? 0,
+    stepMs: Math.round(t["backdrop.stepMs"] ?? 0),
+    jobMs: Math.round(t["backdrop.jobMs"] ?? 0),
     queue: pickQueueHealth(),
   };
 }

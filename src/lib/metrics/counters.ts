@@ -214,6 +214,9 @@ export const COUNTERS = [
   "backdrop.skipped", // a measurement not queued: MAX_WAITING already waiting (src/lib/pickQueue.ts)
   "backdrop.backoff", // a view inside a failed measurement's backoff: no new attempt
   "backdrop.settleRefused", // /api/backdrop over its per-account rate limit (429)
+  "backdrop.jobs", // measurements run by the queue (src/lib/pickQueue.ts)
+  "backdrop.jobMs", // their wall time (TMDB fetches and pauses included)
+  "backdrop.stepMs", // the maths's main-thread time, summed over its steps (src/lib/artSimilarity.ts runStepsAsync)
   // Link previews (src/lib/preview): signed-out shells and card images
   "preview.shells", // a signed-out GET of a shareable page answered with its preview shell
   "preview.cardHits", // a card served from the on-disk cache
@@ -336,6 +339,7 @@ export function addMsSince(name: CounterName, startMs: MsStart): void {
 export const PEAKS = [
   ...HTTP_GROUPS.map((g) => `http.${g}.maxMs` as const),
   "appview.writeTxMaxMs", // the longest appview write transaction
+  "backdrop.stepMaxMs", // the longest single step of the backdrop maths (it holds the event loop)
 ] as const;
 export type PeakName = (typeof PEAKS)[number];
 

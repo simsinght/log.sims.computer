@@ -25,6 +25,7 @@ import { tiersHealth } from "@/lib/tiers/server";
 import { importQueueHealth, importsRunning } from "@/lib/import/job";
 import { oauthSessionCount, setSessionBackend } from "@/lib/atproto/oauth-store";
 import { passwordSessionCount } from "@/lib/atproto/passwordTokens";
+import { pickQueueHealth } from "@/lib/pickQueue";
 import { recordHttp } from "./counters";
 import { DEFAULT_INTERVAL_MS, createSampler, type Sampler } from "./sampler";
 import { openOrRecreateMetricsStore, type MetricsStore } from "./store";
@@ -134,6 +135,11 @@ function appGauges(): Record<string, number | null | undefined> {
     out["imports.running"] = importsRunning();
     out["imports.guestRunning"] = q.guestImportsRunning;
     out["imports.guestQueued"] = q.guestImportsQueued;
+  });
+  part(() => {
+    const q = pickQueueHealth();
+    out["backdrop.running"] = q.running ? 1 : 0;
+    out["backdrop.waiting"] = q.waiting;
   });
   return out;
 }
