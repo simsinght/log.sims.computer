@@ -11,7 +11,10 @@
  * wide, textless first, then the best voted; up to MAX_TRIED measured; the
  * first that isn't the season poster's own art, isn't a one-face close-up
  * (the show pick's tests, src/lib/artSimilarity.ts) and isn't mostly
- * black where the hero shows it (darkShare) is the
+ * black where the hero shows it (darkShare) is the season's backdrop; once
+ * a candidate has been passed over as a repeat of the season poster, later
+ * ones must be supported key art (supportedAfterRepeat), so the pick never
+ * digs down to a lesser image. That is the
  * season's backdrop. None (an older season from before backdrops were
  * uploaded with dates, nothing that passes): null, and the page keeps
  * today's choice (src/lib/showBackdrop.ts).
@@ -33,7 +36,7 @@ import { count } from "@/lib/metrics/counters";
 import { artSimilarityAsync, CLOSE_UP_THRESHOLD, SAME_ART_THRESHOLD, type Pixels } from "@/lib/artSimilarity";
 import { closeUpScoreAsync } from "@/lib/faceCloseUp";
 import { todayIso } from "@/lib/showPages";
-import { changeLogSpans, seasonWindow } from "@/lib/seasonWindow";
+import { changeLogSpans, seasonWindow, supportedAfterRepeat } from "@/lib/seasonWindow";
 
 const PICK_BUDGET_MS = 1000;
 const FETCH_TIMEOUT_MS = 4000;
@@ -91,10 +94,16 @@ async function measure(show: ShowIn, posterPath: string, window: { start: string
     if (candidates.length === 0) return { path: null, v: VERSION };
     const poster = await pixels(posterPath, "w185");
     if (!poster) return null;
+    let passedRepeat = false;
     for (const c of candidates) {
+      // Past a poster repeat, only supported key art (supportedAfterRepeat).
+      if (passedRepeat && !supportedAfterRepeat(c)) continue;
       const img = await pixels(c.filePath, "w300");
       if (!img) continue;
-      if ((await artSimilarityAsync(poster, img)) >= SAME_ART_THRESHOLD) continue;
+      if ((await artSimilarityAsync(poster, img)) >= SAME_ART_THRESHOLD) {
+        passedRepeat = true;
+        continue;
+      }
       if ((await closeUpScoreAsync(img)) >= CLOSE_UP_THRESHOLD) continue;
       if (darkShare(img) >= MAX_DARK) continue;
       return { path: c.filePath, v: VERSION };

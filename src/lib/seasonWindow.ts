@@ -25,3 +25,16 @@ export function changeLogSpans(window: { start: string; end: string }): [string,
   }
   return out;
 }
+
+/**
+ * Once a season's leading candidate has been passed over as a repeat of the
+ * season poster, a later candidate is taken only if it is supported key art
+ * in its own right: at least one vote, and a vote average of at least 1 out
+ * of 10 (below that its voters marked it down). Otherwise the page keeps
+ * today's choice rather than dig down to a lesser image (Atlanta S4: past
+ * its key art, which repeats the poster, the next passing image is a scene
+ * grab rated 0.9 by 7 voters).
+ */
+export function supportedAfterRepeat(c: { voteCount: number; voteAverage: number }): boolean {
+  return c.voteCount >= 1 && c.voteAverage >= 1;
+}
