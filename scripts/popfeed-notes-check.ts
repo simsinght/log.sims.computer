@@ -22,6 +22,10 @@
  *    precision, left out when tvlog has a log of that episode the same day,
  *    season/show logs left out; day-only entries make no binge badge
  *    (plausibleSpan); the switch hides them;
+ *  - a Popfeed-only author's profile: Recently watched from their dated
+ *    logs (episode/season logs as season cards, show logs as show cards,
+ *    never from a review), their notes at every level, their History only
+ *    when they have dated episode logs, nothing for a hidden author;
  *  - the backfill: discovery merges the three collections, resumes where it
  *    stopped, removes rows for records a repo no longer has.
  *
@@ -222,6 +226,51 @@ const day = (d: number) => Date.UTC(2026, 11, d, 12);
 check("five day-only logs on one day: no pace, no binge (plausibleSpan null)", plausibleSpan([day(20), day(20), day(20), day(20), day(20)], 45) === null);
 check("day-only logs on separate days time at day resolution", plausibleSpan([day(20), day(21), day(22)], 45) === 2 * 86_400_000);
 check("the merge reads each arm's index (did pushed down)", hs.explain(`SELECT * FROM (${(await import("../src/lib/appview/watchesStore.ts")).HISTORY_WATCHES}) WHERE did = ? ORDER BY watched_ms DESC LIMIT 5`, P).some((d) => /^SEARCH p USING/.test(d)));
+
+// --- a Popfeed-only author's profile -------------------------------------------------------
+console.log("profile");
+{
+  // No network here: TMDB titles fail fast and rows say what they are on without them.
+  globalThis.fetch = (async () => {
+    throw new Error("offline");
+  }) as typeof fetch;
+  const ps = openStore(":memory:");
+  (globalThis as Record<string, unknown>).__tvlogFakeStore = ps;
+  const Q = "did:plc:qqqqqqqqqqqqqqqqqqqqqqqq";
+  const E = "did:plc:eeeeeeeeeeeeeeeeeeeeeeee";
+  const ap = (did: string, c: string, rkey: string, v: unknown) => ingest.applyPopfeedRecord(ps, did, c, rkey, "c", v, NOW);
+  ap(Q, pf.POPFEED_REVIEW, "3q1", show({ text: "show-level", rating: 8 }));
+  ap(Q, pf.POPFEED_REVIEW, "3q2", season({ text: "season-level", rating: 7 }));
+  ap(Q, pf.POPFEED_NOTE, "3q3", ep({ text: "episode-level", containsSpoilers: true }));
+  ap(Q, pf.POPFEED_LOG, "3ql1", epLog(1, 1, "2026-12-20"));
+  ap(Q, pf.POPFEED_LOG, "3ql2", { creativeWorkType: "tv_season", identifiers: { tmdbTvSeriesId: "1396", seasonNumber: 2 }, experiencedOn: "2026-12-22" });
+  ap(Q, pf.POPFEED_LOG, "3ql3", { creativeWorkType: "tv_show", identifiers: { tmdbId: "4556" }, experiencedOn: "2026-12-23" });
+  const person = await import("../src/lib/social/person.ts");
+  const rec = person.popfeedRecent(Q);
+  check(
+    "Recently watched from their logs: a show card, a season card, the episode's season, newest first",
+    JSON.stringify(rec.keys.map((k) => `${k.tmdbId}:${k.show ? "show" : k.season}`)) === JSON.stringify(["4556:show", "1396:2", "1396:1"]) && rec.episodeLogs,
+    rec,
+  );
+  check("their reviews are never watches (no card from a review alone)", person.popfeedRecent(E).keys.length === 0);
+  check(
+    "tvlog's own cards merge with them, each once, newest first",
+    JSON.stringify(person.mergeRecent([{ tmdbId: 1396, season: 1, watchedAt: "2026-12-27T00:00:00.000Z" }], rec.keys).map((k) => `${k.tmdbId}:${k.show ? "show" : k.season}`)) ===
+      JSON.stringify(["1396:1", "4556:show", "1396:2"]),
+  );
+  const notes = await nh.personPopfeedNotes(Q, { limit: 30 });
+  check("their notes, every level, newest first; spoiler flagged with its text", notes.total === 3 && notes.items.length === 3 && notes.items.every((n) => n.text !== "") && notes.items.some((n) => n.spoiler === true), notes.items.map((n) => n.label));
+  check("labels say what each is on", notes.items.some((n) => /Season 1$/.test(n.label ?? "")) && notes.items.some((n) => /S1 · E4$/.test(n.label ?? "")));
+  check("someone with nothing: no notes", (await nh.personPopfeedNotes(E, { limit: 3 })).total === 0);
+  const readers = await import("../src/lib/appview/readers.ts");
+  check("their History opens from the index (dated episode logs), not for someone without", readers.publicHistoryStore(Q) === ps && readers.publicHistoryStore(E) === null);
+  const hist = await readers.publicHistoryPage(ps, Q);
+  check("their History lists the dated episode log only (no season/show rows, no review)", hist.entries.length === 1 && hist.entries[0].season === 1 && hist.entries[0].episode === 1, hist.entries.length);
+  process.env.TVLOG_HIDDEN_DIDS = Q;
+  check("a hidden author's profile shows none of it", person.popfeedRecent(Q).keys.length === 0 && (await nh.personPopfeedNotes(Q, { limit: 3 })).total === 0 && readers.publicHistoryStore(Q) === null);
+  delete process.env.TVLOG_HIDDEN_DIDS;
+  (globalThis as Record<string, unknown>).__tvlogFakeStore = st;
+}
 
 // --- backfill ---------------------------------------------------------------------------
 console.log("backfill");

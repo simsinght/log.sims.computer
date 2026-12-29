@@ -72,6 +72,8 @@ import { watchingCutoffMs, watchlistAddsSinceMs } from "@/lib/watchingRank";
 import { getStore, indexReadiness, noteIndexReadFailure, readyListStore, readyStore } from "./service";
 import { withPopfeedHistory } from "./withSources";
 import { POPFEED_LOG } from "@/lib/sources/popfeedNotes";
+import { popfeedReadOn } from "@/lib/sources/read";
+import { hiddenDids } from "@/lib/sources/popfeedIngest";
 import { overlayFriendsNotes, overlayNotes } from "@/lib/atproto/privateNotes";
 import { ownFriendsNotesFor } from "@/lib/friendsNotes/server";
 import { privateNotesFor } from "@/lib/privateNotesIndex";
@@ -578,6 +580,10 @@ export function publicHistoryStore(did: string, continuing = false): Store | nul
   try {
     const store = getStore();
     const acct = store?.getAccount(did);
+    // Someone never signed in here whose dated Popfeed episode logs the
+    // index holds: their History is those (withPopfeedHistory; they have no
+    // tvlog diary here to wait for).
+    if (store && !acct && popfeedReadOn() && !hiddenDids().has(did) && store.hasPopfeedEpisodeLogs(did)) return store;
     if (!store || !acct || acct.routing !== "public") return null;
     if (continuing) return acct.backfillCompletedAt ? store : null;
     return indexReadiness(did).ready ? store : null;

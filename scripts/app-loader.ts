@@ -40,6 +40,7 @@ const STUBS: Record<string, string> = {
   ),
   "@/lib/tiers/server": stub(
     `export const SLOW_DOWN_MESSAGE = "slow down";
+     export async function takeGuestProfileRead() { return true; }
      export async function takeGuestLookup() { return globalThis.__tvlogGuestLookup ? globalThis.__tvlogGuestLookup() : true; }
      export function tierFor() { return globalThis.__tvlogFakeTier ?? "friend"; }`,
   ),

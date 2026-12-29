@@ -250,6 +250,22 @@ export function popfeedStore(q: Q, tx: Tx, bump: (did: string) => void) {
       return r ? toNote(r) : null;
     },
 
+    /**
+     * `did`'s dated logs at every level, newest day first, at most `limit`
+     * rows (a profile's Recently watched: episode and season logs as season
+     * cards, show logs as show cards). Index only.
+     */
+    popfeedRecentLogs(did: string, limit: number): { tmdbId: number; season: number | null; episode: number | null; dayMs: number }[] {
+      return (
+        q(`SELECT tmdb_id, season, episode, day_ms FROM pf_logs WHERE did = ? ORDER BY day_ms DESC, rkey DESC LIMIT ?`).all(did, limit) as {
+          tmdb_id: string;
+          season: number | null;
+          episode: number | null;
+          day_ms: number;
+        }[]
+      ).map((r) => ({ tmdbId: Number(r.tmdb_id), season: r.season ?? null, episode: r.episode ?? null, dayMs: r.day_ms }));
+    },
+
     /** Every account with a note here (warming their profiles after a backfill). */
     popfeedNoteAuthors(): string[] {
       return (q("SELECT DISTINCT did FROM pf_notes").all() as { did: string }[]).map((r) => r.did);
