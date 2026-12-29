@@ -214,7 +214,9 @@ export default function NextUpTile(p: TileProps) {
         </div>
         {link(
           <EpisodeLine label={label} name={episodeName} quiet={upcoming} className="text-xs text-gray-300" />,
-          "mt-1.5 block px-0.5",
+          // 10px more under the line than the grid's own 12px gap gives: the
+          // next row (or the page's end) sits clear of the text.
+          "mt-1.5 mb-2.5 block px-0.5",
         )}
       </>
     );

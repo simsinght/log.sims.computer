@@ -4,10 +4,19 @@
  * the background at most HOME_LOGO_JOBS (2) at once with at most 24
  * waiting, each show once, and a later view has the logo. TMDB stubbed (a
  * slow images answer, one light PNG logo per show), sharp real. No network.
- * Run: node scripts/home-logo-check.ts.
+ * The picks are kept across restarts (<data dir>/home-logos.json, the
+ * durable store), "no logo" answers too, asked again after 6 h; loading the
+ * file is timed. Run: node scripts/home-logo-check.ts.
  */
 import "./app-loader.ts";
 import { createRequire } from "node:module";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+// After the loader (it unsets it): a temporary data directory for the store.
+const DATA = fs.mkdtempSync(path.join(os.tmpdir(), "home-logo-check-"));
+process.env.TVLOG_DATA_DIR = DATA;
 
 let failures = 0;
 function check(name: string, cond: boolean, detail?: unknown): void {
@@ -37,6 +46,7 @@ globalThis.fetch = (async (input: string | URL) => {
   if (m) return json({ id: Number(m[1]), name: `Show ${m[1]}`, original_language: "en", poster_path: "/p.jpg" });
   m = /^\/tv\/(\d+)\/images$/.exec(p);
   if (m) {
+    if (m[1] === "500") return json({ logos: [], posters: [], backdrops: [] });
     running++;
     most = Math.max(most, running);
     await sleep(60);
@@ -71,6 +81,63 @@ console.log("bounded background work");
   await sleep(500);
   check("…and picked then", peekShowLogo(129)?.url.endsWith("/w500/logo129.png") === true);
 }
+
+console.log("kept across restarts (durable store)");
+{
+  const { flushPendingWritesSync } = await import("../src/lib/durableStore.ts");
+  peekShowLogo(500); // a show with no logo at all
+  await sleep(300);
+  check("no logo: null (the text title)", peekShowLogo(500) === null);
+  flushPendingWritesSync();
+  const file = path.join(DATA, "home-logos.json");
+  const saved = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, { p?: string; r?: number; at: number }>;
+  check(
+    "the picks are on disk, compact: logos (file path, ratio) and 'no logo' answers",
+    saved["100"]?.p === "/logo100.png" && saved["100"]?.r === 4 && saved["500"]?.p === undefined && Object.keys(saved).length >= 27,
+    [saved["100"], saved["500"], Object.keys(saved).length],
+  );
+
+  // A restart: the module's singletons gone, the file read again.
+  const g = globalThis as Record<string, unknown>;
+  delete g.__tvlogHomeLogos;
+  delete g.__tvlogHomeLogosMemory;
+  const before = asked.size;
+  const askedImages = () => [...asked.keys()].filter((k) => /\/images$/.test(k)).reduce((n, k) => n + (asked.get(k) ?? 0), 0);
+  const imagesBefore = askedImages();
+  const t0 = performance.now();
+  const again = peekShowLogo(100);
+  const loadMs = performance.now() - t0;
+  check("after a restart the logo is there at once, from the file", again?.url.endsWith("/w500/logo100.png") === true, again);
+  check("…and a stored 'no logo' answer too (nothing asked of TMDB)", peekShowLogo(500) === null);
+  await sleep(200);
+  check("…no pick ran again", askedImages() === imagesBefore, [before, asked.size]);
+  console.log(`  (loading ${Object.keys(saved).length} stored picks: ${loadMs.toFixed(2)} ms)`);
+
+  // A "no logo" answer older than 6 h is asked again (show 501: it has one now).
+  delete g.__tvlogHomeLogos;
+  delete g.__tvlogHomeLogosMemory;
+  fs.writeFileSync(file, JSON.stringify({ ...saved, "501": { at: Date.now() - 7 * 3600_000 }, "502": { at: Date.now() - 3600_000 } }));
+  check("a 'no logo' answer past 6 h: null now, asked again", peekShowLogo(501) === null);
+  check("…one within 6 h: not asked", peekShowLogo(502) === null);
+  await sleep(300);
+  check("…and the new answer is there", peekShowLogo(501)?.url.endsWith("/w500/logo501.png") === true && !asked.has("/tv/502/images"));
+
+  // A full store (5,000 picks) loads in a few milliseconds.
+  delete g.__tvlogHomeLogos;
+  delete g.__tvlogHomeLogosMemory;
+  const big: Record<string, unknown> = {};
+  for (let i = 0; i < 5000; i++) {
+    big[String(200000 + i)] = { p: `/${"x".repeat(27)}${i}.png`, r: 3.123, at: Date.now() };
+  }
+  fs.writeFileSync(file, JSON.stringify(big));
+  const t1 = performance.now();
+  peekShowLogo(200001);
+  const bigMs = performance.now() - t1;
+  console.log(`  (loading 5,000 stored picks: ${bigMs.toFixed(2)} ms; x15 ~ ${(bigMs * 15).toFixed(0)} ms)`);
+  check("a full store loads well under 200 ms even at 15x", bigMs * 15 < 200, bigMs);
+  flushPendingWritesSync();
+}
+fs.rmSync(DATA, { recursive: true, force: true });
 
 if (failures > 0) {
   console.log(`\n${failures} check(s) FAILED`);

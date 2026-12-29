@@ -185,7 +185,7 @@ function WatchingCard({
 }
 
 /** The Next up tiles' look ("now": the card before the redesign). */
-export const NEXT_UP_TILES: TileVariant = "a";
+export const NEXT_UP_TILES: TileVariant = "c";
 
 const EMPTY_LINKS = { watchlist: "/watchlist", trakt: "/settings" } as const;
 
