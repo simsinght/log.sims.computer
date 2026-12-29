@@ -30,11 +30,15 @@ export const POPFEED_MIGRATION = `
     revisit INTEGER NOT NULL,
     log_rkey TEXT,
     created_ms INTEGER NOT NULL,
+    w_ms INTEGER NOT NULL,
+    w_at TEXT NOT NULL,
+    w_prec TEXT,
     indexed_ms INTEGER NOT NULL,
     PRIMARY KEY (did, collection, rkey)
   ) WITHOUT ROWID;
   CREATE INDEX IF NOT EXISTS pf_notes_by_subject ON pf_notes (tmdb_id, season, episode);
   CREATE INDEX IF NOT EXISTS pf_notes_by_rkey ON pf_notes (did, rkey);
+  CREATE INDEX IF NOT EXISTS pf_notes_by_author ON pf_notes (did, tmdb_id, season, episode);
 
   CREATE TABLE IF NOT EXISTS pf_logs (
     did TEXT NOT NULL,
@@ -126,14 +130,16 @@ export function popfeedStore(q: Q, tx: Tx, bump: (did: string) => void) {
         | undefined;
       if (prev && prev.cid === cid && cid !== "") return "unchanged";
       q(
-        `INSERT INTO pf_notes (did, collection, rkey, cid, tmdb_id, season, episode, text, rating, spoiler, revisit, log_rkey, created_ms, indexed_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO pf_notes (did, collection, rkey, cid, tmdb_id, season, episode, text, rating, spoiler, revisit, log_rkey, created_ms, w_ms, w_at, w_prec, indexed_ms)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (did, collection, rkey) DO UPDATE SET cid = excluded.cid, tmdb_id = excluded.tmdb_id, season = excluded.season,
            episode = excluded.episode, text = excluded.text, rating = excluded.rating, spoiler = excluded.spoiler,
-           revisit = excluded.revisit, log_rkey = excluded.log_rkey, created_ms = excluded.created_ms, indexed_ms = excluded.indexed_ms`,
+           revisit = excluded.revisit, log_rkey = excluded.log_rkey, created_ms = excluded.created_ms,
+           w_ms = excluded.w_ms, w_at = excluded.w_at, w_prec = excluded.w_prec, indexed_ms = excluded.indexed_ms`,
       ).run(
         did, collection, rkey, cid, row.tmdbId, row.season, row.episode, row.text, row.rating,
-        row.spoiler ? 1 : 0, row.revisit ? 1 : 0, row.logRkey, row.createdMs, nowMs,
+        row.spoiler ? 1 : 0, row.revisit ? 1 : 0, row.logRkey, row.createdMs,
+        row.historyAt.ms, row.historyAt.at, row.historyAt.precision, nowMs,
       );
       bump(did);
       return prev ? "updated" : "inserted";
@@ -202,7 +208,8 @@ export function popfeedStore(q: Q, tx: Tx, bump: (did: string) => void) {
       limit: number,
       audience: "all" | "following",
     ): PopfeedNoteFull[] {
-      const parts = ["n.tmdb_id = ?"];
+      // A bare rating (no text) is never a note.
+      const parts = ["n.tmdb_id = ?", "n.text != ''"];
       const args: (string | number)[] = [where.tmdbId];
       if (where.season !== undefined) {
         parts.push("n.season = ?");
@@ -225,7 +232,7 @@ export function popfeedStore(q: Q, tx: Tx, bump: (did: string) => void) {
 
     /** `did`'s own notes, optionally on one show / season / episode, newest first. */
     popfeedNotesBy(did: string, where?: { tmdbId: number; season?: number; episode?: number }): PopfeedNoteFull[] {
-      const parts = ["n.did = ?"];
+      const parts = ["n.did = ?", "n.text != ''"];
       const args: (string | number)[] = [did];
       if (where) {
         parts.push("n.tmdb_id = ?");
@@ -244,43 +251,52 @@ export function popfeedStore(q: Q, tx: Tx, bump: (did: string) => void) {
 
     /** One note by its author and record key (a review before a note of the same key), or null. */
     popfeedNote(did: string, rkey: string): PopfeedNoteFull | null {
-      const r = q(`SELECT ${NOTE_COLS} WHERE n.did = ? AND n.rkey = ? ORDER BY n.collection DESC LIMIT 1`).get(did, rkey) as
+      const r = q(`SELECT ${NOTE_COLS} WHERE n.did = ? AND n.rkey = ? AND n.text != '' ORDER BY n.collection DESC LIMIT 1`).get(did, rkey) as
         | NoteSqlRow
         | undefined;
       return r ? toNote(r) : null;
     },
 
     /**
-     * `did`'s dated logs at every level, newest day first, at most `limit`
-     * rows (a profile's Recently watched: episode and season logs as season
-     * cards, show logs as show cards). Index only.
+     * `did`'s Popfeed ratings of shows and seasons as tvlog rating keys
+     * ("<id>", "<id>-s<n>") -> 1-10, the latest review of each (a rating of
+     * 0 is none): History rows' stars where tvlog has no rating.
      */
-    popfeedRecentLogs(did: string, limit: number): { tmdbId: number; season: number | null; episode: number | null; dayMs: number }[] {
-      return (
-        q(`SELECT tmdb_id, season, episode, day_ms FROM pf_logs WHERE did = ? ORDER BY day_ms DESC, rkey DESC LIMIT ?`).all(did, limit) as {
-          tmdb_id: string;
-          season: number | null;
-          episode: number | null;
-          day_ms: number;
-        }[]
-      ).map((r) => ({ tmdbId: Number(r.tmdb_id), season: r.season ?? null, episode: r.episode ?? null, dayMs: r.day_ms }));
+    popfeedRatingValues(did: string): Map<string, number> {
+      const rows = q(
+        `SELECT tmdb_id, season, rating FROM pf_notes
+          WHERE did = ? AND collection = '${POPFEED_REVIEW}' AND episode IS NULL AND rating IS NOT NULL
+          ORDER BY created_ms`,
+      ).all(did) as { tmdb_id: number; season: number | null; rating: number }[];
+      const out = new Map<string, number>();
+      for (const r of rows) out.set(r.season === null ? String(r.tmdb_id) : `${r.tmdb_id}-s${r.season}`, r.rating);
+      return out;
     },
 
     /** Every account with a note here (warming their profiles after a backfill). */
     popfeedNoteAuthors(): string[] {
-      return (q("SELECT DISTINCT did FROM pf_notes").all() as { did: string }[]).map((r) => r.did);
+      return (q("SELECT DISTINCT did FROM pf_notes WHERE text != ''").all() as { did: string }[]).map((r) => r.did);
     },
 
-    /** Whether `did` has any Popfeed episode log here (History reads its merged view only then). */
+    /** Whether `did` has any Popfeed episode log here. */
     hasPopfeedEpisodeLogs(did: string): boolean {
       return q("SELECT 1 FROM pf_logs WHERE did = ? AND episode IS NOT NULL LIMIT 1").get(did) !== undefined;
     },
 
+    /** Whether `did` has any Popfeed log, review or note here (History reads its merged view only then). */
+    hasPopfeedHistory(did: string): boolean {
+      return (
+        q("SELECT 1 FROM pf_logs WHERE did = ? LIMIT 1").get(did) !== undefined ||
+        q("SELECT 1 FROM pf_notes WHERE did = ? LIMIT 1").get(did) !== undefined
+      );
+    },
+
     /** Counts only: healthz, metrics, the backfill's summary. */
-    popfeedCounts(): { notes: number; notesWithLog: number; logs: number; episodeLogs: number; authors: number } {
+    popfeedCounts(): { notes: number; bareRatings: number; notesWithLog: number; logs: number; episodeLogs: number; authors: number } {
       const n = (sql: string) => (q(sql).get() as { n: number }).n;
       return {
-        notes: n("SELECT COUNT(*) AS n FROM pf_notes"),
+        notes: n("SELECT COUNT(*) AS n FROM pf_notes WHERE text != ''"),
+        bareRatings: n("SELECT COUNT(*) AS n FROM pf_notes WHERE text = ''"),
         notesWithLog: n("SELECT COUNT(*) AS n FROM pf_notes WHERE log_rkey IS NOT NULL"),
         logs: n("SELECT COUNT(*) AS n FROM pf_logs"),
         episodeLogs: n("SELECT COUNT(*) AS n FROM pf_logs WHERE episode IS NOT NULL"),

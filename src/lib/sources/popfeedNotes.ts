@@ -93,6 +93,8 @@ export function popfeedSubject(value: unknown): PopfeedSubject | null {
 
 export interface PopfeedNoteRow extends PopfeedSubject {
   kind: "review" | "note";
+  // "" for a review without text (a bare rating): kept as evidence of
+  // watching (History), never shown as a note.
   text: string;
   // The review's stars, 1-10 (0 and absent: none). Not shown on note rows
   // (tvlog's notes carry none); kept for a later use.
@@ -103,6 +105,23 @@ export interface PopfeedNoteRow extends PopfeedSubject {
   // (logUri), when it is one; its day is the date the note shows.
   logRkey: string | null;
   createdMs: number;
+  // As a History entry (src/lib/appview/watchesStore.ts HISTORY_WATCHES),
+  // when no log of the author's dates the same thing: see historyDate.
+  historyAt: { ms: number; at: string; precision: "day" | null };
+}
+
+/**
+ * A review's or note's date as a History entry: its createdAt's day (noon
+ * UTC, day precision), however late that was (people check things off long
+ * after watching, in every app; tvlog doesn't police its own logs either);
+ * undated only without one. Its linked log's day wins (that log is the
+ * entry: HISTORY_WATCHES).
+ */
+export function historyDate(createdMs: number): { ms: number; at: string; precision: "day" | null } {
+  if (!(createdMs > 0)) return { ms: 0, at: "", precision: null };
+  const d = new Date(createdMs);
+  const ms = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 12);
+  return { ms, at: new Date(ms).toISOString(), precision: "day" };
 }
 
 /** The rkey of `uri` when it is `did`'s own record in `collection`, else null. */
@@ -122,8 +141,10 @@ function cleanText(v: unknown): string {
 }
 
 /**
- * A review or note as a tvlog note row, or null when it isn't one: not TV,
- * no show, or no text (a bare rating is not a note).
+ * A review or note as a row, or null when it isn't kept: not TV, no show,
+ * or a note without text. A review without text (a bare rating) is kept:
+ * it is evidence of watching (History), never a note (every note read
+ * requires text).
  */
 export function derivePopfeedNote(did: string, collection: string, value: unknown): PopfeedNoteRow | null {
   if (collection !== POPFEED_REVIEW && collection !== POPFEED_NOTE) return null;
@@ -131,7 +152,7 @@ export function derivePopfeedNote(did: string, collection: string, value: unknow
   const subject = popfeedSubject(value);
   if (!subject) return null;
   const text = cleanText(value.text);
-  if (!text) return null;
+  if (!text && collection !== POPFEED_REVIEW) return null;
   const r = value.rating;
   const rating = collection === POPFEED_REVIEW && typeof r === "number" && Number.isInteger(r) && r >= 1 && r <= 10 ? r : null;
   const created = typeof value.createdAt === "string" ? Date.parse(value.createdAt) : NaN;
@@ -144,6 +165,7 @@ export function derivePopfeedNote(did: string, collection: string, value: unknow
     revisit: value.isRevisit === true,
     logRkey: collection === POPFEED_REVIEW ? ownRkey(value.logUri, did, POPFEED_LOG) : null,
     createdMs: Number.isFinite(created) && created > 0 ? created : 0,
+    historyAt: historyDate(Number.isFinite(created) && created > 0 ? created : 0),
   };
 }
 

@@ -80,7 +80,7 @@ export function withPopfeedHistory(store: Store, did: string): Store {
     if (d !== did) return false;
     if (has === null) {
       try {
-        has = store.hasPopfeedEpisodeLogs(did);
+        has = store.hasPopfeedHistory(did);
       } catch {
         has = false;
       }

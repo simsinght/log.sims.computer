@@ -67,8 +67,6 @@ import { singleton } from "@/lib/singleton";
 import { ttlCache } from "@/lib/ttlCache";
 import { HISTORY_PAGE_SIZE, historyEntries, type HistoryPage } from "@/lib/history";
 import { isFilterActive, type HistoryFilter } from "@/lib/historyFilter";
-import { personPopfeedNotes } from "@/lib/notesHere";
-import type { HereNote } from "@/lib/notesHereCore";
 import { popfeedReadOn } from "@/lib/sources/read";
 import { hiddenDids } from "@/lib/sources/popfeedIngest";
 
@@ -104,8 +102,6 @@ export interface PersonView {
   recent: RecentSeason[];
   lists: CustomList[];
   favorites: Favorite[];
-  /** Their Popfeed reviews and notes with text (the first few, and how many). */
-  notes: { items: HereNote[]; total: number };
   /** Whether their History page has rows (tvlog logs, or dated Popfeed episode logs). */
   history: boolean;
 }
@@ -287,33 +283,37 @@ export async function personFavoriteSections(
   return { ok: true, sections: sectionsOf(all, limits) };
 }
 
-/** Notes a profile shows before "See all". */
-export const PROFILE_NOTES_ROWS = 3;
-
 /**
  * What the index holds of `did`'s Popfeed activity, for their profile (any
  * author, signed in here or not; no network): Recently watched cards from
- * their dated logs (an episode or season log: that season; a show log: the
- * show), newest first, and whether they have dated episode logs (History).
+ * their History's Popfeed rows (dated logs, and what they rated or wrote
+ * about: an episode or season as that season's card, a show as a show
+ * card), newest first, undated last; and whether their History has rows.
  */
-export function popfeedRecent(did: string): { keys: RecentSeasonKey[]; episodeLogs: boolean } {
-  if (!popfeedReadOn() || hiddenDids().has(did)) return { keys: [], episodeLogs: false };
+export function popfeedRecent(did: string): { keys: RecentSeasonKey[]; history: boolean } {
+  if (!popfeedReadOn() || hiddenDids().has(did)) return { keys: [], history: false };
   try {
     const store = getStore();
-    if (!store) return { keys: [], episodeLogs: false };
+    if (!store || !store.hasPopfeedHistory(did)) return { keys: [], history: false };
     const keys: RecentSeasonKey[] = [];
     const seen = new Set<string>();
-    for (const l of store.popfeedRecentLogs(did, 300)) {
-      const show = l.season === null;
-      const k = `${l.tmdbId}:${show ? "show" : l.season}`;
+    for (const r of store.popfeedHistoryRecent(did, 300)) {
+      const show = r.lvl === "w" || r.season === null;
+      const k = `${r.tmdbId}:${show ? "show" : r.season}`;
       if (seen.has(k)) continue;
       seen.add(k);
-      keys.push({ tmdbId: l.tmdbId, season: show ? -1 : (l.season as number), watchedAt: new Date(l.dayMs).toISOString(), watchedAtPrecision: "day", ...(show ? { show: true as const } : {}) });
+      keys.push({
+        tmdbId: r.tmdbId,
+        season: show ? -1 : (r.season as number),
+        watchedAt: r.watchedAt,
+        ...(r.watchedAtPrecision ? { watchedAtPrecision: r.watchedAtPrecision } : {}),
+        ...(show ? { show: true as const } : {}),
+      });
       if (keys.length >= RECENT_ROW_LIMIT) break;
     }
-    return { keys, episodeLogs: store.hasPopfeedEpisodeLogs(did) };
+    return { keys, history: keys.length > 0 };
   } catch {
-    return { keys: [], episodeLogs: false };
+    return { keys: [], history: false };
   }
 }
 
@@ -322,32 +322,30 @@ export function mergeRecent(own: RecentSeasonKey[], more: RecentSeasonKey[]): Re
   if (more.length === 0) return own;
   const key = (k: RecentSeasonKey) => `${k.tmdbId}:${k.show ? "show" : k.season}`;
   const out = new Map<string, RecentSeasonKey>();
-  for (const k of [...own, ...more].sort((a, b) => (a.watchedAt < b.watchedAt ? 1 : a.watchedAt > b.watchedAt ? -1 : 0))) {
+  const order = (a: RecentSeasonKey, b: RecentSeasonKey) =>
+    a.watchedAt === b.watchedAt ? 0 : a.watchedAt === "" ? 1 : b.watchedAt === "" ? -1 : a.watchedAt < b.watchedAt ? 1 : -1;
+  for (const k of [...own, ...more].sort(order)) {
     if (!out.has(key(k))) out.set(key(k), k);
   }
   return [...out.values()].slice(0, RECENT_ROW_LIMIT);
 }
 
-/** personData, with the recent cards' titles and posters (TMDB, under the viewer's own allowance), and their Popfeed notes and logs from the index. */
+/** personData, with the recent cards' titles and posters (TMDB, under the viewer's own allowance), and their Popfeed history from the index. */
 export async function personView(did: string): Promise<PersonResult> {
   const r = await personData(did);
   const pf = popfeedRecent(did);
   // Their tvlog records couldn't be read (their PDS down, a guest out of
   // reads): what the index holds of them still shows, when it holds any.
   const data: PersonData = r.ok ? r.data : { recent: [], lists: [], favorites: [] };
-  const [recent, notes] = await Promise.all([
-    enrichRecentSeasons(mergeRecent(data.recent, pf.keys)),
-    personPopfeedNotes(did, { limit: PROFILE_NOTES_ROWS }),
-  ]);
-  if (!r.ok && recent.length === 0 && notes.total === 0) return r;
+  const recent = await enrichRecentSeasons(mergeRecent(data.recent, pf.keys));
+  if (!r.ok && recent.length === 0) return r;
   return {
     ok: true,
     view: {
       recent,
       lists: data.lists,
       favorites: data.favorites,
-      notes,
-      history: data.recent.length > 0 || pf.episodeLogs,
+      history: data.recent.length > 0 || pf.history,
     },
   };
 }
@@ -422,6 +420,16 @@ function watchRecordsOf(did: string, records: { rkey: string; value: Record<stri
  */
 export function personHistoryIndexed(did: string): boolean {
   return publicHistoryStore(did) !== null;
+}
+
+/** Their History has no Episodes rows (only shows and seasons they rated, noted or logged): it opens on Shows. */
+export function personHistoryEpisodesEmpty(did: string): boolean {
+  try {
+    const store = publicHistoryStore(did);
+    return store !== null && !store.getAccount(did) && !store.popfeedHistoryHasEpisodes(did);
+  } catch {
+    return false;
+  }
 }
 
 /**

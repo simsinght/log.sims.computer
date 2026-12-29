@@ -12,23 +12,58 @@ import { byRkeyDesc, precisionOf, toRaw, type Q, type RawRecord, type Row } from
 import { SAME_DAY_AFTER_MS, SAME_DAY_BEFORE_MS } from "../sources/popfeedNotes.ts";
 
 /**
- * The diary as History reads it when the account has dated Popfeed episode
- * logs (./popfeedStore.ts pf_logs): tvlog's own watches plus those logs at
- * day precision, each left out when tvlog has a log of the same episode on
- * that calendar day (in some timezone: noon - 26 h .. noon + 24 h). Same
- * columns as `watches`, plus pf_json (the log read as an at.stim.tv.log
- * value; NULL on tvlog's own rows). The outer `did = ?` is pushed into both
- * arms, so each reads its own index.
+ * The diary as History reads it when the account has Popfeed records here
+ * (./popfeedStore.ts): three arms with the same columns as `watches`, plus
+ *  - pf_json: the row read as an at.stim.tv.log-shaped value (NULL on
+ *    tvlog's own rows, whose value is their stored record);
+ *  - lvl: 'e' an episode, 's' a season, 'w' a whole show (NULL: a tvlog log
+ *    that names no episode, which History never listed);
+ *  - stat: 1 when the row may count and time in stats (tvlog's episode
+ *    logs, dated Popfeed episode logs), 0 for what is only evidence of
+ *    watching (season/show logs, reviews, notes): never counted, never in a
+ *    pace, binge or "as it aired".
+ * Arms:
+ *  1. tvlog's own watches;
+ *  2. dated Popfeed logs at every level (day precision); an episode log is
+ *     left out when tvlog has a log of that episode on that calendar day in
+ *     some timezone (noon - 26 h .. noon + 24 h);
+ *  3. Popfeed reviews (with or without text) and notes, as "watched it",
+ *     one per subject (the earliest), left out when a log of the author's
+ *     already covers it (its linked log; any tvlog or Popfeed log of that
+ *     episode, of that season, of that show). Dated by
+ *     ../sources/popfeedNotes.ts historyDate (createdAt's day, however
+ *     late; undated without one).
+ * The outer `did = ?` is pushed into each arm, so each reads its own index.
  */
 export const HISTORY_WATCHES = `(
   SELECT did, rkey, tmdb_id, media_type, season, episode, watched_at, watched_ms, rewatch, tags, note, has_note,
-    subject_uri, created_at, watched_precision, NULL AS pf_json FROM watches
+    subject_uri, created_at, watched_precision, NULL AS pf_json,
+    CASE WHEN season IS NOT NULL AND episode IS NOT NULL THEN 'e' END AS lvl, 1 AS stat FROM watches
   UNION ALL
   SELECT p.did, p.rkey, p.tmdb_id, 'tv', p.season, p.episode, p.watched_at, p.day_ms, p.revisit, '[]', NULL, 0,
-    NULL, NULL, 'day', p.json FROM pf_logs p
-   WHERE p.season IS NOT NULL AND p.episode IS NOT NULL
-     AND NOT EXISTS (SELECT 1 FROM watches o WHERE o.did = p.did AND o.tmdb_id = p.tmdb_id AND o.season = p.season
-       AND o.episode = p.episode AND o.watched_ms BETWEEN p.day_ms - ${SAME_DAY_BEFORE_MS} AND p.day_ms + ${SAME_DAY_AFTER_MS})
+    NULL, NULL, 'day', p.json,
+    CASE WHEN p.episode IS NOT NULL THEN 'e' WHEN p.season IS NOT NULL THEN 's' ELSE 'w' END,
+    CASE WHEN p.episode IS NOT NULL THEN 1 ELSE 0 END FROM pf_logs p
+   WHERE (p.season IS NOT NULL OR p.episode IS NULL)
+     AND (p.episode IS NULL OR NOT EXISTS (SELECT 1 FROM watches o WHERE o.did = p.did AND o.tmdb_id = p.tmdb_id AND o.season = p.season
+       AND o.episode = p.episode AND o.watched_ms BETWEEN p.day_ms - ${SAME_DAY_BEFORE_MS} AND p.day_ms + ${SAME_DAY_AFTER_MS}))
+  UNION ALL
+  SELECT r.did, r.rkey, r.tmdb_id, 'tv', r.season, r.episode, r.w_at, r.w_ms, 0, '[]', NULL, 0, NULL, NULL, r.w_prec,
+    json_object('$type', r.collection, 'tmdbId', r.tmdb_id, 'mediaType', 'tv', 'season', r.season, 'episode', r.episode,
+      'watchedAt', NULLIF(r.w_at, ''), 'watchedAtPrecision', r.w_prec),
+    CASE WHEN r.episode IS NOT NULL THEN 'e' WHEN r.season IS NOT NULL THEN 's' ELSE 'w' END, 0
+  FROM (
+    SELECT n.did, n.rkey, n.collection, CAST(n.tmdb_id AS TEXT) AS tmdb_id, n.season, n.episode, n.w_at, n.w_ms, n.w_prec
+    FROM pf_notes n
+    WHERE (n.episode IS NULL OR n.season IS NOT NULL)
+      AND NOT (n.log_rkey IS NOT NULL AND EXISTS (SELECT 1 FROM pf_logs l WHERE l.did = n.did AND l.rkey = n.log_rkey))
+      AND NOT EXISTS (SELECT 1 FROM pf_notes m WHERE m.did = n.did AND m.tmdb_id = n.tmdb_id AND m.season IS n.season
+        AND m.episode IS n.episode AND (m.created_ms < n.created_ms OR (m.created_ms = n.created_ms AND m.collection || m.rkey < n.collection || n.rkey)))
+      AND NOT EXISTS (SELECT 1 FROM watches o WHERE o.did = n.did AND o.tmdb_id = CAST(n.tmdb_id AS TEXT)
+        AND (n.season IS NULL OR o.season = n.season) AND (n.episode IS NULL OR o.episode = n.episode))
+      AND NOT EXISTS (SELECT 1 FROM pf_logs o WHERE o.did = n.did AND o.tmdb_id = CAST(n.tmdb_id AS TEXT)
+        AND (n.season IS NULL OR o.season = n.season) AND (n.episode IS NULL OR o.episode = n.episode))
+  ) r
 )`;
 
 // History's readers pass `sources` (readers.ts historyStore) to read HISTORY_WATCHES.
@@ -279,6 +314,8 @@ export function watchesStore(q: Q) {
       const limit = Math.min(Math.max(Math.trunc(opts.limit) || 1, 1), 500);
       const c = decodeCursor(opts.cursor);
       // With sources, a Popfeed row has no stored record: its value is pf_json, cid "".
+      // The Episodes list takes Popfeed's episode-level rows only.
+      const episodesOnly = opts.sources ? " AND (w.pf_json IS NULL OR w.lvl = 'e')" : "";
       const cols = opts.sources
         ? `w.rkey AS rkey, w.watched_ms AS watched_ms, COALESCE(r.cid, '') AS cid, COALESCE(r.json, w.pf_json) AS json
         FROM ${HISTORY_WATCHES} w LEFT JOIN records r
@@ -289,11 +326,11 @@ export function watchesStore(q: Q) {
       const rows = (
         c
           ? q(
-              `SELECT ${cols} WHERE w.did = ? AND w.media_type = 'tv' AND (w.watched_ms, w.rkey) < (?, ?)
+              `SELECT ${cols} WHERE w.did = ? AND w.media_type = 'tv'${episodesOnly} AND (w.watched_ms, w.rkey) < (?, ?)
                ORDER BY w.watched_ms DESC, w.rkey DESC LIMIT ?`,
             ).all(did, c.ms, c.rkey, limit + 1)
           : q(
-              `SELECT ${cols} WHERE w.did = ? AND w.media_type = 'tv'
+              `SELECT ${cols} WHERE w.did = ? AND w.media_type = 'tv'${episodesOnly}
                ORDER BY w.watched_ms DESC, w.rkey DESC LIMIT ?`,
             ).all(did, limit + 1)
       ) as { rkey: string; watched_ms: number; cid: string; json: string | null }[];
@@ -389,7 +426,7 @@ export function watchesStore(q: Q) {
       const base = `SELECT tmdb_id, MAX(NULLIF(watched_ms, 0)) AS last_ms, watched_at AS last_at,
           watched_precision AS last_precision
         FROM ${from(opts.sources)}
-        WHERE did = ? AND media_type = 'tv' AND season IS NOT NULL AND episode IS NOT NULL
+        WHERE did = ? AND media_type = 'tv' AND ${opts.sources ? "lvl IS NOT NULL" : "season IS NOT NULL AND episode IS NOT NULL"}
           AND tmdb_id GLOB '[1-9]*' AND tmdb_id NOT GLOB '*[^0-9]*'
         GROUP BY tmdb_id`;
       const order = "ORDER BY last_ms IS NULL, last_ms DESC, CAST(tmdb_id AS INTEGER) LIMIT ?";
@@ -438,7 +475,7 @@ export function watchesStore(q: Q) {
       const base = `SELECT tmdb_id, season, MAX(NULLIF(watched_ms, 0)) AS last_ms, watched_at AS last_at,
           watched_precision AS last_precision
         FROM ${from(opts.sources)}
-        WHERE did = ? AND media_type = 'tv' AND season IS NOT NULL AND episode IS NOT NULL
+        WHERE did = ? AND media_type = 'tv' AND ${opts.sources ? "lvl IN ('e', 's')" : "season IS NOT NULL AND episode IS NOT NULL"}
           AND season >= 0
           AND tmdb_id GLOB '[1-9]*' AND tmdb_id NOT GLOB '*[^0-9]*'
         GROUP BY tmdb_id, season`;
@@ -504,7 +541,7 @@ export function watchesStore(q: Q) {
              watched_precision
            FROM ${from(sources)}
            WHERE did = ? AND tmdb_id IN (SELECT value FROM json_each(?))
-             AND media_type = 'tv' AND season IS NOT NULL AND episode IS NOT NULL
+             AND media_type = 'tv' AND season IS NOT NULL AND episode IS NOT NULL${sources ? " AND stat = 1" : ""}
            GROUP BY tmdb_id, season, episode`,
         ).all(did, JSON.stringify(tmdbIds.map(String))) as {
           tmdb_id: string;
@@ -519,6 +556,39 @@ export function watchesStore(q: Q) {
         episode: r.episode,
         firstMs: r.first_ms ?? null,
         firstPrecision: r.first_ms === null || r.first_ms === undefined ? null : precisionOf(r.watched_precision),
+      }));
+    },
+
+    /** Whether `did`'s merged History has an Episodes row from Popfeed. */
+    popfeedHistoryHasEpisodes(did: string): boolean {
+      return q(`SELECT 1 FROM ${HISTORY_WATCHES} WHERE did = ? AND pf_json IS NOT NULL AND lvl = 'e' LIMIT 1`).get(did) !== undefined;
+    },
+
+    /**
+     * `did`'s Popfeed history rows (logs, reviews, notes: HISTORY_WATCHES'
+     * Popfeed arms), newest first, undated last, at most `limit`: a
+     * profile's Recently watched (episode and season rows as season cards,
+     * show rows as show cards).
+     */
+    popfeedHistoryRecent(did: string, limit: number): {
+      tmdbId: number;
+      season: number | null;
+      lvl: "e" | "s" | "w";
+      watchedAt: string;
+      watchedAtPrecision: WatchRow["watchedAtPrecision"];
+    }[] {
+      return (
+        q(
+          `SELECT tmdb_id, season, lvl, watched_at, watched_ms, watched_precision FROM ${HISTORY_WATCHES}
+           WHERE did = ? AND pf_json IS NOT NULL AND lvl IS NOT NULL
+           ORDER BY watched_ms = 0, watched_ms DESC, rkey DESC LIMIT ?`,
+        ).all(did, limit) as { tmdb_id: string; season: number | null; lvl: "e" | "s" | "w"; watched_at: string; watched_ms: number; watched_precision: string | null }[]
+      ).map((r) => ({
+        tmdbId: Number(r.tmdb_id),
+        season: r.season ?? null,
+        lvl: r.lvl,
+        watchedAt: r.watched_ms === 0 ? "" : r.watched_at,
+        watchedAtPrecision: r.watched_ms === 0 ? null : precisionOf(r.watched_precision),
       }));
     },
 
@@ -575,7 +645,7 @@ export function watchesStore(q: Q) {
         q(
           `SELECT rkey, tmdb_id, season, episode, watched_at, watched_ms, watched_precision, note, tags
            FROM ${from(sources)}
-           WHERE did = ? AND media_type = 'tv' AND season IS NOT NULL AND episode IS NOT NULL
+           WHERE did = ? AND media_type = 'tv' AND season IS NOT NULL AND episode IS NOT NULL${sources ? " AND stat = 1" : ""}
            ORDER BY watched_ms DESC, rkey DESC`,
         ).all(did) as {
           rkey: string;

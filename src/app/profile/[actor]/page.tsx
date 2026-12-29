@@ -26,7 +26,6 @@ import { Page } from "@/components/ui/Page";
 import { sectionHeading } from "@/components/ui/headings";
 import { handleAsName } from "@/lib/displayName";
 import { HeldFallback } from "@/components/NavHold";
-import { HereRow } from "@/components/NotesTabs";
 
 export const dynamic = "force-dynamic";
 
@@ -136,31 +135,13 @@ async function Sections({ viewer, actor, canonical }: { viewer: Viewer; actor: A
   if (!r.ok) {
     return <Quiet>{r.reason === "slow-down" ? SLOW_DOWN_MESSAGE : "Couldn't load this profile. Try again in a moment."}</Quiet>;
   }
-  const { recent, lists, favorites, notes, history } = r.view;
+  const { recent, lists, favorites, history } = r.view;
   const friendsOnly = (
     <Suspense fallback={null}>
       <FriendsListsSection viewer={viewer} author={actor.did} canonical={canonical} />
     </Suspense>
   );
-  // Their notes (Popfeed reviews and notes with text, every level): first
-  // when nothing of theirs is dated, else after Recently watched.
-  const notesSection =
-    notes.total > 0 ? (
-      <section aria-labelledby="notes-heading" className="mt-6 sm:mt-8">
-        <div className="mb-1 flex items-center justify-between">
-          <h2 id="notes-heading" className={sectionHeading}>
-            Notes
-          </h2>
-          {notes.total > notes.items.length && <SeeAll href={`${profileHref(canonical)}/notes`} />}
-        </div>
-        <ul className="divide-y divide-gray-800/70">
-          {notes.items.map((it) => (
-            <HereRow key={it.key} it={it} short />
-          ))}
-        </ul>
-      </section>
-    ) : null;
-  if (recent.length === 0 && lists.length === 0 && favorites.length === 0 && notes.total === 0) {
+  if (recent.length === 0 && lists.length === 0 && favorites.length === 0) {
     return (
       <>
         <Quiet>Nothing logged yet.</Quiet>
@@ -170,7 +151,6 @@ async function Sections({ viewer, actor, canonical }: { viewer: Viewer; actor: A
   }
   return (
     <>
-      {recent.length === 0 && notesSection}
       {recent.length > 0 && (
         <section aria-labelledby="recent-heading" className="mt-6 sm:mt-8">
           <div className="mb-3 flex items-center justify-between">
@@ -184,7 +164,6 @@ async function Sections({ viewer, actor, canonical }: { viewer: Viewer; actor: A
           <RecentRow seasons={recent} />
         </section>
       )}
-      {recent.length > 0 && notesSection}
       <FavoritesSection favorites={favorites} seeAllHref={`${profileHref(canonical)}/favorites`} />
       {lists.length > 0 ? (
         <section aria-labelledby="lists-heading" className="mt-8">

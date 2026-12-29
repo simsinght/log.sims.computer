@@ -27,7 +27,7 @@ import { friendName } from "@/lib/friends/feed";
 import { handleAsName } from "@/lib/displayName";
 import { count } from "@/lib/metrics/counters";
 import { getShowDiaryWatches } from "@/lib/showNotes";
-import { getSeasonEpisodes, getShowDetailShared } from "@/lib/tmdb";
+import { getSeasonEpisodes } from "@/lib/tmdb";
 import type { EpisodeWatch } from "@/lib/watchIndex";
 import type { HereNote } from "@/lib/notesHereCore";
 import { ratingRkey } from "@/lib/ratings";
@@ -371,47 +371,3 @@ export async function watchedByHere(viewer: string, where: Where): Promise<{ peo
   }
 }
 
-/** A person's notes page, and their profile's Notes section. */
-export const PERSON_NOTES_PAGE = 30;
-
-/**
- * Someone's Popfeed reviews and notes with text, every level (show, season,
- * episode), newest first: their profile's Notes section and
- * /profile/<actor>/notes. Each row says what it is on ("Show · S1 · E5",
- * "Show · Season 2", "Show"). Index only, plus the show titles (TMDB,
- * shared and cached). Nothing with TVLOG_POPFEED=off or for a hidden account.
- */
-export async function personPopfeedNotes(did: string, opts: { limit: number; offset?: number }): Promise<{ items: HereNote[]; total: number }> {
-  const st = store();
-  if (!st || !popfeedReadOn() || hiddenDids().has(did)) return { items: [], total: 0 };
-  try {
-    const all = st.popfeedNotesBy(did);
-    const page = all.slice(opts.offset ?? 0, (opts.offset ?? 0) + opts.limit);
-    const titles = new Map<number, string>();
-    await Promise.all(
-      [...new Set(page.map((n) => n.tmdbId))].map(async (id) => {
-        const d = await getShowDetailShared(id).catch(() => null);
-        if (d?.title) titles.set(id, d.title);
-      }),
-    );
-    const items: HereNote[] = page.map((n) => {
-      const title = titles.get(n.tmdbId) ?? "";
-      const what = n.season === null ? "" : n.episode === null ? (n.season === 0 ? "Specials" : `Season ${n.season}`) : `S${n.season} · E${n.episode}`;
-      return {
-        key: `${n.did}/${n.rkey}`,
-        author: n.did,
-        rkey: n.rkey,
-        text: n.text,
-        at: new Date(n.atMs).toISOString(),
-        ...(n.dayPrecision ? { atPrecision: "day" as const } : {}),
-        home: "public" as const,
-        label: [title, what].filter(Boolean).join(" · ") || "TV",
-        ...(n.spoiler ? { spoiler: true } : {}),
-      };
-    });
-    return { items, total: all.length };
-  } catch {
-    count("notesHere.publicReadFailures");
-    return { items: [], total: 0 };
-  }
-}

@@ -71,7 +71,7 @@ import {
 import { watchingCutoffMs, watchlistAddsSinceMs } from "@/lib/watchingRank";
 import { getStore, indexReadiness, noteIndexReadFailure, readyListStore, readyStore } from "./service";
 import { withPopfeedHistory } from "./withSources";
-import { POPFEED_LOG } from "@/lib/sources/popfeedNotes";
+const POPFEED_PREFIX = "social.popfeed.";
 import { popfeedReadOn } from "@/lib/sources/read";
 import { hiddenDids } from "@/lib/sources/popfeedIngest";
 import { overlayFriendsNotes, overlayNotes } from "@/lib/atproto/privateNotes";
@@ -130,11 +130,14 @@ function watchUri(did: string, rkey: string): string {
 }
 
 function asWatchRecords(did: string, records: RawRecord[]) {
-  // A Popfeed log merged into History (withPopfeedHistory) keeps its own uri.
+  // A Popfeed log, review or note merged into History (withPopfeedHistory) keeps its own uri.
   return records.flatMap(
     (r) =>
       toWatchRecord({
-        uri: r.cid === "" && r.value.$type === POPFEED_LOG ? `at://${did}/${POPFEED_LOG}/${r.rkey}` : watchUri(did, r.rkey),
+        uri:
+          r.cid === "" && typeof r.value.$type === "string" && r.value.$type.startsWith(POPFEED_PREFIX)
+            ? `at://${did}/${r.value.$type}/${r.rkey}`
+            : watchUri(did, r.rkey),
         value: r.value,
       }) ?? [],
   );
@@ -501,8 +504,15 @@ export function favoritesIndexed(did: string): boolean {
 export function ratingValuesFor(did: string): Map<string, number> {
   const store = getStore();
   try {
-    if (!store || store.getAccount(did)?.ratingsIndexedAt == null) return new Map();
-    return store.ratingValues(did);
+    if (!store) return new Map();
+    const own = store.getAccount(did)?.ratingsIndexedAt == null ? new Map<string, number>() : store.ratingValues(did);
+    // Their Popfeed show and season ratings where tvlog has none (same 1-10 scale; 0 is none).
+    if (!popfeedReadOn() || hiddenDids().has(did)) return own;
+    const pf = store.popfeedRatingValues(did);
+    if (pf.size === 0) return own;
+    const out = new Map(pf);
+    for (const [k, v] of own) out.set(k, v);
+    return out;
   } catch (err) {
     noteIndexReadFailure(err);
     return new Map();
@@ -580,10 +590,10 @@ export function publicHistoryStore(did: string, continuing = false): Store | nul
   try {
     const store = getStore();
     const acct = store?.getAccount(did);
-    // Someone never signed in here whose dated Popfeed episode logs the
+    // Someone never signed in here whose Popfeed logs, ratings or notes the
     // index holds: their History is those (withPopfeedHistory; they have no
     // tvlog diary here to wait for).
-    if (store && !acct && popfeedReadOn() && !hiddenDids().has(did) && store.hasPopfeedEpisodeLogs(did)) return store;
+    if (store && !acct && popfeedReadOn() && !hiddenDids().has(did) && store.hasPopfeedHistory(did)) return store;
     if (!store || !acct || acct.routing !== "public") return null;
     if (continuing) return acct.backfillCompletedAt ? store : null;
     return indexReadiness(did).ready ? store : null;

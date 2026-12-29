@@ -22,10 +22,12 @@
  *    precision, left out when tvlog has a log of that episode the same day,
  *    season/show logs left out; day-only entries make no binge badge
  *    (plausibleSpan); the switch hides them;
- *  - a Popfeed-only author's profile: Recently watched from their dated
- *    logs (episode/season logs as season cards, show logs as show cards,
- *    never from a review), their notes at every level, their History only
- *    when they have dated episode logs, nothing for a hidden author;
+ *  - watch history from ratings and notes: a bare rating is kept but is
+ *    never a note; an episode/season/show review or note is an Episodes /
+ *    Seasons+Shows / Shows row dated by createdAt's day, once per subject,
+ *    left out when a log covers it; never counted in stats; their ratings
+ *    as History's stars; a profile's Recently watched from all of it;
+ *    nothing for a hidden author or with the switch off;
  *  - the backfill: discovery merges the three collections, resumes where it
  *    stopped, removes rows for records a repo no longer has.
  *
@@ -92,8 +94,10 @@ const ep = (extra: Record<string, unknown>) => ({
   createdAt: "2026-12-20T10:00:00.000Z",
   ...extra,
 });
-check("a review without text is not a note", pf.derivePopfeedNote(A, pf.POPFEED_REVIEW, ep({ rating: 8, text: "" })) === null);
-check("whitespace text is no text", pf.derivePopfeedNote(A, pf.POPFEED_REVIEW, ep({ rating: 8, text: "  \n " })) === null);
+check("a review without text (a bare rating) is kept, with no text", pf.derivePopfeedNote(A, pf.POPFEED_REVIEW, ep({ rating: 8, text: "" }))?.text === "");
+check("whitespace text is no text", pf.derivePopfeedNote(A, pf.POPFEED_REVIEW, ep({ rating: 8, text: "  \n " }))?.text === "");
+check("a note without text is dropped", pf.derivePopfeedNote(A, pf.POPFEED_NOTE, ep({ text: "" })) === null);
+check("its History date: createdAt's day, however late", JSON.stringify(pf.historyDate(Date.parse("2014-03-05T23:10:00Z"))) === JSON.stringify({ ms: Date.UTC(2014, 2, 5, 12), at: "2014-03-05T12:00:00.000Z", precision: "day" }) && pf.historyDate(0).precision === null);
 const rv = pf.derivePopfeedNote(A, pf.POPFEED_REVIEW, ep({ rating: 0, text: " Great. ", containsSpoilers: true, logUri: `at://${A}/${pf.POPFEED_LOG}/3abc` }));
 check("a review with text is a note: trimmed, spoiler flag, rating 0 is none, own log key", rv?.text === "Great." && rv.spoiler && rv.rating === null && rv.logRkey === "3abc" && rv.kind === "review");
 check("someone else's logUri is not followed", pf.derivePopfeedNote(A, pf.POPFEED_REVIEW, ep({ text: "x", logUri: `at://${B}/${pf.POPFEED_LOG}/3abc` }))?.logRkey === null);
@@ -116,14 +120,17 @@ const put = (did: string, c: string, rkey: string, cid: string, v: unknown) => i
 check("insert", put(A, pf.POPFEED_REVIEW, "3r1", "c1", ep({ text: "first", rating: 7 })) === "inserted");
 check("same cid again: unchanged (at-least-once delivery)", put(A, pf.POPFEED_REVIEW, "3r1", "c1", ep({ text: "first", rating: 7 })) === "unchanged");
 check("update", put(A, pf.POPFEED_REVIEW, "3r1", "c2", ep({ text: "second", rating: 7 })) === "updated" && st.popfeedNote(A, "3r1")?.text === "second");
-check("an update that empties the text removes the note", put(A, pf.POPFEED_REVIEW, "3r1", "c3", ep({ text: "", rating: 7 })) === "deleted" && st.popfeedNote(A, "3r1") === null);
+check("an update that empties a review's text: no longer a note (a bare rating)", put(A, pf.POPFEED_REVIEW, "3r1", "c3", ep({ text: "", rating: 7 })) === "updated" && st.popfeedNote(A, "3r1") === null);
+put(A, pf.POPFEED_NOTE, "3n1", "c1", ep({ text: "a note" }));
+check("an update that empties a note removes it", put(A, pf.POPFEED_NOTE, "3n1", "c2", ep({ text: "" })) === "deleted" && st.popfeedNote(A, "3n1") === null);
 put(A, pf.POPFEED_REVIEW, "3r1", "c4", ep({ text: "back", rating: 7 }));
 check(
   "a firehose delete removes it",
   ingest.applyPopfeedCommit(st, { did: A, collection: pf.POPFEED_REVIEW, rkey: "3r1", operation: "delete", cid: null, record: null }, NOW) === "deleted" &&
     st.popfeedNote(A, "3r1") === null,
 );
-check("a bare-rating review stores nothing", put(A, pf.POPFEED_REVIEW, "3r2", "c1", ep({ rating: 9 })) === "none" && st.popfeedCounts().notes === 0);
+check("a bare rating is stored, but never as a note", put(A, pf.POPFEED_REVIEW, "3r2", "c1", ep({ rating: 9 })) === "inserted" && st.popfeedCounts().notes === 0 && st.popfeedCounts().bareRatings === 1 && st.popfeedNote(A, "3r2") === null && st.popfeedNotesHere(V, { tmdbId: 1396 }, 20, "all").length === 0);
+st.popfeedDelete(A, pf.POPFEED_REVIEW, "3r2");
 check("a movie stores nothing", put(A, pf.POPFEED_LOG, "3l9", "c1", { creativeWorkType: "movie", identifiers: { tmdbId: "603" }, experiencedOn: "2026-12-01" }) === "none");
 check("another collection is ignored", put(A, "social.popfeed.feed.like", "3x", "c", {}) === "none");
 check("a bad DID or key is dropped", put("nope", pf.POPFEED_NOTE, "3n", "c", ep({ text: "x" })) === "none" && put(A, pf.POPFEED_NOTE, "..", "c", ep({ text: "x" })) === "none");
@@ -227,10 +234,9 @@ check("five day-only logs on one day: no pace, no binge (plausibleSpan null)", p
 check("day-only logs on separate days time at day resolution", plausibleSpan([day(20), day(21), day(22)], 45) === 2 * 86_400_000);
 check("the merge reads each arm's index (did pushed down)", hs.explain(`SELECT * FROM (${(await import("../src/lib/appview/watchesStore.ts")).HISTORY_WATCHES}) WHERE did = ? ORDER BY watched_ms DESC LIMIT 5`, P).some((d) => /^SEARCH p USING/.test(d)));
 
-// --- a Popfeed-only author's profile -------------------------------------------------------
-console.log("profile");
+// --- a Popfeed-only author's profile and History -------------------------------------------
+console.log("profile and history from ratings and notes");
 {
-  // No network here: TMDB titles fail fast and rows say what they are on without them.
   globalThis.fetch = (async () => {
     throw new Error("offline");
   }) as typeof fetch;
@@ -238,37 +244,67 @@ console.log("profile");
   (globalThis as Record<string, unknown>).__tvlogFakeStore = ps;
   const Q = "did:plc:qqqqqqqqqqqqqqqqqqqqqqqq";
   const E = "did:plc:eeeeeeeeeeeeeeeeeeeeeeee";
+  const R = "did:plc:rrrrrrrrrrrrrrrrrrrrrrrr";
   const ap = (did: string, c: string, rkey: string, v: unknown) => ingest.applyPopfeedRecord(ps, did, c, rkey, "c", v, NOW);
-  ap(Q, pf.POPFEED_REVIEW, "3q1", show({ text: "show-level", rating: 8 }));
-  ap(Q, pf.POPFEED_REVIEW, "3q2", season({ text: "season-level", rating: 7 }));
-  ap(Q, pf.POPFEED_NOTE, "3q3", ep({ text: "episode-level", containsSpoilers: true }));
+  const at = (d: string) => ({ createdAt: `${d}T10:00:00.000Z` });
+  // Q: a show review (bare), a season review with text, an episode note, and dated logs.
+  ap(Q, pf.POPFEED_REVIEW, "3q1", { ...show({ rating: 8 }), ...at("2026-11-01") });
+  ap(Q, pf.POPFEED_REVIEW, "3q2", { ...season({ text: "season-level", rating: 7 }), ...at("2026-11-02") });
+  ap(Q, pf.POPFEED_NOTE, "3q3", { ...ep({ text: "episode-level" }), ...at("2026-11-03") });
   ap(Q, pf.POPFEED_LOG, "3ql1", epLog(1, 1, "2026-12-20"));
   ap(Q, pf.POPFEED_LOG, "3ql2", { creativeWorkType: "tv_season", identifiers: { tmdbTvSeriesId: "1396", seasonNumber: 2 }, experiencedOn: "2026-12-22" });
   ap(Q, pf.POPFEED_LOG, "3ql3", { creativeWorkType: "tv_show", identifiers: { tmdbId: "4556" }, experiencedOn: "2026-12-23" });
+  // R: ratings only, one years old, and a review whose linked log is indexed.
+  ap(R, pf.POPFEED_REVIEW, "3r1", { creativeWorkType: "tv_show", identifiers: { tmdbId: "66732" }, rating: 9, ...at("2015-06-01") });
+  ap(R, pf.POPFEED_REVIEW, "3r2", { ...ep({ rating: 6, logUri: `at://${R}/${pf.POPFEED_LOG}/3rl` }), ...at("2026-12-01") });
+  ap(R, pf.POPFEED_LOG, "3rl", epLog(1, 4, "2026-11-28"));
+  ap(R, pf.POPFEED_REVIEW, "3r3", { creativeWorkType: "tv_season", identifiers: { tmdbTvSeriesId: "1399", seasonNumber: 1 }, rating: 0, ...at("2020-01-02") });
+  ap(R, pf.POPFEED_NOTE, "3r4", { creativeWorkType: "tv_season", identifiers: { tmdbTvSeriesId: "1399", seasonNumber: 1 }, text: "again", ...at("2021-01-02") });
+
   const person = await import("../src/lib/social/person.ts");
-  const rec = person.popfeedRecent(Q);
+  const cards = (did: string) => person.popfeedRecent(did).keys.map((k) => `${k.tmdbId}:${k.show ? "show" : k.season}`);
   check(
-    "Recently watched from their logs: a show card, a season card, the episode's season, newest first",
-    JSON.stringify(rec.keys.map((k) => `${k.tmdbId}:${k.show ? "show" : k.season}`)) === JSON.stringify(["4556:show", "1396:2", "1396:1"]) && rec.episodeLogs,
-    rec,
+    "Recently watched: logs and what they rated or wrote about, newest first (season, season, show cards)",
+    JSON.stringify(cards(Q)) === JSON.stringify(["4556:show", "1396:2", "1396:1"]) && person.popfeedRecent(Q).history,
+    cards(Q),
   );
-  check("their reviews are never watches (no card from a review alone)", person.popfeedRecent(E).keys.length === 0);
+  check("a ratings-only author has cards (a show card, a season card) and a History", JSON.stringify(cards(R)) === JSON.stringify(["1396:1", "1399:1", "66732:show"]) && person.popfeedRecent(R).history, cards(R));
+  check("someone with nothing: no cards, no History", cards(E).length === 0 && !person.popfeedRecent(E).history);
   check(
     "tvlog's own cards merge with them, each once, newest first",
-    JSON.stringify(person.mergeRecent([{ tmdbId: 1396, season: 1, watchedAt: "2026-12-27T00:00:00.000Z" }], rec.keys).map((k) => `${k.tmdbId}:${k.show ? "show" : k.season}`)) ===
+    JSON.stringify(person.mergeRecent([{ tmdbId: 1396, season: 1, watchedAt: "2026-12-27T00:00:00.000Z" }], person.popfeedRecent(Q).keys).map((k) => `${k.tmdbId}:${k.show ? "show" : k.season}`)) ===
       JSON.stringify(["1396:1", "4556:show", "1396:2"]),
   );
-  const notes = await nh.personPopfeedNotes(Q, { limit: 30 });
-  check("their notes, every level, newest first; spoiler flagged with its text", notes.total === 3 && notes.items.length === 3 && notes.items.every((n) => n.text !== "") && notes.items.some((n) => n.spoiler === true), notes.items.map((n) => n.label));
-  check("labels say what each is on", notes.items.some((n) => /Season 1$/.test(n.label ?? "")) && notes.items.some((n) => /S1 · E4$/.test(n.label ?? "")));
-  check("someone with nothing: no notes", (await nh.personPopfeedNotes(E, { limit: 3 })).total === 0);
   const readers = await import("../src/lib/appview/readers.ts");
-  check("their History opens from the index (dated episode logs), not for someone without", readers.publicHistoryStore(Q) === ps && readers.publicHistoryStore(E) === null);
-  const hist = await readers.publicHistoryPage(ps, Q);
-  check("their History lists the dated episode log only (no season/show rows, no review)", hist.entries.length === 1 && hist.entries[0].season === 1 && hist.entries[0].episode === 1, hist.entries.length);
-  process.env.TVLOG_HIDDEN_DIDS = Q;
-  check("a hidden author's profile shows none of it", person.popfeedRecent(Q).keys.length === 0 && (await nh.personPopfeedNotes(Q, { limit: 3 })).total === 0 && readers.publicHistoryStore(Q) === null);
+  check("their History opens from the index; not for someone without", readers.publicHistoryStore(R) === ps && readers.publicHistoryStore(E) === null);
+  const m = withPopfeedHistory(ps, R);
+  const eps = m.watchRecordsPage(R, { limit: 50 }).records;
+  check("Episodes: real episode-level rows only; a review whose log is indexed appears once (the log)", eps.length === 1 && eps[0].rkey === "3rl", eps.map((r) => r.rkey));
+  const shows = m.showsByLastEpisodeWatch(R, { limit: 50 }).map((r) => r.tmdbId);
+  check("Shows: a show rated, a season rated, an episode logged", JSON.stringify(shows) === JSON.stringify([1396, 1399, 66732]), shows);
+  const seasons = m.seasonsByLastEpisodeWatch(R, { limit: 50 }).map((r) => `${r.tmdbId}:${r.season}`);
+  check("Seasons: seasons only (the show rating isn't one); a season rated and noted is one row", JSON.stringify(seasons) === JSON.stringify(["1396:1", "1399:1"]), seasons);
+  const old = m.showsByLastEpisodeWatch(R, { limit: 50 }).find((r) => r.tmdbId === 66732);
+  check("a years-old rating is dated by its createdAt's day", old?.lastAt === "2015-06-01T12:00:00.000Z" && old.lastPrecision === "day");
+  const qShows = withPopfeedHistory(ps, Q).showsByLastEpisodeWatch(Q, { limit: 50 }).map((r) => r.tmdbId);
+  check("a rated show the author also logged is one row", JSON.stringify(qShows) === JSON.stringify([4556, 1396]), qShows);
+  check("stats count only real episode logs: no inferred rows in first watches or search facts", m.firstEpisodeWatches(R, ["1396", "1399", "66732"]).length === 1 && m.episodeWatchFacts(R).length === 1);
+  const sstats = (await import("../src/lib/showStats.ts"));
+  check("a row with nothing counted reads \"Watched\", no binge, no pace", (() => {
+    const st0 = sstats.showStats([], { aired: 10, runtime: 45 } as never);
+    return sstats.countLabel(st0) === "Watched" && st0.bingeLevel === 0 && st0.paceMs === null;
+  })());
+  check("their Popfeed show/season ratings are History's stars (0 is none)", (() => {
+    const r = readers.ratingValuesFor(R);
+    return r.get("66732") === 9 && !r.has("1399-s1");
+  })());
+  check("a bare rating and an episode note are no profile notes (Notes stays text only)", ps.popfeedNotesBy(R).map((n) => n.rkey).join() === "3r4");
+  process.env.TVLOG_HIDDEN_DIDS = R;
+  check("a hidden author: no cards, no History, no stars", cards(R).length === 0 && readers.publicHistoryStore(R) === null && !readers.ratingValuesFor(R).has("66732"));
   delete process.env.TVLOG_HIDDEN_DIDS;
+  process.env.TVLOG_POPFEED = "off";
+  check("TVLOG_POPFEED=off: none of it", cards(R).length === 0 && readers.publicHistoryStore(R) === null && withPopfeedHistory(ps, R).showsByLastEpisodeWatch(R, { limit: 9 }).length === 0);
+  delete process.env.TVLOG_POPFEED;
   (globalThis as Record<string, unknown>).__tvlogFakeStore = st;
 }
 
