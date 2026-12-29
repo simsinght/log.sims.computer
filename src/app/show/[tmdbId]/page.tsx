@@ -63,6 +63,7 @@ import { ratingFor } from "@/lib/ratingState";
 import ClampedText from "@/components/ClampedText";
 import { showTagline } from "@/lib/showTagline";
 import ShowListButton, { type ListPlacement } from "@/components/ShowListButton";
+import type { ListMarkDesign } from "@/components/ui/icons/ListMarkIcon";
 import { yearLineGenres } from "@/lib/yearLineGenres";
 import HeroBackdrop, { type HeroDim } from "@/components/HeroBackdrop";
 import { pickShowBackdrop } from "@/lib/showBackdrop";
@@ -147,8 +148,8 @@ type HeaderChoice = {
   /** Keep the default while a season airs or premiered lately (freshBackdrop). */
   fresh: boolean;
   add: "auto" | "confirm";
-  /** The list control: one button, or the bookmark and the list glyph side by side (ShowListButton). */
-  listButton: "single" | "combo";
+  /** The list control's glyph (ListMarkIcon's drawings). */
+  listGlyph: ListMarkDesign;
   /** Preview builds only: the list control's placement faked for display. */
   listPreview?: ListPlacement;
 };
@@ -161,7 +162,7 @@ const HEADER_CHOICE: HeaderChoice = {
   backdrop: "pick",
   fresh: true,
   add: "auto",
-  listButton: "single",
+  listGlyph: "a",
 };
 
 type HeaderArt = { logo: ShowLogo | null; poster: TextlessPoster | null };
@@ -556,7 +557,7 @@ export default async function ShowPage({
                       tmdbId={show.tmdbId}
                       title={show.title}
                       watchlist={watchlistRow ? state.listState : null}
-                      variant={choice.listButton}
+                      glyph={choice.listGlyph}
                       mode={choice.add}
                       preview={choice.listPreview}
                     />
