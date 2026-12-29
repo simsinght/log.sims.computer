@@ -12,8 +12,9 @@ export const BACK_PLACEMENT: BackPlacement = "under";
 
 // No button: the home (signed out, the sign-in screen) has nothing to go
 // back to; /search is a full-screen view with its own Close; /welcome is
-// the one-time first-run screen.
-const NO_BACK = new Set(["/", "/search", "/welcome"]);
+// the one-time first-run screen; /install (signed out, no header) starts
+// its text where the button would sit.
+const NO_BACK = new Set(["/", "/search", "/welcome", "/install"]);
 
 export function backButtonShown(pathname: string): boolean {
   return !NO_BACK.has(pathname);

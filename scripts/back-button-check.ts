@@ -19,8 +19,8 @@ const src = (p: string) => fs.readFileSync(p, "utf8");
 const z = (re: RegExp, s: string) => Number(s.match(re)?.[1]);
 
 console.log("where it shows");
-check("not on the home, /search or /welcome", !backButtonShown("/") && !backButtonShown("/search") && !backButtonShown("/welcome"));
-for (const p of ["/show/1399", "/show/1399/season/1", "/show/1399/season/1/episode/1", "/profile", "/profile/alice.bsky.social", "/profile/notes", "/history", "/lists", "/lists/abc", "/settings", "/watchlist", "/note/did:plc:x/abc", "/install", "/notifications", "/person/17419", "/activity"]) {
+check("not on the home, /search, /welcome or /install", !backButtonShown("/") && !backButtonShown("/search") && !backButtonShown("/welcome") && !backButtonShown("/install"));
+for (const p of ["/show/1399", "/show/1399/season/1", "/show/1399/season/1/episode/1", "/profile", "/profile/alice.bsky.social", "/profile/notes", "/history", "/lists", "/lists/abc", "/settings", "/watchlist", "/note/did:plc:x/abc", "/notifications", "/person/17419", "/activity"]) {
   check(`shown on ${p}`, backButtonShown(p));
 }
 
@@ -32,15 +32,15 @@ check("no canGoBack on the object: falls back", !hasInAppHistory({}, { length: 1
 const hook = src("src/lib/useHistoryBack.ts");
 check("useHistoryBack: back when there is history, else home", /if \(hasInAppHistory\(\)\) router\.back\(\);\s*else router\.push\("\/"\);/.test(hook));
 
-console.log("the Home button's twin");
+console.log("the corner button's twin");
 const btn = src("src/components/BackButton.tsx");
 const nav = src("src/components/FloatingNav.tsx");
 const chrome = src("src/components/AppChrome.tsx");
-check("same class as the main floating button", /className=\{`\$\{mainClass\}/.test(btn) && /export const mainClass = `\$\{buttonClass\} h-14 w-14/.test(nav));
+check("same class as the corner floating button (40px disc, 48px tap ring)", /className=\{`\$\{cornerClass\}/.test(btn) && /export const cornerClass = `\$\{buttonClass\} h-10 w-10 before:absolute before:-inset-1/.test(nav));
 check("tucks as the floating buttons do", /useTucked\(true\)/.test(btn) && /export function useTucked/.test(nav));
-check("labelled Back, a button (56px >= 44pt)", /aria-label="Back"/.test(btn) && /type="button"/.test(btn));
-check("left inset mirrors Home's right inset", /left: "calc\(1\.5rem \+ env\(safe-area-inset-left\)\)"/.test(btn) && /right: "calc\(1\.5rem \+ env\(safe-area-inset-right\)\)"/.test(nav));
-check("clears the status bar (--sat)", /under: "calc\(var\(--sat\) \+ 32px\)"/.test(btn) && /cover: "var\(--sat\)"/.test(btn));
+check("labelled Back, a button (48px ring >= 44pt)", /aria-label="Back"/.test(btn) && /type="button"/.test(btn));
+check("left edge on the wordmark's (the header's 1rem gutter)", /left: "1rem"/.test(btn) && /container mx-auto flex h-14 max-w-3xl items-center gap-3 px-4/.test(src("src/components/AppHeader.tsx")));
+check("clears the status bar (--sat)", /under: "calc\(var\(--sat\) \+ 30px\)"/.test(btn) && /cover: "calc\(var\(--sat\) \+ 8px\)"/.test(btn));
 check("phones only, keyed by path", /const back = isPhone && backButtonShown\(pathname\)/.test(chrome) && /<BackButton key=\{pathname\} \/>/.test(chrome));
 check("cover hides the wordmark", /body:has\(\[data-back-button="cover"\]\) \.app-wordmark \{\s*visibility: hidden;/.test(src("src/app/globals.css")));
 
