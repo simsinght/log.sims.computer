@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
+import { savedScroll } from "@/components/RouterSettle";
 
 /**
  * The one switch. false: pages render exactly as before (no wrappers, no
@@ -59,6 +60,80 @@ let early: Early | null = null;
 // The mounted wrapper (outer, inner), for a push started outside React.
 let mountedWrapper: { o: HTMLDivElement; el: HTMLDivElement } | null = null;
 
+// A pop the Back button armed (popOnTap), until the page it goes to commits:
+// a copy of the page being left, laid over it, that slides off to the right
+// when the page Back lands on commits. One-shot: any other navigation, a
+// second popstate, a forward tap or EARLY_MAX_MS without a commit drops it.
+type Pop = {
+  to: string;
+  box: HTMLDivElement;
+  leavingHero: boolean;
+  /** "back": waits for its popstate; "home": a replace, no popstate. */
+  popped: boolean;
+  failsafe: number;
+};
+let pop: Pop | null = null;
+
+function dropPop(): void {
+  const p = pop;
+  if (!p) return;
+  pop = null;
+  window.clearTimeout(p.failsafe);
+  p.box.remove();
+  if (mountedWrapper) mountedWrapper.el.style.visibility = "";
+}
+
+/**
+ * The Back button was tapped (useHistoryBack with `pop`), just before it
+ * calls router.back() (`to`: the entry it lands on, src/lib/client/
+ * historyIndex.ts) or router.replace("/") (`to` "/", `replace`): the reverse of a push,
+ * as a native pop. The page on screen is swapped for its copy now (the real
+ * one hidden under it); when the page Back lands on commits, the copy
+ * slides off to the right with the push's edge while that page comes in
+ * from a third of the way left, dimmed, as the page a push leaves goes.
+ * Only for the button: the iOS swipe, browser back and history.back never
+ * call this, so they never animate. Not without a destination, to the same
+ * path, to or from /search, with reduced motion or a locked page.
+ */
+export function popOnTap(to: string | null, replace = false): void {
+  dropPop();
+  if (!PAGE_PUSH || !mountedWrapper || !to) return;
+  const here = window.location.pathname;
+  if (samePath(to, here) || NO_PUSH.has(to) || NO_PUSH.has(here)) return;
+  const { o, el } = mountedWrapper;
+  if (!canAnimate(el)) return;
+  cancelEarly();
+  let copy: PageCopy | null = null;
+  try {
+    copy = copyPage(el);
+  } catch {
+    copy = null;
+  }
+  const parent = o.parentNode;
+  if (!copy || !parent) return;
+  const page = copy.box.firstElementChild as HTMLElement | null;
+  if (page) {
+    // Opaque to the bottom of the screen, with the push's leading edge.
+    page.style.background = "var(--background)";
+    page.style.minHeight = `${Math.max(0, window.innerHeight - el.getBoundingClientRect().top)}px`;
+    page.style.boxShadow = EDGE_SHADOW;
+  }
+  copy.box.style.zIndex = "42";
+  parent.insertBefore(copy.box, o);
+  for (const [from, toEl] of copy.scrolls) {
+    toEl.scrollLeft = from.scrollLeft;
+    toEl.scrollTop = from.scrollTop;
+  }
+  el.style.visibility = "hidden";
+  pop = {
+    to,
+    box: copy.box,
+    leavingHero: Boolean(el.querySelector(".hero-under-header")),
+    popped: replace,
+    failsafe: window.setTimeout(dropPop, EARLY_MAX_MS),
+  };
+}
+
 function moveOff(box: HTMLDivElement): Animation {
   return box.animate(
     [
@@ -104,6 +179,7 @@ function cancelEarly(): void {
  */
 export function pushOnTap(href: string): void {
   if (!PAGE_PUSH || !mountedWrapper) return;
+  dropPop();
   let to: URL;
   try {
     to = new URL(href, window.location.href);
@@ -271,6 +347,91 @@ function copyPage(inner: HTMLElement): PageCopy | null {
 }
 
 /**
+ * The pop itself, in the layout phase of the commit that brings the page
+ * Back lands on: that page's scroll is put back first (RouterSettle's record
+ * of it, as far as the page is tall enough yet), so it slides in already in
+ * place; then the copy of the page left slides off to the right while this
+ * one comes in from LEAVE_SHIFT, dimmed to LEAVE_OPACITY: a push backwards,
+ * same length and ease. The page's box is set up as for a push (clipped
+ * sideways, ending at the bottom of the screen, opaque). Returns the
+ * cleanup that cuts it short.
+ */
+function runPop(p: Pop, o: HTMLDivElement, el: HTMLDivElement): () => void {
+  el.style.visibility = "";
+  const y = savedScroll(window.location.pathname + window.location.search);
+  if (y > 0) {
+    const max = document.documentElement.scrollHeight - window.innerHeight;
+    window.scrollTo(0, Math.min(y, Math.max(0, max)));
+  }
+  const incomingHero = Boolean(el.querySelector(".hero-under-header"));
+  const top = el.getBoundingClientRect().top;
+  o.style.overflowX = "clip";
+  el.style.flex = "none";
+  el.style.minHeight = "0";
+  el.style.height = `${Math.max(0, window.innerHeight - top)}px`;
+  const onScroll = () => {
+    el.style.height = `${Math.max(0, window.innerHeight - el.getBoundingClientRect().top)}px`;
+  };
+  window.addEventListener("scroll", onScroll, { passive: true });
+  el.style.background = "var(--background)";
+  // As in a push: a page without a picture under the header is one layer
+  // over the header (its title in the header row stays on top); the copy
+  // goes over it. Between two pictures under the header, the wordmark stays
+  // on top of both.
+  if (!incomingHero) {
+    el.style.position = "relative";
+    el.style.zIndex = "41";
+  }
+  p.box.style.zIndex = incomingHero && p.leavingHero ? "39" : "42";
+
+  pushing = true;
+  const opts: KeyframeAnimationOptions = { duration: PAGE_PUSH_MS, easing: EASING };
+  const come = el.animate(
+    [
+      { transform: `translate3d(${LEAVE_SHIFT}, 0, 0)`, opacity: LEAVE_OPACITY },
+      { transform: "translate3d(0, 0, 0)", opacity: 1 },
+    ],
+    opts,
+  );
+  const go = p.box.animate([{ transform: "translate3d(0, 0, 0)" }, { transform: "translate3d(100%, 0, 0)" }], {
+    ...opts,
+    fill: "forwards",
+  });
+  let ended = false;
+  let failsafe = 0;
+  const end = () => {
+    if (ended) return;
+    ended = true;
+    window.clearTimeout(failsafe);
+    window.removeEventListener("scroll", onScroll);
+    go.cancel();
+    p.box.remove();
+    resetPage(o, el);
+    pushing = false;
+    window.dispatchEvent(new Event(PAGE_PUSH_END));
+  };
+  come.onfinish = end;
+  come.oncancel = end;
+  failsafe = window.setTimeout(end, PAGE_PUSH_MS + 1000);
+  return () => {
+    come.cancel();
+    end();
+  };
+}
+
+/** Puts the page's box back as it is between pushes. */
+function resetPage(o: HTMLDivElement, el: HTMLDivElement): void {
+  o.style.overflowX = "";
+  el.style.flex = "";
+  el.style.minHeight = "";
+  el.style.height = "";
+  el.style.background = "";
+  el.style.boxShadow = "";
+  el.style.position = "";
+  el.style.zIndex = "";
+}
+
+/**
  * Forward navigation as a native push: the new page slides in from the
  * right (PAGE_PUSH_MS) over the page it replaces, which moves a little to
  * the left and dims under it, while the header and floating buttons
@@ -333,6 +494,8 @@ export default function PagePush({ children }: { children: ReactNode }) {
     const ours: History["pushState"] = (data, unused, url) => {
       pushedTo = null;
       leaving = null;
+      // A push is never the page a pop waits for.
+      dropPop();
       if (url != null) {
         try {
           const to = new URL(url, window.location.href);
@@ -356,6 +519,10 @@ export default function PagePush({ children }: { children: ReactNode }) {
       leaving = null;
       cancelEarly();
       dropCopy.current();
+      // The Back button's own back: the pop goes on to the commit. Any
+      // other (a second one, or one with no Back tap waiting) drops it.
+      if (pop && !pop.popped) pop.popped = true;
+      else dropPop();
     };
     window.addEventListener("popstate", onPop);
     // Back to this page from the browser's page cache: nothing of a push.
@@ -364,6 +531,7 @@ export default function PagePush({ children }: { children: ReactNode }) {
       if (h.pushState === ours) h.pushState = prev;
       window.removeEventListener("popstate", onPop);
       window.removeEventListener("pageshow", cancelEarly);
+      dropPop();
       cancelEarly();
       mountedWrapper = null;
     };
@@ -372,6 +540,20 @@ export default function PagePush({ children }: { children: ReactNode }) {
   useLayoutEffect(() => {
     if (!PAGE_PUSH || shown.current === pathname) return;
     shown.current = pathname;
+    const p = pop;
+    pop = null;
+    if (p) {
+      window.clearTimeout(p.failsafe);
+      const o = outer.current;
+      const el = inner.current;
+      if (p.popped && samePath(p.to, pathname) && o && el && canAnimate(el)) {
+        pushedTo = null;
+        leaving = null;
+        return runPop(p, o, el);
+      }
+      p.box.remove();
+      if (el) el.style.visibility = "";
+    }
     const target = pushedTo;
     const snap = leaving;
     // A push the tap started: this commit finishes it or calls it off.
@@ -466,14 +648,7 @@ export default function PagePush({ children }: { children: ReactNode }) {
       window.removeEventListener("scroll", onScroll);
       removeCopy();
       dropCopy.current = () => {};
-      o.style.overflowX = "";
-      el.style.flex = "";
-      el.style.minHeight = "";
-      el.style.height = "";
-      el.style.background = "";
-      el.style.boxShadow = "";
-      el.style.position = "";
-      el.style.zIndex = "";
+      resetPage(o, el);
       pushing = false;
       window.dispatchEvent(new Event(PAGE_PUSH_END));
     };
