@@ -24,11 +24,16 @@ export function TileTitle({
   logo,
   height,
   textClass,
+  lines = 1,
 }: {
   title: string;
   logo?: ShowLogo;
   height: number;
   textClass: string;
+  // The text title's lines: 2 lets a long name wrap, growing upward over
+  // the picture from where a logo's foot would be (the box keeps the logo's
+  // height, so nothing below moves); an ellipsis only past two lines.
+  lines?: 1 | 2;
 }) {
   const [loaded, setLoaded] = useState(false);
   const img = useRef<HTMLImageElement>(null);
@@ -40,7 +45,7 @@ export function TileTitle({
   return (
     <span className="relative flex min-w-0 items-end" style={{ height }}>
       <span
-        className={`block min-w-0 truncate ${textClass} transition-opacity duration-150 motion-reduce:transition-none ${
+        className={`${lines === 2 ? "absolute inset-x-0 bottom-0 line-clamp-2 break-words" : "block min-w-0 truncate"} ${textClass} transition-opacity duration-150 motion-reduce:transition-none ${
           logo && loaded ? "opacity-0" : "opacity-100"
         }`}
       >
@@ -95,7 +100,7 @@ function EpisodeLine({
 }) {
   if (se === 1 || se === 2) {
     return (
-      <span className={`flex min-w-0 items-center gap-1.5 text-xs ${se === 2 ? "leading-5" : ""}`}>
+      <span className={`flex min-w-0 items-center gap-1.5 text-[13px] ${se === 2 ? "leading-5" : "leading-[18px]"}`}>
         {se === 1 ? (
           <span className="shrink-0 font-medium text-gray-100">{label}</span>
         ) : (
@@ -189,8 +194,8 @@ export default function NextUpTile(p: TileProps) {
   const gradient =
     "pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-background via-background/40 to-transparent";
   const check = !upcoming && <CheckButton label={label} onLog={p.onLog} />;
-  const title = (height: number, textClass: string) => (
-    <TileTitle title={show.title} logo={show.logo} height={height} textClass={textClass} />
+  const title = (height: number, textClass: string, lines: 1 | 2 = 1) => (
+    <TileTitle title={show.title} logo={show.logo} height={height} textClass={textClass} lines={lines} />
   );
 
   let body: React.ReactNode;
@@ -243,11 +248,10 @@ export default function NextUpTile(p: TileProps) {
           {link(
             <>
               {art()}
-              <span aria-hidden className={`${gradient} h-1/2`} />
+              <span aria-hidden className={`${gradient} h-2/3`} />
               <span className={`absolute inset-x-0 bottom-0 pb-2 pl-2.5 ${upcoming ? "pr-2.5" : "pr-12"}`}>
-                {/* The text title stands in for a logo: the app's 17px
-                    reading size, bold and a little tight, one line. */}
-                {title(24, "text-[17px] font-bold leading-none tracking-tight text-white")}
+                {/* The text title stands in for a logo: up to two lines. */}
+                {title(24, "text-sm font-semibold leading-tight text-white", 2)}
               </span>
             </>,
           )}

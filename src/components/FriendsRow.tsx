@@ -59,10 +59,10 @@ function LogoStill({
       <EpisodeArt stillUrl={stillUrl} backdropUrl={backdropUrl} posterUrl={posterUrl} sizes={POSTER_ROW_STILL_SIZES} priority={priority} />
       <span
         aria-hidden
-        className="pointer-events-none absolute inset-x-0 bottom-0 h-3/5 bg-gradient-to-t from-background via-background/40 to-transparent"
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-3/4 bg-gradient-to-t from-background via-background/40 to-transparent"
       />
       <span className="absolute inset-x-0 bottom-0 px-2 pb-1.5">
-        <TileTitle title={title} logo={logo} height={18} textClass="text-sm font-bold leading-none tracking-tight text-white" />
+        <TileTitle title={title} logo={logo} height={18} textClass="text-sm font-semibold leading-tight text-white" lines={2} />
       </span>
     </span>
   );
