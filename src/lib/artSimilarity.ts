@@ -171,7 +171,9 @@ function rms(v: Float64Array): number {
 
 /** Every window of one shape at the given sizes, as grid signatures. */
 type Win = Signature & { box: [number, number, number, number] };
-function windows(img: Pixels, shape: number, scales: number[], gw: number, gh: number): Win[] {
+// Window signatures computed between pauses (a slow CPU spends ~1ms each).
+const WINDOWS_PER_STEP = 16;
+function* windows(img: Pixels, shape: number, scales: number[], gw: number, gh: number): Generator<void, Win[]> {
   const out: Win[] = [];
   // The largest window of this shape that fits.
   const fullH = Math.min(img.height, img.width / shape);
@@ -185,6 +187,7 @@ function windows(img: Pixels, shape: number, scales: number[], gw: number, gh: n
         const ww = Math.min(w, img.width - x);
         const hh = Math.min(h, img.height - y);
         out.push({ ...signature(img, x, y, ww, hh, gw, gh), box: [x, y, ww, hh].map(Math.round) as Win["box"] });
+        if (out.length % WINDOWS_PER_STEP === 0) yield;
       }
     }
   }
@@ -203,8 +206,9 @@ export function artSimilarity(poster: Pixels, backdrop: Pixels): number {
 type Match = { score: number; poster: number[]; backdrop: number[] };
 
 /**
- * The search, as steps: it pauses after each poster window (a few ms of
- * work even on a slow CPU), so artSimilarityAsync can let other requests
+ * The search, as steps: it pauses after each poster window's comparisons
+ * and every WINDOWS_PER_STEP window signatures (a few ms of work each, even
+ * on a slow CPU), so artSimilarityAsync can let other requests
  * run in between. A pair the luminance alone can't lift over the best so far
  * (its colour and unread share can add at most 1 - LUMA_WEIGHT) is skipped
  * without the colour comparisons: the same answer, about half the work.
@@ -215,8 +219,8 @@ function* matchSteps(poster: Pixels, backdrop: Pixels): Generator<void, Match> {
   for (const shape of SHAPES) {
     const gw = GRID;
     const gh = Math.max(5, Math.round(GRID / shape));
-    const ps = windows(poster, shape, POSTER_SCALES, gw, gh);
-    const bs = windows(backdrop, shape, BACKDROP_SCALES, gw, gh);
+    const ps = yield* windows(poster, shape, POSTER_SCALES, gw, gh);
+    const bs = yield* windows(backdrop, shape, BACKDROP_SCALES, gw, gh);
     for (const p of ps) {
       for (const q of bs) {
         const l = dot(p.l, q.l);

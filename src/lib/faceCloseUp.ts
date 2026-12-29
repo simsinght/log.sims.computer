@@ -138,7 +138,7 @@ export function faces(img: Pixels): Face[] {
   return runSteps(faceSteps(img));
 }
 
-/** The face finder, as steps: it pauses after each scale. */
+/** The face finder, as steps: it pauses after each scale, and each row at the smallest scales. */
 function* faceSteps(img: Pixels): Generator<void, Face[]> {
   const { width, height, channels, data } = img;
   const gray = new Uint8Array(width * height);
@@ -157,6 +157,9 @@ function* faceSteps(img: Pixels): Generator<void, Face[]> {
         const q = run(r, c, scale, gray, width);
         if (q > 0) dets.push([r, c, scale, q]);
       }
+      // A pause after each row at the small scales (thousands of windows a
+      // scale); the larger ones pause once a scale.
+      if (step <= 2) yield;
     }
     yield;
   }
