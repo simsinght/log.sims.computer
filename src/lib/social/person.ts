@@ -331,20 +331,23 @@ export function mergeRecent(own: RecentSeasonKey[], more: RecentSeasonKey[]): Re
 /** personData, with the recent cards' titles and posters (TMDB, under the viewer's own allowance), and their Popfeed notes and logs from the index. */
 export async function personView(did: string): Promise<PersonResult> {
   const r = await personData(did);
-  if (!r.ok) return r;
   const pf = popfeedRecent(did);
+  // Their tvlog records couldn't be read (their PDS down, a guest out of
+  // reads): what the index holds of them still shows, when it holds any.
+  const data: PersonData = r.ok ? r.data : { recent: [], lists: [], favorites: [] };
   const [recent, notes] = await Promise.all([
-    enrichRecentSeasons(mergeRecent(r.data.recent, pf.keys)),
+    enrichRecentSeasons(mergeRecent(data.recent, pf.keys)),
     personPopfeedNotes(did, { limit: PROFILE_NOTES_ROWS }),
   ]);
+  if (!r.ok && recent.length === 0 && notes.total === 0) return r;
   return {
     ok: true,
     view: {
       recent,
-      lists: r.data.lists,
-      favorites: r.data.favorites,
+      lists: data.lists,
+      favorites: data.favorites,
       notes,
-      history: r.data.recent.length > 0 || pf.episodeLogs,
+      history: data.recent.length > 0 || pf.episodeLogs,
     },
   };
 }
