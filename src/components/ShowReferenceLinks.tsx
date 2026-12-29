@@ -1,10 +1,7 @@
 import { Suspense } from "react";
 import { cachedWikipediaUrl, resolveWikipediaUrl } from "@/lib/showLinksServer";
 import { isEnWikipediaArticleUrl } from "@/lib/showLinks";
-
-// The quiet text-link look of Search's "other scopes" line.
-const LINK =
-  "inline-flex min-h-11 items-center rounded text-gray-400 underline decoration-gray-700 underline-offset-4 outline-none hover:text-gray-200 focus-visible:ring-2 focus-visible:ring-white/70";
+import { quietLink as LINK } from "@/components/ui/text";
 
 function Row({ wikipedia }: { wikipedia: string | null }) {
   // Re-checked at the last step: only ever an en.wikipedia.org article.

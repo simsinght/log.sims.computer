@@ -5,6 +5,8 @@ import { parseRouteInt } from "@/lib/routes";
 import { initials } from "@/lib/format";
 import { requireAgent } from "@/lib/requireAuth";
 import ClampedText from "@/components/ClampedText";
+import WikipediaCredit from "@/components/WikipediaCredit";
+import { splitBioCredit } from "@/lib/bioCredit";
 import CreditRow from "@/components/CreditRow";
 import { Page } from "@/components/ui/Page";
 import { sectionHeading } from "@/components/ui/headings";
@@ -64,6 +66,9 @@ export default async function PersonPage({
   }
 
   const life = lifeLine(person);
+  // The Wikipedia credit TMDB leaves in the text, as an attribution line
+  // under it rather than one more sentence of prose (lib/bioCredit).
+  const bio = splitBioCredit(person.biography);
   const rows = [
     { id: "shows", label: "Shows", credits: person.shows },
     { id: "movies", label: "Movies", credits: person.movies },
@@ -97,8 +102,10 @@ export default async function PersonPage({
           </div>
         </div>
 
-        {person.biography && (
-          <ClampedText text={person.biography} className="mt-4" />
+        {bio.body && <ClampedText text={bio.body} className="mt-4" />}
+        {/* A bio that was only the credit shows neither. */}
+        {bio.body && bio.credit && (
+          <WikipediaCredit credit={bio.credit} fallbackTitle={person.name} className="mt-1" />
         )}
 
         {rows.length === 0 ? (
