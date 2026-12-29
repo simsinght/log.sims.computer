@@ -302,6 +302,17 @@ a[target="_blank"] img,
 }
 
 /*
+ * Phones: the Back button placed over the wordmark (BackButton.tsx,
+ * BACK_PLACEMENT "cover") takes its place, so the mark doesn't peek out
+ * around the disc.
+ */
+@media (max-width: 639px) {
+  body:has([data-back-button="cover"]) .app-wordmark {
+    visibility: hidden;
+  }
+}
+
+/*
  * The status bar. The installed app draws under it (black-translucent,
  * viewport-fit=cover), so --sat, the top safe-area inset (0 in a browser tab
  * and on desktop), is room the page keeps for the clock: the app header is
