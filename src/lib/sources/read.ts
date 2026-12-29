@@ -65,20 +65,58 @@ export function popfeedReadOn(): boolean {
 
 // --- the stored snapshot ------------------------------------------------------
 
-/** One shelf show, compactly (rebuilt into a listItem value on read). */
+/**
+ * One shelf show, compactly (rebuilt into a listItem value on read): what
+ * the shelf readers use. Display fields beyond these come from TMDB as for
+ * any item; episode TMDB ids are not kept (nothing reads them from a shelf).
+ */
 interface StoredShow {
   t: string; // the show's TMDB id
   l: string; // shelf listType
-  ti?: string;
-  p?: string;
-  b?: string;
-  r?: string;
-  a?: string;
-  g?: string[];
-  mc?: string;
-  mr?: string;
-  im?: string;
-  e?: (number | string)[][]; // [season, episode, episode tmdbId?]
+  ti?: string; // title
+  p?: string; // posterUrl (TMDB's prefix dropped: "~" + the rest)
+  r?: string; // releaseDate
+  a?: string; // addedAt
+  im?: string; // imdbId
+  e?: string; // watched episodes: "1:1-10,12;2:1-8" (season:ranges)
+}
+
+const TMDB_IMG = "https://image.tmdb.org/t/p/";
+
+/** Watched episodes as "season:ranges;..." (sorted, ranges collapsed). */
+export function encodeEpisodes(eps: { seasonNumber: number; episodeNumber: number }[]): string {
+  const bySeason = new Map<number, number[]>();
+  for (const e of eps) {
+    let a = bySeason.get(e.seasonNumber);
+    if (!a) bySeason.set(e.seasonNumber, (a = []));
+    a.push(e.episodeNumber);
+  }
+  const out: string[] = [];
+  for (const season of [...bySeason.keys()].sort((x, y) => x - y)) {
+    const ns = [...new Set(bySeason.get(season))].sort((x, y) => x - y);
+    const parts: string[] = [];
+    for (let i = 0; i < ns.length; ) {
+      let j = i;
+      while (j + 1 < ns.length && ns[j + 1] === ns[j] + 1) j++;
+      parts.push(i === j ? `${ns[i]}` : `${ns[i]}-${ns[j]}`);
+      i = j + 1;
+    }
+    out.push(`${season}:${parts.join(",")}`);
+  }
+  return out.join(";");
+}
+
+export function decodeEpisodes(s: string): { seasonNumber: number; episodeNumber: number }[] {
+  const out: { seasonNumber: number; episodeNumber: number }[] = [];
+  for (const part of s.split(";")) {
+    const [season, ranges] = part.split(":");
+    if (ranges === undefined) continue;
+    for (const r of ranges.split(",")) {
+      const [a, b] = r.split("-").map(Number);
+      for (let n = a; n <= (b ?? a); n++) out.push({ seasonNumber: Number(season), episodeNumber: n });
+    }
+  }
+  return out;
 }
 
 /** One show or season rating, compactly. */
@@ -171,15 +209,9 @@ function showValue(did: string, s: StoredShow): Record<string, unknown> {
     listType: s.l,
   };
   if (s.ti) v.title = s.ti;
-  if (s.p) v.posterUrl = s.p;
-  if (s.b) v.backdropUrl = s.b;
+  if (s.p) v.posterUrl = s.p.startsWith("~") ? TMDB_IMG + s.p.slice(1) : s.p;
   if (s.r) v.releaseDate = s.r;
-  if (s.g) v.genres = s.g;
-  if (s.mc) v.mainCredit = s.mc;
-  if (s.mr) v.mainCreditRole = s.mr;
-  if (s.e && s.e.length > 0) {
-    v.watchedEpisodes = s.e.map(([se, ep, id]) => ({ seasonNumber: Number(se), episodeNumber: Number(ep), ...(id !== undefined ? { tmdbId: String(id) } : {}) }));
-  }
+  if (s.e) v.watchedEpisodes = decodeEpisodes(s.e);
   v.addedAt = s.a ?? "1970-01-01T00:00:00.000Z";
   return v;
 }
@@ -261,18 +293,13 @@ export function buildSnapshot(did: string, lists: KeyedRecord[], items: KeyedRec
     const ids = (v.identifiers ?? {}) as Record<string, unknown>;
     const s: StoredShow = { t: String(ids.tmdbId), l: v.listType as string };
     if (str(v.title)) s.ti = v.title as string;
-    if (str(v.posterUrl)) s.p = v.posterUrl as string;
-    if (str(v.backdropUrl)) s.b = v.backdropUrl as string;
+    const poster = str(v.posterUrl);
+    if (poster) s.p = poster.startsWith(TMDB_IMG) ? "~" + poster.slice(TMDB_IMG.length) : poster;
     if (str(v.releaseDate)) s.r = v.releaseDate as string;
     if (str(v.addedAt)) s.a = v.addedAt as string;
-    if (Array.isArray(v.genres) && v.genres.length > 0) s.g = v.genres as string[];
-    if (str(v.mainCredit)) s.mc = v.mainCredit as string;
-    if (str(v.mainCreditRole)) s.mr = v.mainCreditRole as string;
     if (str(ids.imdbId)) s.im = ids.imdbId as string;
     if (Array.isArray(v.watchedEpisodes) && v.watchedEpisodes.length > 0) {
-      s.e = (v.watchedEpisodes as { seasonNumber: number; episodeNumber: number; tmdbId?: string }[]).map((e) =>
-        e.tmdbId !== undefined ? [e.seasonNumber, e.episodeNumber, e.tmdbId] : [e.seasonNumber, e.episodeNumber],
-      );
+      s.e = encodeEpisodes(v.watchedEpisodes as { seasonNumber: number; episodeNumber: number }[]);
     }
     shows.push(s);
   }
