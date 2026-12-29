@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { errorJson, parseTmdbId, withAuth } from "@/lib/route";
-import { getShowDetail } from "@/lib/tmdb";
+import { getSeasonEpisodes, getShowDetail } from "@/lib/tmdb";
+import { pickSeasonArtState } from "@/lib/seasonBackdrop";
 import { pickShowBackdropState } from "@/lib/showBackdrop";
 
 // How long this request waits for a measurement already under way (or
@@ -26,6 +27,12 @@ export const GET = withAuth(async (_agent, request) => {
   // The season page compares against the poster it shows: the season's, else the show's.
   const season = seasonNumber === null ? null : show.seasons.find((s) => s.seasonNumber === seasonNumber);
   const posterPath = season?.posterPath ?? show.posterPath;
+  // A season: its own key art first (src/lib/seasonBackdrop.ts), as the page does.
+  if (season) {
+    const eps = await getSeasonEpisodes(tmdbId, season.seasonNumber).catch(() => null);
+    const art = await pickSeasonArtState(show, season, eps ? eps.map((e) => e.airDate) : [season.airDate], { waitMs: SETTLE_WAIT_MS });
+    if (art.path) return NextResponse.json(art, { headers: { "Cache-Control": "no-store" } });
+  }
   const state = await pickShowBackdropState({ ...show, posterPath }, { waitMs: SETTLE_WAIT_MS });
   return NextResponse.json(state, { headers: { "Cache-Control": "no-store" } });
 });

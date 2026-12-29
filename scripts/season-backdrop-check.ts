@@ -1,0 +1,34 @@
+/**
+ * The season backdrop pick's dates (src/lib/seasonWindow.ts): the window a
+ * season's key art is looked for in, and its cut into the change log's
+ * 14-day requests. No network. Run: node scripts/season-backdrop-check.ts.
+ */
+import fs from "node:fs";
+import { changeLogSpans, seasonWindow } from "../src/lib/seasonWindow.ts";
+
+let failures = 0;
+function check(name: string, cond: boolean, detail?: unknown): void {
+  if (cond) console.log(`  ok   ${name}`);
+  else {
+    failures++;
+    console.log(`  FAIL ${name}${detail === undefined ? "" : ` :: ${JSON.stringify(detail)}`}`);
+  }
+}
+
+const today = "2026-12-29";
+// Atlanta season 4: 2022-09-15 to 2022-11-10.
+const w = seasonWindow(["2022-09-15", "2022-09-22", "2022-11-10", null], today);
+check("from 60 days before the first episode to 30 after the last", w?.start === "2022-07-17" && w?.end === "2022-12-10", w);
+check("not aired yet: no window", seasonWindow(["2027-03-01"], today) === null && seasonWindow([null], today) === null);
+check("still airing: the window stops today", seasonWindow(["2026-12-10"], today)?.end === today);
+const spans = changeLogSpans(w!);
+check("14 days a request, back to back, covering the window", spans[0][0] === w!.start && spans[spans.length - 1][1] === w!.end && spans.every(([a, b]) => (Date.parse(b) - Date.parse(a)) / 86_400_000 <= 13) && spans.every((s, i) => i === 0 || Date.parse(s[0]) - Date.parse(spans[i - 1][1]) === 86_400_000), spans);
+check("a one-day drop costs 7 requests", changeLogSpans(seasonWindow(["2024-06-26"], today)!).length === 7);
+const page = fs.readFileSync("src/app/show/[tmdbId]/season/[season]/page.tsx", "utf8");
+check("the season page tries the season's own art first, else today's choice", /pickSeasonArtState\(show, season/.test(page) && /path: seasonArt\.path \?\? showBackdrop\.path/.test(page));
+
+if (failures > 0) {
+  console.log(`\n${failures} check(s) failed`);
+  process.exit(1);
+}
+console.log("\nall season-backdrop checks passed");

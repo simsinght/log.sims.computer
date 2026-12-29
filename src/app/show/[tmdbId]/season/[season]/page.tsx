@@ -44,6 +44,7 @@ import HeroBackdrop, { type HeroDim } from "@/components/HeroBackdrop";
 import { SHOW_HERO_POSTER_BOX, SHOW_HERO_PULL, SHOW_HERO_TEXT_DROP } from "@/components/showHero";
 import { pickShowBackdropState } from "@/lib/showBackdrop";
 import BackdropSettle from "@/components/BackdropSettle";
+import { pickSeasonArtState } from "@/lib/seasonBackdrop";
 import { showSeasonText } from "@/lib/seasonTitle";
 import { CrumbLink } from "@/components/ui/CrumbLink";
 import RatingButton from "@/components/RatingButton";
@@ -61,8 +62,9 @@ export const dynamic = "force-dynamic";
  * 192px backdrop, the 96px poster). A preview build can swap these per
  * request.
  */
-type SeasonHeaderChoice = { layout: "hero" | "poster"; dim: HeroDim; backdrop: "pick" | "default"; fresh: boolean };
-const SEASON_HEADER_CHOICE: SeasonHeaderChoice = { layout: "hero", dim: 1, backdrop: "pick", fresh: true };
+// seasonArt: the season's own key art by upload date (src/lib/seasonBackdrop.ts).
+type SeasonHeaderChoice = { layout: "hero" | "poster"; dim: HeroDim; backdrop: "pick" | "default"; fresh: boolean; seasonArt: boolean };
+const SEASON_HEADER_CHOICE: SeasonHeaderChoice = { layout: "hero", dim: 1, backdrop: "pick", fresh: true, seasonArt: true };
 
 export default async function SeasonPage({
   params,
@@ -119,9 +121,7 @@ export default async function SeasonPage({
 
   let slowedDown = false;
   const ratingSubject = { tmdbId, season: seasonNumber, episode: null };
-  const [state, episodes, rating, heroBackdrop] = await Promise.all([
-    getShowWatchState(tmdbId, "season"),
-    getSeasonEpisodes(tmdbId, seasonNumber).catch((err) => {
+  const episodesP = getSeasonEpisodes(tmdbId, seasonNumber).catch((err) => {
       if (isSlowDown(err)) {
         slowedDown = true;
         return null;
@@ -132,12 +132,26 @@ export default async function SeasonPage({
         ...errFields(err),
       });
       return null;
-    }),
+  });
+  const [state, episodes, rating, showBackdrop, seasonArt] = await Promise.all([
+    getShowWatchState(tmdbId, "season"),
+    episodesP,
     ratingFor(agent, ratingSubject),
     hero && choice.backdrop === "pick"
       ? pickShowBackdropState({ ...show, posterPath: shownPosterPath }, { fresh: choice.fresh })
       : Promise.resolve({ path: show.backdropPath, settled: true }),
+    // The season's own key art, when one can be told by its upload date
+    // (src/lib/seasonBackdrop.ts); else the choice above stands.
+    hero && choice.backdrop === "pick" && choice.seasonArt
+      ? episodesP.then((eps) =>
+          pickSeasonArtState(show, season, eps ? eps.map((e) => e.airDate) : [season.airDate]),
+        )
+      : Promise.resolve({ path: null, settled: true }),
   ]);
+  const heroBackdrop = {
+    path: seasonArt.path ?? showBackdrop.path,
+    settled: seasonArt.settled && (seasonArt.path !== null || showBackdrop.settled),
+  };
   const heroBackdropUrl = tmdbImageUrl(heroBackdrop.path, "original") ?? show.backdropUrl;
   // The rating sheet's date picker "Air date": the season's last aired episode.
   const seasonAir = lastAiredDate(episodes, todayIso());

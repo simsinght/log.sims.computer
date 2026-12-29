@@ -650,6 +650,30 @@ export async function getShowImages(show: {
 }
 
 /**
+ * The show's backdrops added between two dates (TMDB's change log for the
+ * show, `/tv/<id>/changes`, which takes at most 14 days a request): file
+ * path -> the day it was added. TMDB's image lists carry no date; this is the
+ * only place one exists. Not cached here (the season backdrop pick,
+ * src/lib/seasonBackdrop.ts, stores what it concludes), counted as an
+ * upstream call, never a guest's lookup.
+ */
+export async function getShowBackdropAdditions(tmdbId: number, start: string, end: string): Promise<Map<string, string>> {
+  const path = `/tv/${tmdbId}/changes?start_date=${start}&end_date=${end}`;
+  const raw = (await countedUpstream(path, () => fetchTmdbJson(path, 8_000))) as {
+    changes?: { key?: string; items?: { action?: string; time?: string; value?: { backdrop?: { file_path?: string } } }[] }[];
+  };
+  const out = new Map<string, string>();
+  for (const c of raw.changes ?? []) {
+    if (c.key !== "images") continue;
+    for (const it of c.items ?? []) {
+      const file = it.value?.backdrop?.file_path;
+      if (it.action === "added" && typeof file === "string" && typeof it.time === "string" && !out.has(file)) out.set(file, it.time.slice(0, 10));
+    }
+  }
+  return out;
+}
+
+/**
  * getShowDetail for a show the viewer didn't ask about (the home's Friends
  * row: shows other people logged): the same cache entry, but fetched
  * `shared`, so it never spends or is refused by a guest's lookup allowance
