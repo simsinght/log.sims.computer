@@ -185,16 +185,30 @@ export default function FriendsRow({
     ),
   }));
 
-  const byline = (it: { did: string; handle: string | null; avatar: string | null; name: string }, aboveFire = false) => (
-    <Link
-      href={profileHref(it.handle ?? it.did)}
-      prefetch={false}
-      // A binge drawing on the caption below may rise into this line: the name stays on top.
-      className={`flex h-4 items-center gap-1 text-xs leading-4 text-gray-400 hover:text-gray-200 ${aboveFire ? "relative z-10" : ""}`}
-    >
-      <Avatar url={it.avatar} name={it.name} />
-      <span className="min-w-0 truncate">{it.name}</span>
-    </Link>
+  /**
+   * A card's one line under the picture: the person (avatar and name, to
+   * their profile), then what they did (to the entry on /activity) and the
+   * glyphs. The name gives way first (it shrinks 100x faster, down to about
+   * 2.5rem, then an ellipsis; at most 70% of the line); "4 eps" / "Season 2" / "S2E4" and the glyphs
+   * never truncate; an episode's title does, last. One 16px line whatever
+   * the name holds (emoji included: the line box is fixed and clipped).
+   */
+  const line = (
+    it: { did: string; handle: string | null; avatar: string | null; name: string },
+    what: React.ReactNode,
+    aboveFire = false,
+  ) => (
+    <div className={`flex h-4 min-w-0 items-center gap-1.5 overflow-hidden text-xs leading-4 ${aboveFire ? "relative z-10" : ""}`}>
+      <Link
+        href={profileHref(it.handle ?? it.did)}
+        prefetch={false}
+        className="flex min-w-[2.5rem] max-w-[70%] shrink-[100] items-center gap-1 text-gray-400 hover:text-gray-200"
+      >
+        <Avatar url={it.avatar} name={it.name} />
+        <span className="block min-w-0 truncate leading-4">{it.name}</span>
+      </Link>
+      {what}
+    </div>
   );
 
   // Every card opens its entry on /activity (the person and the episode are
@@ -218,15 +232,19 @@ export default function FriendsRow({
         episode: sj.episode,
         person: { name: it.name, actor: it.handle ?? it.did },
       };
-      // With the logo the show's name is on the picture: the line says which part.
+      // The show's name is on the picture: the line says which part, and
+      // nothing at all for the show itself (the heart says it).
       const part =
-        it.count > 1
-          ? `${it.count} favorites`
-          : sj.episode !== null
-            ? `S${sj.season}E${sj.episode}${sj.episodeTitle ? ` ${sj.episodeTitle}` : ""}`
-            : sj.season !== null
-              ? `Season ${sj.season}`
-              : "The show";
+        it.count > 1 ? (
+          <span className="shrink-0 text-gray-400">{`${it.count} favorites`}</span>
+        ) : sj.episode !== null ? (
+          <>
+            <span className={`shrink-0 text-gray-200 ${SE_FACE}`}>{`S${sj.season}E${sj.episode}`}</span>
+            {sj.episodeTitle && <span className="min-w-0 truncate text-gray-200">{sj.episodeTitle}</span>}
+          </>
+        ) : sj.season !== null ? (
+          <span className="shrink-0 text-gray-400">{`Season ${sj.season}`}</span>
+        ) : null;
       return {
         key: subject.key,
         href: `/activity#${activityAnchor(it.key)}`,
@@ -234,16 +252,16 @@ export default function FriendsRow({
         stillUrl: sj.stillUrl,
         backdropUrl: sj.backdropUrl,
         label: `${it.name} favorited ${label}`,
-        byline: byline(it),
+        byline: line(
+          it,
+          <Link href={`/activity#${activityAnchor(it.key)}`} prefetch={false} tabIndex={-1} aria-hidden className="flex min-w-0 items-center gap-1">
+            <HeartIcon filled className="h-3 w-3 shrink-0 text-gray-500" />
+            {part}
+          </Link>,
+        ),
         linkProps: hold.linkProps(subject),
         overlay: hold.menuButton(subject, sj.title),
         art: <LogoStill title={sj.title} logo={it.logo} stillUrl={sj.stillUrl} backdropUrl={sj.backdropUrl} posterUrl={sj.posterUrl} priority={i < 3} />,
-        caption: (
-          <p className="flex h-4 items-center gap-1 text-xs leading-4 text-gray-200">
-            <HeartIcon filled className="h-3 w-3 shrink-0 text-gray-500" />
-            <span className="min-w-0 truncate">{part}</span>
-          </p>
-        ),
       };
     }
     const what = friendsWhat(it);
@@ -269,24 +287,31 @@ export default function FriendsRow({
       stillUrl: it.stillUrl,
       backdropUrl: it.backdropUrl,
       label: `${it.name}: ${it.title}, ${binge ? "binged " : ""}${what}`,
-      byline: byline(it, binge > 0 && bingeDrawn),
-      linkProps: hold.linkProps(subject),
-      overlay: hold.menuButton(subject, it.title),
-      art: <LogoStill title={it.title} logo={it.logo} stillUrl={it.stillUrl} backdropUrl={it.backdropUrl} posterUrl={it.posterUrl} priority={i < 3} />,
-      caption: (
-        <p className="flex h-4 items-center gap-1.5 text-xs leading-4 text-gray-200">
+      byline: line(
+        it,
+        <Link href={`/activity#${activityAnchor(it.key)}`} prefetch={false} tabIndex={-1} aria-hidden className="flex min-w-0 items-center gap-1.5">
           {binge > 0 && (
             <span className="shrink-0 whitespace-nowrap text-gray-500">{bingeDrawn ? <BingeBadge level={binge} /> : "binged"}</span>
           )}
-          <span className="min-w-0 truncate">
-            {/* "S2E4 Title": the label in Next up's S#E# face, at the
-                title's colour; otherwise the quiet "3 eps" / label. */}
-            {after ? <span className={SE_FACE}>{what}</span> : <span className="text-gray-500">{what}</span>}
-            {after ? ` ${after}` : ""}
+          {/* "S2E4 Title": the label in Next up's S#E# face, the title last
+              to give way; otherwise the quiet "3 eps" / "Season 2". */}
+          {it.episodes === 1 && !it.runLabel ? (
+            <>
+              <span className={`shrink-0 text-gray-200 ${SE_FACE}`}>{what}</span>
+              {after && <span className="min-w-0 truncate text-gray-200">{after}</span>}
+            </>
+          ) : (
+            <span className="shrink-0 text-gray-400">{what}</span>
+          )}
+          <span className="flex shrink-0 items-center">
+            <ActivityGlyphs flags={it.flags} />
           </span>
-          <ActivityGlyphs flags={it.flags} />
-        </p>
+        </Link>,
+        binge > 0 && bingeDrawn,
       ),
+      linkProps: hold.linkProps(subject),
+      overlay: hold.menuButton(subject, it.title),
+      art: <LogoStill title={it.title} logo={it.logo} stillUrl={it.stillUrl} backdropUrl={it.backdropUrl} posterUrl={it.posterUrl} priority={i < 3} />,
     };
   });
 
