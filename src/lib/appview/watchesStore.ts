@@ -565,7 +565,8 @@ export function watchesStore(q: Q) {
         watchedAt: r.watched_ms === 0 ? "" : r.watched_at,
         watchedAtPrecision: r.watched_ms === 0 ? null : precisionOf(r.watched_precision),
         note: r.note,
-        tags: JSON.parse(r.tags || "[]") as string[],
+        // Most logs have no tags: skip the parse for those.
+        tags: r.tags && r.tags !== "[]" ? (JSON.parse(r.tags) as string[]) : [],
       }));
     },
   };
