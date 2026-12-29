@@ -122,8 +122,9 @@ globalThis.fetch = (async (input: string | URL) => {
   if (m) {
     const future = m[1] === "50" || (m[1] === "60" && m[2] === "2");
     const when = m[1] === "60" ? "2027-01-24" : "2027-03-01";
+    const sn = m[2];
     return json({
-      episodes: Array.from({ length: 8 }, (_, i) => ({ id: 1000 + i, episode_number: i + 1, name: `E${i + 1}`, air_date: future ? when : "2020-01-01" })),
+      episodes: Array.from({ length: 8 }, (_, i) => ({ id: 1000 + i, episode_number: i + 1, name: `E${i + 1}`, air_date: future ? when : "2020-01-01", still_path: `/s${sn}e${i + 1}.jpg` })),
     });
   }
   m = /^\/tv\/(\d+)\/season\/(\d+)\/episode\/(\d+)$/.exec(p);
@@ -294,6 +295,10 @@ console.log("Next up cards (watchingFrom, TMDB stubbed)");
   check("an unstarted bumped show starts at S1E1", c40?.next.seasonNumber === 1 && c40.next.episodeNumber === 1, c40?.next);
   const c41 = r.shows.find((s) => s.tmdbId === 41);
   check("a bumped show last watched over 180 days ago still comes, at its next episode", c41?.next.seasonNumber === 1 && c41.next.episodeNumber === 2, c41?.next);
+  // The still of the episode after the card's (prefetched when its log is
+  // confirmed): S1E3's, from the season listing already read.
+  check("a card carries the still of the episode after its own (S1E3)", /\/w780\/s1e3\.jpg$/.test(c41?.afterStillUrl ?? ""), c41?.afterStillUrl);
+  check("…and none for an upcoming card", r.shows.every((x) => !x.upcoming || !x.afterStillUrl));
   check("the bumped ids are reported (for Discover's card)", JSON.stringify(r.bumpedTmdbIds?.sort()) === "[40,41]", r.bumpedTmdbIds);
   const b50 = { ...cw(50, { watchedEpisodes: [], nextUpBumpedMs: NOW }), addedMs: NOW - DAY };
   const r2 = await watchingFrom(items, last, NOW, [b50], () => last);
@@ -316,6 +321,17 @@ console.log("Next up cards (watchingFrom, TMDB stubbed)");
   check("…while the same show on Currently Watching, caught up, has no card (back on air day, as before)", !r5.shows.some((s) => s.tmdbId === 60), ids(r5));
   const one = await watchingFrom([cw(10), cse], lastWithCse, NOW, [{ ...cse, addedMs: NOW - 3_600_000 }, { ...cw(70, { watchedEpisodes: [] }), addedMs: NOW - 2 * DAY }], () => lastWithCse);
   check("never above 3rd: one show in progress, the upcoming add waits behind a watchable add", ids(one) === "10,70,60*", ids(one));
+}
+
+console.log("the next still is loaded when Log is confirmed (source)");
+{
+  const src = fs.readFileSync(new URL("../src/components/Watching.tsx", import.meta.url), "utf8");
+  check("Next up prefetches in the sheet's onSubmitting, at the card's own image sizes", /onSubmitting=\{\(\) => \{[\s\S]*?prefetchArt\(card\?\.afterStillUrl, WATCHING_IMAGE_SIZES\)/.test(src));
+  check("…and nowhere else (not on the check's tap, not on load)", (src.match(/prefetchArt\(/g) ?? []).length === 1);
+  const dlg = fs.readFileSync(new URL("../src/components/LogDialog.tsx", import.meta.url), "utf8");
+  check("the sheet calls onSubmitting once its Log is tapped, before the write", /setSubmitting\(true\);\s*setError\(null\);\s*onSubmitting\?\.\(\);\s*try \{\s*const picked = currentWhen\(\);\s*await apiJson\(\s*"\/api\/log"/.test(dlg));
+  const pre = fs.readFileSync(new URL("../src/lib/client/prefetchArt.ts", import.meta.url), "utf8");
+  check("the prefetch asks next/image for the srcset it will render (getImageProps, fill, sizes)", /getImageProps\(\{ src, alt: "", fill: true, sizes \}\)/.test(pre) && /img\.srcset = props\.srcSet/.test(pre));
 }
 
 if (failures > 0) {

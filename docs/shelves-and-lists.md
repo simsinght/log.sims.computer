@@ -14,7 +14,7 @@ The app never moves a show to `watched_tv_shows` itself (only the import and oth
 
 ## The home: Next up
 
-How the Watching grid is chosen (the last 180 days, the floor of 4 cards, the 3 recent watchlist adds, removed shows) is in the [appview readers table](./appview.md#readers-and-readiness), row "Home Watching"; the ranking is `src/lib/watchingRank.ts`.
+How the Watching grid is chosen (the last 180 days, the floor of 4 cards, the 3 recent watchlist adds, removed shows) is in the [appview readers table](./appview.md#readers-and-readiness), row "Home Watching"; the ranking is `src/lib/watchingRank.ts`. **The next image, early:** each card also carries the still of the episode after its own (`afterStillUrl`, from the season listing the card's lookup already read; none when that episode is in a season not read yet or hasn't aired). When the log sheet opened from the card's check is confirmed (its Log tapped, not the check itself, so a cancelled sheet costs nothing), that still starts loading (`src/lib/client/prefetchArt.ts`: `getImageProps` gives the same `/_next/image` srcset and sizes the card renders, so the browser asks for the very URL the moved-on card will), and the card shows it from the cache when the refresh lands. One image request per log, nothing on page load.
 
 
 ## Next up card menu

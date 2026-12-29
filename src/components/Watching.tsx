@@ -23,6 +23,7 @@ import { sectionHeading } from "@/components/ui/headings";
 import { useNextUpHold } from "@/components/NextUpMenu";
 import { showToast } from "@/components/Toaster";
 import { apiJson } from "@/lib/client/apiFetch";
+import { prefetchArt } from "@/lib/client/prefetchArt";
 
 function WatchingCard({
   show,
@@ -282,6 +283,18 @@ export default function Watching({
         <LogDialog
           target={logTarget}
           onClose={() => setLogTarget(null)}
+          // Log tapped (not the check that opened the sheet, so a cancelled
+          // sheet costs nothing): the card's next image starts loading, the
+          // same /_next/image URL its EpisodeArt will ask for.
+          onSubmitting={() => {
+            const card = shows.find(
+              (s) =>
+                s.tmdbId === logTarget.tmdbId &&
+                s.next.seasonNumber === logTarget.season &&
+                s.next.episodeNumber === logTarget.episode,
+            );
+            prefetchArt(card?.afterStillUrl, WATCHING_IMAGE_SIZES);
+          }}
           onLogged={() => router.refresh()}
           // From home a log is nearly always "just watched this": the
           // picker opens on Time.

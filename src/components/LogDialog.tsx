@@ -238,6 +238,7 @@ export default function LogDialog({
   target,
   onClose,
   onLogged,
+  onSubmitting,
   onEdited,
   editRkey,
   refreshAfter = true,
@@ -250,6 +251,9 @@ export default function LogDialog({
   // precision once the log succeeded; `caughtUp` when a catch-up also logged
   // every earlier unwatched episode.
   onLogged?: (when: WatchWhen, info: { caughtUp: boolean }) => void;
+  // Called once when Log is tapped and the new log is being sent (not for
+  // edits): home's Next up starts loading the card's next image then.
+  onSubmitting?: () => void;
   // Called after an existing log was saved or deleted; `unwatched` when that
   // delete took the episode off the shelf; `deleted` when the log itself
   // went; `noteRemoved` when a save cleared its note (the log stays).
@@ -1228,6 +1232,7 @@ export default function LogDialog({
     }
     setSubmitting(true);
     setError(null);
+    onSubmitting?.();
     try {
       const picked = currentWhen();
       await apiJson(
