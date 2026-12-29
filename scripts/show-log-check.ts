@@ -144,6 +144,24 @@ console.log("the year line's watched percentage (specials never count)");
   check("nothing aired: null", L.airedWatchedPercent({ seasons: [s(1, 8, "2027-01-01")], lastAired: null }, [], today) === null);
 }
 
+console.log("the year line's status follows what was watched, on any shelf");
+{
+  const today = "2026-12-21";
+  const ten = { seasons: [{ seasonNumber: 1, episodeCount: 10, airDate: "2020-01-01" }], lastAired: { season: 1, episode: 10 } };
+  const three = [1, 2, 3].map((n) => ({ seasonNumber: 1, episodeNumber: n }));
+  const p = L.showProgress("watchlist", false, L.airedWatchedPercent(ten, three, today));
+  check("on the watchlist with 3 of 10 watched: the eye, 30%", p?.kind === "watching" && p.percent === 30, p);
+  check("on the watchlist, nothing watched: nothing", L.showProgress("watchlist", false, L.airedWatchedPercent(ten, [], today)) === null);
+  check("on the watchlist, every episode logged: the green eye", L.showProgress("watchlist", true, 99)?.kind === "watched");
+  check("on no shelf with episodes logged: the eye", L.showProgress("none", false, 40)?.kind === "watching");
+  check("shelved Watching with nothing logged: the eye, as before", L.showProgress("watching", false, 0)?.kind === "watching");
+  check("shelved Watched: the green eye, as before", L.showProgress("watched", false, null)?.kind === "watched");
+  check("nothing at all: nothing", L.showProgress("none", false, 0) === null && L.showProgress(null, false, null) === null);
+  const fs = await import("node:fs");
+  const page = fs.readFileSync(new URL("../src/app/show/[tmdbId]/page.tsx", import.meta.url), "utf8");
+  check("the show page's year line uses it", /const progress = showProgress\(listState, done, airedWatchedPercent\(show, state\.watched, todayIso\(\)\)\);/.test(page));
+}
+
 // --- an in-memory PDS behind a fake agent ------------------------------------
 const DID = "did:plc:showlogcheck";
 const repo = new Map<string, Record<string, unknown>>();

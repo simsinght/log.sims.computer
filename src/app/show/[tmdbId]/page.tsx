@@ -54,7 +54,8 @@ import { Page } from "@/components/ui/Page";
 import { sectionHeading } from "@/components/ui/headings";
 import PosterLightbox from "@/components/PosterLightbox";
 import RatingButton from "@/components/RatingButton";
-import { airedEpisodeCounts, airedSeasonNumbers, airedWatchedPercent } from "@/lib/showLog";
+import { airedEpisodeCounts, airedSeasonNumbers, airedWatchedPercent, showProgress, type ShowProgress } from "@/lib/showLog";
+import { HERO_CONTROL_GAPS } from "@/components/showHero";
 import { EyeIcon } from "@/components/ui/icons/EyeIcon";
 import { WatchedEye } from "@/components/WatchedMarkers";
 import { pickShowLogo, pickTextlessPoster, type ShowLogo, type TextlessPoster } from "@/lib/showLogo";
@@ -62,8 +63,7 @@ import ShowTitleLogo from "@/components/ShowTitleLogo";
 import { ratingFor } from "@/lib/ratingState";
 import ClampedText from "@/components/ClampedText";
 import { showTagline } from "@/lib/showTagline";
-import ShowListButton, { type ListPlacement } from "@/components/ShowListButton";
-import type { ListMarkDesign } from "@/components/ui/icons/ListMarkIcon";
+import ShowListButton from "@/components/ShowListButton";
 import { yearLineGenres } from "@/lib/yearLineGenres";
 import HeroBackdrop, { type HeroDim } from "@/components/HeroBackdrop";
 import { pickShowBackdrop } from "@/lib/showBackdrop";
@@ -132,8 +132,6 @@ const SHOW_HEADER_LAYOUT: ShowHeaderLayout = "hero";
  *   text title after trying it); logoHeight, its height cap;
  * - textless: the textless poster beside the logo (off: the usual poster);
  * - dim: how far the backdrop is toned down (HERO_DIM, HeroBackdrop);
- * - add: the list button's first tap on a show that is on nothing: "auto"
- *   puts it on the watchlist, "confirm" only suggests it (ShowListButton);
  * - backdrop: "pick" for src/lib/showBackdrop.ts (another backdrop when
  *   TMDB's default is the poster's art again), "default" for TMDB's.
  * The constants above, here so a preview build can swap them per request.
@@ -147,11 +145,6 @@ type HeaderChoice = {
   backdrop: "pick" | "default";
   /** Keep the default while a season airs or premiered lately (freshBackdrop). */
   fresh: boolean;
-  add: "auto" | "confirm";
-  /** The list control's glyph (ListMarkIcon's drawings). */
-  listGlyph: ListMarkDesign;
-  /** Preview builds only: the list control's placement faked for display. */
-  listPreview?: ListPlacement;
 };
 const HEADER_CHOICE: HeaderChoice = {
   layout: SHOW_HEADER_LAYOUT,
@@ -161,8 +154,6 @@ const HEADER_CHOICE: HeaderChoice = {
   dim: 1,
   backdrop: "pick",
   fresh: true,
-  add: "auto",
-  listGlyph: "a3",
 };
 
 type HeaderArt = { logo: ShowLogo | null; poster: TextlessPoster | null };
@@ -234,7 +225,6 @@ async function logoHeader(show: {
   return logo && poster ? { logo, poster } : null;
 }
 
-type ShowProgress = { kind: "watched" } | { kind: "watching"; percent: number | null };
 
 /** The year line's status: an eye, with the percentage while watching. */
 function ProgressMark({ progress }: { progress: ShowProgress }) {
@@ -366,23 +356,29 @@ export default async function ShowPage({
   // until there is one), heart first, as on the season page and in the
   // rating sheet. A watched show has no watchlist control: "add to list"
   // joins the second row rather than sit alone.
+  const heart = (
+    <FavoriteButton
+      subject={showSubject}
+      title={show.title}
+      name={show.title}
+      initial={favorites.has(favoriteRkey(showSubject))}
+    />
+  );
+  const ratingControl = (
+    <RatingButton
+      subject={showSubject}
+      title={show.title}
+      subtitle={show.year}
+      initial={rating}
+      favorite={favorites.has(favoriteRkey(showSubject))}
+      marking={{ seasonLabels: airedSeasonNumbers(show, todayIso()), lastAirDate: show.lastAiredDate }}
+      done={done}
+    />
+  );
   const heartAndRating = (
     <>
-      <FavoriteButton
-        subject={showSubject}
-        title={show.title}
-        name={show.title}
-        initial={favorites.has(favoriteRkey(showSubject))}
-      />
-      <RatingButton
-        subject={showSubject}
-        title={show.title}
-        subtitle={show.year}
-        initial={rating}
-        favorite={favorites.has(favoriteRkey(showSubject))}
-        marking={{ seasonLabels: airedSeasonNumbers(show, todayIso()), lastAirDate: show.lastAiredDate }}
-        done={done}
-      />
+      {heart}
+      {ratingControl}
     </>
   );
   const addToList = <AddToList tmdbId={show.tmdbId} title={show.title} />;
@@ -428,12 +424,7 @@ export default async function ShowPage({
   // specials never counted: airedWatchedPercent); Watched (the shelf, or
   // every aired regular episode logged: `done`) is the eye alone, in the
   // green of WatchedEye (src/components/WatchedMarkers.tsx). Neither: nothing.
-  const progress: ShowProgress | null =
-    listState === "watched"
-      ? { kind: "watched" }
-      : listState === "watching"
-        ? { kind: "watching", percent: airedWatchedPercent(show, state.watched, todayIso()) }
-        : null;
+  const progress = showProgress(listState, done, airedWatchedPercent(show, state.watched, todayIso()));
   const tagline = showTagline(show.tagline, show.title, show.overview);
   // The year and TMDB's genres (from the show detail already fetched: no
   // extra request), then the status: "2023 · Crime · Drama · [eye] 43%".
@@ -549,18 +540,20 @@ export default async function ShowPage({
                   {yearLine}
                 </p>
                 {/* The heart and Log, then the list control (the watchlist
-                    and lists); who you follow watched it at the row's end. */}
+                    and lists); who you follow watched it at the row's end.
+                    The three sit HERO_CONTROL_GAPS apart, edge to visible
+                    edge. */}
                 {state.signedIn && (
-                  <div className="mt-4 flex items-center gap-5" data-show-controls>
-                    {heartAndRating}
-                    <ShowListButton
-                      tmdbId={show.tmdbId}
-                      title={show.title}
-                      watchlist={watchlistRow ? state.listState : null}
-                      glyph={choice.listGlyph}
-                      mode={choice.add}
-                      preview={choice.listPreview}
-                    />
+                  <div className="mt-4 flex items-center" data-show-controls>
+                    {heart}
+                    <span className={`flex ${HERO_CONTROL_GAPS.toRating}`}>{ratingControl}</span>
+                    <span className={`flex ${HERO_CONTROL_GAPS.toList}`}>
+                      <ShowListButton
+                        tmdbId={show.tmdbId}
+                        title={show.title}
+                        watchlist={watchlistRow ? state.listState : null}
+                      />
+                    </span>
                     {watchedBy}
                   </div>
                 )}

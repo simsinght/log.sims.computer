@@ -238,6 +238,23 @@ export function airedWatchedPercent(
   return Math.min(99, Math.max(1, Math.floor((seen.size * 100) / total)));
 }
 
+/** The show page's year-line status (src/app/show/[tmdbId]/page.tsx ProgressMark). */
+export type ShowProgress = { kind: "watched" } | { kind: "watching"; percent: number | null };
+
+/**
+ * The year line's status, from what you've watched, whatever shelf the show
+ * is on (the watchlist included: a show put on it keeps its episodes, and
+ * its progress): the green eye when fully watched (`done`) or shelved as
+ * Watched; the eye and the percentage once any aired regular episode is
+ * logged (`percent`, airedWatchedPercent) or while shelved as Watching;
+ * else nothing.
+ */
+export function showProgress(listState: string | null, done: boolean, percent: number | null): ShowProgress | null {
+  if (done || listState === "watched") return { kind: "watched" };
+  if (listState === "watching" || (percent ?? 0) > 0) return { kind: "watching", percent };
+  return null;
+}
+
 /**
  * Fully watched: every aired regular episode logged (the marking's own
  * definition: seasonCounts, so specials and unaired episodes never count).

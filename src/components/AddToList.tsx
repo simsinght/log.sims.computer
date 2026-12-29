@@ -46,8 +46,6 @@ export interface WatchlistRow {
   busy: boolean;
   error: string | null;
   toggle: () => void;
-  /** Marked as the suggestion (lit row), nothing written yet. */
-  suggested?: boolean;
 }
 
 /**
@@ -187,9 +185,7 @@ export function ListSheet({
             onClick={watchlist.toggle}
             disabled={watchlist.busy}
             aria-pressed={watchlist.on}
-            className={`flex min-h-12 w-full items-center gap-3 border-b border-white/5 py-2 text-left transition-colors ${
-              watchlist.suggested && !watchlist.on ? "-mx-2 w-[calc(100%+1rem)] rounded-lg bg-white/[0.06] px-2" : ""
-            }`}
+            className="flex min-h-12 w-full items-center gap-3 border-b border-white/5 py-2 text-left"
             data-watchlist-row
           >
             <BookmarkIcon filled={watchlist.on} className="h-5 w-5 shrink-0 text-gray-300" />

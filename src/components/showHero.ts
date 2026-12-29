@@ -18,3 +18,11 @@ export const SHOW_HERO_POSTER_BOX =
 export const SHOW_HERO_PULL = "-mt-[92px]";
 /** The left column's own drop, so the title starts low in the fade. */
 export const SHOW_HERO_TEXT_DROP = "pt-[58px]";
+
+/**
+ * The hero action row's gaps (heart, then Log, then the list control):
+ * set so the three sit an equal 22px apart edge to *visible* edge (the
+ * heart's glyph leaves about 1.8px at its right, the star 2.4px at its
+ * left; "Log" ends on its text, the list glyph starts 0.6px in).
+ */
+export const HERO_CONTROL_GAPS = { toRating: "ml-[18px]", toList: "ml-[21px]" } as const;

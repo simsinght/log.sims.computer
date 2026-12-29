@@ -124,7 +124,7 @@ check("segmented control: one white block slides (and resizes) under the selecte
   const nh = src("src/lib/notesHere.ts");
   check("...read with the list: two index queries for all of them, this subject's key only", /st\.ratingsOfSubject\(dids, key\)/.test(nh) && /st\.favoritedBy\(dids, key, favoriteKind\(subject\)\)/.test(nh));
   // Trial placement (watched-by-trial): show and season pages put the stack at the right end of the heart + rating row.
-  check("trial: the stack sits at the right end of the heart + rating row", ["src/app/show/[tmdbId]/page.tsx", "src/app/show/[tmdbId]/season/[season]/page.tsx"].every((f) => /(<RatingButton|\{heartAndRating\})[\s\S]{0,600}WATCHED_BY_ENABLED && \(\s*<div className="-my-2\.5 ml-auto flex">\s*<Suspense fallback=\{null\}>\s*<WatchedBy/.test(src(f))));
+  check("trial: the stack sits at the right end of the heart + rating row", ["src/app/show/[tmdbId]/page.tsx", "src/app/show/[tmdbId]/season/[season]/page.tsx"].every((f) => /(<RatingButton|\{heartAndRating\})[\s\S]{0,900}WATCHED_BY_ENABLED && \(\s*<div className="-my-2\.5 ml-auto flex">\s*<Suspense fallback=\{null\}>\s*<WatchedBy/.test(src(f))));
 }
 check("public rows render at once; friends-only notes join from a promise in their own Suspense", /<Suspense fallback=\{view\(null\)\}>\s*<WithExtra extra=\{extra\}/.test(tabs) && /render\(use\(extra\)\)/.test(tabs));
 check("preview rows use the three-line clamp", /<HereRow key=\{it\.key\} it=\{it\} short \/>/.test(tabs) && /\.note-clamp\.note-clamp-3 \{\s*-webkit-line-clamp: 3;/.test(src("src/app/globals.css")));

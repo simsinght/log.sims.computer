@@ -252,7 +252,9 @@ export default async function SeasonPage({
               </div>
               {state.signedIn && (
                 // The heart, then your rating ("Log" until it has stars).
-                <div className="mt-3 flex items-center gap-5">
+                // In the hero, the show page's gap (HERO_CONTROL_GAPS: 22px
+                // edge to visible edge).
+                <div className={`mt-3 flex items-center ${hero ? "gap-[18px]" : "gap-5"}`}>
                   <FavoriteButton
                     subject={{ tmdbId: show.tmdbId, season: seasonNumber, episode: null }}
                     title={show.title}
