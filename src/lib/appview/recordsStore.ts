@@ -413,7 +413,7 @@ export function recordsStore(q: Q, tx: Tx, bump: (did: string) => void) {
            VALUES (?, ?, ?, ?, ?, ?)`,
         );
         for (const r of rows) s.run(did, r.collection, r.rkey, r.cid, r.source, toJson(r.value));
-      });
+      }, "stage");
     },
 
     /**
@@ -436,7 +436,7 @@ export function recordsStore(q: Q, tx: Tx, bump: (did: string) => void) {
           // one transaction, all of it
         }
         return c.counts;
-      });
+      }, "commit");
     },
 
     /**
@@ -469,7 +469,7 @@ export function recordsStore(q: Q, tx: Tx, bump: (did: string) => void) {
       const chunk = Math.max(1, opts.chunk ?? COMMIT_CHUNK);
       const pause = opts.pause ?? (() => new Promise<void>((r) => setImmediate(r)));
       const c = stageCommit(did, collections, skip, stats);
-      while (tx(() => c.step(chunk))) await pause();
+      while (tx(() => c.step(chunk), "commit")) await pause();
       return c.counts;
     },
 

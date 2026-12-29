@@ -12,7 +12,7 @@
  *
  * Only relative imports with .ts extensions (strip-types).
  */
-import { COUNTERS, HTTP_GROUPS, PEAKS, TMDB_KINDS } from "./counters.ts";
+import { COUNTERS, HTTP_GROUPS, PEAKS, TMDB_KINDS, TX_KINDS } from "./counters.ts";
 import { RESTORE_FAILURE_KINDS } from "../atproto/restoreErrors.ts";
 
 export const SAMPLE_VERSION = 1;
@@ -40,6 +40,8 @@ export const GAUGE_KEYS = [
   "elP50Ms",
   "elP99Ms",
   "elMaxMs",
+  "gcMaxMs", // the longest garbage-collection pause in the period
+  "gcMs", // all of them, summed
   "uptimeS",
   // files (MB, two decimals)
   "dbMb",
@@ -226,6 +228,8 @@ export interface Digest {
     /** The largest single event-loop delay seen (ms), and in how many samples it was over 250 ms. */
     eventLoopMaxMsPeak: number | null;
     eventLoopStalls: number;
+    /** The longest garbage-collection pause seen (ms). */
+    gcMaxMsPeak: number | null;
   };
   jetstream: {
     msgsPerMin: number;
@@ -294,6 +298,14 @@ export interface Digest {
     writeTxCpuPct: number;
     /** The longest single write transaction (ms). */
     writeTxMaxMs: number | null;
+    /** Which kind of transaction that was (./counters.ts TX_KINDS), and its COMMIT alone. */
+    writeTxMaxKind: string | null;
+    commitMaxMs: number | null;
+    /** The longest WAL checkpoint (a worker thread: not on the event loop). */
+    checkpointMaxMs: number | null;
+    /** The longest TMDB disk-cache write (on the event loop) and its checkpoint (worker). */
+    tmdbWriteMaxMs: number | null;
+    tmdbCheckpointMaxMs: number | null;
     backfills: number;
     backfillRecords: number;
     reconciles: number;
@@ -337,6 +349,16 @@ export function summarize(samples: Sample[]): Digest {
   const elPeak = stats(gauge("elP99Ms", true));
   const elMaxPeak = stats(gauge("elMaxMs", true));
   const txMaxPeak = stats(gauge("appview.writeTxMaxMs", true));
+  let txMaxKind: string | null = null;
+  let txKindPeak = -1;
+  for (const k of TX_KINDS) {
+    const p = stats(gauge(`appview.writeTxMaxMs.${k}`, true)).peak;
+    if (p !== null && p > txKindPeak) {
+      txKindPeak = p;
+      txMaxKind = k;
+    }
+  }
+  const peakOf = (k: string) => stats(gauge(k, true)).peak;
   const stepMaxPeak = stats(gauge("backdrop.stepMaxMs", true));
   const waitingPeak = stats(gauge("backdrop.waiting", true));
 
@@ -403,6 +425,7 @@ export function summarize(samples: Sample[]): Digest {
       eventLoopP99MsPeak: elPeak.peak,
       eventLoopMaxMsPeak: elMaxPeak.peak,
       eventLoopStalls: get("metrics.eventLoopStalls"),
+      gcMaxMsPeak: stats(gauge("gcMaxMs", true)).peak,
     },
     jetstream: {
       msgsPerMin: perMin(get("jetstream.messages")),
@@ -481,6 +504,11 @@ export function summarize(samples: Sample[]): Digest {
       writeTx: get("appview.writeTx"),
       writeTxCpuPct: pctWall(get("appview.writeTxMs")),
       writeTxMaxMs: txMaxPeak.peak,
+      writeTxMaxKind: txMaxKind,
+      commitMaxMs: peakOf("appview.commitMaxMs"),
+      checkpointMaxMs: peakOf("appview.checkpointMaxMs"),
+      tmdbWriteMaxMs: peakOf("tmdbCache.writeMaxMs"),
+      tmdbCheckpointMaxMs: peakOf("tmdbCache.checkpointMaxMs"),
       backfills: get("appview.backfills"),
       backfillRecords: get("appview.backfillRecords"),
       reconciles: get("appview.reconciles"),
@@ -498,7 +526,7 @@ export function summarize(samples: Sample[]): Digest {
     `process: cpu ${fmt(p.cpuPctAvg ?? 0)}% avg, ${fmt(p.cpuPctPeak ?? 0)}% peak; RSS ${fmt(p.rssMbAvg ?? 0)} MB avg, ${fmt(p.rssMbPeak ?? 0)} MB peak; event-loop p99 ${fmt(p.eventLoopP99MsAvg ?? 0)} ms avg, ${fmt(p.eventLoopP99MsPeak ?? 0)} ms peak`,
   );
   L.push(
-    `event-loop max peak: ${p.eventLoopMaxMsPeak === null ? "not measured" : `${fmt(p.eventLoopMaxMsPeak)} ms`}; ${p.eventLoopStalls} samples with a stall over 250 ms`,
+    `event-loop max peak: ${p.eventLoopMaxMsPeak === null ? "not measured" : `${fmt(p.eventLoopMaxMsPeak)} ms`}; ${p.eventLoopStalls} samples with a stall over 250 ms${p.gcMaxMsPeak === null ? "" : `; longest GC pause ${fmt(p.gcMaxMsPeak)} ms`}`,
   );
   const j = digest.jetstream;
   L.push(
@@ -519,7 +547,7 @@ export function summarize(samples: Sample[]): Digest {
   L.push(`http: ${httpParts.length ? httpParts.join(", ") : "no requests"}`);
   const db = digest.db;
   L.push(
-    `db: ${db.mb === null ? "off" : `${fmt(db.mb)} MB`}${db.mbPerDay === null ? "" : `, ${db.mbPerDay >= 0 ? "+" : ""}${fmt(db.mbPerDay)} MB/day`}; ${db.writeTx} write tx (${fmt(db.writeTxCpuPct)}% of wall${db.writeTxMaxMs === null ? "" : `, longest ${fmt(db.writeTxMaxMs)} ms`}), ${db.backfills} backfills (${db.backfillRecords} records), ${db.reconciles} reconciles`,
+    `db: ${db.mb === null ? "off" : `${fmt(db.mb)} MB`}${db.mbPerDay === null ? "" : `, ${db.mbPerDay >= 0 ? "+" : ""}${fmt(db.mbPerDay)} MB/day`}; ${db.writeTx} write tx (${fmt(db.writeTxCpuPct)}% of wall${db.writeTxMaxMs === null ? "" : `, longest ${fmt(db.writeTxMaxMs)} ms${db.writeTxMaxKind ? ` (${db.writeTxMaxKind}` + (db.commitMaxMs === null ? ")" : `; longest commit ${fmt(db.commitMaxMs)} ms)`) : ""}`}), ${db.backfills} backfills (${db.backfillRecords} records), ${db.reconciles} reconciles${db.checkpointMaxMs === null ? "" : `; checkpoints off the loop, longest ${fmt(db.checkpointMaxMs)} ms`}${db.tmdbWriteMaxMs === null ? "" : `; tmdb cache write longest ${fmt(db.tmdbWriteMaxMs)} ms`}${db.tmdbCheckpointMaxMs === null ? "" : ` (checkpoint ${fmt(db.tmdbCheckpointMaxMs)} ms)`}`,
   );
   const bd = digest.backdrop;
   L.push(
@@ -570,7 +598,10 @@ export const SERIES_FIELDS = [
   "heapMb",
   "elP99Ms",
   "elMaxMs",
+  "gcMaxMs",
   "appview.writeTxMaxMs",
+  "appview.commitMaxMs",
+  "tmdbCache.writeMaxMs",
   "backdrop.stepMaxMs",
   "d.backdrop.stepMs",
   "d.backdrop.jobs",

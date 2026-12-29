@@ -17,6 +17,8 @@
 import fs from "node:fs";
 import zlib from "node:zlib";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
+import { createCheckpointer, type Checkpointer } from "../sqliteCheckpointer.ts";
+import { peak, type PeakName } from "../metrics/counters.ts";
 
 // ---------------------------------------------------------------------------
 // Schema (user_version ladder). Append a step; never edit a shipped one.
@@ -71,7 +73,7 @@ export interface CacheStore {
  * failure — including a file that isn't a database — and the caller runs
  * without the disk tier.
  */
-export function openCacheStore(file: string): CacheStore {
+export function openCacheStore(file: string, opts: { checkpointPeak?: PeakName; writePeak?: PeakName } = {}): CacheStore {
   const { DatabaseSync } = loadSqlite();
   if (file !== ":memory:") {
     const fd = fs.openSync(file, "a", 0o600);
@@ -92,6 +94,7 @@ export function openCacheStore(file: string): CacheStore {
     migrate(db);
     // Reads the whole schema: a corrupted file fails here, at open.
     db.prepare("SELECT count(*) AS n FROM responses").get();
+    db.exec("PRAGMA journal_size_limit = 8388608");
   } catch (err) {
     try {
       db.close();
@@ -100,7 +103,11 @@ export function openCacheStore(file: string): CacheStore {
     }
     throw err;
   }
-  return makeStore(db);
+  // WAL checkpoints in a worker thread, not inside a write on this one
+  // (../sqliteCheckpointer.ts). The TMDB cache and the show-links cache share
+  // this module; `opts` names the metrics' peaks (the TMDB cache's only).
+  const ckpt = file === ":memory:" ? null : createCheckpointer(db, file, { peakName: opts.checkpointPeak });
+  return makeStore(db, ckpt, opts.writePeak);
 }
 
 /**
@@ -108,12 +115,15 @@ export function openCacheStore(file: string): CacheStore {
  * build) is deleted and created afresh — it is only a cache. Throws when even
  * a fresh file can't be opened; `recreated` says whether the old one was dropped.
  */
-export function openOrRecreateCacheStore(file: string): { store: CacheStore; recreated: boolean } {
+export function openOrRecreateCacheStore(
+  file: string,
+  opts: { checkpointPeak?: PeakName; writePeak?: PeakName } = {},
+): { store: CacheStore; recreated: boolean } {
   try {
-    return { store: openCacheStore(file), recreated: false };
+    return { store: openCacheStore(file, opts), recreated: false };
   } catch {
     for (const f of [file, `${file}-wal`, `${file}-shm`]) fs.rmSync(f, { force: true });
-    return { store: openCacheStore(file), recreated: true };
+    return { store: openCacheStore(file, opts), recreated: true };
   }
 }
 
@@ -141,7 +151,12 @@ function migrate(db: DatabaseSync): void {
   }
 }
 
-function makeStore(db: DatabaseSync): CacheStore {
+function makeStore(db: DatabaseSync, ckpt: Checkpointer | null = null, writePeak?: PeakName): CacheStore {
+  // After every write: the worker's checkpoint, and the write's time.
+  const wrote = (started: number) => {
+    if (writePeak) peak(writePeak, performance.now() - started);
+    ckpt?.noteCommit();
+  };
   const stmts = new Map<string, StatementSync>();
   const q = (sql: string): StatementSync => {
     let s = stmts.get(sql);
@@ -166,16 +181,20 @@ function makeStore(db: DatabaseSync): CacheStore {
 
     put(key, json, fetchedAt) {
       const body = zlib.gzipSync(Buffer.from(json, "utf8"));
+      const t = performance.now();
       q(
         `INSERT INTO responses (key, body, bytes, fetched_at, last_used_at)
          VALUES (?, ?, ?, ?, ?)
          ON CONFLICT (key) DO UPDATE SET body = excluded.body, bytes = excluded.bytes,
            fetched_at = excluded.fetched_at, last_used_at = excluded.last_used_at`,
       ).run(key, body, body.byteLength, fetchedAt, fetchedAt);
+      wrote(t);
     },
 
     touch(key, at) {
+      const t = performance.now();
       q("UPDATE responses SET last_used_at = ? WHERE key = ?").run(at, key);
+      wrote(t);
     },
 
     totals() {
@@ -195,6 +214,7 @@ function makeStore(db: DatabaseSync): CacheStore {
         notLike.map(() => " AND key NOT LIKE ?").join("");
       const r = db.prepare(sql).run(cutoff, ...(like ? [like] : []), ...notLike);
       if (Number(r.changes) > 0) db.exec("PRAGMA incremental_vacuum");
+      ckpt?.noteCommit();
       return Number(r.changes);
     },
 
@@ -226,6 +246,7 @@ function makeStore(db: DatabaseSync): CacheStore {
         throw err;
       }
       if (removed > 0) db.exec("PRAGMA incremental_vacuum");
+      ckpt?.noteCommit();
       return removed;
     },
 
@@ -234,6 +255,7 @@ function makeStore(db: DatabaseSync): CacheStore {
     },
 
     close() {
+      ckpt?.close();
       db.close();
     },
   };

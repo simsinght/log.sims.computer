@@ -27,6 +27,13 @@ import { RESTORE_FAILURE_KINDS } from "../atproto/restoreErrors.ts";
 export const HTTP_GROUPS = ["pages", "api_log", "api_import", "api_auth", "api_other", "next_static", "image", "og", "static"] as const;
 export type HttpGroup = (typeof HTTP_GROUPS)[number];
 
+/**
+ * Appview write-transaction kinds (src/lib/appview/store.ts tx): who held
+ * the write lock. A class, never an account or a record.
+ */
+export const TX_KINDS = ["live", "stage", "commit", "network", "social", "popfeed", "friends", "suggestions", "members", "discover", "meta", "notes", "other"] as const;
+export type TxKind = (typeof TX_KINDS)[number];
+
 export const TMDB_KINDS = ["show", "season", "episode", "credits", "person", "movie", "search", "trending", "recommendations", "import", "other"] as const;
 export type TmdbKind = (typeof TMDB_KINDS)[number];
 
@@ -354,6 +361,12 @@ export function addMsSince(name: CounterName, startMs: MsStart): void {
 export const PEAKS = [
   ...HTTP_GROUPS.map((g) => `http.${g}.maxMs` as const),
   "appview.writeTxMaxMs", // the longest appview write transaction
+  // ... by kind, so the digest can say which one (./counters.ts TX_KINDS)
+  ...TX_KINDS.map((k) => `appview.writeTxMaxMs.${k}` as const),
+  "appview.commitMaxMs", // the longest COMMIT alone (an automatic WAL checkpoint runs inside it)
+  "appview.checkpointMaxMs", // the longest WAL checkpoint (in the checkpoint worker, off the event loop)
+  "tmdbCache.writeMaxMs", // the longest TMDB disk-cache write (on the event loop)
+  "tmdbCache.checkpointMaxMs", // ... and its longest WAL checkpoint (worker)
   "backdrop.stepMaxMs", // the longest single step of the backdrop maths (it holds the event loop)
 ] as const;
 export type PeakName = (typeof PEAKS)[number];

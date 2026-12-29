@@ -218,7 +218,10 @@ function openTmdbCache(): TmdbCache {
     });
   } else {
     try {
-      const { store, recreated } = openOrRecreateCacheStore(path.join(dir, "tmdb-cache.sqlite"));
+      const { store, recreated } = openOrRecreateCacheStore(path.join(dir, "tmdb-cache.sqlite"), {
+        checkpointPeak: "tmdbCache.checkpointMaxMs",
+        writePeak: "tmdbCache.writeMaxMs",
+      });
       cache = createTmdbCache({ ...common, store, sweepTimer: true });
       console.info("[tmdb-cache] open", { ...store.totals(), recreated });
     } catch (err) {
