@@ -20,7 +20,7 @@
  */
 import "server-only";
 import sharp from "sharp";
-import { getShowImages, tmdbImageUrl } from "@/lib/tmdb";
+import { getShowDetailShared, getShowImages, tmdbImageUrl } from "@/lib/tmdb";
 import { errName } from "@/lib/errors";
 
 export interface ShowLogo {
@@ -161,4 +161,62 @@ export async function pickTextlessPoster(show: { tmdbId: number; originalLanguag
   } catch {
     return null;
   }
+}
+
+// ---------------------------------------------------------------------------
+// Home's Next up tiles: the logo without ever waiting for it.
+
+// Most background logo picks running at once (each: the cached images
+// entry, then up to MAX_CANDIDATES small PNG fetches + sharp decodes, those
+// tones kept by `tones` above).
+const HOME_LOGO_JOBS = 2;
+// Most waiting; more are simply asked for again on a later view.
+const HOME_LOGO_QUEUE = 24;
+const HOME_LOGO_MAX = 2000;
+// A show with no usable logo is asked again after this long (a new one may
+// have been added on TMDB, or a fetch failed).
+const HOME_LOGO_NONE_MS = 6 * 60 * 60 * 1000;
+
+const homeLogos = new Map<number, { logo: ShowLogo | null; at: number }>();
+const homeQueue: number[] = [];
+const homeQueued = new Set<number>();
+let homeRunning = 0;
+
+function pumpHomeLogos(): void {
+  while (homeRunning < HOME_LOGO_JOBS && homeQueue.length > 0) {
+    const tmdbId = homeQueue.shift() as number;
+    homeRunning++;
+    void (async () => {
+      try {
+        const detail = await getShowDetailShared(tmdbId);
+        const logo = await pick({ tmdbId, originalLanguage: detail.originalLanguage });
+        if (homeLogos.size >= HOME_LOGO_MAX) homeLogos.delete(homeLogos.keys().next().value as number);
+        homeLogos.set(tmdbId, { logo, at: Date.now() });
+      } catch (err) {
+        console.error("[show-logo] home pick failed", { tmdbId, error: errName(err) });
+      } finally {
+        homeRunning--;
+        homeQueued.delete(tmdbId);
+        pumpHomeLogos();
+      }
+    })();
+  }
+}
+
+/**
+ * The show's title logo for a home tile, only if it is already known in
+ * this process: a Map lookup, never a wait. Unknown: null now, and a pick is
+ * queued in the background (at most HOME_LOGO_JOBS at once, HOME_LOGO_QUEUE
+ * waiting), so a later view has it. The tile shows the text title until
+ * then. Never throws.
+ */
+export function peekShowLogo(tmdbId: number): ShowLogo | null {
+  const known = homeLogos.get(tmdbId);
+  if (known && (known.logo || Date.now() - known.at < HOME_LOGO_NONE_MS)) return known.logo;
+  if (!homeQueued.has(tmdbId) && homeQueue.length < HOME_LOGO_QUEUE) {
+    homeQueued.add(tmdbId);
+    homeQueue.push(tmdbId);
+    pumpHomeLogos();
+  }
+  return known?.logo ?? null;
 }

@@ -11,6 +11,7 @@ import {
 } from "@/lib/atproto/write";
 import { isTvMediaType } from "@/lib/mediaType";
 import { airedToday } from "@/lib/airedToday";
+import type { ShowLogo } from "@/lib/showLogo";
 import {
   getSeasonEpisodes,
   getShowDetail,
@@ -56,6 +57,9 @@ export interface WatchingShow {
   // prefetched as the log is confirmed, so the moved-on card's image is
   // there when it appears. From the season listing the walk already read.
   afterStillUrl?: string;
+  // The show's title logo, when this server already knows it (home adds it:
+  // src/lib/showLogo.ts peekShowLogo); the tile shows the text title until then.
+  logo?: ShowLogo;
   next: NextEpisode;
   // What the log sheet needs to tell whether "Catch up" would backfill
   // anything, without a request: the watched episodes and TMDB's per-season

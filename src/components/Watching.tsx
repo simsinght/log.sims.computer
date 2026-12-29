@@ -24,15 +24,18 @@ import { useNextUpHold } from "@/components/NextUpMenu";
 import { showToast } from "@/components/Toaster";
 import { apiJson } from "@/lib/client/apiFetch";
 import { prefetchArt } from "@/lib/client/prefetchArt";
+import NextUpTile, { type TileVariant } from "@/components/NextUpTile";
 
 function WatchingCard({
   show,
   onLog,
   onRemove,
+  variant,
 }: {
   show: WatchingShow;
   onLog: (target: LogTarget) => void;
   onRemove: () => void;
+  variant: TileVariant;
 }) {
   // Press and hold (components/NextUpMenu): Go to show / season, Remove.
   const hold = useNextUpHold({
@@ -54,6 +57,49 @@ function WatchingCard({
   const href = upcoming
     ? seasonHref(show.tmdbId, show.next.seasonNumber)
     : episodeHref(show.tmdbId, show.next.seasonNumber, show.next.episodeNumber);
+  const log = () =>
+    onLog({
+      tmdbId: show.tmdbId,
+      mediaType: "tv",
+      title: show.title,
+      year: show.year,
+      season: show.next.seasonNumber,
+      episode: show.next.episodeNumber,
+      episodeName: show.next.name,
+      airDate: show.next.airDate,
+      progress: {
+        watched: show.watched,
+        seasonEpisodeCounts: show.seasonEpisodeCounts,
+      },
+    });
+  // For screen readers (swipe or browse to it); not a tab stop.
+  const menuButton = (
+    <button
+      type="button"
+      tabIndex={-1}
+      aria-haspopup="menu"
+      onClick={(e) => hold.openFromButton(e.currentTarget)}
+      className="sr-only"
+    >
+      {`More for ${show.title}`}
+    </button>
+  );
+  if (variant !== "now") {
+    return (
+      <NextUpTile
+        show={show}
+        variant={variant}
+        href={href}
+        label={label}
+        episodeName={episodeName}
+        upcoming={!!upcoming}
+        onLog={log}
+        cardProps={hold.cardProps}
+        menuButton={menuButton}
+        menu={hold.menu}
+      />
+    );
+  }
   return (
     <div
       {...hold.cardProps}
@@ -138,6 +184,9 @@ function WatchingCard({
   );
 }
 
+/** The Next up tiles' look ("now": the card before the redesign). */
+export const NEXT_UP_TILES: TileVariant = "a";
+
 const EMPTY_LINKS = { watchlist: "/watchlist", trakt: "/settings" } as const;
 
 // One quiet line under the Next up heading (wording and rules in
@@ -171,6 +220,7 @@ export default function Watching({
   hasWatchlist,
   discover,
   friends,
+  tiles = NEXT_UP_TILES,
 }: {
   shows: WatchingShow[];
   inProgressCount: number;
@@ -183,6 +233,8 @@ export default function Watching({
   // The Activity row (and the one-time Bluesky question), under
   // Discover (server-rendered; null when empty).
   friends?: ReactNode;
+  // The tiles' look (components/NextUpTile); the default is the app's.
+  tiles?: TileVariant;
 }) {
   const router = useRouter();
   const [logTarget, setLogTarget] = useState<LogTarget | null>(null);
@@ -272,6 +324,7 @@ export default function Watching({
                   show={show}
                   onLog={setLogTarget}
                   onRemove={() => void remove(show)}
+                  variant={tiles}
                 />
               ))}
             </div>
