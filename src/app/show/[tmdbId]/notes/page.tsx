@@ -15,9 +15,11 @@ import { Page, PageTitle } from "@/components/ui/Page";
 
 export const dynamic = "force-dynamic";
 
-function int(v: string | string[] | undefined): number | undefined {
+// Season, episode and page numbers: up to 4 digits; a TMDB id: up to 9
+// (most shows since the 2010s have 5 or 6, which this page used to refuse).
+function int(v: string | string[] | undefined, digits = 4): number | undefined {
   const s = Array.isArray(v) ? v[0] : v;
-  if (s === undefined || !/^\d{1,4}$/.test(s)) return undefined;
+  if (s === undefined || !new RegExp(`^\\d{1,${digits}}$`).test(s)) return undefined;
   return Number(s);
 }
 
@@ -103,7 +105,7 @@ export default async function ShowNotesPage({
 }) {
   const agent = await requireAgent();
   const session = await getSession();
-  const tmdbId = int((await params).tmdbId);
+  const tmdbId = int((await params).tmdbId, 9);
   if (tmdbId === undefined) notFound();
   const sp = await searchParams;
   const season = int(sp.season);
