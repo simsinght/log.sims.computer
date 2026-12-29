@@ -205,6 +205,13 @@ console.log("the home's settle ask (GET /api/home-logos)");
   check("rate limited per account", refused > 0, refused);
   const settle = fs.readFileSync(new URL("../src/components/HomeLogos.tsx", import.meta.url), "utf8");
   check("the client asks at most twice, on timers, never an interval", (settle.match(/setTimeout\(/g) ?? []).length === 2 && !/setInterval/.test(settle));
+  const read = (f: string) => fs.readFileSync(new URL(f, import.meta.url), "utf8");
+  const tile = read("../src/components/NextUpTile.tsx");
+  const title = read("../src/components/ShowTitleLogo.tsx");
+  check("logos never go through the image optimizer (TMDB's CDN copies, srcset)", /\.\.\.logoSources\(logo\.url\)/.test(tile) && /\.\.\.logoSources\(logo\.url\)/.test(title) && !/from "next\/image"/.test(title) && !/from "next\/image"/.test(tile));
+  const { logoSources } = await import("../src/lib/logoImage.ts");
+  const src = logoSources("https://image.tmdb.org/t/p/w500/abc.png");
+  check("…w185, w300, w500 from the same file (a PNG keeps its transparency)", src.srcSet === "https://image.tmdb.org/t/p/w185/abc.png 185w, https://image.tmdb.org/t/p/w300/abc.png 300w, https://image.tmdb.org/t/p/w500/abc.png 500w" && src.src.endsWith("/w300/abc.png"));
 }
 
 fs.rmSync(DATA, { recursive: true, force: true });

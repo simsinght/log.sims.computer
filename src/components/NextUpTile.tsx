@@ -1,11 +1,11 @@
 "use client";
 
 import { useLayoutEffect, useRef, useState } from "react";
-import Image from "next/image";
 import Link from "next/link";
 import EpisodeArt from "@/components/EpisodeArt";
 import { WATCHING_IMAGE_SIZES } from "@/components/watchingGrid";
 import { useSettledLogo } from "@/components/HomeLogos";
+import { logoSources } from "@/lib/logoImage";
 import { CheckIcon } from "@/components/ui/icons/CheckIcon";
 import type { ShowLogo } from "@/lib/showLogo";
 import { NEXT_UP_LOGO, logoLayout, type LogoSizing } from "@/lib/logoSize";
@@ -67,14 +67,18 @@ export function TileTitle({
           className="absolute bottom-0 left-0 block overflow-hidden drop-shadow-[0_1px_2px_rgb(0_0_0_/_0.6)]"
           style={{ width: fit.w, height: fit.h, maxWidth: "100%" }}
         >
-          {/* Width and height, not `fill`: a 1x and a 2x copy only. The
-              image is the content box plus its padding, shifted to it. */}
-          <Image
+          {/* Straight from TMDB's image CDN (lib/logoImage), never through
+              the image optimizer: no server work for a logo. The image is
+              the content box plus its padding, shifted to it. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
             ref={img}
-            src={logo.url}
+            {...logoSources(logo.url)}
+            sizes={`${Math.ceil(fit.imgW)}px`}
             alt=""
             width={Math.round(fit.imgW)}
             height={Math.round(fit.imgH)}
+            decoding="async"
             draggable={false}
             onLoad={() => setLoaded(true)}
             style={{ position: "absolute", left: -fit.left, top: -fit.top, width: fit.imgW, height: fit.imgH, maxWidth: "none" }}

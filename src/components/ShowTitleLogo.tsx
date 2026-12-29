@@ -1,7 +1,7 @@
 "use client";
 
 import { useLayoutEffect, useRef, useState } from "react";
-import Image from "next/image";
+import { logoSources } from "@/lib/logoImage";
 import type { ShowLogo } from "@/lib/showLogo";
 
 /**
@@ -49,17 +49,20 @@ export default function ShowTitleLogo({
         // container: a percentage alone would collapse in a shrink-to-fit row.
         style={{ aspectRatio: String(logo.aspectRatio), width: `${natural}px`, maxWidth }}
       >
-        <Image
+        {/* Straight from TMDB's image CDN (lib/logoImage), never through the
+            image optimizer: no server work for a logo. */}
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
           ref={img}
-          src={logo.url}
-          alt=""
-          fill
+          {...logoSources(logo.url)}
           sizes={`${Math.min(400, natural)}px`}
-          priority={priority}
+          alt=""
+          decoding="async"
+          {...(priority ? { fetchPriority: "high" as const } : { loading: "lazy" as const })}
           draggable={false}
           onLoad={() => setState((s) => (s === "loading" ? "fade" : s))}
           onError={() => setState("failed")}
-          className={`object-contain object-left ${logo.invert ? "brightness-0 invert" : ""} ${fade} ${
+          className={`absolute inset-0 h-full w-full object-contain object-left ${logo.invert ? "brightness-0 invert" : ""} ${fade} ${
             shown ? "opacity-100" : "opacity-0"
           }`}
         />
