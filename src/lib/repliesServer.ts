@@ -44,7 +44,7 @@ import {
   type ReplyVisibility,
 } from "@/lib/replies";
 import { notifyReply, retractReply } from "@/lib/notifications/record";
-import { count, addMsSince } from "@/lib/metrics/counters";
+import { count, addMsSince, msStart } from "@/lib/metrics/counters";
 import { singleton } from "@/lib/singleton";
 import { ttlCache } from "@/lib/ttlCache";
 import { errName } from "@/lib/errors";
@@ -261,7 +261,7 @@ async function friendsTexts(agent: Agent, viewer: string, replier: string): Prom
   const key = `${viewer} ${replier}`;
   const hit = S.texts.get(key);
   if (hit) return hit;
-  const started = Date.now();
+  const started = msStart();
   const out = new Map<string, string>();
   try {
     const now = Date.now();
@@ -318,7 +318,7 @@ export async function threadFor(
 ): Promise<{ replies: ReplyItem[]; partial: boolean }> {
   const st = store();
   if (!st) throw new ReplyError(UNAVAILABLE, 503);
-  const started = Date.now();
+  const started = msStart();
   if (!(await readableNote(agent, viewer, note))) throw new ReplyError(NOT_FOUND, 404);
   count("replies.threads");
   const isMutual = mutualFn(st);
@@ -332,7 +332,7 @@ export async function threadFor(
     fetchable = repliers.filter((d) => d === viewer || route?.access === "ok").slice(0, REPLY_LIMITS.friendsRepliersPerThread);
   }
   const peopleP = peopleFor(st, [...new Set(rows.map((r) => r.replier))]);
-  const budget = Math.max(300, REPLY_LIMITS.threadBudgetMs - (Date.now() - started));
+  const budget = Math.max(300, REPLY_LIMITS.threadBudgetMs - (performance.now() - started));
   const texts = new Map<string, Map<string, string>>();
   await within(
     Promise.all(fetchable.map(async (d) => texts.set(d, await friendsTexts(agent, viewer, d)))).then(() => undefined),

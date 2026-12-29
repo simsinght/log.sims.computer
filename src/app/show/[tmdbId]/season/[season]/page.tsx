@@ -40,7 +40,7 @@ import {
 import { requireAgent } from "@/lib/requireAuth";
 import { Page } from "@/components/ui/Page";
 import PosterLightbox from "@/components/PosterLightbox";
-import HeroBackdrop, { type HeroDim } from "@/components/HeroBackdrop";
+import HeroBackdrop, { HERO_BACKDROP_SIZE, type HeroDim } from "@/components/HeroBackdrop";
 import { SHOW_HERO_POSTER_BOX, SHOW_HERO_PULL, SHOW_HERO_TEXT_DROP } from "@/components/showHero";
 import { pickShowBackdropState } from "@/lib/showBackdrop";
 import BackdropSettle from "@/components/BackdropSettle";
@@ -152,7 +152,9 @@ export default async function SeasonPage({
     path: seasonArt.path ?? showBackdrop.path,
     settled: seasonArt.settled && (seasonArt.path !== null || showBackdrop.settled),
   };
-  const heroBackdropUrl = tmdbImageUrl(heroBackdrop.path, "original") ?? show.backdropUrl;
+  // The hero's picture, whichever was chosen, at the hero's size
+  // (HERO_BACKDROP_SIZE, not "original").
+  const heroBackdropUrl = tmdbImageUrl(heroBackdrop.path ?? show.backdropPath, HERO_BACKDROP_SIZE) ?? show.backdropUrl;
   // The rating sheet's date picker "Air date": the season's last aired episode.
   const seasonAir = lastAiredDate(episodes, todayIso());
   // Every aired episode of the season logged: the sheet offers no dates and

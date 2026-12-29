@@ -34,10 +34,12 @@ check("past a poster repeat, the next passing candidate is taken (no vote rule)"
 check("season answers re-measured after the rule change (s3)", /const VERSION = "s3";/.test(pick));
 const queue = fs.readFileSync("src/lib/pickQueue.ts", "utf8");
 const showPick = fs.readFileSync("src/lib/showBackdrop.ts", "utf8");
-check("one measurement at a time process-wide, shows and seasons, bounded queue", /let running = false;/.test(queue) && /if \(waiting\.length >= MAX_WAITING\)/.test(queue) && /MAX_WAITING = 8;/.test(queue) && /runPicker\(\(\) => measure\(show, posterPath, window\)\)/.test(pick) && /runPicker\(\(\) => measure\(\{ \.\.\.show, posterPath, backdropPath \}\)\)/.test(showPick));
+check("one measurement at a time process-wide, shows and seasons, bounded queue", /singleton\("__tvlogPickQueue", \(\) => \(\{ running: false/.test(queue) && /if \(Q\.waiting\.length >= MAX_WAITING\)/.test(queue) && /MAX_WAITING = 8;/.test(queue) && /runPicker\(\(\) => measure\(show, posterPath, window\)\)/.test(pick) && /runPicker\(\(\) => measure\(\{ \.\.\.show, posterPath, backdropPath \}\)\)/.test(showPick));
 check("a second view joins the measuring under way", /let job = inFlight\.get\(key\);/.test(pick) && /let job = inFlight\.get\(key\);/.test(showPick));
 check("pages don't wait for a never-measured pick (settle in place instead)", /const PICK_BUDGET_MS = 0;/.test(pick) && /const PICK_BUDGET_MS = 0;/.test(showPick));
 check("the show pick backs off after a failure too", /failedUntil\.set\(key, Date\.now\(\) \+ RETRY_AFTER_MS\)/.test(showPick));
+check("one answer store per process (a second module copy shares it)", /singleton\("__tvlogSeasonBackdrops", \(\) => openKeyValueMap<Answer>\("season-backdrops"\)\)/.test(pick) && /singleton\("__tvlogShowBackdrops", \(\) => openKeyValueMap<Pick>\("show-backdrops"\)\)/.test(showPick));
+check("the queue counts its jobs and their time", /count\("backdrop\.jobs"\)/.test(queue) && /addMsSince\("backdrop\.jobMs", t0\)/.test(queue));
 const api = fs.readFileSync("src/app/api/backdrop/route.ts", "utf8");
 check("/api/backdrop: rate-limited per account, holds at most 12s", /if \(!buckets\(\)\.take\(agent\.did\)\)/.test(api) && /SETTLE_WAIT_MS = 12_000/.test(api));
 check("a failure isn't stored and isn't retried for 10 minutes", /failedUntil\.set\(key, Date\.now\(\) \+ RETRY_AFTER_MS\)/.test(pick) && /RETRY_AFTER_MS = 10 \* 60_000/.test(pick) && /if \(a\) \{\s*count\("backdrop\.measured"\);\s*answers\(\)\.set\(key, a\);/.test(pick));

@@ -25,7 +25,8 @@ import { tiersHealth } from "@/lib/tiers/server";
 import { importQueueHealth, importsRunning } from "@/lib/import/job";
 import { oauthSessionCount, setSessionBackend } from "@/lib/atproto/oauth-store";
 import { passwordSessionCount } from "@/lib/atproto/passwordTokens";
-import { count, httpGroup } from "./counters";
+import { pickQueueHealth } from "@/lib/pickQueue";
+import { recordHttp } from "./counters";
 import { DEFAULT_INTERVAL_MS, createSampler, type Sampler } from "./sampler";
 import { openOrRecreateMetricsStore, type MetricsStore } from "./store";
 import { singleton } from "@/lib/singleton";
@@ -135,6 +136,11 @@ function appGauges(): Record<string, number | null | undefined> {
     out["imports.guestRunning"] = q.guestImportsRunning;
     out["imports.guestQueued"] = q.guestImportsQueued;
   });
+  part(() => {
+    const q = pickQueueHealth();
+    out["backdrop.running"] = q.running ? 1 : 0;
+    out["backdrop.waiting"] = q.waiting;
+  });
   return out;
 }
 
@@ -157,12 +163,7 @@ function startHttp(): void {
         if (!res) return;
         const started = httpStarts.get(res);
         httpStarts.delete(res);
-        const url = m.request?.url ?? "/";
-        const q = url.indexOf("?");
-        const grp = httpGroup(q === -1 ? url : url.slice(0, q));
-        count(`http.${grp}.requests`);
-        if (res.statusCode >= 500) count(`http.${grp}.errors`);
-        if (started !== undefined) count(`http.${grp}.ms`, performance.now() - started);
+        recordHttp(m.request?.url ?? "/", res.statusCode, started === undefined ? undefined : performance.now() - started);
       } catch {
         // never into a response
       }
@@ -237,7 +238,7 @@ export function metricsHistory(): "disk" | "memory" {
 const r1 = (n: number | null | undefined) => (typeof n === "number" && Number.isFinite(n) ? Math.round(n * 10) / 10 : null);
 
 /**
- * The public part, for /api/healthz: six numbers and nothing else. Memory is
+ * The public part, for /api/healthz: seven numbers and nothing else. Memory is
  * read now; the rest comes from the last sample (null before the first one).
  */
 export function resourcesHealth(): {
@@ -245,6 +246,7 @@ export function resourcesHealth(): {
   heapMb: number | null;
   cpuPercent: number | null;
   eventLoopP99Ms: number | null;
+  elMaxMs: number | null;
   dbMb: number | null;
   jetstreamMsgsPerMin: number | null;
 } {
@@ -264,6 +266,7 @@ export function resourcesHealth(): {
     heapMb,
     cpuPercent: r1(last?.g.cpuPct),
     eventLoopP99Ms: r1(last?.g.elP99Ms),
+    elMaxMs: r1(last?.g.elMaxMs),
     dbMb: r1(last?.g.dbMb),
     jetstreamMsgsPerMin: last && minutes > 0 ? r1((last.d["jetstream.messages"] ?? 0) / minutes) : null,
   };

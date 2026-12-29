@@ -39,6 +39,7 @@ import { count } from "@/lib/metrics/counters";
 import { artSimilarityAsync, CLOSE_UP_THRESHOLD, SAME_ART_THRESHOLD, type Pixels } from "@/lib/artSimilarity";
 import { closeUpScoreAsync } from "@/lib/faceCloseUp";
 import { runPicker } from "@/lib/pickQueue";
+import { singleton } from "@/lib/singleton";
 import { todayIso } from "@/lib/showPages";
 import { changeLogSpans, seasonWindow } from "@/lib/seasonWindow";
 
@@ -76,10 +77,10 @@ export function darkShare(img: Pixels): number {
 const RETRY_AFTER_MS = 10 * 60_000;
 
 type Answer = { path: string | null; v: string };
-let store: KeyValueMap<Answer> | null = null;
-const answers = () => (store ??= openKeyValueMap<Answer>("season-backdrops"));
-const inFlight = new Map<string, Promise<Answer | null>>();
-const failedUntil = new Map<string, number>();
+// One per process (singleton), like showBackdrop.ts's store.
+const answers = (): KeyValueMap<Answer> => singleton("__tvlogSeasonBackdrops", () => openKeyValueMap<Answer>("season-backdrops"));
+const inFlight = singleton("__tvlogSeasonBackdropsInFlight", () => new Map<string, Promise<Answer | null>>());
+const failedUntil = singleton("__tvlogSeasonBackdropsFailed", () => new Map<string, number>());
 
 
 async function pixels(path: string, size: string): Promise<Pixels | null> {

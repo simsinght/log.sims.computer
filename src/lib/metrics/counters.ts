@@ -20,7 +20,11 @@
 import { singleton } from "../singleton.ts";
 import { RESTORE_FAILURE_KINDS } from "../atproto/restoreErrors.ts";
 
-export const HTTP_GROUPS = ["pages", "api_log", "api_import", "api_auth", "api_other", "static"] as const;
+// Route groups. `next_static` is Next's own /_next/static (and other /_next/
+// files but the optimizer), `image` the image optimizer (/_next/image: sharp
+// resizes on a miss), `og` the link-preview cards (/og/*: drawn on a miss),
+// `static` the files from public/ (icons, the service worker, launch images).
+export const HTTP_GROUPS = ["pages", "api_log", "api_import", "api_auth", "api_other", "next_static", "image", "og", "static"] as const;
 export type HttpGroup = (typeof HTTP_GROUPS)[number];
 
 export const TMDB_KINDS = ["show", "season", "episode", "credits", "person", "movie", "search", "trending", "recommendations", "import", "other"] as const;
@@ -210,6 +214,9 @@ export const COUNTERS = [
   "backdrop.skipped", // a measurement not queued: MAX_WAITING already waiting (src/lib/pickQueue.ts)
   "backdrop.backoff", // a view inside a failed measurement's backoff: no new attempt
   "backdrop.settleRefused", // /api/backdrop over its per-account rate limit (429)
+  "backdrop.jobs", // measurements run by the queue (src/lib/pickQueue.ts)
+  "backdrop.jobMs", // their wall time (TMDB fetches and pauses included)
+  "backdrop.stepMs", // the maths's main-thread time, summed over its steps (src/lib/artSimilarity.ts runStepsAsync)
   // Link previews (src/lib/preview): signed-out shells and card images
   "preview.shells", // a signed-out GET of a shareable page answered with its preview shell
   "preview.cardHits", // a card served from the on-disk cache
@@ -288,10 +295,13 @@ export const COUNTERS = [
   ...HTTP_GROUPS.map((g) => `http.${g}.requests` as const),
   ...HTTP_GROUPS.map((g) => `http.${g}.errors` as const),
   ...HTTP_GROUPS.map((g) => `http.${g}.ms` as const),
+  ...HTTP_GROUPS.map((g) => `http.${g}.slow` as const), // answered in over SLOW_HTTP_MS
   // The sampler itself (./server.ts)
   "metrics.samples",
   "metrics.sampleMs",
   "metrics.sampleFailures",
+  "metrics.eventLoopStalls", // samples whose event-loop max delay was over EL_STALL_MS
+  "metrics.badStarts", // addMsSince handed a start that isn't a performance.now() value (dropped)
 ] as const;
 export type CounterName = (typeof COUNTERS)[number];
 
@@ -312,10 +322,69 @@ export function count(name: CounterName, n = 1): void {
   b[name] = v + n;
 }
 
-/** Adds the milliseconds since `startMs` (a performance.now() value). */
-export function addMsSince(name: CounterName, startMs: number): void {
-  count(name, performance.now() - startMs);
+/**
+ * A start time for addMsSince: a performance.now() reading, branded so a
+ * Date.now() value can't be passed by mistake (it once was, in three places,
+ * and the totals went hugely negative). Arithmetic on it is plain numbers.
+ */
+export type MsStart = number & { readonly __msStart: true };
+
+/** Now, as a start for addMsSince. */
+export function msStart(): MsStart {
+  return performance.now() as MsStart;
 }
+
+/**
+ * Adds the milliseconds since `startMs` (from msStart()). A start that can't
+ * be one (later than now: a wall-clock value) is dropped and counted in
+ * `metrics.badStarts` instead of adding a huge negative number.
+ */
+export function addMsSince(name: CounterName, startMs: MsStart): void {
+  const d = performance.now() - startMs;
+  if (!(d >= 0)) {
+    count("metrics.badStarts");
+    return;
+  }
+  count(name, d);
+}
+
+// --- peaks: the largest value since the last sample ------------------------
+
+/** Peak names: the sampler stores each as a gauge and starts it again from 0. */
+export const PEAKS = [
+  ...HTTP_GROUPS.map((g) => `http.${g}.maxMs` as const),
+  "appview.writeTxMaxMs", // the longest appview write transaction
+  "backdrop.stepMaxMs", // the longest single step of the backdrop maths (it holds the event loop)
+] as const;
+export type PeakName = (typeof PEAKS)[number];
+
+function peakBag(): Bag {
+  return singleton("__tvlogMetricPeaks", () => ({}) as Bag);
+}
+
+/** Keeps `v` if it is the largest for `name` since the last takePeaks(). Never throws. */
+export function peak(name: PeakName, v: number): void {
+  if (!Number.isFinite(v)) return;
+  const b = peakBag();
+  const cur = b[name];
+  if (cur === undefined || v > cur) b[name] = v;
+}
+
+/** The peaks since the last call (only those that saw a value), and a fresh start. */
+export function takePeaks(): Record<string, number> {
+  const b = peakBag();
+  const out: Record<string, number> = {};
+  for (const k of Object.keys(b)) {
+    out[k] = b[k];
+    delete b[k];
+  }
+  return out;
+}
+
+/** HTTP responses slower than this are counted in `http.<group>.slow`. */
+export const SLOW_HTTP_MS = 1000;
+/** A sample whose event-loop max delay is over this counts in `metrics.eventLoopStalls`. */
+export const EL_STALL_MS = 250;
 
 /** A copy of every counter's total since the process started. */
 export function counterTotals(): Record<string, number> {
@@ -326,6 +395,7 @@ export function counterTotals(): Record<string, number> {
 export function resetCounters(): void {
   const b = bag();
   for (const k of Object.keys(b)) b[k] = 0;
+  takePeaks();
 }
 
 // --- classifiers: turn an identifying value into a fixed class -------------
@@ -352,8 +422,28 @@ export function tmdbKind(path: string): TmdbKind {
   return "other";
 }
 
+/**
+ * One finished HTTP response (./server.ts's diagnostics hook): its group's
+ * request count, 5xx count, handling ms, slowest response since the last
+ * sample, and count over SLOW_HTTP_MS. `url` may carry a query; only the
+ * path's group is kept. `ms` is undefined when the start wasn't seen.
+ */
+export function recordHttp(url: string, statusCode: number, ms: number | undefined): void {
+  const q = url.indexOf("?");
+  const grp = httpGroup(q === -1 ? url : url.slice(0, q));
+  count(`http.${grp}.requests`);
+  if (statusCode >= 500) count(`http.${grp}.errors`);
+  if (ms === undefined) return;
+  count(`http.${grp}.ms`, ms);
+  peak(`http.${grp}.maxMs`, ms);
+  if (ms > SLOW_HTTP_MS) count(`http.${grp}.slow`);
+}
+
 /** A request path as one of the HTTP route groups. */
 export function httpGroup(pathname: string): HttpGroup {
+  if (pathname === "/_next/image" || pathname.startsWith("/_next/image/")) return "image";
+  if (pathname.startsWith("/og/")) return "og";
+  if (pathname.startsWith("/_next/")) return "next_static";
   if (
     pathname.startsWith("/_next/") ||
     pathname.startsWith("/icons/") ||

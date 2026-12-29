@@ -23,6 +23,7 @@
  * (0.65, a repeat) still missed among different-art pairs at 0.66-0.68.
  */
 import fs from "node:fs";
+import { counterTotals, takePeaks } from "../src/lib/metrics/counters.ts";
 import {
   artSimilarity,
   artSimilarityAsync,
@@ -241,6 +242,15 @@ for (const seed of [1, 7, 42]) {
   check("async similarity is the plain one, exactly", a1 === artSimilarity(poster, backdrop) && a2 === artSimilarity(poster, other), [a1, a2]);
   check("...and lets timers run while it works", ticks > 0, ticks);
   check("async close-up is the plain one", (await closeUpScoreAsync(other)) === closeUpScore(other));
+  // The stepped maths counts its main-thread time and its longest step.
+  {
+    const before = counterTotals()["backdrop.stepMs"] ?? 0;
+    takePeaks();
+    await artSimilarityAsync(poster, other);
+    const spent = (counterTotals()["backdrop.stepMs"] ?? 0) - before;
+    const longest = takePeaks()["backdrop.stepMaxMs"];
+    check("the maths's step time is counted (backdrop.stepMs, backdrop.stepMaxMs)", spent > 0 && typeof longest === "number" && longest > 0 && longest <= spent, { spent, longest });
+  }
   const pick = fs.readFileSync("src/lib/showBackdrop.ts", "utf8");
   check("an older version's answer is served while re-measured (not the default)", /if \(kept\) \{\s*count\("backdrop\.staleServed"\);\s*return settled\(kept\.path \?\? backdropPath\);/.test(pick));
   check("answers stored under the old versioned keys are still read", /LEGACY_VERSIONS = \["v5", "v4", "v3", "v2"\]/.test(pick) && /picks\(\)\.get\(`\$\{v\}:\$\{key\}`\)/.test(pick));

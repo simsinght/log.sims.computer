@@ -12,7 +12,7 @@
  *
  * Only relative imports with .ts extensions (strip-types).
  */
-import { COUNTERS, HTTP_GROUPS, TMDB_KINDS } from "./counters.ts";
+import { COUNTERS, HTTP_GROUPS, PEAKS, TMDB_KINDS } from "./counters.ts";
 import { RESTORE_FAILURE_KINDS } from "../atproto/restoreErrors.ts";
 
 export const SAMPLE_VERSION = 1;
@@ -75,6 +75,12 @@ export const GAUGE_KEYS = [
   "imports.running",
   "imports.guestRunning",
   "imports.guestQueued",
+  // the backdrop picker's queue at the sample (src/lib/pickQueue.ts)
+  "backdrop.running", // 1 or 0
+  "backdrop.waiting",
+  // peaks since the last sample (./counters.ts PEAKS): the slowest response
+  // per HTTP route group, the longest appview write transaction (ms)
+  ...PEAKS,
 ] as const;
 
 const ALLOWED_KEYS = new Set<string>([...COUNTERS, ...FOLDED_COUNTERS, ...GAUGE_KEYS]);
@@ -217,6 +223,9 @@ export interface Digest {
     heapMbPeak: number | null;
     eventLoopP99MsAvg: number | null;
     eventLoopP99MsPeak: number | null;
+    /** The largest single event-loop delay seen (ms), and in how many samples it was over 250 ms. */
+    eventLoopMaxMsPeak: number | null;
+    eventLoopStalls: number;
   };
   jetstream: {
     msgsPerMin: number;
@@ -246,7 +255,7 @@ export interface Digest {
     writePoints: number;
     bulkPausedMin: number;
   };
-  http: Record<string, { requests: number; errors: number; avgMs: number | null }>;
+  http: Record<string, { requests: number; errors: number; avgMs: number | null; maxMs: number | null; slow: number }>;
   imports: { started: number; finished: number; failed: number; recordsWritten: number; resumed: number; stopped: number; retryPasses: number; ratingsWritten: number; ratingsNeedSignIn: number };
   /** Reading signed-in accounts' Popfeed records where they live (src/lib/sources). */
   sources: {
@@ -265,12 +274,26 @@ export interface Digest {
   };
   /** Failed OAuth session restores and cleared cookies, by class; "try again" pages shown. */
   auth: { restoreFailed: Record<string, number>; cookieCleared: Record<string, number>; retryShown: number };
+  /** The backdrop picker (src/lib/pickQueue.ts, src/lib/artSimilarity.ts): jobs, their main-thread step time, the longest step. */
+  backdrop: {
+    jobs: number;
+    stepMs: number;
+    stepCpuPct: number;
+    stepMaxMs: number | null;
+    jobMsAvg: number | null;
+    measured: number;
+    failed: number;
+    skipped: number;
+    waitingPeak: number | null;
+  };
   db: {
     mb: number | null;
     walMb: number | null;
     mbPerDay: number | null;
     writeTx: number;
     writeTxCpuPct: number;
+    /** The longest single write transaction (ms). */
+    writeTxMaxMs: number | null;
     backfills: number;
     backfillRecords: number;
     reconciles: number;
@@ -312,6 +335,10 @@ export function summarize(samples: Sample[]): Digest {
   const heapPeak = stats(gauge("heapMb", true));
   const el = stats(gauge("elP99Ms"));
   const elPeak = stats(gauge("elP99Ms", true));
+  const elMaxPeak = stats(gauge("elMaxMs", true));
+  const txMaxPeak = stats(gauge("appview.writeTxMaxMs", true));
+  const stepMaxPeak = stats(gauge("backdrop.stepMaxMs", true));
+  const waitingPeak = stats(gauge("backdrop.waiting", true));
 
   const upstreamByKind: Record<string, number> = {};
   let upstream = 0;
@@ -328,7 +355,13 @@ export function summarize(samples: Sample[]): Digest {
   for (const grp of HTTP_GROUPS) {
     const n = get(`http.${grp}.requests`);
     if (!n) continue;
-    http[grp] = { requests: n, errors: get(`http.${grp}.errors`), avgMs: round(get(`http.${grp}.ms`) / n, 1) };
+    http[grp] = {
+      requests: n,
+      errors: get(`http.${grp}.errors`),
+      avgMs: round(get(`http.${grp}.ms`) / n, 1),
+      maxMs: stats(gauge(`http.${grp}.maxMs`, true)).peak,
+      slow: get(`http.${grp}.slow`),
+    };
   }
 
   // DB growth: first to last dbMb, scaled to a day (needs an hour of span).
@@ -347,6 +380,7 @@ export function summarize(samples: Sample[]): Digest {
     { name: "appview write transactions", pctOfWall: pctWall(get("appview.writeTxMs")) },
     { name: "appview backfills (incl. PDS wait)", pctOfWall: pctWall(get("appview.backfillMs")) },
     { name: "tmdb upstream (wait)", pctOfWall: pctWall(get("tmdb.upstreamMs")) },
+    { name: "backdrop picker maths", pctOfWall: pctWall(get("backdrop.stepMs")) },
     ...HTTP_GROUPS.map((grp) => ({ name: `http ${grp}`, pctOfWall: pctWall(get(`http.${grp}.ms`)) })),
     { name: "metrics sampler", pctOfWall: pctWall(get("metrics.sampleMs")) },
   ]
@@ -367,6 +401,8 @@ export function summarize(samples: Sample[]): Digest {
       heapMbPeak: heapPeak.peak,
       eventLoopP99MsAvg: el.avg,
       eventLoopP99MsPeak: elPeak.peak,
+      eventLoopMaxMsPeak: elMaxPeak.peak,
+      eventLoopStalls: get("metrics.eventLoopStalls"),
     },
     jetstream: {
       msgsPerMin: perMin(get("jetstream.messages")),
@@ -427,12 +463,24 @@ export function summarize(samples: Sample[]): Digest {
       popfeedBackfillPages: get("popfeed.backfillPages"),
       popfeedBackfillFailures: get("popfeed.backfillFailures"),
     },
+    backdrop: {
+      jobs: get("backdrop.jobs"),
+      stepMs: round(get("backdrop.stepMs"), 0),
+      stepCpuPct: pctWall(get("backdrop.stepMs")),
+      stepMaxMs: stepMaxPeak.peak,
+      jobMsAvg: get("backdrop.jobs") > 0 ? round(get("backdrop.jobMs") / get("backdrop.jobs"), 0) : null,
+      measured: get("backdrop.measured"),
+      failed: get("backdrop.failed"),
+      skipped: get("backdrop.skipped"),
+      waitingPeak: waitingPeak.peak,
+    },
     db: {
       mb: typeof lastG.dbMb === "number" ? lastG.dbMb : null,
       walMb: typeof lastG.dbWalMb === "number" ? lastG.dbWalMb : null,
       mbPerDay,
       writeTx: get("appview.writeTx"),
       writeTxCpuPct: pctWall(get("appview.writeTxMs")),
+      writeTxMaxMs: txMaxPeak.peak,
       backfills: get("appview.backfills"),
       backfillRecords: get("appview.backfillRecords"),
       reconciles: get("appview.reconciles"),
@@ -449,6 +497,9 @@ export function summarize(samples: Sample[]): Digest {
   L.push(
     `process: cpu ${fmt(p.cpuPctAvg ?? 0)}% avg, ${fmt(p.cpuPctPeak ?? 0)}% peak; RSS ${fmt(p.rssMbAvg ?? 0)} MB avg, ${fmt(p.rssMbPeak ?? 0)} MB peak; event-loop p99 ${fmt(p.eventLoopP99MsAvg ?? 0)} ms avg, ${fmt(p.eventLoopP99MsPeak ?? 0)} ms peak`,
   );
+  L.push(
+    `event-loop max peak: ${p.eventLoopMaxMsPeak === null ? "not measured" : `${fmt(p.eventLoopMaxMsPeak)} ms`}; ${p.eventLoopStalls} samples with a stall over 250 ms`,
+  );
   const j = digest.jetstream;
   L.push(
     `jetstream: ${fmt(j.msgsPerMin)} msgs/min, ${fmt(j.kbPerMin)} KB/min, ${fmt(j.cpuPct)}% of wall handling; ${j.applied} applied, ${j.duplicate} duplicate, ${j.ignored} ignored; ${j.reconnects} reconnects, ${j.gapRepairs} gap repairs`,
@@ -461,11 +512,18 @@ export function summarize(samples: Sample[]): Digest {
   L.push(
     `pds: ${fmt(ps.readsPerHour)} reads/h, ${fmt(ps.writesPerHour)} writes/h (bsky ${ps.reads.bsky + ps.writes.bsky}, other ${ps.reads.other + ps.writes.other}); ${ps.failures} failures, ${ps.rateLimited} rate-limited, ${ps.writePoints} write points, ${fmt(ps.bulkPausedMin)} min bulk paused`,
   );
-  const httpParts = Object.entries(http).map(([grp, h]) => `${grp} ${h.requests} (${h.errors} 5xx, ${fmt(h.avgMs ?? 0)} ms avg)`);
+  const httpParts = Object.entries(http).map(
+    ([grp, h]) =>
+      `${grp} ${h.requests} (${h.errors} 5xx, ${fmt(h.avgMs ?? 0)} ms avg${h.maxMs === null ? "" : `, ${fmt(h.maxMs)} ms max`}, ${h.slow} over 1 s)`,
+  );
   L.push(`http: ${httpParts.length ? httpParts.join(", ") : "no requests"}`);
   const db = digest.db;
   L.push(
-    `db: ${db.mb === null ? "off" : `${fmt(db.mb)} MB`}${db.mbPerDay === null ? "" : `, ${db.mbPerDay >= 0 ? "+" : ""}${fmt(db.mbPerDay)} MB/day`}; ${db.writeTx} write tx (${fmt(db.writeTxCpuPct)}% of wall), ${db.backfills} backfills (${db.backfillRecords} records), ${db.reconciles} reconciles`,
+    `db: ${db.mb === null ? "off" : `${fmt(db.mb)} MB`}${db.mbPerDay === null ? "" : `, ${db.mbPerDay >= 0 ? "+" : ""}${fmt(db.mbPerDay)} MB/day`}; ${db.writeTx} write tx (${fmt(db.writeTxCpuPct)}% of wall${db.writeTxMaxMs === null ? "" : `, longest ${fmt(db.writeTxMaxMs)} ms`}), ${db.backfills} backfills (${db.backfillRecords} records), ${db.reconciles} reconciles`,
+  );
+  const bd = digest.backdrop;
+  L.push(
+    `backdrop picker: ${bd.jobs} jobs (${bd.jobMsAvg === null ? "none run" : `${fmt(bd.jobMsAvg)} ms avg`}), ${fmt(bd.stepMs)} ms of maths (${fmt(bd.stepCpuPct)}% of wall${bd.stepMaxMs === null ? "" : `, longest step ${fmt(bd.stepMaxMs)} ms`}); ${bd.measured} measured, ${bd.failed} failed, ${bd.skipped} skipped; queue peak ${bd.waitingPeak ?? 0} waiting`,
   );
   const au = digest.auth;
   const nonZero = (r: Record<string, number>) =>
@@ -498,6 +556,8 @@ export function compactSeries(samples: Sample[], fields: readonly string[]): {
     out[f] = sorted.map((s) => {
       if (f.startsWith("d.")) return s.d[f.slice(2)] ?? 0;
       if (f.startsWith("max.")) return s.gmax?.[f.slice(4)] ?? s.g[f.slice(4)] ?? null;
+      // A peak gauge (elMaxMs, *.maxMs, *MaxMs): an hourly row's peak, not its mean.
+      if (/maxms$/i.test(f)) return s.gmax?.[f] ?? s.g[f] ?? null;
       return s.g[f] ?? null;
     });
   }
@@ -509,6 +569,11 @@ export const SERIES_FIELDS = [
   "rssMb",
   "heapMb",
   "elP99Ms",
+  "elMaxMs",
+  "appview.writeTxMaxMs",
+  "backdrop.stepMaxMs",
+  "d.backdrop.stepMs",
+  "d.backdrop.jobs",
   "dbMb",
   "d.jetstream.messages",
   "d.jetstream.handleMs",

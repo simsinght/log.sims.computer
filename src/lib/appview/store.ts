@@ -43,7 +43,7 @@
 import fs from "node:fs";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { WATCH } from "./derive.ts";
-import { addMsSince, count } from "../metrics/counters.ts";
+import { count, msStart, peak } from "../metrics/counters.ts";
 import { accountsStore } from "./accountsStore.ts";
 import { favoritesStore } from "./favoritesStore.ts";
 import { followsStore } from "./followsStore.ts";
@@ -654,7 +654,7 @@ function makeStore(db: DatabaseSync, file: string) {
   let depth = 0;
   function tx<T>(fn: () => T): T {
     if (depth > 0) return fn();
-    const started = performance.now();
+    const started = msStart();
     db.exec("BEGIN IMMEDIATE");
     depth++;
     try {
@@ -668,7 +668,9 @@ function makeStore(db: DatabaseSync, file: string) {
       throw err;
     } finally {
       depth--;
-      addMsSince("appview.writeTxMs", started);
+      const ms = performance.now() - started;
+      count("appview.writeTxMs", ms);
+      peak("appview.writeTxMaxMs", ms);
     }
   }
 
