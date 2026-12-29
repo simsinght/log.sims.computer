@@ -6,29 +6,16 @@ import type { ShowListState } from "@/lib/atproto/records";
 import { BookmarkIcon } from "@/components/ui/icons/BookmarkIcon";
 import { apiJson } from "@/lib/client/apiFetch";
 
-export default function WatchlistButton({
-  tmdbId,
-  title,
-  initialState,
-  extra = null,
-}: {
-  tmdbId: number;
-  title: string;
-  initialState: ShowListState;
-  // Drawn on the control's line, right after it (add to list). The show's
-  // status ("Watching" / "Watched") is the page's, on the year line.
-  extra?: ReactNode;
-}) {
+/**
+ * The watchlist toggle's state and requests, shared by the pill below and
+ * the show page's list button (src/components/ShowListButton.tsx). `state`
+ * "watched" means there is no watchlist action (a fully watched show).
+ */
+export function useWatchlist(tmdbId: number, title: string, initialState: ShowListState) {
   const router = useRouter();
   const [state, setState] = useState<ShowListState>(initialState);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  // A fully watched show isn't a watchlist candidate: no button (the page
-  // says "Watched" on the year line), just what goes beside it.
-  if (state === "watched") {
-    return extra ? <div className="flex items-center gap-5">{extra}</div> : null;
-  }
 
   async function add() {
     setBusy(true);
@@ -70,11 +57,35 @@ export default function WatchlistButton({
   }
 
   const onWatchlist = state === "watchlist";
+  return { state, onWatchlist, busy, error, toggle: onWatchlist ? remove : add };
+}
+
+export default function WatchlistButton({
+  tmdbId,
+  title,
+  initialState,
+  extra = null,
+}: {
+  tmdbId: number;
+  title: string;
+  initialState: ShowListState;
+  // Drawn on the control's line, right after it (add to list). The show's
+  // status ("Watching" / "Watched") is the page's, on the year line.
+  extra?: ReactNode;
+}) {
+  const { state, onWatchlist, busy, error, toggle } = useWatchlist(tmdbId, title, initialState);
+
+  // A fully watched show isn't a watchlist candidate: no button (the page
+  // says "Watched" on the year line), just what goes beside it.
+  if (state === "watched") {
+    return extra ? <div className="flex items-center gap-5">{extra}</div> : null;
+  }
+
 
   return (
     <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
       <button
-        onClick={onWatchlist ? remove : add}
+        onClick={toggle}
         disabled={busy}
         aria-label={onWatchlist ? "Remove from watchlist" : "Add to watchlist"}
         className={

@@ -204,8 +204,12 @@ a[target="_blank"] img,
  * image with .hero-under-header; pages without one keep the plain header.
  */
 @media (max-width: 639px) {
+  /* Up under the header row and the status bar; the picture fills the
+     extra top padding, so everything after it stays where it was. */
   .hero-under-header {
-    margin-top: -3.5rem;
+    box-sizing: content-box;
+    margin-top: calc(-3.5rem - var(--sat));
+    padding-top: var(--sat);
   }
   body:has(.hero-under-header) .app-header {
     background: transparent;
@@ -228,7 +232,7 @@ a[target="_blank"] img,
     top: 0;
     left: 0;
     width: 230px;
-    height: 130px;
+    height: calc(130px + var(--sat));
     z-index: -1;
     pointer-events: none;
     background: rgba(10, 10, 10, 0.5);
@@ -240,6 +244,41 @@ a[target="_blank"] img,
   body:has(.hero-under-header) .app-wordmark {
     text-shadow: 0 1px 10px rgba(0, 0, 0, 0.7);
   }
+}
+
+/*
+ * The show page's "hero" backdrop (src/components/showHero.ts): the picture
+ * at full brightness, a light shade at the top for the clock, the wordmark
+ * and the "..." button, and a long eased fade over its lower 60% into the
+ * page colour (many small steps, so the fade has no visible band and the
+ * title over its last part reads on near-black).
+ */
+.show-hero-top {
+  background: linear-gradient(
+    to bottom,
+    rgb(0 0 0 / 0.42) 0%,
+    rgb(0 0 0 / 0.3) 35%,
+    rgb(0 0 0 / 0.14) 65%,
+    rgb(0 0 0 / 0.04) 85%,
+    rgb(0 0 0 / 0) 100%
+  );
+  height: calc(var(--sat) + 96px);
+}
+.show-hero-fade {
+  background: linear-gradient(
+    to bottom,
+    rgb(10 10 10 / 0) 40%,
+    rgb(10 10 10 / 0.03) 46%,
+    rgb(10 10 10 / 0.1) 52%,
+    rgb(10 10 10 / 0.21) 58%,
+    rgb(10 10 10 / 0.35) 64%,
+    rgb(10 10 10 / 0.5) 70%,
+    rgb(10 10 10 / 0.65) 76%,
+    rgb(10 10 10 / 0.78) 82%,
+    rgb(10 10 10 / 0.89) 88%,
+    rgb(10 10 10 / 0.96) 94%,
+    rgb(10 10 10) 100%
+  );
 }
 
 /*
@@ -263,25 +302,55 @@ a[target="_blank"] img,
 }
 
 /*
- * iOS 26+ home-screen apps draw a soft blur under the status bar from the first
- * frame, which softens whatever sits in the top ~40px of the page (the wordmark,
- * a title in the header row). WebKit swaps that blur for a solid colour when an
- * opaque position:fixed box spans the top edge — so this is that box: 12px of
- * the page background, invisible at rest. Left off on pages whose image runs to
- * the top (it would cut a dark band across the image). Unverified on a device.
+ * Phones: the Back button placed over the wordmark (BackButton.tsx,
+ * BACK_PLACEMENT "cover") takes its place, so the mark doesn't peek out
+ * around the disc.
  */
-.top-edge-strip {
+@media (max-width: 639px) {
+  body:has([data-back-button="cover"]) .app-wordmark {
+    visibility: hidden;
+  }
+}
+
+/*
+ * The status bar. The installed app draws under it (black-translucent,
+ * viewport-fit=cover), so --sat, the top safe-area inset (0 in a browser tab
+ * and on desktop), is room the page keeps for the clock: the app header is
+ * padded by it, and a hero image (.hero-under-header) grows up into it.
+ * .status-strip (StatusBarStrip) is one fixed box exactly that tall: a
+ * frosted, slightly darkened view of whatever scrolls under the clock. On a
+ * page with a hero it shows only once the page has scrolled (data-scrolled),
+ * so the picture is clear behind the clock at rest. Above page content
+ * (titles and badges up to z-60), below the hold menu (70), the install and
+ * sign-in prompts, sheets, the lightbox and the filter popover.
+ * --sat is a variable so a test can stand in for a notch (scripts/status-bar-pw.mjs).
+ */
+:root {
+  --sat: env(safe-area-inset-top, 0px);
+}
+.app-header {
+  padding-top: var(--sat);
+}
+.status-strip {
   position: fixed;
   top: 0;
   left: 0;
   right: 0;
-  height: 12px;
-  z-index: 60;
-  background: #0a0a0a;
+  height: var(--sat);
+  z-index: 65;
   pointer-events: none;
+  background: rgba(10, 10, 10, 0.4);
+  -webkit-backdrop-filter: blur(12px) saturate(1.3);
+  backdrop-filter: blur(12px) saturate(1.3);
+  transition: opacity 0.2s ease-out;
 }
-body:has(.hero-under-header) .top-edge-strip {
-  display: none;
+body:has(.hero-under-header) .status-strip:not([data-scrolled]) {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .status-strip {
+    transition: none;
+  }
 }
 
 /*

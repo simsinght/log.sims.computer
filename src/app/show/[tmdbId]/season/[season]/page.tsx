@@ -40,6 +40,11 @@ import {
 import { requireAgent } from "@/lib/requireAuth";
 import { Page } from "@/components/ui/Page";
 import PosterLightbox from "@/components/PosterLightbox";
+import HeroBackdrop, { type HeroDim } from "@/components/HeroBackdrop";
+import { SHOW_HERO_POSTER_BOX, SHOW_HERO_PULL, SHOW_HERO_TEXT_DROP } from "@/components/showHero";
+import { pickShowBackdropState } from "@/lib/showBackdrop";
+import BackdropSettle from "@/components/BackdropSettle";
+import { pickSeasonArtState } from "@/lib/seasonBackdrop";
 import { showSeasonText } from "@/lib/seasonTitle";
 import { CrumbLink } from "@/components/ui/CrumbLink";
 import RatingButton from "@/components/RatingButton";
@@ -47,6 +52,19 @@ import { lastAiredDate, ratingFor, remainingEpisodes } from "@/lib/ratingState";
 import { aired } from "@/lib/showLog";
 
 export const dynamic = "force-dynamic";
+
+/**
+ * The header (both kept): "hero", the show page's (HeroBackdrop: the
+ * backdrop tall, up under the status bar, a touch toned down, a long fade;
+ * the season's poster larger at the left over the fade; another of the
+ * show's backdrops when the default is the season poster's art again,
+ * src/lib/showBackdrop.ts), or "poster", the header before it (a dim
+ * 192px backdrop, the 96px poster). A preview build can swap these per
+ * request.
+ */
+// seasonArt: the season's own key art by upload date (src/lib/seasonBackdrop.ts).
+type SeasonHeaderChoice = { layout: "hero" | "poster"; dim: HeroDim; backdrop: "pick" | "default"; fresh: boolean; seasonArt: boolean };
+const SEASON_HEADER_CHOICE: SeasonHeaderChoice = { layout: "hero", dim: 1, backdrop: "pick", fresh: true, seasonArt: true };
 
 export default async function SeasonPage({
   params,
@@ -95,11 +113,15 @@ export default async function SeasonPage({
     return { cast: [], crew: [] };
   });
 
+  const choice = SEASON_HEADER_CHOICE;
+  const hero = choice.layout === "hero";
+  // The poster beside the title: the season's, else the show's (as the
+  // backdrop pick compares against what is on screen).
+  const shownPosterPath = season.posterPath ?? show.posterPath;
+
   let slowedDown = false;
   const ratingSubject = { tmdbId, season: seasonNumber, episode: null };
-  const [state, episodes, rating] = await Promise.all([
-    getShowWatchState(tmdbId, "season"),
-    getSeasonEpisodes(tmdbId, seasonNumber).catch((err) => {
+  const episodesP = getSeasonEpisodes(tmdbId, seasonNumber).catch((err) => {
       if (isSlowDown(err)) {
         slowedDown = true;
         return null;
@@ -110,9 +132,27 @@ export default async function SeasonPage({
         ...errFields(err),
       });
       return null;
-    }),
+  });
+  const [state, episodes, rating, showBackdrop, seasonArt] = await Promise.all([
+    getShowWatchState(tmdbId, "season"),
+    episodesP,
     ratingFor(agent, ratingSubject),
+    hero && choice.backdrop === "pick"
+      ? pickShowBackdropState({ ...show, posterPath: shownPosterPath }, { fresh: choice.fresh })
+      : Promise.resolve({ path: show.backdropPath, settled: true }),
+    // The season's own key art, when one can be told by its upload date
+    // (src/lib/seasonBackdrop.ts); else the choice above stands.
+    hero && choice.backdrop === "pick" && choice.seasonArt
+      ? episodesP.then((eps) =>
+          pickSeasonArtState(show, season, eps ? eps.map((e) => e.airDate) : [season.airDate]),
+        )
+      : Promise.resolve({ path: null, settled: true }),
   ]);
+  const heroBackdrop = {
+    path: seasonArt.path ?? showBackdrop.path,
+    settled: seasonArt.settled && (seasonArt.path !== null || showBackdrop.settled),
+  };
+  const heroBackdropUrl = tmdbImageUrl(heroBackdrop.path, "original") ?? show.backdropUrl;
   // The rating sheet's date picker "Air date": the season's last aired episode.
   const seasonAir = lastAiredDate(episodes, todayIso());
   // Every aired episode of the season logged: the sheet offers no dates and
@@ -150,7 +190,11 @@ export default async function SeasonPage({
 
   return (
     <Page>
-      {show.backdropUrl && (
+      {show.backdropUrl && hero && <HeroBackdrop url={heroBackdropUrl ?? show.backdropUrl} dim={choice.dim} />}
+      {show.backdropUrl && hero && !heroBackdrop.settled && (
+        <BackdropSettle tmdbId={show.tmdbId} season={seasonNumber} shown={heroBackdrop.path} />
+      )}
+      {show.backdropUrl && !hero && (
         <div className="hero-under-header relative h-48 w-full sm:h-64">
           <Image
             src={show.backdropUrl}
@@ -165,16 +209,17 @@ export default async function SeasonPage({
       )}
 
       <div className="container mx-auto max-w-3xl px-4 pb-16">
-        <div className={show.backdropUrl ? "relative -mt-7" : "pt-8"}>
-          <div className="flex gap-4">
+        <div className={show.backdropUrl ? (hero ? `relative ${SHOW_HERO_PULL}` : "relative -mt-7") : hero ? "pt-4" : "pt-8"}>
+          <div className={hero ? "flex items-start gap-4" : "flex gap-4"}>
             {posterUrl && (
               <PosterLightbox
                 url={posterUrl}
                 largeUrl={tmdbImageUrl(season.posterPath, "w780") ?? tmdbImageUrl(show.posterPath, "w780")}
                 alt={showSeasonText(show.title, season.name, " ")}
+                {...(hero ? { box: SHOW_HERO_POSTER_BOX, sizes: "160px" } : {})}
               />
             )}
-            <div className="min-w-0 flex-1">
+            <div className={`min-w-0 flex-1 ${hero && show.backdropUrl ? SHOW_HERO_TEXT_DROP : ""}`}>
               {/* Always the show's line, also when the season's name repeats
                   it: the way back to the show. */}
               <CrumbLink href={showHref(show.tmdbId)} className="w-fit max-w-full text-sm">
@@ -187,12 +232,18 @@ export default async function SeasonPage({
                   { label: "Copy title", copy: season.name },
                   { label: "Copy show and season", copy: showSeasonText(show.title, season.name, " ") },
                 ]}
-                className="mt-1 text-2xl font-bold leading-tight tracking-tight sm:text-3xl"
+                className={
+                  hero
+                    ? "mt-1 text-[26px] font-bold leading-tight tracking-tight [overflow-wrap:anywhere] sm:text-4xl"
+                    : "mt-1 text-2xl font-bold leading-tight tracking-tight sm:text-3xl"
+                }
               >
                 {season.name}
               </CopyHold>
               <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-gray-500">
                 <span>
+                  {/* Each part whole on its line ("10 episodes" never splits),
+                      the dot at the end of the part before it. */}
                   {[
                     titled ? `Season ${seasonNumber}` : null,
                     season.airYear,
@@ -200,8 +251,16 @@ export default async function SeasonPage({
                       ? `${season.episodeCount} ${season.episodeCount === 1 ? "episode" : "episodes"}`
                       : null,
                   ]
-                    .filter(Boolean)
-                    .join(" · ")}
+                    .filter((p): p is string => Boolean(p))
+                    .map((part, i, all) => (
+                      <span key={i}>
+                        <span className="whitespace-nowrap">
+                          {part}
+                          {i < all.length - 1 && " ·"}
+                        </span>
+                        {i < all.length - 1 && " "}
+                      </span>
+                    ))}
                 </span>
                 <SeasonProgress
                   watchedCount={watchedHere}
@@ -211,7 +270,9 @@ export default async function SeasonPage({
               </div>
               {state.signedIn && (
                 // The heart, then your rating ("Log" until it has stars).
-                <div className="mt-3 flex items-center gap-5">
+                // In the hero, the show page's gap (HERO_CONTROL_GAPS: 22px
+                // edge to visible edge).
+                <div className={`mt-3 flex items-center ${hero ? "gap-[18px]" : "gap-5"}`}>
                   <FavoriteButton
                     subject={{ tmdbId: show.tmdbId, season: seasonNumber, episode: null }}
                     title={show.title}
@@ -242,12 +303,13 @@ export default async function SeasonPage({
                 </div>
               )}
             </div>
-            {/* Level with the season's title (under the show's name), at the
-                column's right edge; the 44px tap target is pulled back in. */}
+            {/* Level with the season's title (under the show's name; in the
+                hero, after the column's drop), at the column's right edge;
+                the 44px tap target is pulled back in. */}
             <ShareButton
               title={showSeasonText(show.title, season.name)}
               path={seasonHref(show.tmdbId, seasonNumber)}
-              className="-mx-[11px] -mb-[11px] ml-auto mt-[17px] shrink-0 self-start p-[11px]"
+              className={`-mx-[11px] -mb-[11px] ml-auto shrink-0 self-start p-[11px] ${hero && show.backdropUrl ? "mt-[75px]" : "mt-[17px]"}`}
             />
           </div>
 

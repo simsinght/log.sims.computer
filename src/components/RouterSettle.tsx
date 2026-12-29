@@ -23,6 +23,15 @@ export function refreshOnReturn(): void {
   staleOnReturn = true;
 }
 
+// Scroll positions by URL (path + query), recorded while the user is on the
+// page; this tab, memory only.
+const positions = new Map<string, number>();
+
+/** Where the page at `url` was last scrolled to in this tab (PagePush's pop puts it back before the slide). */
+export function savedScroll(url: string): number {
+  return positions.get(url) ?? 0;
+}
+
 function here(): string {
   return window.location.pathname + window.location.search;
 }
@@ -71,8 +80,6 @@ export default function RouterSettle() {
       nudge();
     };
 
-    // Scroll positions by URL, recorded while the user is on the page.
-    const positions = new Map<string, number>();
     let restoring = 0;
     let frame = 0;
     const record = () => {

@@ -50,6 +50,8 @@ const nextConfig: NextConfig = {
   // not imported, so the standalone build has to be told to carry them.
   outputFileTracingIncludes: {
     "/og/**/*": ["./assets/og/fonts/Arimo-Bold-subset.ttf", "./assets/icon/tvlog-icon.svg"],
+    // The backdrop pick's face finder (src/lib/faceCloseUp.ts).
+    "/show/**/*": ["./assets/face/facefinder"],
   },
   env: { TVLOG_BUILD_ID: buildId, TVLOG_COMMIT: commit },
   async headers() {

@@ -54,7 +54,8 @@ import { Page } from "@/components/ui/Page";
 import { sectionHeading } from "@/components/ui/headings";
 import PosterLightbox from "@/components/PosterLightbox";
 import RatingButton from "@/components/RatingButton";
-import { airedEpisodeCounts, airedSeasonNumbers, airedWatchedPercent } from "@/lib/showLog";
+import { airedEpisodeCounts, airedSeasonNumbers, airedWatchedPercent, showProgress, type ShowProgress } from "@/lib/showLog";
+import { HERO_CONTROL_GAPS } from "@/components/showHero";
 import { EyeIcon } from "@/components/ui/icons/EyeIcon";
 import { WatchedEye } from "@/components/WatchedMarkers";
 import { pickShowLogo, pickTextlessPoster, type ShowLogo, type TextlessPoster } from "@/lib/showLogo";
@@ -62,14 +63,32 @@ import ShowTitleLogo from "@/components/ShowTitleLogo";
 import { ratingFor } from "@/lib/ratingState";
 import ClampedText from "@/components/ClampedText";
 import { showTagline } from "@/lib/showTagline";
+import ShowListButton from "@/components/ShowListButton";
+import { yearLineGenres } from "@/lib/yearLineGenres";
+import HeroBackdrop, { type HeroDim } from "@/components/HeroBackdrop";
+import { pickShowBackdropState } from "@/lib/showBackdrop";
+import BackdropSettle from "@/components/BackdropSettle";
+import { SHOW_HERO_POSTER_BOX, SHOW_HERO_PULL, SHOW_HERO_TEXT_DROP } from "@/components/showHero";
 
 export const dynamic = "force-dynamic";
 
 const showSectionHeading = `mb-2 ${sectionHeading}`;
 
 /**
- * The header's layout (both kept so either can ship):
- * - "poster" (the default; Sim kept the poster after trying both): see below.
+ * The header's layout (all kept so any can ship):
+ * - "hero" (the default): the backdrop tall (40% of the screen,
+ *   src/components/showHero.ts) and bright (a touch toned down), up under
+ *   the status bar in the installed app, fading into the page over its
+ *   lower part; another of the show's backdrops when TMDB's default is the
+ *   poster's art again (src/lib/showBackdrop.ts; src/components/HeroBackdrop.tsx,
+ *   shared with the season page). Under it a larger poster at the left, over
+ *   the fade's lower part (the show's usual poster; tap to enlarge), and
+ *   beside it the text title with Share at the row's end, the year line,
+ *   then one list button (src/components/ShowListButton.tsx: the watchlist
+ *   and custom lists in one picker), the heart, Log and Watched by. A show
+ *   without a backdrop: the same, under the plain header.
+ *   The logo title and textless poster stay behind HEADER_CHOICE.
+ * - "poster" (the header before "hero"): see below.
  * - "backdrop": a show with a backdrop drops its poster from the header (it
  *   is usually the same artwork, title and all): a taller, brighter
  *   backdrop, the title large over its lower edge, the year · genres line
@@ -89,7 +108,7 @@ const TAGLINE_STYLE = {
   gap: "mt-2.5",
 } as const;
 
-type ShowHeaderLayout = "backdrop" | "poster";
+type ShowHeaderLayout = "hero" | "backdrop" | "poster";
 
 /**
  * The logo header: the title as the show's own title art (its TMDB logo,
@@ -105,12 +124,58 @@ const SHOW_LOGO_HEADER = false;
 // The logo's box: at most this tall, at most the title row's width (a wide
 // logo is shorter, a tall one capped here). Height is reserved from its
 // aspect ratio, so nothing moves when it loads.
-const TITLE_LOGO_MAX_HEIGHT = { poster: 60, backdrop: 64 } as const;
-const SHOW_HEADER_LAYOUT: ShowHeaderLayout = "poster";
+const TITLE_LOGO_MAX_HEIGHT = { poster: 60, backdrop: 64, hero: 64 } as const;
+const SHOW_HEADER_LAYOUT: ShowHeaderLayout = "hero";
 
-// Genres on the year line ("2023 · Crime · Drama"): at most this many. The
-// line wraps when they don't fit.
-const YEAR_LINE_GENRES = 3;
+/**
+ * The header as rendered: the layout, and for "hero":
+ * - logo: the title as the show's logo when usable (off: Sim preferred the
+ *   text title after trying it); logoHeight, its height cap;
+ * - textless: the textless poster beside the logo (off: the usual poster);
+ * - dim: how far the backdrop is toned down (HERO_DIM, HeroBackdrop);
+ * - backdrop: "pick" for src/lib/showBackdrop.ts (another backdrop when
+ *   TMDB's default is the poster's art again), "default" for TMDB's.
+ * The constants above, here so a preview build can swap them per request.
+ */
+type HeaderChoice = {
+  layout: ShowHeaderLayout;
+  logo: boolean;
+  logoHeight: number;
+  textless: boolean;
+  dim: HeroDim;
+  backdrop: "pick" | "default";
+  /** Keep the default while a season airs or premiered lately (freshBackdrop). */
+  fresh: boolean;
+};
+const HEADER_CHOICE: HeaderChoice = {
+  layout: SHOW_HEADER_LAYOUT,
+  logo: false,
+  logoHeight: TITLE_LOGO_MAX_HEIGHT.hero,
+  textless: false,
+  dim: 1,
+  backdrop: "pick",
+  fresh: true,
+};
+
+type HeaderArt = { logo: ShowLogo | null; poster: TextlessPoster | null };
+const NO_ART: HeaderArt = { logo: null, poster: null };
+
+/**
+ * The hero header's art: the logo whenever there is a usable one; the
+ * textless poster only if `choice.textless` (off), and only beside the logo.
+ */
+async function heroArt(
+  show: { tmdbId: number; originalLanguage: string | null },
+  choice: HeaderChoice,
+): Promise<HeaderArt> {
+  if (!choice.logo) return NO_ART;
+  const [logo, poster] = await Promise.all([
+    pickShowLogo(show),
+    choice.textless ? pickTextlessPoster(show) : Promise.resolve(null),
+  ]);
+  return { logo, poster: logo ? poster : null };
+}
+
 
 /**
  * The year line's text: year · genres · status. It may wrap, but each dot
@@ -127,7 +192,7 @@ function YearLine({
   genres: string[];
   progress: ShowProgress | null;
 }) {
-  const parts = [year, ...genres.slice(0, YEAR_LINE_GENRES)].filter((p): p is string => Boolean(p));
+  const parts = [year, ...genres].filter((p): p is string => Boolean(p));
   if (parts.length === 0 && !progress) return null;
   const last = parts.length - 1;
   return (
@@ -161,7 +226,6 @@ async function logoHeader(show: {
   return logo && poster ? { logo, poster } : null;
 }
 
-type ShowProgress = { kind: "watched" } | { kind: "watching"; percent: number | null };
 
 /** The year line's status: an eye, with the percentage while watching. */
 function ProgressMark({ progress }: { progress: ShowProgress }) {
@@ -230,9 +294,14 @@ export default async function ShowPage({
       )
     : undefined;
 
+  const choice = HEADER_CHOICE;
+  // "backdrop" needs a backdrop; without one it is the "poster" header.
+  const layout: ShowHeaderLayout =
+    choice.layout === "backdrop" && !show.backdropUrl ? "poster" : choice.layout;
+
   // The account state, the cast and (for a one-season show) the episodes are
   // independent; none of them may take the page down.
-  const [state, credits, inlineEpisodes, personFilter, rating, artHeader] = await Promise.all([
+  const [state, credits, inlineEpisodes, personFilter, rating, artHeader, heroBackdrop] = await Promise.all([
     getShowWatchState(tmdbId, "show"),
     getShowCredits(tmdbId, show.creators).catch((err): ShowCredits => {
       console.error("[show] credits failed; rendering without them", {
@@ -266,8 +335,17 @@ export default async function ShowPage({
           },
         ),
     ratingFor(agent, { tmdbId, season: null, episode: null }),
-    SHOW_LOGO_HEADER ? logoHeader(show) : Promise.resolve(null),
+    layout === "hero"
+      ? heroArt(show, choice)
+      : SHOW_LOGO_HEADER
+        ? logoHeader(show).then((a): HeaderArt => a ?? NO_ART)
+        : Promise.resolve(NO_ART),
+    layout === "hero" && choice.backdrop === "pick"
+      ? pickShowBackdropState(show, { fresh: choice.fresh })
+      : Promise.resolve({ path: show.backdropPath, settled: true }),
   ]);
+  // The hero's picture, at the size show.backdropUrl uses.
+  const heroBackdropUrl = tmdbImageUrl(heroBackdrop.path, "original") ?? show.backdropUrl;
   const favorites = new Set(state.favorites);
   // Every aired regular episode logged (src/lib/fullyWatched.ts): the sheet
   // offers no dates, the control reads Review, and the year line says
@@ -281,23 +359,29 @@ export default async function ShowPage({
   // until there is one), heart first, as on the season page and in the
   // rating sheet. A watched show has no watchlist control: "add to list"
   // joins the second row rather than sit alone.
+  const heart = (
+    <FavoriteButton
+      subject={showSubject}
+      title={show.title}
+      name={show.title}
+      initial={favorites.has(favoriteRkey(showSubject))}
+    />
+  );
+  const ratingControl = (
+    <RatingButton
+      subject={showSubject}
+      title={show.title}
+      subtitle={show.year}
+      initial={rating}
+      favorite={favorites.has(favoriteRkey(showSubject))}
+      marking={{ seasonLabels: airedSeasonNumbers(show, todayIso()), lastAirDate: show.lastAiredDate }}
+      done={done}
+    />
+  );
   const heartAndRating = (
     <>
-      <FavoriteButton
-        subject={showSubject}
-        title={show.title}
-        name={show.title}
-        initial={favorites.has(favoriteRkey(showSubject))}
-      />
-      <RatingButton
-        subject={showSubject}
-        title={show.title}
-        subtitle={show.year}
-        initial={rating}
-        favorite={favorites.has(favoriteRkey(showSubject))}
-        marking={{ seasonLabels: airedSeasonNumbers(show, todayIso()), lastAirDate: show.lastAiredDate }}
-        done={done}
-      />
+      {heart}
+      {ratingControl}
     </>
   );
   const addToList = <AddToList tmdbId={show.tmdbId} title={show.title} />;
@@ -322,7 +406,7 @@ export default async function ShowPage({
       ]}
       className={className}
     >
-      {artHeader ? (
+      {artHeader.logo ? (
         <ShowTitleLogo logo={artHeader.logo} alt={show.title} maxHeight={maxHeight} priority />
       ) : (
         show.title
@@ -343,20 +427,14 @@ export default async function ShowPage({
   // specials never counted: airedWatchedPercent); Watched (the shelf, or
   // every aired regular episode logged: `done`) is the eye alone, in the
   // green of WatchedEye (src/components/WatchedMarkers.tsx). Neither: nothing.
-  const progress: ShowProgress | null =
-    listState === "watched"
-      ? { kind: "watched" }
-      : listState === "watching"
-        ? { kind: "watching", percent: airedWatchedPercent(show, state.watched, todayIso()) }
-        : null;
+  const progress = showProgress(listState, done, airedWatchedPercent(show, state.watched, todayIso()));
   const tagline = showTagline(show.tagline, show.title, show.overview);
-  const layout: ShowHeaderLayout = show.backdropUrl ? SHOW_HEADER_LAYOUT : "poster";
   // The year and TMDB's genres (from the show detail already fetched: no
   // extra request), then the status: "2023 · Crime · Drama · [eye] 43%".
   const yearLine = (
     <YearLine
       year={show.year}
-      genres={show.genres.map((g) => g.name)}
+      genres={yearLineGenres(show.genres)}
       progress={progress}
     />
   );
@@ -398,7 +476,12 @@ export default async function ShowPage({
   return (
     <Page>
       {show.backdropUrl &&
-        (layout === "backdrop" ? (
+        (layout === "hero" ? (
+          <>
+            <HeroBackdrop url={heroBackdropUrl ?? show.backdropUrl} dim={choice.dim} />
+            {!heroBackdrop.settled && <BackdropSettle tmdbId={show.tmdbId} shown={heroBackdrop.path} />}
+          </>
+        ) : layout === "backdrop" ? (
           <div className="hero-under-header relative h-64 w-full sm:h-80">
             <Image
               src={show.backdropUrl}
@@ -426,8 +509,63 @@ export default async function ShowPage({
         ))}
 
       <div className="container mx-auto max-w-3xl px-4 pb-16">
-        <div className={show.backdropUrl ? (layout === "backdrop" ? "relative -mt-16" : "relative -mt-7") : "pt-8"}>
-          {layout === "backdrop" ? (
+        <div
+          className={
+            layout === "hero"
+              ? show.backdropUrl
+                ? `relative ${SHOW_HERO_PULL}`
+                : "pt-4"
+              : show.backdropUrl
+                ? layout === "backdrop"
+                  ? "relative -mt-16"
+                  : "relative -mt-7"
+                : "pt-8"
+          }
+        >
+          {layout === "hero" ? (
+            // The poster at the left, over the fade; the title block beside
+            // it starts lower, where the fade is near the page colour.
+            <div className="flex items-start gap-4">
+              {show.posterUrl && (
+                <PosterLightbox
+                  url={artHeader.poster?.url ?? show.posterUrl}
+                  largeUrl={artHeader.poster?.largeUrl ?? tmdbImageUrl(show.posterPath, "w780")}
+                  alt={show.title}
+                  box={SHOW_HERO_POSTER_BOX}
+                  sizes="160px"
+                />
+              )}
+              <div className={`min-w-0 flex-1 ${show.backdropUrl ? SHOW_HERO_TEXT_DROP : ""}`}>
+                {/* Share at the title row's right end; the year line and the
+                    controls use the column's full width. */}
+                <div className="flex gap-3">
+                  {showTitle("min-w-0 flex-1 text-[26px] font-bold leading-tight tracking-tight [overflow-wrap:anywhere] sm:text-4xl", choice.logoHeight)}
+                  {share}
+                </div>
+                <p className="mt-1.5 text-gray-400 empty:hidden" data-year-line>
+                  {yearLine}
+                </p>
+                {/* The heart and Log, then the list control (the watchlist
+                    and lists); who you follow watched it at the row's end.
+                    The three sit HERO_CONTROL_GAPS apart, edge to visible
+                    edge. */}
+                {state.signedIn && (
+                  <div className="mt-4 flex items-center" data-show-controls>
+                    {heart}
+                    <span className={`flex ${HERO_CONTROL_GAPS.toRating}`}>{ratingControl}</span>
+                    <span className={`flex ${HERO_CONTROL_GAPS.toList}`}>
+                      <ShowListButton
+                        tmdbId={show.tmdbId}
+                        title={show.title}
+                        watchlist={watchlistRow ? state.listState : null}
+                      />
+                    </span>
+                    {watchedBy}
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : layout === "backdrop" ? (
             <>
               <div className="flex gap-3">
                 {showTitle("min-w-0 flex-1 text-3xl font-bold leading-tight tracking-tight sm:text-4xl", TITLE_LOGO_MAX_HEIGHT.backdrop)}
@@ -458,8 +596,8 @@ export default async function ShowPage({
           <div className="flex gap-4">
             {show.posterUrl && (
               <PosterLightbox
-                url={artHeader?.poster.url ?? show.posterUrl}
-                largeUrl={artHeader?.poster.largeUrl ?? tmdbImageUrl(show.posterPath, "w780")}
+                url={artHeader.poster?.url ?? show.posterUrl}
+                largeUrl={artHeader.poster?.largeUrl ?? tmdbImageUrl(show.posterPath, "w780")}
                 alt={show.title}
               />
             )}

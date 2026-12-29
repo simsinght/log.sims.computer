@@ -7,6 +7,7 @@ import { importQueueHealth } from '@/lib/import/job';
 import { resourcesHealth } from '@/lib/metrics/server';
 import { friendsHealth } from '@/lib/friends/server';
 import { friendsNotesHealth } from '@/lib/friendsNotes/server';
+import { backdropPickHealth } from '@/lib/showBackdrop';
 import { APP_ORIGINS } from '@/config/hosts';
 import { buildInfo } from '@/lib/config';
 
@@ -38,6 +39,8 @@ export interface HealthCheckResponse {
   // Friends-only notes (src/lib/friendsNotes): spaces, authors with a member
   // sync pending, metadata rows, in-memory text entries. Counts only.
   friendsNotes: ReturnType<typeof friendsNotesHealth>;
+  // The show page's backdrop pick (src/lib/showBackdrop.ts): counts only.
+  backdropPick: ReturnType<typeof backdropPickHealth>;
   // How many public origins (TVLOG_HOSTS) this instance answers on. A count.
   hosts: number;
   // Which build is running: the commit it was built from (short SHA, or
@@ -56,6 +59,7 @@ export async function GET(): Promise<NextResponse<HealthCheckResponse>> {
       resources: resourcesHealth(),
       friends: friendsHealth(),
       friendsNotes: friendsNotesHealth(),
+      backdropPick: backdropPickHealth(),
       hosts: APP_ORIGINS.length,
       build: buildInfo(),
     },
