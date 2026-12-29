@@ -69,16 +69,6 @@ export function mergeListSources(own: SourceLists, other: SourceLists): SourceLi
   return { lists: [...lists.values()].sort(desc), items: [...items.values()].sort(desc) };
 }
 
-/**
- * How many shows the other source adds to the account's own shelf items
- * (`ownKeys`: the record keys of its own items): the shows only it has.
- */
-export function addedShows(ownKeys: ReadonlySet<string>, other: SourceLists): number {
-  let n = 0;
-  for (const it of other.items) if (!ownKeys.has(rkeyOf(it.uri))) n++;
-  return n;
-}
-
 function posInt(v: unknown): number | null {
   const n = typeof v === "number" ? v : typeof v === "string" && /^\d+$/.test(v) ? Number(v) : NaN;
   return Number.isInteger(n) && n > 0 ? n : null;

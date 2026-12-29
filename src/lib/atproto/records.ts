@@ -32,7 +32,7 @@ import {
   type ListType,
 } from "@/lib/lists";
 import { ensureOwnLists, readListRecords } from "@/lib/atproto/listCopy";
-import { popfeedShelfItem } from "@/lib/sources/read";
+import { popfeedShelfItemNow } from "@/lib/sources/read";
 import { spaceMemberDids } from "@/lib/atproto/spaces";
 import {
   invalidateListItems,
@@ -175,7 +175,7 @@ export async function findWorkItem(
       repo: did,
       collection: LIST_ITEM_COLLECTION,
       rkey: shelfItemRkey(tmdbId),
-    })) ?? (await popfeedShelfItem(agent, did, tmdbId));
+    })) ?? popfeedShelfItemNow(did, tmdbId);
   if (!fresh) return null;
   return matchesWork(fresh.value, String(tmdbId)) &&
     (listType === undefined || fresh.value.listType === listType)

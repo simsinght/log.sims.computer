@@ -20,6 +20,7 @@ import type { WorkGroup } from "../src/lib/import/parse.ts";
 import type { WorkDetail } from "../src/lib/import/tmdb.ts";
 import { computePlan, executeImport, planListTypes, planPoints } from "../src/lib/import/importer.ts";
 import { resetBudgets } from "../src/lib/atproto/writeBudget.ts";
+import { refreshPopfeedSnapshot } from "../src/lib/sources/read.ts";
 
 let failures = 0;
 function check(name: string, cond: boolean, detail?: unknown): void {
@@ -347,6 +348,8 @@ console.log("a watchlisted show stays on the watchlist (an account still on Popf
   const ownWatchlist = `at://${DID}/${LIST}/tv_show_watchlist`;
 
   resetBudgets();
+  // The account's Popfeed snapshot, as a request's background refresh stores it.
+  await refreshPopfeedSnapshot(pds.agent, DID);
   const plan = await computePlan(pds.agent, DID, parsedWl);
   check("plan (from what the copy will write): one update (the watchlisted show), one create", plan.counts.listItemsToUpdate === 1 && plan.counts.listItemsToCreate === 1, plan.counts);
   check("planning wrote nothing", pds.coll(ITEM).size === 0 && pds.coll(LIST).size === 0);

@@ -246,10 +246,11 @@ export const COUNTERS = [
   "import.ratingsWritten",
   "import.ratingsNeedSignIn",
   // Reading the signed-in account's Popfeed records where they live
-  // (src/lib/sources/read.ts): record reads (a walk of its shelves or its
-  // reviews), and state checks (how much Popfeed adds; counts only).
-  "sources.popfeedReads",
-  "sources.popfeedChecks",
+  // (src/lib/sources/read.ts, background refreshes only): listRecords pages
+  // read, snapshots refreshed, refreshes failed (counts only).
+  "sources.popfeedPages",
+  "sources.popfeedRefreshes",
+  "sources.popfeedFailures",
   // Sign-in sessions (src/lib/atproto/agent.ts, /api/auth/expired): every
   // failed restore of an OAuth session by class, every cookie cleared
   // because of one, and every "try again" page shown instead of signing

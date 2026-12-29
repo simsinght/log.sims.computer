@@ -24,7 +24,7 @@ import { PUBLIC_REPO, applyWrites, listRecords, type BatchWrite } from "./write.
 import { singleton } from "../singleton.ts";
 import { rkeyFromUri } from "./writeObserver.ts";
 import { ReauthRequiredError, scopeCanWriteLists } from "./scopes.ts";
-import { popfeedLists } from "../sources/read.ts";
+import { popfeedListsNow } from "../sources/read.ts";
 import { mergeListSources, type SourceLists } from "../sources/popfeed.ts";
 import { LIST_COLLECTION, LIST_ITEM_COLLECTION, SHELF_LIST_TYPES, listUriFor, shelfListRecord, shelfListRkey, type KeyedRecord, type ListRecordIn } from "../lists.ts";
 
@@ -62,11 +62,9 @@ export function emptyShelves(did: string, now: string): SourceLists {
  * own records with its Popfeed TV shelves merged in (see the header).
  */
 export async function readListRecords(agent: Agent, did: string): Promise<{ lists: ReadRecord[]; items: ReadRecord[] }> {
-  const [ownLists, ownItems, popfeed] = await Promise.all([
-    listAll(agent, did, LIST_COLLECTION),
-    listAll(agent, did, LIST_ITEM_COLLECTION),
-    popfeedLists(agent, did),
-  ]);
+  const [ownLists, ownItems] = await Promise.all([listAll(agent, did, LIST_COLLECTION), listAll(agent, did, LIST_ITEM_COLLECTION)]);
+  // The account's stored Popfeed snapshot (no network; src/lib/sources/read.ts).
+  const popfeed = popfeedListsNow(did);
   const strip = (r: ListedRecord): ReadRecord => ({ uri: r.uri, cid: r.cid, value: r.value });
   const merged = mergeListSources({ lists: ownLists.map(strip), items: ownItems.map(strip) }, popfeed);
   return mergeListSources(merged, emptyShelves(did, new Date().toISOString()));

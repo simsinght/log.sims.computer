@@ -15,14 +15,8 @@
  * copy of this module, and dev HMR reloads it; there must be one DB handle and
  * one Jetstream socket per process.
  */
-import {
-  popfeedReadOn,
-  popfeedState,
-  refreshPopfeedState,
-  setPopfeedStateBackend,
-  stateIsStale,
-  type PopfeedState,
-} from "@/lib/sources/read";
+import { notePopfeedActivity, setPopfeedSnapshotBackend, type PopfeedSnapshot } from "@/lib/sources/read";
+import { withPopfeed } from "./withSources";
 import path from "node:path";
 import type { Agent } from "@atproto/api";
 import { dataDir } from "@/lib/durableStore";
@@ -37,8 +31,6 @@ import { createJetstream, jetstreamHealth, type JetEvent, type Jetstream } from 
 import { count } from "@/lib/metrics/counters";
 import { didFromFollowRkey } from "@/lib/follows";
 import { notifyFollow, retractFollow } from "@/lib/notifications/record";
-import { listAll } from "@/lib/atproto/listCopy";
-import { LIST_ITEM_COLLECTION, SHELF_LIST_TYPES } from "@/lib/lists";
 import { inRoot } from "@/lib/rootContext";
 import { onShowDetail } from "@/lib/showDetailObserver";
 import { singleton } from "@/lib/singleton";
@@ -139,7 +131,7 @@ export function getStore(): Store | null {
   try {
     S.store = openStore(path.join(dir, DB_FILE));
     S.init = "ready";
-    installPopfeedStateBackend(S.store);
+    installPopfeedBackend(S.store);
     S.disabledReason = null;
     for (const a of S.store.listAccounts()) {
       S.dids.add(a.did);
@@ -464,63 +456,30 @@ async function reconcileDue(): Promise<void> {
 
 // --- Popfeed, read where it lives (src/lib/sources) --------------------------
 
-// The per-account Popfeed state (src/lib/sources/read.ts PopfeedState) is
-// kept in account_migrations under this name (detail: the state as JSON),
-// so a restart doesn't check every account again.
-const POPFEED_STATE = "popfeed-source";
+// Each account's Popfeed snapshot (src/lib/sources/read.ts) is kept in
+// account_migrations under this name (detail: the snapshot as JSON,
+// completed_at: when it was read), so a restart serves it at once.
+const POPFEED_SNAPSHOT = "popfeed-source";
 
-function installPopfeedStateBackend(store: Store): void {
-  setPopfeedStateBackend({
+function installPopfeedBackend(store: Store): void {
+  setPopfeedSnapshotBackend({
     get(did) {
-      const row = store.migrationDetail(did, POPFEED_STATE);
+      const row = store.migrationDetail(did, POPFEED_SNAPSHOT);
       if (!row?.detail) return null;
       try {
-        const v = JSON.parse(row.detail) as Partial<PopfeedState>;
-        if (typeof v.addedShows !== "number" || typeof v.any !== "boolean" || typeof v.ratings !== "boolean") return null;
-        return { addedShows: v.addedShows, any: v.any, ratings: v.ratings, checkedAt: row.completedAt };
+        const v = JSON.parse(row.detail) as Partial<PopfeedSnapshot>;
+        if (v.v !== 1 || !Array.isArray(v.shows) || !Array.isArray(v.ratings)) return null;
+        return { v: 1, shows: v.shows, ratings: v.ratings, checkedAt: row.completedAt };
       } catch {
         return null;
       }
     },
-    set(did, state) {
-      const { addedShows, any, ratings } = state;
-      store.markMigrationDone(did, POPFEED_STATE, state.checkedAt, JSON.stringify({ addedShows, any, ratings }));
+    set(did, snap) {
+      store.markMigrationDone(did, POPFEED_SNAPSHOT, snap.checkedAt, JSON.stringify({ v: 1, shows: snap.shows, ratings: snap.ratings }));
     },
-  });
-}
-
-/**
- * The account's own shelf item keys, for the Popfeed check: from the index
- * when it holds the account's lists, else one listRecords walk.
- */
-async function ownShelfKeys(agent: Agent, did: string, store: Store | null): Promise<Set<string>> {
-  if (store && indexReadiness(did).ready && store.hasOwnLists(did)) {
-    const keys = new Set<string>();
-    for (const t of SHELF_LIST_TYPES) for (const r of store.listItemRecords(did, { listType: t })) keys.add(r.rkey);
-    return keys;
-  }
-  return new Set((await listAll(agent, did, LIST_ITEM_COLLECTION)).map((r) => r.rkey));
-}
-
-/**
- * On a signed-in request: when the account's Popfeed state is missing or
- * older than its TTL, check it again in the background (no timer: the next
- * request after the TTL does it). Until a first check, its list reads take
- * the PDS path, where the sources are merged. Never throws.
- */
-function notePopfeedSource(agent: Agent, did: string, store: Store | null): void {
-  if (!popfeedReadOn()) return;
-  try {
-    if (!stateIsStale(popfeedState(did))) return;
-  } catch {
-    return;
-  }
-  void inRoot(async () => {
-    try {
-      await refreshPopfeedState(agent, did, () => ownShelfKeys(agent, did, store));
-    } catch (err) {
-      logError("popfeed check failed; will retry", err);
-    }
+    delete(did) {
+      store.deleteMigration(did, POPFEED_SNAPSHOT);
+    },
   });
 }
 
@@ -556,8 +515,9 @@ export function noteRouting(
 ): void {
   try {
     const store = getStore();
-    // Whether the account's Popfeed records add to its own (src/lib/sources).
-    notePopfeedSource(agent, routing.ownerDid, store);
+    // The account's Popfeed snapshot: refreshed in the background when
+    // missing or stale, never awaited (src/lib/sources/read.ts).
+    notePopfeedActivity(agent, routing.ownerDid);
     if (!store) return;
     // Write-through and the stream need a running appview; dev without
     // instrumentation, or a module reload, starts it here.
@@ -629,7 +589,6 @@ export type Readiness =
         | "no-account"
         | "backfill-not-complete"
         | "stale"
-        | "popfeed-source"
         | "routing-mismatch"
         | "spaces-not-served"
         | "ingest-down"
@@ -718,25 +677,18 @@ export function readyStore(did: string, routing?: RecordRouting): Store | null {
 
 /** indexReadiness for list reads: also needs the account's own lists indexed. */
 export function listReadiness(did: string, routing?: RecordRouting): Readiness {
-  const r = indexReadiness(did, routing);
-  if (!r.ready) return r;
-  // The index holds tvlog's own records only: while the account's Popfeed
-  // shelves add shows to them (or that isn't known yet), its lists are read
-  // on the PDS path, where the sources are merged (src/lib/sources).
-  const pf = popfeedState(did);
-  if (!pf || pf.addedShows > 0) return { ready: false, reason: "popfeed-source" };
-  return r;
+  return indexReadiness(did, routing);
 }
 
 /**
- * The store when `did`'s LIST reads may come from the index: readyStore,
- * and the account's own lists (at.stim.tv.list) are in it, i.e. its copy
- * from Popfeed has finished and been indexed. Until then list readers take
- * the PDS path, which shows what the copy would write (listCopy
- * readListRecords), so nothing reads empty in between.
+ * The store when `did`'s LIST reads may come from the index (readyStore's
+ * rule), with the account's stored Popfeed snapshot merged into its list
+ * reads (withPopfeed).
  */
 export function readyListStore(did: string, routing?: RecordRouting): Store | null {
-  return listReadiness(did, routing).ready ? S.store : null;
+  // With the account's Popfeed shelves merged in (withPopfeed: its stored
+  // snapshot, no network).
+  return listReadiness(did, routing).ready && S.store ? withPopfeed(S.store, did) : null;
 }
 
 // --- status -----------------------------------------------------------------

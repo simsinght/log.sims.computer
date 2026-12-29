@@ -35,7 +35,7 @@ const S = await import("../src/lib/atproto/scopes.ts");
 const { upstreamError } = await import("../src/lib/apiErrors.ts");
 const { resetBudgets } = await import("../src/lib/atproto/writeBudget.ts");
 const records = await import("../src/lib/atproto/records.ts");
-const { resetSources } = await import("../src/lib/sources/read.ts");
+const { resetSources, refreshPopfeedSnapshot } = await import("../src/lib/sources/read.ts");
 
 const DID = "did:plc:copycheck";
 const PF_LIST = L.POPFEED_LIST_COLLECTION;
@@ -281,6 +281,8 @@ console.log("read where it lives: readers see the Popfeed TV shelves, nothing is
   const agent = pds.agent();
   const pfLists = pds.snapshot(PF_LIST);
   const pfItems = pds.snapshot(PF_ITEM);
+  // The background refresh a request starts (src/lib/sources/read.ts).
+  await refreshPopfeedSnapshot(agent, DID);
   const watching = await records.listCurrentlyWatching(agent, DID);
   check("home Watching: from the Popfeed shelves", watching.map((w) => w.tmdbId).join() === "1396", watching);
   const wl = await records.listWatchlist(agent, DID);

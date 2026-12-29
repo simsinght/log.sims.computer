@@ -114,6 +114,10 @@ export function accountsStore(q: Q) {
       return r ? { completedAt: r.completed_at, detail: r.detail } : null;
     },
 
+    deleteMigration(did: string, name: string): void {
+      q("DELETE FROM account_migrations WHERE did = ? AND name = ?").run(did, name);
+    },
+
     markMigrationDone(did: string, name: string, at: number, detail: string | null): void {
       q(
         `INSERT INTO account_migrations (did, name, completed_at, detail) VALUES (?, ?, ?, ?)

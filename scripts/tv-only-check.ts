@@ -208,10 +208,11 @@ console.log("readers skip movie shelf items");
   check("watchlist page/profile row: the show only", wl.map((w) => w.tmdbId).join() === "1399", wl);
   const pick = records.pickShowItem(all, 1396);
   check("show page: the movie item sharing the id is not the show's item", pick?.value.creativeWorkType === "tv_show", pick?.value);
+  // This account's shelves are Popfeed records: the show page reads its
+  // stored Popfeed snapshot (src/lib/sources), refreshed in the background.
+  await (await import("../src/lib/sources/read.ts")).refreshPopfeedSnapshot(fakeAgent as never, DID);
   const state = await records.getShowListItem(fakeAgent as never, DID, 1396);
-  // This account is still on Popfeed records: the show page reads what the
-  // one-time copy would write (src/lib/atproto/listCopy.ts), read only.
-  check("getShowListItem (before the copy): the show's item, at its new key, with its ticks", state?.uri === `at://${DID}/at.stim.tv.listItem/1396` && state.watchedEpisodes.length === 2, state);
+  check("getShowListItem (Popfeed's shelves): the show's item, at its new key, with its ticks", state?.uri === `at://${DID}/at.stim.tv.listItem/1396` && state.watchedEpisodes.length === 2, state);
   const none = await records.getShowListItem(fakeAgent as never, DID, 680);
   check("a movie-only id has no show item", none === null, none);
   check("reading wrote nothing", writes.length === 0, writes);

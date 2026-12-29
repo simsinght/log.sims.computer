@@ -17,8 +17,13 @@
  *    tmdbId; a rating of 0 is none; a spoiler text isn't shown; the latest
  *    review of a subject; episode reviews and movies left out; "tv" is a
  *    show;
- *  - the per-account state: shows Popfeed adds, kept through the durable
- *    backend, stale after its TTL; TVLOG_POPFEED=off ignores Popfeed.
+ *  - never delaying a page: readers use the stored snapshot only (no
+ *    Popfeed read); a request with none or a stale one starts a background
+ *    refresh and returns at once (one per account, at most MAX_REFRESHES,
+ *    failures swallowed); the index path merges the snapshot with no
+ *    network; the snapshot survives a restart (the durable backend), is
+ *    fresh for an hour (a day with no Popfeed records), and is dropped with
+ *    TVLOG_POPFEED=off.
  *
  * No network, no accounts. Run: node scripts/popfeed-read-check.ts (Node >= 22.18).
  */
@@ -129,7 +134,6 @@ check("a show tvlog has: tvlog's item alone (shelf, ticks, record), Popfeed's ti
 check("a Popfeed-only show is there, unwritten", mBy.get("2316")?.cid === "" && eps(mBy.get("2316")?.value) === "1x1,1x2");
 check("a tvlog-only show stays", mBy.get("95396")?.cid === "c95396");
 check("the shelves once each (tvlog's)", merged.lists.length === 3 && merged.lists.every((l) => l.cid === "c"));
-check("shows Popfeed adds: 3 (2316, 1100, 1668)", P.addedShows(new Set(ownItems.map((i) => i.uri.split("/").pop()!)), pf) === 3);
 
 console.log("ratings from Popfeed reviews");
 const review = (rkey: string, extra: Record<string, unknown>) => ({
@@ -216,13 +220,26 @@ function seeded(): Pds {
   return pds;
 }
 
-console.log("reading (in-memory PDS)");
+console.log("reading (in-memory PDS): readers never touch Popfeed; a background refresh does");
 {
   resetBudgets();
   R.resetSources();
   const pds = seeded();
+  const cold = await C.readListRecords(pds.agent, DID);
+  check("no snapshot yet: tvlog's records only", cold.items.length === 2, cold.items.map((i) => i.uri));
+  check("...and no Popfeed read by the reader", pds.reads.every((c) => !c.startsWith("social.popfeed")), pds.reads);
+  // The routing hook: starts the refresh, returns at once.
+  const t0 = performance.now();
+  R.notePopfeedActivity(pds.agent, DID);
+  const ms = performance.now() - t0;
+  check("notePopfeedActivity returns at once, a refresh running", ms < 20 && R.popfeedRefreshing(DID), ms);
+  R.notePopfeedActivity(pds.agent, DID);
+  while (R.popfeedRefreshing(DID)) await new Promise((r) => setTimeout(r, 5));
+  const pfReads = pds.reads.filter((c) => c.startsWith("social.popfeed"));
+  check("one refresh (a second request joins none): lists, items, reviews read once each", pfReads.sort().join() === "social.popfeed.feed.list,social.popfeed.feed.listItem,social.popfeed.feed.review", pfReads);
+  const before = pds.reads.length;
   const r = await C.readListRecords(pds.agent, DID);
-  check("readListRecords: the merged view", r.items.length === 5 && r.lists.length === 3, r.items.map((i) => i.uri));
+  check("then the merged view", r.items.length === 5 && r.lists.length === 3, r.items.map((i) => i.uri));
   const bb = await records.getShowListItem(pds.agent, DID, 1396);
   check("getShowListItem: tvlog's record and ticks only", bb?.cid === "c1396" && bb.watchedEpisodes.length === 2 && bb.state === "watching", bb);
   const office = await records.getShowListItem(pds.agent, DID, 2316);
@@ -231,11 +248,10 @@ console.log("reading (in-memory PDS)");
   check("home Watching: tvlog's shows and Popfeed's", watching.join() === "1396,2316,95396", watching);
   const wl = (await records.listWatchlist(pds.agent, DID)).map((w) => w.tmdbId);
   check("watchlist: Popfeed's", wl.join() === "1100", wl);
+  check("readers read no Popfeed record (the snapshot)", pds.reads.slice(before).every((c) => !c.startsWith("social.popfeed")), pds.reads.slice(before));
+  check("fresh: a request starts no refresh", (R.notePopfeedActivity(pds.agent, DID), !R.popfeedRefreshing(DID)));
   await C.ensureOwnLists(pds.agent, DID);
   check("nothing written by reading or by the list gate", pds.writes.length === 0, pds.writes);
-  const before = pds.reads.length;
-  await C.readListRecords(pds.agent, DID);
-  check("Popfeed's records are cached (a second read lists tvlog's only)", pds.reads.slice(before).every((c) => !c.startsWith("social.popfeed")), pds.reads.slice(before));
 }
 
 console.log("actions on Popfeed-only shows stick (tvlog's own item, from what was shown)");
@@ -243,6 +259,7 @@ console.log("actions on Popfeed-only shows stick (tvlog's own item, from what wa
   resetBudgets();
   R.resetSources();
   const pds = seeded();
+  await R.refreshPopfeedSnapshot(pds.agent, DID);
   const agent = pds.agent;
   check("unwatch an episode ticked in Popfeed only: changed", (await unwatchEpisode(agent, DID, 2316, 1, 2)) === true);
   const office = pds.coll(L.LIST_ITEM_COLLECTION).get("2316");
@@ -267,30 +284,77 @@ console.log("actions on Popfeed-only shows stick (tvlog's own item, from what wa
   check("Popfeed's records untouched", JSON.stringify(pds.coll(PF_ITEM).get("3i01")) === JSON.stringify(pfItems["3i01"]) && pds.coll(PF_ITEM).size === Object.keys(pfItems).length);
 }
 
-console.log("the per-account state");
+console.log("the index path: the stored snapshot merged in, no network");
 {
-  resetBudgets();
+  R.resetSources();
+  const pds = seeded();
+  await R.refreshPopfeedSnapshot(pds.agent, DID);
+  const { openStore } = await import("../src/lib/appview/store.ts");
+  const { withPopfeed } = await import("../src/lib/appview/withSources.ts");
+  const readers = await import("../src/lib/appview/readers.ts");
+  const st = openStore(":memory:");
+  for (const it of ownItems) st.applyUpsert(DID, L.LIST_ITEM_COLLECTION, it.uri.split("/").pop()!, it.cid, "repo", it.value);
+  const reads = pds.reads.length;
+  const merged = withPopfeed(st, DID);
+  const w = readers.watchingInputsFromIndex(merged, DID).items.map((i) => i.tmdbId).sort();
+  check("home inputs: tvlog's and Popfeed's watching shows", w.join() === "1396,2316,95396", w);
+  const wl = readers.watchlistFromIndex(merged, DID).map((x) => x.tmdbId);
+  check("watchlist: Popfeed's", wl.join() === "1100", wl);
+  const bb = readers.showListItemFromIndex(merged, DID, 1396);
+  check("show state: tvlog's item for a show it has", bb?.cid === "c1396" && bb.watchedEpisodes.length === 2, bb);
+  const of = readers.showListItemFromIndex(merged, DID, 2316);
+  check("show state: Popfeed's for a show only it has", of?.cid === "" && of.watchedEpisodes.length === 2, of);
+  check("known shows and the watchlist flag include Popfeed's", merged.knownTvIds(DID).includes("2316") && merged.homeFlags(DID).hasWatchlist);
+  check("another account's reads are the store's", merged.listItemRecords("did:plc:other", {}).length === 0);
+  check("no PDS read at all", pds.reads.length === reads);
+  check("no snapshot: the store itself", withPopfeed(st, "did:plc:other") === st);
+}
+
+console.log("the stored snapshot");
+{
   R.resetSources();
   const pds = seeded();
   const stored = new Map<string, unknown>();
-  const backend = { get: (d: string) => (stored.get(d) as never) ?? null, set: (d: string, s: unknown) => void stored.set(d, s) };
-  R.setPopfeedStateBackend(backend);
-  check("unknown at first (list reads take the PDS path)", R.popfeedState(DID) === null && R.stateIsStale(null));
-  const s = await R.refreshPopfeedState(pds.agent, DID, async () => new Set(["1396", "95396"]));
-  check("3 shows added, ratings present", s.addedShows === 3 && s.any && s.ratings, s);
-  check("kept in the backend", (stored.get(DID) as { addedShows: number })?.addedShows === 3);
-  check("fresh now, stale after its TTL", !R.stateIsStale(s) && R.stateIsStale(s, s.checkedAt + R.STATE_TTL_MS + 1));
-  const covered = await R.refreshPopfeedState(pds.agent, DID, async () => new Set(["1396", "95396", "2316", "1100", "1668"]));
-  check("an account whose shows tvlog all has: 0 added (list reads may take the index)", covered.addedShows === 0);
-  const none = await R.refreshPopfeedState(new Pds().agent, "did:plc:nopopfeed", async () => new Set());
-  check("no Popfeed records: nothing, checked again only after a day", !none.any && !R.stateIsStale(none, none.checkedAt + R.STATE_TTL_MS + 1) && R.stateIsStale(none, none.checkedAt + R.STATE_TTL_ABSENT_MS + 1));
+  const backend = { get: (d: string) => (stored.get(d) as never) ?? null, set: (d: string, s: unknown) => void stored.set(d, JSON.parse(JSON.stringify(s))), delete: (d: string) => void stored.delete(d) };
+  R.setPopfeedSnapshotBackend(backend);
+  check("none at first, stale", R.popfeedSnapshot(DID) === null && R.snapshotIsStale(null));
+  const s = await R.refreshPopfeedSnapshot(pds.agent, DID);
+  check("4 shelf shows and 1 rating stored", s.shows.length === 4 && s.ratings.length === 1, s);
+  check("fresh for an hour", !R.snapshotIsStale(s, s.checkedAt + 59 * 60_000) && R.snapshotIsStale(s, s.checkedAt + R.SNAPSHOT_TTL_MS + 1));
+  const size = JSON.stringify(stored.get(DID)).length;
+  check(`small (${size} bytes for 4 shows)`, size < 2000, size);
   R.resetSources();
-  R.setPopfeedStateBackend(backend);
-  check("after a restart the stored state is used", R.popfeedState(DID)?.addedShows === 0);
+  R.setPopfeedSnapshotBackend(backend);
+  const after = C.readListRecords(pds.agent, DID);
+  check("after a restart the stored snapshot is served, no Popfeed read", (await after).items.length === 5 && R.popfeedRatingsNow(DID).get("1396")?.rating === 9);
+  const none = R.buildSnapshot("did:plc:x", [], [], [], Date.now());
+  check("no Popfeed records: checked again only after a day", !R.snapshotIsStale(none, none.checkedAt + R.SNAPSHOT_TTL_MS + 1) && R.snapshotIsStale(none, none.checkedAt + R.SNAPSHOT_TTL_ABSENT_MS + 1));
+  // A failing refresh: swallowed, the request unaffected, nothing stored.
+  const broken = { ...pds.agent, com: { atproto: { repo: { listRecords: async () => { throw new Error("down"); } } } } } as unknown as Agent;
+  R.resetSources();
+  R.notePopfeedActivity(broken, "did:plc:broken");
+  while (R.popfeedRefreshing("did:plc:broken")) await new Promise((r) => setTimeout(r, 5));
+  check("a failed refresh is swallowed, nothing stored", R.popfeedSnapshot("did:plc:broken") === null);
+  // At most MAX_REFRESHES at once.
+  R.resetSources();
+  const slow = new Pds();
+  const hold: (() => void)[] = [];
+  const slowAgent = { ...slow.agent, com: { atproto: { repo: { listRecords: () => new Promise((res) => hold.push(() => res({ data: { records: [] } }))) } } } } as unknown as Agent;
+  for (const d of ["did:plc:a", "did:plc:b", "did:plc:c"]) R.notePopfeedActivity(slowAgent, d);
+  check(`at most ${R.MAX_REFRESHES} refreshes at once`, R.popfeedRefreshing("did:plc:a") && R.popfeedRefreshing("did:plc:b") && !R.popfeedRefreshing("did:plc:c"));
+  while (hold.length) hold.shift()!();
+  while (R.popfeedRefreshing("did:plc:a") || R.popfeedRefreshing("did:plc:b")) {
+    while (hold.length) hold.shift()!();
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  R.resetSources();
+  R.setPopfeedSnapshotBackend(backend);
   process.env.TVLOG_POPFEED = "off";
-  check("TVLOG_POPFEED=off: nothing of Popfeed's", R.popfeedState(DID)?.addedShows === 0 && (await R.popfeedLists(pds.agent, DID)).items.length === 0 && (await R.popfeedRatingsOf(pds.agent, DID)).size === 0);
+  check("TVLOG_POPFEED=off: nothing of Popfeed's", R.popfeedSnapshot(DID) === null && R.popfeedListsNow(DID).items.length === 0 && R.popfeedRatingsNow(DID).size === 0);
   const r = await C.readListRecords(pds.agent, DID);
   check("...readers see tvlog's records only", r.items.length === 2, r.items.map((i) => i.uri));
+  R.notePopfeedActivity(pds.agent, DID);
+  check("...and the stored snapshot is dropped on the next request", !stored.has(DID) && !R.popfeedRefreshing(DID));
   delete process.env.TVLOG_POPFEED;
   R.resetSources();
 }

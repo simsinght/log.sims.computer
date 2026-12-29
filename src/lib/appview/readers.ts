@@ -76,7 +76,7 @@ import { privateNotesFor } from "@/lib/privateNotesIndex";
 import type { RawRecord, Store } from "./store";
 import { listFavorites } from "@/lib/atproto/favorites";
 import { getRatingRecord } from "@/lib/atproto/ratings";
-import { popfeedRatingsOf, popfeedState } from "@/lib/sources/read";
+import { popfeedRatingsNow } from "@/lib/sources/read";
 import type { SourcedRating } from "@/lib/sources/popfeed";
 import { parseRatingRkey, ratingRkey, type Rating, type RatingSubject } from "@/lib/ratings";
 import { ownListView, pdsPublicRecords, type OwnListView } from "@/lib/atproto/lists";
@@ -777,16 +777,9 @@ export async function ownRating(agent: Caller, subject: RatingSubject): Promise<
     async () => (await getRatingRecord(agent, did, subject))?.rating ?? null,
   );
   if (own || subject.episode !== null) return own;
-  // None in tvlog: the account's Popfeed review of it, read where it lives
-  // (src/lib/sources). tvlog's own always wins. Skipped for an account
-  // known to have no Popfeed ratings.
-  if (popfeedState(did)?.ratings === false) return null;
-  try {
-    return (await popfeedRatingsOf(agent, did)).get(ratingRkey(subject)) ?? null;
-  } catch (err) {
-    console.warn("[sources] popfeed ratings read failed", { error: err instanceof Error ? err.name : "unknown" });
-    return null;
-  }
+  // None in tvlog: the account's Popfeed review of it, from its stored
+  // snapshot (src/lib/sources; no network). tvlog's own always wins.
+  return popfeedRatingsNow(did).get(ratingRkey(subject)) ?? null;
 }
 
 /** The store when it holds `did`'s ratings (ratingsIndexedAt), else null. */
