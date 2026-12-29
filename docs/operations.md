@@ -39,7 +39,7 @@ Some releases need an order (publish lexicons, then deploy, sometimes a flag aft
 
 ## Health
 
-`GET /api/healthz` (public, no session) answers `ok`, `sessions` (`"durable"` or `"memory"`), `appview`, `tmdbCache`, `tiers`, `resources`, `friends`, `friendsNotes`, `hosts` (a count) and `build` (`{ commit, id }`): states, counts and durations only, never a DID, handle or title. The sections are described where their subsystem is: [appview](./appview.md#what-is-indexed), [TMDB](./tmdb.md#tmdb-cache), [tiers](./auth.md#friends-and-guests), [Activity](./activity.md#network-log-index-the-activity-row), [metrics](#resource-metrics) below.
+`GET /api/healthz` (public, no session) answers `ok`, `sessions` (`"durable"` or `"memory"`), `appview`, `tmdbCache`, `tiers`, `resources`, `friends`, `friendsNotes`, `hosts` (a count) and `build` (`{ commit, id }`): states, counts and durations only, never a DID, handle or title. It is computed at most once a second (callers within the second get the same body), and one address may ask 60 times at once and 60 a minute after that; past it, 429 with `Retry-After`. The sections are described where their subsystem is: [appview](./appview.md#what-is-indexed), [TMDB](./tmdb.md#tmdb-cache), [tiers](./auth.md#friends-and-guests), [Activity](./activity.md#network-log-index-the-activity-row), [metrics](#resource-metrics) below.
 
 ## Gotchas
 
