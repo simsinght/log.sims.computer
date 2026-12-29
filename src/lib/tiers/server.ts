@@ -10,7 +10,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { dataDir, readJsonFile, writeFileAtomic } from "@/lib/durableStore";
+import { dataDir, readJsonFile, writeFileSoon } from "@/lib/durableStore";
 import { getSession } from "@/lib/session";
 import { getStore } from "@/lib/appview/service";
 import {
@@ -89,7 +89,9 @@ function dataDirFiles(): TierFiles | null {
   const at = (name: string) => path.join(dir, name);
   return {
     readJson: <T>(name: string) => readJsonFile<T>(at(name)),
-    writeJson: (name, value) => writeFileAtomic(at(name), JSON.stringify(value)),
+    // Soon and coalesced (the seen file is rewritten on sign-ins): the value
+    // is stringified when the write starts, the latest call's value wins.
+    writeJson: (name, value) => writeFileSoon(at(name), () => JSON.stringify(value)),
     stamp: (name) => {
       try {
         const st = fs.statSync(at(name));
