@@ -49,7 +49,7 @@ const PICK_BUDGET_MS = 0;
 const FETCH_TIMEOUT_MS = 4000;
 const MAX_TRIED = 4;
 const MIN_WIDTH = 1920;
-const VERSION = "s1";
+const VERSION = "s2"; // s2: past a poster repeat, only supported key art
 // The hero shows about the middle 65% of the width; a picture whose middle
 // is mostly near-black (a small image floating on black) is passed over.
 const MAX_DARK = 0.6;
