@@ -83,7 +83,7 @@ export interface NotePageData {
    * at.stim.tv.log), never labelled as Popfeed's.
    */
   readOnly?: boolean;
-  /** Its author flagged the text as a spoiler: shown on a tap. */
+  /** Its author flagged the text as containing spoilers: a quiet word on the page, the text shown. */
   spoiler?: boolean;
 }
 

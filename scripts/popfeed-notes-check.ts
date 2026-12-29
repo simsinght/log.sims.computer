@@ -16,7 +16,7 @@
  *    TVLOG_POPFEED=off ingests nothing;
  *  - the Notes section: All / Following / never the viewer's own among
  *    others', show / season / episode scope, the date from a linked log
- *    (day precision) else createdAt, spoiler text never sent to a list,
+ *    (day precision) else createdAt, a spoiler flagged but its text shown,
  *    nothing with the switch off;
  *  - History: a Popfeed episode log joins the owner's diary at day
  *    precision, left out when tvlog has a log of that episode the same day,
@@ -165,7 +165,7 @@ check("the viewer's own (You)", JSON.stringify(st.popfeedNotesBy(V, { tmdbId: 13
 const nh = await import("../src/lib/notesHere.ts");
 const rows = await nh.publicNotesHere(V, { tmdbId: 1396 }, "all");
 const spoil = rows.find((r) => r.rkey === "3e1");
-check("a spoiler's text never reaches a list (flagged, blank)", spoil?.spoiler === true && spoil.text === "", spoil);
+check("a spoiler is flagged, its text shown like any note's", spoil?.spoiler === true && spoil.text === "spoilery", spoil);
 check("dated to the day of its log", spoil?.atPrecision === "day");
 check("on the show page: a season note says which season, a show note nothing", rows.find((r) => r.rkey === "3s2")?.label === "Season 1" && rows.find((r) => r.rkey === "3s1")?.label === undefined);
 check("rendered as tvlog notes: the author's identity, public, the note page key", rows.every((r) => r.home === "public" && r.key === `${r.author}/${r.rkey}` && typeof r.name === "string"));

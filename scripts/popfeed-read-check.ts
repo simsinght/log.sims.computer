@@ -14,7 +14,7 @@
  *    (tvlog's empty Currently Watching item, read as no shelf), Next up's
  *    Remove; no social.popfeed.* record is ever written;
  *  - ratings: a season names its show by tmdbTvSeriesId, never its own
- *    tmdbId; a rating of 0 is none; a spoiler text isn't shown; the latest
+ *    tmdbId; a rating of 0 is none; a spoiler text is shown like any; the latest
  *    review of a subject; episode reviews and movies left out; "tv" is a
  *    show;
  *  - never delaying a page: readers use the stored snapshot only (no
@@ -157,7 +157,7 @@ check("a season by its show's id, never its own", ratings.get("1396-s2")?.rating
 check("the review text, marked as Popfeed's (read-only)", ratings.get("1396")?.review === "a review" && ratings.get("1396")?.source === "popfeed");
 check("a season rating carries no season title as the show's", ratings.get("1396-s2")?.title === null);
 check("a rating of 0 is none", !ratings.has("1100"));
-check("a spoiler text isn't shown, its stars are", ratings.get("66732")?.rating === 7 && ratings.get("66732")?.review === null);
+check("a text flagged as a spoiler is shown, with its stars", ratings.get("66732")?.rating === 7 && ratings.get("66732")?.review === "spoiler");
 check("the latest review of a subject", ratings.get("1399")?.rating === 7);
 check("'tv' is a show", ratings.get("95396")?.rating === 10);
 

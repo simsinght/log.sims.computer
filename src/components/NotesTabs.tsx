@@ -32,6 +32,15 @@ export function HereRow({ it, short }: { it: HereNote; short?: boolean }) {
           <span className="shrink-0">{date}</span>
         </>
       )}
+      {/* Its author flagged it as containing spoilers (a Popfeed review or note): a word, nothing hidden. */}
+      {it.spoiler && (
+        <>
+          <span className="text-gray-600">·</span>
+          <span className="shrink-0" data-note-spoiler>
+            Spoilers
+          </span>
+        </>
+      )}
       {/* Your own friends-only or private note among everyone's (All):
           where it is kept, as the note's page says it. */}
       {it.own && it.home !== "public" && (
@@ -48,10 +57,18 @@ export function HereRow({ it, short }: { it: HereNote; short?: boolean }) {
       {it.label && <span className="min-w-0 truncate">{it.label}</span>}
       {it.label && date && <span className="text-gray-600">·</span>}
       {date && <span className="shrink-0">{date}</span>}
-      {!it.label && !date && " "}
+      {it.spoiler && (
+        <>
+          {(it.label || date) && <span className="text-gray-600">·</span>}
+          <span className="shrink-0" data-note-spoiler>
+            Spoilers
+          </span>
+        </>
+      )}
+      {!it.label && !date && !it.spoiler && " "}
     </span>
   );
-  return <NoteRow href={noteHref(it.author, it.rkey)} note={it.text} tags={it.tags} meta={meta} short={short} spoiler={it.spoiler === true && !it.own} />;
+  return <NoteRow href={noteHref(it.author, it.rkey)} note={it.text} tags={it.tags} meta={meta} short={short} />;
 }
 
 const SEGMENTS: Segment<NotesTab>[] = [

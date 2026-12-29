@@ -259,16 +259,12 @@ export function NoteRow({
   meta,
   tags,
   short = false,
-  spoiler = false,
 }: {
   href: string;
   note: string;
   meta: React.ReactNode;
   tags?: string[];
   short?: boolean;
-  // Its author flagged the text as a spoiler: the row says so (the meta
-  // line's grey), and the note's page shows it on a tap.
-  spoiler?: boolean;
 }) {
   const tagText = tagLine(tags);
   return (
@@ -281,13 +277,7 @@ export function NoteRow({
       >
         {meta}
         {/* Six lines at most, like every list of notes (NoteText); the note's page has it all. */}
-        {spoiler ? (
-          <span className="block text-sm text-gray-500" data-note-spoiler>
-            Contains spoilers
-          </span>
-        ) : (
-          <NoteText text={note} className={short ? "note-clamp-3" : ""} />
-        )}
+        <NoteText text={note} className={short ? "note-clamp-3" : ""} />
         {tagText && (
           <span className="mt-1 block truncate text-xs text-gray-500" data-note-tags>
             {tagText}

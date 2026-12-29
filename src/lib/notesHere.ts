@@ -119,9 +119,7 @@ async function withNames(st: Store, where: Where, rows: NoteIn[]): Promise<HereN
       key: `${r.did}/${r.rkey}`,
       author: r.did,
       rkey: r.rkey,
-      // A spoiler's text never leaves the server on a list: the row says
-      // "Contains spoilers" and the note's page shows it on a tap.
-      text: r.spoiler ? "" : r.note,
+      text: r.note,
       at: new Date(r.watchedMs).toISOString(),
       ...(r.day ? { atPrecision: "day" as const } : {}),
       name: friendName(p) ?? handleAsName(handle) ?? "Someone",
@@ -268,6 +266,7 @@ export async function ownPopfeedNotesHere(viewer: string, where: Where): Promise
         ...(r.day ? { atPrecision: "day" as const } : {}),
         home: "public" as const,
         ...(label ? { label } : {}),
+        ...(r.spoiler ? { spoiler: true } : {}),
       };
     });
   } catch {

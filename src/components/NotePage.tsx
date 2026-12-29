@@ -42,8 +42,6 @@ export default function NoteView({ note, viewer }: { note: NotePageData; viewer:
   useNoteChoice();
   // A Popfeed-sourced note is read only: no heart, replies or edit.
   const social = note.audience !== "private" && !note.readOnly;
-  // A spoiler stays hidden until asked for.
-  const [revealed, setRevealed] = useState(!note.spoiler);
   const ep = note.season !== null && note.episode !== null ? `S${note.season}E${note.episode}` : null;
   const label = ep ?? note.title ?? "this show";
   const epHref =
@@ -94,27 +92,13 @@ export default function NoteView({ note, viewer }: { note: NotePageData; viewer:
       ) : (
         <>
           {/* The note itself, in reading type, its paragraphs kept. */}
-          {revealed ? (
-            <div className="mt-5 space-y-4 break-words text-[17px] leading-relaxed text-gray-100" data-note-text>
-              {note.text.split(/\n\s*\n/).map((para, i) => (
-                <p key={i} className="whitespace-pre-wrap">
-                  {para}
-                </p>
-              ))}
-            </div>
-          ) : (
-            <p className="mt-5 flex items-center gap-2 text-sm text-gray-500" data-note-spoiler>
-              Contains spoilers
-              <button
-                type="button"
-                onClick={() => setRevealed(true)}
-                className="-my-3 min-h-11 px-2 text-sm font-medium text-gray-400 transition-colors hover:text-white"
-                data-note-reveal
-              >
-                Show
-              </button>
-            </p>
-          )}
+          <div className="mt-5 space-y-4 break-words text-[17px] leading-relaxed text-gray-100" data-note-text>
+            {note.text.split(/\n\s*\n/).map((para, i) => (
+              <p key={i} className="whitespace-pre-wrap">
+                {para}
+              </p>
+            ))}
+          </div>
           {/* The log's tags, with the note: yours link to your History by
               tag; someone else's (from their public log) to their history
               by tag when it has filters (by DID: an unverified handle may
@@ -130,6 +114,12 @@ export default function NoteView({ note, viewer }: { note: NotePageData; viewer:
             }
           />
           <div className="mt-3 flex items-center">
+            {/* Its author flagged it as containing spoilers: a quiet word, nothing hidden. */}
+            {note.spoiler && (
+              <span className="text-sm text-gray-500" data-note-spoiler>
+                Spoilers
+              </span>
+            )}
             {note.own && !note.readOnly && (
               <button
                 type="button"
