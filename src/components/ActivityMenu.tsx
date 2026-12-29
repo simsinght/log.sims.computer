@@ -65,7 +65,10 @@ export function useActivityHold(known: ReadonlySet<number>) {
     return t;
   }
 
-  const cardOf = (el: Element) => (el.closest("li") as HTMLElement | null) ?? (el as HTMLElement);
+  // What is lifted over the dimmed page: the card's picture (its first link),
+  // as a Discover poster's; the menu opens under it.
+  const cardOf = (el: Element) =>
+    (el.closest("li")?.querySelector<HTMLElement>("a") ?? el) as HTMLElement;
 
   /** The card link's handlers (PosterRowItem.linkProps): the hold, and no system callout or drag. */
   function linkProps(subject: ActivityHoldSubject): Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "href"> {
@@ -169,7 +172,7 @@ function ActivityMenu({
       label={s.title}
       keyboard={open.keyboard}
       point={open.point}
-      focusOnClose={target.querySelector<HTMLElement>("a")}
+      focusOnClose={target}
       onClose={onClose}
       lift={(box) => <TextLift target={target} box={box} />}
     >
