@@ -10,7 +10,7 @@ import { entryIndex } from "./historyIndex.ts";
  *  row's lower edge ("under"), or over the wordmark, which then hides
  *  ("cover"). */
 export type BackPlacement = "under" | "cover";
-export const BACK_PLACEMENT: BackPlacement = "under";
+export const BACK_PLACEMENT: BackPlacement = "cover";
 
 // No button: the home (signed out, the sign-in screen) has nothing to go
 // back to; /search is a full-screen view with its own Close; /welcome is
