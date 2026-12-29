@@ -22,7 +22,7 @@ import { openOrRecreateCacheStore, type CacheStore } from "@/lib/tmdbCache/store
 import { guardedGetJson } from "@/lib/net/safeFetch";
 import { inRoot } from "@/lib/rootContext";
 import { singleton } from "@/lib/singleton";
-import { addMsSince, count } from "@/lib/metrics/counters";
+import { addMsSince, count, msStart } from "@/lib/metrics/counters";
 import {
   LOOKUP_MAX_BYTES,
   LOOKUP_TIMEOUT_MS,
@@ -140,7 +140,7 @@ export function cachedWikipediaUrl(wikidataId: string): string | null | undefine
 
 async function lookUp(s: State, qid: string): Promise<string | null> {
   count("showLinks.lookups");
-  const started = performance.now();
+  const started = msStart();
   let entry: LinkEntry;
   try {
     const payload = await guardedGetJson(wikidataLookupUrl(qid), {

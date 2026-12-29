@@ -50,7 +50,7 @@
  */
 import type { Store } from "../appview/store.ts";
 import type { JetEvent } from "../appview/jetstream.ts";
-import { addMsSince, count } from "../metrics/counters.ts";
+import { addMsSince, count, msStart } from "../metrics/counters.ts";
 import { cleanDisplayName } from "../displayName.ts";
 import { FOLLOW_COLLECTION, didFromFollowRkey, toFollow } from "../follows.ts";
 import { LIKE_COLLECTION, toLike } from "../likes.ts";
@@ -582,7 +582,7 @@ export function createFriends(deps: FriendsDeps) {
 
   async function catchUp(did: string): Promise<boolean> {
     count("friends.catchups");
-    const started = performance.now();
+    const started = msStart();
     try {
       const read = await deps.listRecentLogs(did, L.catchupRecords);
       const seenAt = now();
@@ -925,7 +925,7 @@ export function createFriends(deps: FriendsDeps) {
   }
 
   function rowWithMissing(viewer: string): { items: RowItem[]; missing: number } {
-    const started = performance.now();
+    const started = msStart();
     count("friends.queries");
     housekeepSoon();
     try {

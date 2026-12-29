@@ -1,10 +1,10 @@
 import path from "node:path";
 import { dataDir } from "@/lib/durableStore";
-import { createTmdbCache, TmdbNotCached, type Hot, type TmdbCache } from "@/lib/tmdbCache/cache";
+import { createTmdbCache, hotSet, TmdbNotCached, type Hot, type TmdbCache } from "@/lib/tmdbCache/cache";
 import { parseWikidataId } from "@/lib/showLinks";
 import { openOrRecreateCacheStore } from "@/lib/tmdbCache/store";
 import { SLOW_DOWN_MESSAGE, takeGuestLookup } from "@/lib/tiers/server";
-import { addMsSince, count, tmdbKind } from "@/lib/metrics/counters";
+import { addMsSince, count, tmdbKind, msStart } from "@/lib/metrics/counters";
 import {
   deriveRecommendations,
   deriveTrendingTv,
@@ -120,7 +120,7 @@ async function admitLookup(): Promise<void> {
 /** Resource metrics (src/lib/metrics): one upstream TMDB call, by kind. */
 async function countedUpstream<T>(path: string, call: () => Promise<T>): Promise<T> {
   count(`tmdb.upstream.${tmdbKind(path)}`);
-  const started = performance.now();
+  const started = msStart();
   try {
     return await call();
   } catch (err) {
@@ -818,6 +818,8 @@ function normalizeEpisode(e: TmdbEpisodeRaw): TmdbEpisode {
 
 const seasonEpisodesCache = new Map<string, Hot<TmdbEpisode[]>>();
 const episodeIdCache = new Map<string, string | null>();
+// Episode ids are tiny and many (every episode of every season listing read).
+const EPISODE_ID_MAX = 50_000;
 // A season's guest stars, seeded from the same season response as its
 // episodes (no request of their own).
 const seasonGuestsCache = new Map<string, TmdbPerson[]>();
@@ -868,15 +870,12 @@ function deriveSeasonEpisodes(
     .filter((e) => typeof e.episode_number === "number")
     .map(normalizeEpisode);
 
-  seasonGuestsCache.set(`${showId}:${seasonNumber}`, mergeGuestStars(raw.episodes));
+  hotSet(seasonGuestsCache, `${showId}:${seasonNumber}`, mergeGuestStars(raw.episodes));
 
   // The season payload already carries every episode id, so seed the
   // per-episode cache and spare later getEpisodeTmdbId calls a round-trip each.
   for (const ep of episodes) {
-    episodeIdCache.set(
-      `${showId}:${seasonNumber}:${ep.episodeNumber}`,
-      ep.tmdbId,
-    );
+    hotSet(episodeIdCache, `${showId}:${seasonNumber}:${ep.episodeNumber}`, ep.tmdbId, EPISODE_ID_MAX);
   }
 
   return episodes;
@@ -901,7 +900,7 @@ export async function getEpisodeTmdbId(
   } catch {
     result = null;
   }
-  episodeIdCache.set(cacheKey, result);
+  hotSet(episodeIdCache, cacheKey, result, EPISODE_ID_MAX);
   return result;
 }
 
@@ -1169,7 +1168,7 @@ export async function getEpisodeDetail(
     `/tv/${showId}/season/${season}/episode/${episode}?append_to_response=credits`,
     (r) => {
       const detail = deriveEpisodeDetail(episode, r as TmdbEpisodeDetailRaw);
-      episodeIdCache.set(cacheKey, detail.tmdbId);
+      hotSet(episodeIdCache, cacheKey, detail.tmdbId, EPISODE_ID_MAX);
       return detail;
     },
   );

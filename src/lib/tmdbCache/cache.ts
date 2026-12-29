@@ -24,6 +24,25 @@
  */
 import type { CacheStore } from "./store.ts";
 
+/**
+ * Entries per hot map (each call kind has its own: show details, season
+ * listings, ...). Least recently used out first; a miss is then a disk read
+ * and a derive (~1 ms), not a TMDB request. Sized so one account's whole
+ * history (the test account: 156 shows, 443 seasons) stays hot.
+ */
+export const HOT_MAX = 3000;
+
+/** Sets `k` as the most recently used entry of `map`, dropping the least recently used past `max`. */
+export function hotSet<K, V>(map: Map<K, V>, k: K, v: V, max = HOT_MAX): void {
+  map.delete(k);
+  map.set(k, v);
+  while (map.size > max) {
+    const oldest = map.keys().next();
+    if (oldest.done) break;
+    map.delete(oldest.value);
+  }
+}
+
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
@@ -428,7 +447,7 @@ export function createTmdbCache(opts: TmdbCacheOptions) {
 
   function refreshInto<K, T>(map: Map<K, Hot<T>>, k: K, path: string, key: string, derive: (raw: unknown) => T): void {
     refresh(path, key)
-      ?.then((l) => map.set(k, hotEntry(derive(l.raw), key, l.fetchedAt)))
+      ?.then((l) => hotSet(map, k, hotEntry(derive(l.raw), key, l.fetchedAt)))
       .catch((err) => logOnce("warn", "background refresh failed", { path: keyShape(key), error: errCode(err) }));
   }
 
@@ -450,13 +469,14 @@ export function createTmdbCache(opts: TmdbCacheOptions) {
     if (memoOpts.cacheOnly) {
       if (hot && t - hot.fetchedAt < HARD_MAX_AGE_MS) {
         stats.memHits++;
+        hotSet(map, k, hot);
         return hot.value;
       }
       const row = enabled ? diskGet(key) : null;
       if (row && t - row.fetchedAt < HARD_MAX_AGE_MS) {
         stats.diskHits++;
         const value = derive(row.raw);
-        if (!hot) map.set(k, hotEntry(value, key, row.fetchedAt));
+        if (!hot) hotSet(map, k, hotEntry(value, key, row.fetchedAt));
         return value;
       }
       throw new TmdbNotCached();
@@ -464,6 +484,7 @@ export function createTmdbCache(opts: TmdbCacheOptions) {
     if (hot) {
       if (t < hot.freshUntil) {
         stats.memHits++;
+        hotSet(map, k, hot); // most recently used
         return hot.value;
       }
       const policy = policyFor(key);
@@ -489,7 +510,7 @@ export function createTmdbCache(opts: TmdbCacheOptions) {
     const current = map.get(k);
     if (current && current.fetchedAt > loaded.fetchedAt) return current.value;
     const value = derive(loaded.raw);
-    map.set(k, hotEntry(value, key, loaded.fetchedAt, loaded.stale === "error"));
+    hotSet(map, k, hotEntry(value, key, loaded.fetchedAt, loaded.stale === "error"));
     if (loaded.stale === "grace") refreshInto(map, k, path, key, derive);
     return value;
   }

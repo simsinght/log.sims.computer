@@ -10,6 +10,8 @@ import { friendsNotesHealth } from '@/lib/friendsNotes/server';
 import { backdropPickHealth } from '@/lib/showBackdrop';
 import { APP_ORIGINS } from '@/config/hosts';
 import { buildInfo } from '@/lib/config';
+import { createTokenBuckets } from '@/lib/tiers/bucket';
+import { singleton } from '@/lib/singleton';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -29,7 +31,7 @@ export interface HealthCheckResponse {
   // "ok", "stale" (last refresh failed; the cached list is in use) or "none"
   // (no list at all: everyone but the owner and friends.json is a guest).
   tiers: ReturnType<typeof tiersHealth> & ReturnType<typeof importQueueHealth>;
-  // Resource use: six numbers (memory now; CPU, event-loop p99, DB size and
+  // Resource use: seven numbers (memory now; CPU, event-loop p99 and max, DB size and
   // Jetstream rate from the last 5-minute sample). The rest is owner-only at
   // /api/metrics.
   resources: ReturnType<typeof resourcesHealth>;
@@ -48,8 +50,43 @@ export interface HealthCheckResponse {
   build: { commit: string; id: string };
 }
 
-export async function GET(): Promise<NextResponse<HealthCheckResponse>> {
-  return NextResponse.json(
+// A light limit: it is public. The body is computed at most once a second
+// (whoever asks; a check against a timestamp, no timer), and one address
+// may ask HEALTH_BURST times at once and HEALTH_PER_MIN a minute after
+// that (a monitor every few seconds is far under it); past it, 429.
+const HEALTH_MEMO_MS = 1000;
+const HEALTH_BURST = 60;
+const HEALTH_PER_MIN = 60;
+// Past this many addresses holding a part-spent bucket, new ones share one.
+const HEALTH_KEYS_MAX = 2000;
+
+interface HealthState {
+  memo: { at: number; body: HealthCheckResponse } | null;
+  buckets: ReturnType<typeof createTokenBuckets>;
+}
+const H = singleton<HealthState>("__tvlogHealthz", () => ({
+  memo: null,
+  buckets: createTokenBuckets({ capacity: HEALTH_BURST, perMinute: HEALTH_PER_MIN }),
+}));
+
+function clientKey(headers: Headers): string {
+  const ip = headers.get("cf-connecting-ip")?.trim() || headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "direct";
+  return H.buckets.size() >= HEALTH_KEYS_MAX ? "overflow" : ip.slice(0, 64);
+}
+
+export async function GET(req: Request): Promise<NextResponse<HealthCheckResponse | { ok: false; error: string }>> {
+  const key = clientKey(req.headers);
+  if (!H.buckets.take(key)) {
+    const retry = Math.max(1, Math.ceil(H.buckets.retryAfterMs(key) / 1000));
+    return NextResponse.json({ ok: false, error: "Slow down a little" }, { status: 429, headers: { "Retry-After": String(retry) } });
+  }
+  const now = Date.now();
+  if (!H.memo || now - H.memo.at >= HEALTH_MEMO_MS) H.memo = { at: now, body: healthBody() };
+  return NextResponse.json(H.memo.body, { status: 200 });
+}
+
+function healthBody(): HealthCheckResponse {
+  return (
     {
       ok: true,
       sessions: storageMode(),
@@ -62,7 +99,6 @@ export async function GET(): Promise<NextResponse<HealthCheckResponse>> {
       backdropPick: backdropPickHealth(),
       hosts: APP_ORIGINS.length,
       build: buildInfo(),
-    },
-    { status: 200 },
+    }
   );
 }

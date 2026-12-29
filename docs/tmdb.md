@@ -28,7 +28,7 @@ flowchart LR
 | `/trending/tv/week` (the home's Discover row; one list for all viewers, fetched `shared`: never counts against a guest's allowance) | 6 h | 24 h |
 | `/search/*` | never stored | — |
 
-Before this, every one of these was kept in memory with no expiry until the process restarted; that is still exactly the behaviour when the disk tier is off. `getEpisodeTmdbId` keeps its own never-expiring map (ids don't change) and reads through the disk tier.
+Before this, every one of these was kept in memory with no expiry until the process restarted; that is still the behaviour when the disk tier is off, except for the bound below. `getEpisodeTmdbId` keeps its own never-expiring map (ids don't change) and reads through the disk tier. Each in-memory map holds at most `HOT_MAX` (3,000) entries, least recently used out first (`hotSet`); a dropped one is a disk read and a derive on its next use, not a TMDB request. The episode-id map holds 50,000, a season's guest stars 3,000.
 
 **When TMDB fails.** Requests now time out (10 s; 4 s when a cached copy could stand in). On a timeout, network error, 429 or 5xx, an expired copy up to **30 days** old (TMDB's terms cap caching at 6 months) is served instead and the path shape is logged (`/tv/:id/season/:id`); after a failure a 30 s circuit serves copies without trying TMDB, so an outage costs one timeout, not one per page. A 404 is never papered over, errors are never stored, and with no copy the call fails as before (e.g. an unknown show's page 404s, after the timeout).
 

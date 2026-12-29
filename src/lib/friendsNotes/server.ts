@@ -45,7 +45,7 @@ import { didDocInfo } from "@/lib/social/remote";
 import { guardedRequestJson } from "@/lib/net/safeFetch";
 import { profilesFor } from "@/lib/friends/server";
 import { friendName } from "@/lib/friends/feed";
-import { count, addMsSince } from "@/lib/metrics/counters";
+import { count, addMsSince, msStart } from "@/lib/metrics/counters";
 import {
   LIMITS,
   createGate,
@@ -179,8 +179,8 @@ export function reconcileFriends(did: string, agent?: Agent | null): Promise<voi
   const p = inRoot(async () => {
     const st = store();
     if (!st) return;
-    const started = Date.now();
-    S.tried.set(did, started);
+    const started = msStart();
+    S.tried.set(did, Date.now());
     const a = agent ?? (await agentForDid(did));
     if (!a || !(await canKeep(a, did))) {
       markPending(did);
@@ -643,7 +643,7 @@ export async function friendsCredentialExpiry(viewerAgent: Agent, viewer: string
 
 /** The author's friends-note text as `viewer` may read it, fetched with the viewer's credential. */
 async function fetchAuthor(viewerAgent: Agent, viewer: string, author: string): Promise<void> {
-  const started = Date.now();
+  const started = msStart();
   const space = friendsSpaceUri(author);
   try {
     const mgr = await SpaceCredentialManager.create(viewerAgent, viewer, transport);
@@ -722,7 +722,7 @@ export async function friendNotesForPage(opts: {
   // More rows than a page section shows (the full notes page).
   perPage?: number;
 }): Promise<FriendNotesResult> {
-  const started = Date.now();
+  const started = msStart();
   count("friendsNotes.renders");
   const work = (async (): Promise<FriendNotesResult> => {
     const st = store();
