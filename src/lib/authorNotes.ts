@@ -32,7 +32,8 @@ import { count } from "@/lib/metrics/counters";
 import { ownNotesCount, ownNotesPage, type OwnNoteEntry, type OwnNotesPage } from "@/lib/ownNotes";
 import { NOTES_PAGE_SIZE, episodeLine, notesPage } from "@/lib/ownNotesCore";
 import { authorCandidates, authorNotesReach, type AuthorWatch } from "@/lib/authorNotesCore";
-import type { NoteCandidate } from "@/lib/ownNotesCore";
+import { compareNewest, type NoteCandidate } from "@/lib/ownNotesCore";
+import { popfeedAuthorCandidates, popfeedEntries } from "@/lib/popfeedAuthorNotes";
 import type { WatchPrecision } from "@/lib/watchDate";
 
 /** Who is looking: a signed-in agent with its session, or null (signed out). */
@@ -66,7 +67,10 @@ async function candidatesFor(viewer: NotesViewer, author: string): Promise<NoteC
   if (!st) return null;
   const reach = await reachFor(st, viewer, author);
   if (reach.kind === "own") return "own";
-  return authorCandidates(st.notesByAuthor(author, reach.friends ? (viewer?.agent.did ?? null) : null));
+  const tvlog = authorCandidates(st.notesByAuthor(author, reach.friends ? (viewer?.agent.did ?? null) : null));
+  // Their Popfeed notes (public records), merged by date.
+  const popfeed = popfeedAuthorCandidates(author);
+  return popfeed.length === 0 ? tvlog : [...tvlog, ...popfeed].sort((a, b) => compareNewest(a.watch, b.watch));
 }
 
 /**
@@ -107,14 +111,17 @@ export async function authorNotesPage(
   if (!c) return { entries: [] };
   const page = notesPage(c, { cursor: opts.cursor, limit: NOTES_PAGE_SIZE });
   const st = store();
-  const publicTexts = st ? st.publicNoteTexts(author, page.items.filter((i) => i.home === "public").map((i) => i.watch.rkey)) : new Map<string, string>();
+  const tvlogItems = page.items.filter((i) => !i.popfeed);
+  const publicTexts = st ? st.publicNoteTexts(author, tvlogItems.filter((i) => i.home === "public").map((i) => i.watch.rkey)) : new Map<string, string>();
   const friendsKeys = page.items.filter((i) => i.home === "friends").map((i) => ({ did: author, rkey: i.watch.rkey }));
   const friendsTexts =
     viewer && friendsKeys.length > 0 && (await takeGuestProfileRead())
       ? await friendNoteTextsFor({ agent: viewer.agent, viewer: viewer.agent.did, access: "ok", keys: friendsKeys })
       : new Map<string, string>();
-  const records: WatchRecord[] = page.items.map((i) => ({
-    uri: `at://${author}/${WATCH_COLLECTION}/${i.watch.rkey}`,
+  // Episode titles for tvlog's notes and Popfeed's episode-level ones.
+  const uriOf = (i: (typeof page.items)[number]) => `at://${author}/${i.popfeed ? "social.popfeed" : WATCH_COLLECTION}/${i.watch.rkey}`;
+  const records: WatchRecord[] = page.items.filter((i) => !i.level).map((i) => ({
+    uri: uriOf(i),
     tmdbId: String(i.watch.key.tmdbId),
     watchedAt: i.watch.key.watchedAt ?? i.watch.watchedAt,
     rewatch: false,
@@ -124,9 +131,15 @@ export async function authorNotesPage(
   }));
   const rows = await historyEntries(records, "as-given");
   const byUri = new Map(rows.map((r) => [r.uri, r]));
+  const popfeed = await popfeedEntries(author, page.items, (s, e, rkey) => episodeLine(s, e, byUri.get(`at://${author}/social.popfeed/${rkey}`)?.episodeName));
   const entries: OwnNoteEntry[] = [];
   for (const i of page.items) {
     const k = i.watch.key;
+    const pf = i.popfeed ? popfeed.get(k.rkey) : undefined;
+    if (pf) {
+      entries.push(pf);
+      continue;
+    }
     const note = i.home === "friends" ? (friendsTexts.get(`${author}/${k.rkey}`) ?? null) : (publicTexts.get(k.rkey) ?? null);
     // A public note the index no longer has (edited away meanwhile): left out.
     if (i.home === "public" && note === null) continue;

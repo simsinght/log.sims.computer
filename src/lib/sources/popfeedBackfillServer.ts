@@ -12,10 +12,19 @@ import { singleton } from "@/lib/singleton";
 import { popfeedReadOn } from "@/lib/sources/read";
 import { backfillStatus, runPopfeedBackfill, type BackfillTotals } from "./popfeedBackfill";
 
-const S = singleton<{ running: Promise<unknown> | null; last: (BackfillTotals & { complete: boolean }) | null; error: string | null }>(
-  "__tvlogPopfeedBackfill",
-  () => ({ running: null, last: null, error: null }),
-);
+const S = singleton<{
+  running: Promise<unknown> | null;
+  signal: { aborted: boolean } | null;
+  last: (BackfillTotals & { complete: boolean }) | null;
+  error: string | null;
+}>("__tvlogPopfeedBackfill", () => ({ running: null, signal: null, last: null, error: null }));
+
+/** Stop a running walk: it finishes the page in hand and keeps its place (the next POST continues). */
+export function stopPopfeedBackfill(): boolean {
+  if (!S.running || !S.signal) return false;
+  S.signal.aborted = true;
+  return true;
+}
 
 export type BackfillStart = "started" | "running" | "off";
 
@@ -26,6 +35,7 @@ export function startPopfeedBackfill(opts: { restart?: boolean; maxRepos?: numbe
   if (S.running) return "running";
   const reads = popfeedBackfillReads();
   S.error = null;
+  const signal = (S.signal = { aborted: false });
   S.running = inRoot(async () => {
     try {
       S.last = await runPopfeedBackfill(
@@ -35,7 +45,7 @@ export function startPopfeedBackfill(opts: { restart?: boolean; maxRepos?: numbe
           listRecords: reads.listRecords,
           log: (m, f) => console.info(`[popfeed] backfill ${m}`, f ?? ""),
         },
-        { concurrency: 4, pauseMs: 200, ...opts },
+        { concurrency: 4, pauseMs: 200, ...opts, signal },
       );
       // Names and avatars of the notes' authors, in the background.
       try {
@@ -49,6 +59,7 @@ export function startPopfeedBackfill(opts: { restart?: boolean; maxRepos?: numbe
       console.error("[popfeed] backfill failed", { error: S.error });
     } finally {
       S.running = null;
+      S.signal = null;
     }
   });
   return "started";

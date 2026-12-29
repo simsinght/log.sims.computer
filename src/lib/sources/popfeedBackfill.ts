@@ -33,7 +33,12 @@ export interface BackfillStore extends PopfeedIngestStore {
   getState(key: string): string | null;
   setState(key: string, value: string): void;
   popfeedRetain(did: string, collection: string, keep: ReadonlySet<string>): number;
+  // Runs `fn` in one transaction (the appview store's own); absent: no batching.
+  popfeedTx?<T>(fn: () => T): T;
 }
+
+// Hands the event loop back (pages and timers waiting run first).
+const yieldNow = () => new Promise<void>((r) => setImmediate(r));
 
 export interface BackfillDeps {
   store: BackfillStore;
@@ -168,17 +173,24 @@ export async function runPopfeedBackfill(deps: BackfillDeps, opts: BackfillOptio
         count("popfeed.backfillPages");
         const r = await deps.listRecords(did, collection, page);
         st.totals.requests += r.extra ?? 0;
-        for (const rec of r.records) {
-          const parts = rec.uri.split("/");
-          // at://<did>/<collection>/<rkey>, and only this repo's.
-          if (parts.length !== 5 || parts[2] !== did || parts[3] !== collection) continue;
-          const rkey = parts[4];
-          seen.add(rkey);
-          st.totals.records++;
-          const a = applyPopfeedRecord(deps.store, did, collection, rkey, rec.cid ?? "", rec.value ?? null, now());
-          if (a === "inserted" || a === "updated" || a === "unchanged") st.totals.kept++;
-          else if (a === "deleted") st.totals.removed++;
-        }
+        // One page (at most 100 records) in one bounded transaction, then
+        // the event loop is handed back before anything else is done.
+        const applyPage = () => {
+          for (const rec of r.records) {
+            const parts = rec.uri.split("/");
+            // at://<did>/<collection>/<rkey>, and only this repo's.
+            if (parts.length !== 5 || parts[2] !== did || parts[3] !== collection) continue;
+            const rkey = parts[4];
+            seen.add(rkey);
+            st.totals.records++;
+            const a = applyPopfeedRecord(deps.store, did, collection, rkey, rec.cid ?? "", rec.value ?? null, now());
+            if (a === "inserted" || a === "updated" || a === "unchanged") st.totals.kept++;
+            else if (a === "deleted") st.totals.removed++;
+          }
+        };
+        if (deps.store.popfeedTx) deps.store.popfeedTx(applyPage);
+        else applyPage();
+        await yieldNow();
         if (!r.cursor || r.records.length === 0) {
           complete = true;
           break;
@@ -187,7 +199,12 @@ export async function runPopfeedBackfill(deps: BackfillDeps, opts: BackfillOptio
         if (pauseMs) await sleep(pauseMs);
       }
       // What the repo no longer holds goes (only after a full read of the collection).
-      if (complete) st.totals.removed += deps.store.popfeedRetain(did, collection, seen);
+      if (complete) {
+        st.totals.removed += deps.store.popfeedTx
+          ? deps.store.popfeedTx(() => deps.store.popfeedRetain(did, collection, seen))
+          : deps.store.popfeedRetain(did, collection, seen);
+        await yieldNow();
+      }
       if (pauseMs) await sleep(pauseMs);
     }
     return true;
@@ -213,6 +230,7 @@ export async function runPopfeedBackfill(deps: BackfillDeps, opts: BackfillOptio
       }
       finished.add(at);
       save();
+      await yieldNow();
       if ((st.totals.reposDone + st.totals.reposFailed) % 100 === 0) {
         log("progress", { done: st.totals.reposDone, failed: st.totals.reposFailed, of: st.repos.length, requests: st.totals.requests });
       }

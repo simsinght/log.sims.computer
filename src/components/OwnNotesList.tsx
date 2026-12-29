@@ -75,7 +75,17 @@ function NoteEntry({ entry }: { entry: OwnNoteEntry }) {
             </span>
           )}
         </span>
-        {entry.title && <span className="block truncate text-xs text-gray-400">{entry.episodeLine}</span>}
+        {(entry.title && entry.episodeLine) || entry.spoiler ? (
+          <span className="block truncate text-xs text-gray-400">
+            {entry.title && entry.episodeLine}
+            {/* Its author flagged it as containing spoilers (a Popfeed note): a word, nothing hidden. */}
+            {entry.spoiler && (
+              <span className="text-gray-500" data-note-spoiler>
+                {entry.title && entry.episodeLine ? " · " : ""}Spoilers
+              </span>
+            )}
+          </span>
+        ) : null}
         {entry.note !== null ? (
           <NoteText text={entry.note} className="mt-1.5" />
         ) : (

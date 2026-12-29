@@ -306,8 +306,17 @@ console.log("profile and history from ratings and notes");
     oc.length === 2 && oc.some((c) => c.level?.season === 1) && oc.some((c) => !c.level && c.watch.episode === 4) && oc.every((c) => c.popfeed && c.home === "public"),
     oc,
   );
+  const pa = await import("../src/lib/popfeedAuthorNotes.ts");
+  const ac = pa.popfeedAuthorCandidates(Q);
+  check("anyone's profile Notes (authorNotes): their Popfeed notes with text, public, every level", ac.length === 2 && ac.every((c) => c.home === "public" && c.popfeed) && ac.some((c) => c.level?.season === 1));
+  const ents = await pa.popfeedEntries(Q, ac, (s2, e2) => `S${s2}E${e2}`);
+  check("list entries: the season labelled, the episode by its line, text shown", [...ents.values()].some((e) => e.episodeLine === "Season 1") && [...ents.values()].some((e) => e.episodeLine === "S1E4") && [...ents.values()].every((e) => !!e.note));
+  ap(Q, pf.POPFEED_NOTE, "3qs", { ...ep({ text: "flagged", containsSpoilers: true }), ...at("2026-11-04") });
+  const ents2 = await pa.popfeedEntries(Q, pa.popfeedAuthorCandidates(Q), (s2, e2) => `S${s2}E${e2}`);
+  check("a spoiler: flagged, its text shown", ents2.get("3qs")?.spoiler === true && ents2.get("3qs")?.note === "flagged");
+  check("a ratings-only author has no notes rows", pa.popfeedAuthorCandidates(R).length === 1 && pa.popfeedAuthorCandidates(E).length === 0);
   process.env.TVLOG_HIDDEN_DIDS = R;
-  check("a hidden author: no cards, no History, no stars", cards(R).length === 0 && readers.publicHistoryStore(R) === null && !readers.ratingValuesFor(R).has("66732"));
+  check("a hidden author: no cards, no History, no stars, no notes", pa.popfeedAuthorCandidates(R).length === 0 && cards(R).length === 0 && readers.publicHistoryStore(R) === null && !readers.ratingValuesFor(R).has("66732"));
   delete process.env.TVLOG_HIDDEN_DIDS;
   process.env.TVLOG_POPFEED = "off";
   check("TVLOG_POPFEED=off: none of it", cards(R).length === 0 && readers.publicHistoryStore(R) === null && withPopfeedHistory(ps, R).showsByLastEpisodeWatch(R, { limit: 9 }).length === 0);
@@ -357,6 +366,17 @@ check("a finished walk's status", backfillStatus(bs)?.complete === true);
 recs[`${A} ${pf.POPFEED_REVIEW}`] = [];
 const again = await runPopfeedBackfill(deps, { pauseMs: 0, restart: true });
 check("a re-run removes rows for records the repo no longer has", again.complete && bs.popfeedNote(A, "3a1") === null && bs.popfeedCounts().notes === 2);
+{
+  let txs = 0;
+  const bs2 = openStore(":memory:");
+  const wrapped = Object.assign(Object.create(bs2), { popfeedTx: <T,>(fn: () => T): T => { txs++; return bs2.popfeedTx(fn); } });
+  const signal = { aborted: false };
+  const stopDeps = { ...deps, store: wrapped, async listRecords(did: string, c: string) { signal.aborted = true; return deps.listRecords(did, c); } };
+  const stopped = await runPopfeedBackfill(stopDeps, { pauseMs: 0, concurrency: 1, signal });
+  check("stoppable: a stop keeps its place (not complete, nothing marked done)", !stopped.complete && stopped.reposDone === 0);
+  const resumed = await runPopfeedBackfill({ ...deps, store: wrapped }, { pauseMs: 0 });
+  check("resumes after a stop and finishes; each page in its own transaction", resumed.complete && txs >= 4, { txs });
+}
 check("requests counted", again.requests >= 3 + 4 && listCalls > 0);
 
 console.log(failures === 0 ? "\nall ok" : `\n${failures} failed`);

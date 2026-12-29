@@ -170,6 +170,11 @@ export function popfeedStore(q: Q, tx: Tx, bump: (did: string) => void) {
      */
     popfeedDelete: del,
 
+    /** Runs `fn` in one transaction (the backfill's page: bounded, at most 100 records). */
+    popfeedTx<T>(fn: () => T): T {
+      return tx(fn);
+    },
+
     /** Everything indexed of these accounts goes (the operator's denylist). Rows removed. */
     popfeedPurge(dids: readonly string[]): number {
       if (dids.length === 0) return 0;

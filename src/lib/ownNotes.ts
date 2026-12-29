@@ -61,6 +61,8 @@ export interface OwnNoteEntry {
   note: string | null;
   home: NoteHome;
   tags?: string[];
+  // Flagged as containing spoilers (a Popfeed note): the row says "Spoilers".
+  spoiler?: boolean;
 }
 
 export interface OwnNotesPage {
@@ -117,6 +119,7 @@ export function popfeedCandidates(did: string): NoteCandidate<EpisodeWatch>[] {
         text: n.text,
         popfeed: true as const,
         ...(episodeLevel ? {} : { level: { season: n.season } }),
+        ...(n.spoiler ? { spoiler: true as const } : {}),
       };
     });
   } catch {
@@ -171,6 +174,7 @@ async function entriesFor(agent: Caller, items: NoteCandidate<EpisodeWatch>[]): 
         ...(w.watchedAtPrecision ? { watchedAtPrecision: w.watchedAtPrecision } : {}),
         note: c.text ?? null,
         home: c.home,
+        ...(c.spoiler ? { spoiler: true } : {}),
       };
     }
     const row = byUri.get(asWatchRecord(did, w).uri);
@@ -186,6 +190,7 @@ async function entriesFor(agent: Caller, items: NoteCandidate<EpisodeWatch>[]): 
       note,
       home: c.home,
       ...(w.tags && w.tags.length > 0 ? { tags: w.tags } : {}),
+      ...(c.spoiler ? { spoiler: true } : {}),
     };
   });
 }

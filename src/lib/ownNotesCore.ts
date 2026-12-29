@@ -39,6 +39,8 @@ export interface NoteCandidate<W extends NoteSource> {
   // A Popfeed note on a whole season ("Season 2") or show (no line): what
   // it is on, since its watch's season/episode are placeholders (-1).
   level?: { season: number | null };
+  // Its author flagged it as containing spoilers (a Popfeed note): a quiet word, nothing hidden.
+  spoiler?: true;
 }
 
 /**

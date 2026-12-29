@@ -3,7 +3,7 @@ import { getSession } from "@/lib/session";
 import { OWNER_DID } from "@/lib/tiers/limits";
 import { metricsAccess } from "@/lib/metrics/auth";
 import { metricsToken } from "@/lib/config";
-import { popfeedBackfillState, startPopfeedBackfill } from "@/lib/sources/popfeedBackfillServer";
+import { popfeedBackfillState, startPopfeedBackfill, stopPopfeedBackfill } from "@/lib/sources/popfeedBackfillServer";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
  * The operator's one-shot Popfeed backfill (docs/operations.md "Popfeed
  * backfill"): POST starts it (or continues a stopped one; `?restart=1`
  * walks again from the start; `?max=N` stops after N repos), GET shows its
- * progress. The owner's session or `Authorization: Bearer
+ * progress, DELETE stops it (it keeps its place; POST again continues). The owner's session or `Authorization: Bearer
  * $TVLOG_METRICS_TOKEN`, as /api/metrics; everyone else a bare 404.
  * Counts only.
  */
@@ -44,4 +44,9 @@ export async function POST(request: NextRequest) {
     ...(Number.isInteger(max) && max > 0 ? { maxRepos: max } : {}),
   });
   return NextResponse.json({ started, ...popfeedBackfillState() }, { status: started === "off" ? 409 : 202, headers });
+}
+
+export async function DELETE(request: NextRequest) {
+  if (!(await allowed(request))) return new NextResponse("Not Found", { status: 404, headers });
+  return NextResponse.json({ stopped: stopPopfeedBackfill(), ...popfeedBackfillState() }, { headers });
 }
