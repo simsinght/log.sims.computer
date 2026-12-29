@@ -85,6 +85,9 @@ export const COUNTERS = [
   "notesHere.publicReadFailures",
   "notesHere.watchers",
   "notesHere.watchersReadFailures",
+  // Someone's notes on their profile (src/lib/authorNotes.ts): rows shown, failed counts.
+  "authorNotes.rows",
+  "authorNotes.countFailures",
   "friendsNotes.renderTimeouts",
   "friendsNotes.renderMs",
   "friendsNotes.shown",

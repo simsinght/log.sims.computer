@@ -41,7 +41,9 @@ const STUBS: Record<string, string> = {
   "@/lib/tiers/server": stub(
     `export const SLOW_DOWN_MESSAGE = "slow down";
      export async function takeGuestLookup() { return globalThis.__tvlogGuestLookup ? globalThis.__tvlogGuestLookup() : true; }
-     export function tierFor() { return globalThis.__tvlogFakeTier ?? "friend"; }`,
+     export function tierFor() { return globalThis.__tvlogFakeTier ?? "friend"; }
+     export async function takeGuestProfileRead() { return true; }
+     export async function currentTier() { return null; }`,
   ),
   "@/lib/appview/service": stub(
     `export function readyStore() { return globalThis.__tvlogFakeReadyStore ?? null; }

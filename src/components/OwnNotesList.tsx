@@ -25,6 +25,11 @@ const ENDPOINT = "/api/profile/notes";
 // (History's snapshot machinery, src/lib/historySnapshot.ts, in a store of
 // its own). The list is kept under the "episodes" view.
 export const notesSnapshots = createSnapshotStore();
+// Someone else's notes (/profile/<actor>/notes): one store of their own, so
+// visiting theirs never replaces the slot of your own list. A snapshot only
+// ever restores at the URL it was taken on, so one is enough.
+export const othersNotesSnapshots = createSnapshotStore();
+type SnapshotStore = typeof notesSnapshots;
 
 const FILTERS: { value: NotesFilter; label: string }[] = [
   { value: "all", label: "All" },
@@ -112,14 +117,22 @@ export function NotesSkeleton({ rows = 5 }: { rows?: number }) {
 export default function OwnNotesList({
   initial,
   account,
+  endpoint = ENDPOINT,
+  store = notesSnapshots,
+  filters = true,
 }: {
   initial: OwnNotesPage | null;
   account?: string;
+  // Someone else's notes: their API, their snapshot store, and no filter
+  // row (Public / Friends / Private is the owner's own sorting).
+  endpoint?: string;
+  store?: SnapshotStore;
+  filters?: boolean;
 }) {
-  const restore = useRestoreDecision(account, notesSnapshots);
+  const restore = useRestoreDecision(account, store);
   const [restored] = useState(() => (restore?.lists.episodes as ListPart<OwnNoteEntry> | undefined) ?? null);
-  useKeepPage({ view: "episodes" }, [], notesSnapshots);
-  useKeepScroll(restore, notesSnapshots);
+  useKeepPage({ view: "episodes" }, [], store);
+  useKeepScroll(restore, store);
 
   const [entries, setEntries] = useState<OwnNoteEntry[]>(restored?.rows ?? initial?.entries ?? []);
   const [cursor, setCursor] = useState<string | undefined>(restored ? restored.cursor : initial?.cursor);
@@ -133,10 +146,10 @@ export default function OwnNotesList({
     setCursor(page.cursor);
     setShownQuery(q);
   }, []);
-  const { load, loading, failed, started } = usePagedLoad(ENDPOINT, land);
+  const { load, loading, failed, started } = usePagedLoad(endpoint, land);
   useKeptPages<OwnNoteEntry>({
     view: "episodes",
-    endpoint: ENDPOINT,
+    endpoint,
     active: true,
     restored,
     part: { rows: entries, cursor, shownQuery },
@@ -150,7 +163,7 @@ export default function OwnNotesList({
       setEntries(fresh.rows);
       setCursor(fresh.cursor);
     },
-    store: notesSnapshots,
+    store,
   });
 
   const filter = filterOf(query);
@@ -164,7 +177,7 @@ export default function OwnNotesList({
   // All four homes, always, once there are notes at all (a home with none
   // just shows its empty line): hiding one made it look unsupported.
   const anyNotes = counts ? counts.all > 0 : entries.length > 0 || filter !== "all";
-  const filterRow = anyNotes && (
+  const filterRow = filters && anyNotes && (
     <div role="radiogroup" aria-label="Which notes" className="-ml-2 flex items-center">
       {FILTERS.map((f) => (
         <button
@@ -237,8 +250,11 @@ export default function OwnNotesList({
  * While /profile/notes is fetched again on the way back: the rows as they
  * were left (the snapshot), else the skeleton.
  */
-export function NotesFallback() {
-  const [restorable] = useState(() => peekRestore(notesSnapshots) !== null);
-  if (!restorable) return <NotesSkeleton />;
-  return <OwnNotesList initial={null} />;
+export function NotesFallback({ others = false }: { others?: boolean } = {}) {
+  const store = others ? othersNotesSnapshots : notesSnapshots;
+  const [restorable] = useState(() => peekRestore(store) !== null);
+  // Someone else's list is fetched from /api/profile/<actor>/notes: the page's own path under /api.
+  const [endpoint] = useState(() => (others && typeof window !== "undefined" ? `/api${window.location.pathname}` : undefined));
+  if (!restorable || (others && !endpoint)) return <NotesSkeleton />;
+  return others ? <OwnNotesList initial={null} endpoint={endpoint} store={store} filters={false} /> : <OwnNotesList initial={null} />;
 }
