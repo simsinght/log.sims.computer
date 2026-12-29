@@ -162,7 +162,7 @@ const HEADER_CHOICE: HeaderChoice = {
   backdrop: "pick",
   fresh: true,
   add: "auto",
-  listGlyph: "a",
+  listGlyph: "a3",
 };
 
 type HeaderArt = { logo: ShowLogo | null; poster: TextlessPoster | null };
