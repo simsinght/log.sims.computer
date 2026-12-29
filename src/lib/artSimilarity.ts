@@ -152,10 +152,11 @@ function dot(x: Float64Array, y: Float64Array): number {
   return s;
 }
 
-function compare(p: Signature, q: Signature): number {
+/** The pair's score, given its luminance correlation `l` (dot(p.l, q.l)). */
+function compareWithLuma(p: Signature, q: Signature, l: number): number {
   const c = (dot(p.a, q.a) + dot(p.b, q.b)) / 2;
   const wc = (1 - LUMA_WEIGHT) * Math.min(1, Math.min(p.colour, q.colour) / COLOUR_FULL);
-  return LUMA_WEIGHT * dot(p.l, q.l) + wc * c + (1 - LUMA_WEIGHT - wc) * UNKNOWN_COLOUR;
+  return LUMA_WEIGHT * l + wc * c + (1 - LUMA_WEIGHT - wc) * UNKNOWN_COLOUR;
 }
 
 /** Root mean square about the mean. */
@@ -199,8 +200,16 @@ export function artSimilarity(poster: Pixels, backdrop: Pixels): number {
   return artMatch(poster, backdrop).score;
 }
 
-/** artSimilarity with the windows that matched best (poster, backdrop: x, y, w, h). */
-export function artMatch(poster: Pixels, backdrop: Pixels): { score: number; poster: number[]; backdrop: number[] } {
+type Match = { score: number; poster: number[]; backdrop: number[] };
+
+/**
+ * The search, as steps: it pauses after each poster window (a few ms of
+ * work even on a slow CPU), so artSimilarityAsync can let other requests
+ * run in between. A pair the luminance alone can't lift over the best so far
+ * (its colour and unread share can add at most 1 - LUMA_WEIGHT) is skipped
+ * without the colour comparisons: the same answer, about half the work.
+ */
+function* matchSteps(poster: Pixels, backdrop: Pixels): Generator<void, Match> {
   let best = -1;
   let at: { poster: number[]; backdrop: number[] } = { poster: [], backdrop: [] };
   for (const shape of SHAPES) {
@@ -210,15 +219,49 @@ export function artMatch(poster: Pixels, backdrop: Pixels): { score: number; pos
     const bs = windows(backdrop, shape, BACKDROP_SCALES, gw, gh);
     for (const p of ps) {
       for (const q of bs) {
-        const s = compare(p, q);
+        const l = dot(p.l, q.l);
+        if (LUMA_WEIGHT * l + (1 - LUMA_WEIGHT) <= best) continue;
+        const s = compareWithLuma(p, q, l);
         if (s > best) {
           best = s;
           at = { poster: p.box, backdrop: q.box };
         }
       }
+      yield;
     }
   }
   return { score: best, ...at };
+}
+
+/** artSimilarity with the windows that matched best (poster, backdrop: x, y, w, h). */
+export function artMatch(poster: Pixels, backdrop: Pixels): Match {
+  return runSteps(matchSteps(poster, backdrop));
+}
+
+/**
+ * artSimilarity without holding the server: the search gives way to other
+ * work between its steps (setImmediate), so a slow CPU still answers other
+ * requests, and a page's wait for it (showBackdrop's budget) is honoured.
+ */
+export async function artSimilarityAsync(poster: Pixels, backdrop: Pixels): Promise<number> {
+  return (await runStepsAsync(matchSteps(poster, backdrop))).score;
+}
+
+/** Runs a stepped computation to the end. */
+export function runSteps<T>(steps: Generator<void, T>): T {
+  for (;;) {
+    const r = steps.next();
+    if (r.done) return r.value;
+  }
+}
+
+/** Runs a stepped computation to the end, giving way to other work between steps. */
+export async function runStepsAsync<T>(steps: Generator<void, T>): Promise<T> {
+  for (;;) {
+    const r = steps.next();
+    if (r.done) return r.value;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
 }
 
 /**

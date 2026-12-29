@@ -25,6 +25,7 @@
 import fs from "node:fs";
 import {
   artSimilarity,
+  artSimilarityAsync,
   chooseBackdrop,
   CLOSE_UP_THRESHOLD,
   freshBackdrop,
@@ -32,7 +33,7 @@ import {
   SAME_ART_THRESHOLD,
   type Pixels,
 } from "../src/lib/artSimilarity.ts";
-import { closeUpScore } from "../src/lib/faceCloseUp.ts";
+import { closeUpScore, closeUpScoreAsync } from "../src/lib/faceCloseUp.ts";
 
 let failures = 0;
 function check(name: string, cond: boolean, detail?: unknown): void {
@@ -222,6 +223,32 @@ for (const seed of [1, 7, 42]) {
   const blobs = crop(scene(SW, SH, 3), 0, 150, SW, SW * (9 / 16), 300, 169);
   check("no face in abstract art: close-up 0", closeUpScore(blobs) === 0);
   check("the cascade ships with the show routes", /"\/show\/\*\*\/\*": \["\.\/assets\/face\/facefinder"\]/.test(fs.readFileSync("next.config.ts", "utf8")) && fs.statSync("assets/face/facefinder").size > 200_000);
+}
+
+// The pick's maths gives way to other work (async, stepped) and answers
+// exactly what the plain call does; the stored answers survive a version
+// bump (served while re-measured), failures are never stored, and the
+// page that rendered before its pick settles once (BackdropSettle).
+{
+  const world = scene(SW, SH, 41);
+  const poster = withTitle(crop(world, 300, 60, 380, 570, 185, 278));
+  const backdrop = crop(world, 0, 150, SW, SW * (9 / 16), 300, 169);
+  const other = crop(scene(SW, SH, 42), 0, 150, SW, SW * (9 / 16), 300, 169);
+  let ticks = 0;
+  const ticker = setInterval(() => ticks++, 0);
+  const [a1, a2] = [await artSimilarityAsync(poster, backdrop), await artSimilarityAsync(poster, other)];
+  clearInterval(ticker);
+  check("async similarity is the plain one, exactly", a1 === artSimilarity(poster, backdrop) && a2 === artSimilarity(poster, other), [a1, a2]);
+  check("...and lets timers run while it works", ticks > 0, ticks);
+  check("async close-up is the plain one", (await closeUpScoreAsync(other)) === closeUpScore(other));
+  const pick = fs.readFileSync("src/lib/showBackdrop.ts", "utf8");
+  check("an older version's answer is served while re-measured (not the default)", /if \(kept\) \{\s*count\("backdrop\.staleServed"\);\s*return settled\(kept\.path \?\? backdropPath\);/.test(pick));
+  check("answers stored under the old versioned keys are still read", /LEGACY_VERSIONS = \["v5", "v4", "v3", "v2"\]/.test(pick) && /picks\(\)\.get\(`\$\{v\}:\$\{key\}`\)/.test(pick));
+  check("a failure is never stored", /if \(pick\) \{\s*count\("backdrop\.measured"\);\s*picks\(\)\.set\(key/.test(pick));
+  check("the maths runs stepped in the pick", /artSimilarityAsync\(poster, img\)/.test(pick) && /closeUpScoreAsync\(img\)/.test(pick) && !/[^A-Za-z]artSimilarity\(poster/.test(pick));
+  const showPage = fs.readFileSync("src/app/show/[tmdbId]/page.tsx", "utf8");
+  const seasonPage = fs.readFileSync("src/app/show/[tmdbId]/season/[season]/page.tsx", "utf8");
+  check("a page drawn before its pick settles once", /!heroBackdrop\.settled && <BackdropSettle/.test(showPage) && /!heroBackdrop\.settled && \(\s*<BackdropSettle/.test(seasonPage));
 }
 
 console.log(failures === 0 ? "\nall backdrop-pick checks passed" : `\n${failures} backdrop-pick check(s) FAILED`);

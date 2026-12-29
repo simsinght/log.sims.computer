@@ -26,8 +26,9 @@ import sharp from "sharp";
 import { getShowImages, tmdbImageUrl } from "@/lib/tmdb";
 import { errName } from "@/lib/errors";
 import { openKeyValueMap, type KeyValueMap } from "@/lib/durableStore";
+import { count, counterTotals } from "@/lib/metrics/counters";
 import {
-  artSimilarity,
+  artSimilarityAsync,
   chooseBackdrop,
   CLOSE_UP_THRESHOLD,
   freshBackdrop,
@@ -36,22 +37,56 @@ import {
   type MeasuredBackdrop,
   type Pixels,
 } from "@/lib/artSimilarity";
-import { closeUpScore } from "@/lib/faceCloseUp";
+import { closeUpScoreAsync } from "@/lib/faceCloseUp";
 import { todayIso } from "@/lib/showPages";
 
 const PICK_BUDGET_MS = 1000;
 const FETCH_TIMEOUT_MS = 4000;
 const MAX_ALTERNATIVES = 4;
-// Part of every stored answer's key: bump it when the measure, the
-// threshold or the candidate rules change, so old answers are measured again.
-const PICK_VERSION = "v5";
+// Stamped on every stored answer: bump it when the measure, the threshold
+// or the candidate rules change. An answer from an older version is still
+// served (the pick that was working) while it is measured again in the
+// background, and replaced when that is done; it is never thrown away for a
+// default.
+const PICK_VERSION = "v6";
+// Before v6 the version was part of the key ("v5:<id>:..."): answers stored
+// that way are read too, so a deploy doesn't lose them.
+const LEGACY_VERSIONS = ["v5", "v4", "v3", "v2"];
 
-/** The pick: the backdrop path to show instead of the default, or null (the default). */
-type Pick = { path: string | null; score: number; closeUp?: number };
+/** The pick: the backdrop path to show instead of the default, or null (the default); `v`, the version that measured it. */
+type Pick = { path: string | null; score: number; closeUp?: number; v?: string };
 
 let store: KeyValueMap<Pick> | null = null;
 const picks = () => (store ??= openKeyValueMap<Pick>("show-backdrops"));
 const inFlight = new Map<string, Promise<Pick | null>>();
+
+/** The stored answer for a key: this version's or an older one (v absent: from a legacy key). */
+function storedPick(key: string): Pick | undefined {
+  const kept = picks().get(key);
+  if (kept) return kept;
+  for (const v of LEGACY_VERSIONS) {
+    const old = picks().get(`${v}:${key}`);
+    if (old) return { ...old, v };
+  }
+  return undefined;
+}
+
+/**
+ * Counts only, for /api/healthz: answers stored, and since the process
+ * started how many were measured, failed, missed a first view's wait, and
+ * how often an older version's answer was served while re-measuring.
+ */
+export function backdropPickHealth(): { saved: number | null; measured: number; failed: number; late: number; staleServed: number } {
+  const size = (picks() as { size?: number }).size;
+  const t = counterTotals();
+  return {
+    saved: typeof size === "number" ? size : null,
+    measured: t["backdrop.measured"] ?? 0,
+    failed: t["backdrop.failed"] ?? 0,
+    late: t["backdrop.late"] ?? 0,
+    staleServed: t["backdrop.staleServed"] ?? 0,
+  };
+}
 
 async function pixels(path: string, size: string): Promise<Pixels | null> {
   const url = tmdbImageUrl(path, size);
@@ -73,12 +108,18 @@ async function measure(show: Show): Promise<Pick | null> {
       pixels(show.backdropPath, "w300"),
     ]);
     if (!poster || !backdrop) return null;
-    const measured = (img: Pixels): MeasuredBackdrop => ({ similarity: artSimilarity(poster, img), closeUp: closeUpScore(img) });
-    const def = measured(backdrop);
+    // The maths gives way to other requests between steps (a slow CPU takes
+    // seconds per picture; the server keeps answering meanwhile).
+    const measured = async (img: Pixels): Promise<MeasuredBackdrop> => ({
+      similarity: await artSimilarityAsync(poster, img),
+      closeUp: await closeUpScoreAsync(img),
+    });
+    const def = await measured(backdrop);
     const score = def.similarity;
     if (def.similarity < SAME_ART_THRESHOLD && def.closeUp < CLOSE_UP_THRESHOLD) {
       return { path: null, score, closeUp: def.closeUp };
     }
+
     // Measured best first; stop at the first that is neither like the
     // poster nor a close-up (chooseBackdrop takes the first such).
     const candidates = rankBackdropCandidates((await getShowImages(show)).backdrops, show.backdropPath).slice(0, MAX_ALTERNATIVES);
@@ -86,13 +127,14 @@ async function measure(show: Show): Promise<Pick | null> {
     for (const c of candidates) {
       const alt = await pixels(c.filePath, "w300");
       if (!alt) continue;
-      const m = measured(alt);
+      const m = await measured(alt);
       seen.push({ path: c.filePath, m });
       if (m.similarity < SAME_ART_THRESHOLD && m.closeUp < CLOSE_UP_THRESHOLD) break;
     }
     const i = chooseBackdrop(def, seen.map((x) => x.m));
     return { path: i === null ? null : seen[i].path, score, closeUp: def.closeUp };
   } catch (err) {
+    count("backdrop.failed");
     console.error("[show-backdrop] measure failed; default backdrop", { tmdbId: show.tmdbId, error: errName(err) });
     return null;
   }
@@ -102,10 +144,13 @@ type Show = { tmdbId: number; originalLanguage: string | null; posterPath: strin
 
 /**
  * The backdrop path the show page should use: TMDB's default
- * (`show.backdropPath`) unless it repeats the poster's art and a better one
- * exists. Never throws; waits at most PICK_BUDGET_MS.
+ * (`show.backdropPath`) unless it repeats the poster's art or is a one-face
+ * close-up and a better one exists. Never throws; waits at most `waitMs`
+ * (PICK_BUDGET_MS for a page). `settled` false: the answer wasn't ready, so
+ * `path` is the default for now (the measuring carries on; BackdropSettle
+ * asks again once and refreshes the page if the pick differs).
  */
-export async function pickShowBackdrop(
+export async function pickShowBackdropState(
   show: {
     tmdbId: number;
     originalLanguage: string | null;
@@ -114,32 +159,56 @@ export async function pickShowBackdrop(
     nextToAir: unknown;
     seasons: { seasonNumber: number; airDate: string | null }[];
   },
-  { fresh = true }: { fresh?: boolean } = {},
-): Promise<string | null> {
+  { fresh = true, waitMs = PICK_BUDGET_MS }: { fresh?: boolean; waitMs?: number } = {},
+): Promise<{ path: string | null; settled: boolean }> {
   const { posterPath, backdropPath } = show;
-  if (!posterPath || !backdropPath) return backdropPath;
+  const settled = (path: string | null) => ({ path, settled: true });
+  if (!posterPath || !backdropPath) return settled(backdropPath);
   // A season airing now or lately: the default is its key art; keep it.
-  if (fresh && freshBackdrop(show, todayIso())) return backdropPath;
-  const key = `${PICK_VERSION}:${show.tmdbId}:${posterPath}:${backdropPath}`;
-  const kept = picks().get(key);
-  if (kept) return kept.path ?? backdropPath;
+  if (fresh && freshBackdrop(show, todayIso())) return settled(backdropPath);
+  const key = `${show.tmdbId}:${posterPath}:${backdropPath}`;
+  const kept = storedPick(key);
+  if (kept && kept.v === PICK_VERSION) return settled(kept.path ?? backdropPath);
   let job = inFlight.get(key);
   if (!job) {
     job = measure({ ...show, posterPath, backdropPath }).then((pick) => {
-      if (pick) picks().set(key, pick);
+      // A failure (null) is never stored: the next view measures again.
+      if (pick) {
+        count("backdrop.measured");
+        picks().set(key, { ...pick, v: PICK_VERSION });
+      }
       return pick;
     });
     inFlight.set(key, job);
     void job.finally(() => inFlight.delete(key));
   }
+  // An older version's answer: served now, replaced when the new one is in
+  // (a later view shows it; the old pick is kept rather than the default).
+  if (kept) {
+    count("backdrop.staleServed");
+    return settled(kept.path ?? backdropPath);
+  }
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<null>((resolve) => {
-    timer = setTimeout(() => resolve(null), PICK_BUDGET_MS);
+  const late = new Promise<"late">((resolve) => {
+    timer = setTimeout(() => resolve("late"), waitMs);
   });
   try {
     const pick = await Promise.race([job, late]);
-    return pick?.path ?? backdropPath;
+    if (pick === "late") {
+      count("backdrop.late");
+      return { path: backdropPath, settled: false };
+    }
+    // A failure: the default, and not settled (a later view measures again).
+    return pick ? settled(pick.path ?? backdropPath) : { path: backdropPath, settled: false };
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** pickShowBackdropState's path alone. */
+export async function pickShowBackdrop(
+  show: Parameters<typeof pickShowBackdropState>[0],
+  opts: Parameters<typeof pickShowBackdropState>[1] = {},
+): Promise<string | null> {
+  return (await pickShowBackdropState(show, opts)).path;
 }

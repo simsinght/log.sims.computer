@@ -14,7 +14,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import type { Pixels } from "./artSimilarity.ts";
+import { runSteps, runStepsAsync, type Pixels } from "./artSimilarity.ts";
 
 type Classify = (r: number, c: number, s: number, pixels: Uint8Array, ldim: number) => number;
 
@@ -116,14 +116,30 @@ export const GROUP_RATIO = 0.6;
  * 0.35 or more, a waist-up shot about 0.3, a wide scene 0.15 or less.
  */
 export function closeUpScore(img: Pixels): number {
-  const found = faces(img).sort((x, y) => y.share - x.share);
+  return scoreOf(runSteps(faceSteps(img)));
+}
+
+/** closeUpScore without holding the server (it gives way between scales). */
+export async function closeUpScoreAsync(img: Pixels): Promise<number> {
+  return scoreOf(await runStepsAsync(faceSteps(img)));
+}
+
+type Face = { share: number; score: number; row: number; col: number };
+
+function scoreOf(all: Face[]): number {
+  const found = [...all].sort((x, y) => y.share - x.share);
   if (found.length === 0) return 0;
   const [top, ...rest] = found;
   return rest.some((f) => f.share >= GROUP_RATIO * top.share) ? 0 : top.share;
 }
 
 /** Every face found: its height as a share of the picture's, and its score. */
-export function faces(img: Pixels): { share: number; score: number; row: number; col: number }[] {
+export function faces(img: Pixels): Face[] {
+  return runSteps(faceSteps(img));
+}
+
+/** The face finder, as steps: it pauses after each scale. */
+function* faceSteps(img: Pixels): Generator<void, Face[]> {
   const { width, height, channels, data } = img;
   const gray = new Uint8Array(width * height);
   for (let i = 0, k = 0; i < gray.length; i++, k += channels) {
@@ -142,6 +158,7 @@ export function faces(img: Pixels): { share: number; score: number; row: number;
         if (q > 0) dets.push([r, c, scale, q]);
       }
     }
+    yield;
   }
   return cluster(dets)
     .filter((d) => d[3] >= FACE_MIN_SCORE)

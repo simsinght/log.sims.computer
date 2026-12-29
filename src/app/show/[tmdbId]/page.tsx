@@ -66,7 +66,8 @@ import { showTagline } from "@/lib/showTagline";
 import ShowListButton from "@/components/ShowListButton";
 import { yearLineGenres } from "@/lib/yearLineGenres";
 import HeroBackdrop, { type HeroDim } from "@/components/HeroBackdrop";
-import { pickShowBackdrop } from "@/lib/showBackdrop";
+import { pickShowBackdropState } from "@/lib/showBackdrop";
+import BackdropSettle from "@/components/BackdropSettle";
 import { SHOW_HERO_POSTER_BOX, SHOW_HERO_PULL, SHOW_HERO_TEXT_DROP } from "@/components/showHero";
 
 export const dynamic = "force-dynamic";
@@ -300,7 +301,7 @@ export default async function ShowPage({
 
   // The account state, the cast and (for a one-season show) the episodes are
   // independent; none of them may take the page down.
-  const [state, credits, inlineEpisodes, personFilter, rating, artHeader, heroBackdropPath] = await Promise.all([
+  const [state, credits, inlineEpisodes, personFilter, rating, artHeader, heroBackdrop] = await Promise.all([
     getShowWatchState(tmdbId, "show"),
     getShowCredits(tmdbId, show.creators).catch((err): ShowCredits => {
       console.error("[show] credits failed; rendering without them", {
@@ -339,10 +340,12 @@ export default async function ShowPage({
       : SHOW_LOGO_HEADER
         ? logoHeader(show).then((a): HeaderArt => a ?? NO_ART)
         : Promise.resolve(NO_ART),
-    layout === "hero" && choice.backdrop === "pick" ? pickShowBackdrop(show, { fresh: choice.fresh }) : Promise.resolve(show.backdropPath),
+    layout === "hero" && choice.backdrop === "pick"
+      ? pickShowBackdropState(show, { fresh: choice.fresh })
+      : Promise.resolve({ path: show.backdropPath, settled: true }),
   ]);
   // The hero's picture, at the size show.backdropUrl uses.
-  const heroBackdropUrl = tmdbImageUrl(heroBackdropPath, "original") ?? show.backdropUrl;
+  const heroBackdropUrl = tmdbImageUrl(heroBackdrop.path, "original") ?? show.backdropUrl;
   const favorites = new Set(state.favorites);
   // Every aired regular episode logged (src/lib/fullyWatched.ts): the sheet
   // offers no dates, the control reads Review, and the year line says
@@ -474,7 +477,10 @@ export default async function ShowPage({
     <Page>
       {show.backdropUrl &&
         (layout === "hero" ? (
-          <HeroBackdrop url={heroBackdropUrl ?? show.backdropUrl} dim={choice.dim} />
+          <>
+            <HeroBackdrop url={heroBackdropUrl ?? show.backdropUrl} dim={choice.dim} />
+            {!heroBackdrop.settled && <BackdropSettle tmdbId={show.tmdbId} shown={heroBackdrop.path} />}
+          </>
         ) : layout === "backdrop" ? (
           <div className="hero-under-header relative h-64 w-full sm:h-80">
             <Image

@@ -199,6 +199,11 @@ export const COUNTERS = [
   "showLinks.found", // ... answered with an English article
   "showLinks.none", // ... no item or no English article (cached like a hit)
   "showLinks.lookupFailures", // ... timeout, network, non-200, unreadable (cached 1 day)
+  // The show page's backdrop pick (src/lib/showBackdrop.ts)
+  "backdrop.measured", // an answer measured and stored
+  "backdrop.failed", // a measurement failed (fetch, decode); not stored, tried again on a later view
+  "backdrop.late", // a show's first view rendered the default: no answer within the wait (or a failure)
+  "backdrop.staleServed", // an older version's answer served while the new one is measured
   // Link previews (src/lib/preview): signed-out shells and card images
   "preview.shells", // a signed-out GET of a shareable page answered with its preview shell
   "preview.cardHits", // a card served from the on-disk cache

@@ -42,7 +42,8 @@ import { Page } from "@/components/ui/Page";
 import PosterLightbox from "@/components/PosterLightbox";
 import HeroBackdrop, { type HeroDim } from "@/components/HeroBackdrop";
 import { SHOW_HERO_POSTER_BOX, SHOW_HERO_PULL, SHOW_HERO_TEXT_DROP } from "@/components/showHero";
-import { pickShowBackdrop } from "@/lib/showBackdrop";
+import { pickShowBackdropState } from "@/lib/showBackdrop";
+import BackdropSettle from "@/components/BackdropSettle";
 import { showSeasonText } from "@/lib/seasonTitle";
 import { CrumbLink } from "@/components/ui/CrumbLink";
 import RatingButton from "@/components/RatingButton";
@@ -118,7 +119,7 @@ export default async function SeasonPage({
 
   let slowedDown = false;
   const ratingSubject = { tmdbId, season: seasonNumber, episode: null };
-  const [state, episodes, rating, heroBackdropPath] = await Promise.all([
+  const [state, episodes, rating, heroBackdrop] = await Promise.all([
     getShowWatchState(tmdbId, "season"),
     getSeasonEpisodes(tmdbId, seasonNumber).catch((err) => {
       if (isSlowDown(err)) {
@@ -134,10 +135,10 @@ export default async function SeasonPage({
     }),
     ratingFor(agent, ratingSubject),
     hero && choice.backdrop === "pick"
-      ? pickShowBackdrop({ ...show, posterPath: shownPosterPath }, { fresh: choice.fresh })
-      : Promise.resolve(show.backdropPath),
+      ? pickShowBackdropState({ ...show, posterPath: shownPosterPath }, { fresh: choice.fresh })
+      : Promise.resolve({ path: show.backdropPath, settled: true }),
   ]);
-  const heroBackdropUrl = tmdbImageUrl(heroBackdropPath, "original") ?? show.backdropUrl;
+  const heroBackdropUrl = tmdbImageUrl(heroBackdrop.path, "original") ?? show.backdropUrl;
   // The rating sheet's date picker "Air date": the season's last aired episode.
   const seasonAir = lastAiredDate(episodes, todayIso());
   // Every aired episode of the season logged: the sheet offers no dates and
@@ -176,6 +177,9 @@ export default async function SeasonPage({
   return (
     <Page>
       {show.backdropUrl && hero && <HeroBackdrop url={heroBackdropUrl ?? show.backdropUrl} dim={choice.dim} />}
+      {show.backdropUrl && hero && !heroBackdrop.settled && (
+        <BackdropSettle tmdbId={show.tmdbId} season={seasonNumber} shown={heroBackdrop.path} />
+      )}
       {show.backdropUrl && !hero && (
         <div className="hero-under-header relative h-48 w-full sm:h-64">
           <Image
