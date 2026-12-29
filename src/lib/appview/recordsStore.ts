@@ -45,6 +45,16 @@ export interface StagedRecord {
 
 export type ApplyResult = "inserted" | "updated" | "unchanged" | "skipped";
 
+export type CommitCounts = { inserted: number; updated: number; unchanged: number; deleted: number };
+
+/**
+ * Rows per transaction of a chunked stage commit (commitStageChunked).
+ * Measured on a recent laptop: ~12 µs a staged row inserted with its derived
+ * rows, so 250 rows hold the loop ~3 ms here and ~45 ms on a server 15x
+ * slower; the whole 12,000-record backfill was one ~140 ms (~2 s there).
+ */
+export const COMMIT_CHUNK = 250;
+
 // CIDs from the SDK serialize as {"/": "..."}; listRecords/Jetstream JSON uses
 // {"$link": "..."}. Store one form so raw JSON is comparable across sources.
 function toJson(value: unknown): string {
@@ -233,7 +243,9 @@ export function recordsStore(q: Q, tx: Tx, bump: (did: string) => void) {
     cid: string,
     source: Source,
     json: string,
-    value: unknown,
+    // The record's value, or how to get it (a staged row parses its JSON
+    // only when its cid changed: most of a reconcile is unchanged).
+    value: unknown | (() => unknown),
   ): ApplyResult {
     const prev = q(
       "SELECT cid, source FROM records WHERE did = ? AND collection = ? AND rkey = ?",
@@ -248,7 +260,7 @@ export function recordsStore(q: Q, tx: Tx, bump: (did: string) => void) {
          indexed_at = excluded.indexed_at`,
     ).run(did, collection, rkey, cid, source, json, Date.now());
     deleteDerived(did, collection, rkey);
-    insertDerived(did, collection, rkey, value);
+    insertDerived(did, collection, rkey, typeof value === "function" ? (value as () => unknown)() : value);
     return prev ? "updated" : "inserted";
   }
 
@@ -263,6 +275,113 @@ export function recordsStore(q: Q, tx: Tx, bump: (did: string) => void) {
     return Number(res.changes) > 0;
   }
 
+  /**
+   * A stage commit as steps: step(n) does at most n rows' work (n staged
+   * rows upserted, or n stale rows deleted) and says whether there is more;
+   * the last step clears the stage and writes the account's markers. The
+   * caller runs each step in a transaction (one for all of them, or one
+   * each).
+   */
+  function stageCommit(
+    did: string,
+    collections: string[],
+    skip: Set<string>,
+    stats: { pages: number; ms: number; at: number },
+  ) {
+    const counts: CommitCounts = { inserted: 0, updated: 0, unchanged: 0, deleted: 0 };
+    const keep = new Set<string>();
+    let phase: "upsert" | "delete" | "finish" | "done" = "upsert";
+    // The delete walk: which collection, and the last rkey looked at in it.
+    let ci = 0;
+    let afterRkey = "";
+
+    // Staged rows are taken from the front of the stage (its primary key
+    // order) and deleted from it as they are applied, so each step reads
+    // and clears only its own rows and the last step has no big delete.
+    function upsertSome(n: number): void {
+      const limit = Number.isFinite(n) ? n : -1;
+      const page = q(
+        `SELECT collection, rkey, cid, source, json FROM backfill_stage
+         WHERE did = ? ORDER BY collection, rkey LIMIT ?`,
+      ).all(did, limit) as { collection: string; rkey: string; cid: string; source: Source; json: string }[];
+      for (const r of page) {
+        const key = `${r.collection}/${r.rkey}`;
+        keep.add(key);
+        if (skip.has(key)) continue;
+        const res = upsertRecordRaw(did, r.collection, r.rkey, r.cid, r.source, r.json, () => JSON.parse(r.json));
+        counts[res === "skipped" ? "unchanged" : res]++;
+      }
+      if (page.length > 0) {
+        const last = page[page.length - 1];
+        q("DELETE FROM backfill_stage WHERE did = ? AND (collection, rkey) <= (?, ?)").run(did, last.collection, last.rkey);
+      }
+      if (limit < 0 || page.length < limit) phase = "delete";
+    }
+
+    // Indexed records of the swapped collections that weren't staged, a page
+    // of rkeys at a time (looking is cheaper than deleting: 4n per step).
+    function deleteSome(n: number): void {
+      const limit = Number.isFinite(n) ? n * 4 : -1;
+      while (ci < collections.length) {
+        const c = collections[ci];
+        const page = q(
+          "SELECT rkey FROM records WHERE did = ? AND collection = ? AND rkey > ? ORDER BY rkey LIMIT ?",
+        ).all(did, c, afterRkey, limit) as { rkey: string }[];
+        for (const { rkey } of page) {
+          const key = `${c}/${rkey}`;
+          // skip is read now, not when the stage was: a live write may have touched it since.
+          if (keep.has(key) || skip.has(key)) continue;
+          if (deleteRecordRaw(did, c, rkey)) counts.deleted++;
+        }
+        if (limit >= 0 && page.length === limit) {
+          afterRkey = page[page.length - 1].rkey;
+          return;
+        }
+        ci++;
+        afterRkey = "";
+        if (limit >= 0) return;
+      }
+      phase = "finish";
+    }
+
+    function finish(): void {
+      // Normally empty by now; anything left (none expected) goes.
+      q("DELETE FROM backfill_stage WHERE did = ?").run(did);
+      if (FAVORITE_COLLECTIONS.every((c) => collections.includes(c))) {
+        q("UPDATE accounts SET favorites_indexed_at = ? WHERE did = ?").run(stats.at, did);
+      }
+      if (collections.includes(FOLLOW)) {
+        q("UPDATE accounts SET follows_indexed_at = ? WHERE did = ?").run(stats.at, did);
+      }
+      if (collections.includes(RATING)) {
+        q("UPDATE accounts SET ratings_indexed_at = ? WHERE did = ?").run(stats.at, did);
+      }
+      if (collections.includes(SETTINGS)) {
+        // No settings record at all: no tvlog name (whatever was read before).
+        const has = q("SELECT 1 FROM records WHERE did = ? AND collection = ? LIMIT 1").get(did, SETTINGS);
+        if (!has) q("UPDATE network_profiles SET tv_display_name = NULL, tv_name_lc = NULL, tv_checked_at = ? WHERE did = ?").run(stats.at, did);
+        q("UPDATE accounts SET settings_indexed_at = ? WHERE did = ?").run(stats.at, did);
+      }
+      q(
+        `UPDATE accounts SET backfill_state = 'complete', backfill_completed_at = ?,
+           last_reconcile_at = ?, backfill_error = NULL, backfill_pages = ?, backfill_ms = ?
+         WHERE did = ?`,
+      ).run(stats.at, stats.at, stats.pages, stats.ms, did);
+      phase = "done";
+    }
+
+    return {
+      counts,
+      /** At most `n` rows' work; true while there is more. */
+      step(n: number): boolean {
+        if (phase === "upsert") upsertSome(n);
+        else if (phase === "delete") deleteSome(n);
+        else if (phase === "finish") finish();
+        return phase !== "done";
+      },
+    };
+  }
+
   return {
     // --- live writes (Jetstream, write-through) ----------------------------
 
@@ -274,7 +393,7 @@ export function recordsStore(q: Q, tx: Tx, bump: (did: string) => void) {
       source: Source,
       value: unknown,
     ): ApplyResult {
-      return tx(() => upsertRecordRaw(did, collection, rkey, cid, source, toJson(value), value));
+      return tx(() => upsertRecordRaw(did, collection, rkey, cid, source, toJson(value), () => value));
     },
 
     applyDelete(did: string, collection: string, rkey: string): boolean {
@@ -294,7 +413,7 @@ export function recordsStore(q: Q, tx: Tx, bump: (did: string) => void) {
            VALUES (?, ?, ?, ?, ?, ?)`,
         );
         for (const r of rows) s.run(did, r.collection, r.rkey, r.cid, r.source, toJson(r.value));
-      });
+      }, "stage");
     },
 
     /**
@@ -302,62 +421,56 @@ export function recordsStore(q: Q, tx: Tx, bump: (did: string) => void) {
      * one transaction: staged records are upserted (re-derived only when the
      * cid changed), indexed records that weren't staged are deleted. Keys in
      * `skip` (touched by a live write while the backfill ran) are left as
-     * the live write put them.
+     * the live write put them. The checks' form; a backfill uses
+     * commitStageChunked, which bounds how long the event loop is held.
      */
     commitStage(
       did: string,
       collections: string[],
       skip: Set<string>,
       stats: { pages: number; ms: number; at: number },
-    ): { inserted: number; updated: number; unchanged: number; deleted: number } {
+    ): CommitCounts {
       return tx(() => {
-        const out = { inserted: 0, updated: 0, unchanged: 0, deleted: 0 };
-        const staged = q(
-          "SELECT collection, rkey, cid, source, json FROM backfill_stage WHERE did = ?",
-        ).all(did) as { collection: string; rkey: string; cid: string; source: Source; json: string }[];
-        const keep = new Set<string>();
-        for (const r of staged) {
-          const key = `${r.collection}/${r.rkey}`;
-          keep.add(key);
-          if (skip.has(key)) continue;
-          const res = upsertRecordRaw(did, r.collection, r.rkey, r.cid, r.source, r.json, JSON.parse(r.json));
-          out[res === "skipped" ? "unchanged" : res]++;
+        const c = stageCommit(did, collections, skip, stats);
+        while (c.step(Infinity)) {
+          // one transaction, all of it
         }
-        for (const c of collections) {
-          const existing = q("SELECT rkey FROM records WHERE did = ? AND collection = ?").all(
-            did,
-            c,
-          ) as { rkey: string }[];
-          for (const { rkey } of existing) {
-            const key = `${c}/${rkey}`;
-            if (keep.has(key) || skip.has(key)) continue;
-            deleteRecordRaw(did, c, rkey);
-            out.deleted++;
-          }
-        }
-        q("DELETE FROM backfill_stage WHERE did = ?").run(did);
-        if (FAVORITE_COLLECTIONS.every((c) => collections.includes(c))) {
-          q("UPDATE accounts SET favorites_indexed_at = ? WHERE did = ?").run(stats.at, did);
-        }
-        if (collections.includes(FOLLOW)) {
-          q("UPDATE accounts SET follows_indexed_at = ? WHERE did = ?").run(stats.at, did);
-        }
-        if (collections.includes(RATING)) {
-          q("UPDATE accounts SET ratings_indexed_at = ? WHERE did = ?").run(stats.at, did);
-        }
-        if (collections.includes(SETTINGS)) {
-          // No settings record at all: no tvlog name (whatever was read before).
-          const has = q("SELECT 1 FROM records WHERE did = ? AND collection = ? LIMIT 1").get(did, SETTINGS);
-          if (!has) q("UPDATE network_profiles SET tv_display_name = NULL, tv_name_lc = NULL, tv_checked_at = ? WHERE did = ?").run(stats.at, did);
-          q("UPDATE accounts SET settings_indexed_at = ? WHERE did = ?").run(stats.at, did);
-        }
-        q(
-          `UPDATE accounts SET backfill_state = 'complete', backfill_completed_at = ?,
-             last_reconcile_at = ?, backfill_error = NULL, backfill_pages = ?, backfill_ms = ?
-           WHERE did = ?`,
-        ).run(stats.at, stats.at, stats.pages, stats.ms, did);
-        return out;
-      });
+        return c.counts;
+      }, "commit");
+    },
+
+    /**
+     * commitStage in short transactions of at most `chunk` rows each, with
+     * `pause()` (a setImmediate) between them, so a 12,000-record backfill
+     * never holds the event loop for more than one chunk: requests,
+     * Jetstream and live writes run in between. Not atomic, and doesn't need
+     * to be:
+     *   - a first backfill isn't read until it completes (readiness needs
+     *     backfill_completed_at, set by the last transaction with the
+     *     account's markers);
+     *   - a re-read changes rows the index already serves one record at a
+     *     time, as Jetstream does, and deletions of records gone from the
+     *     PDS come last (as before: at the end);
+     *   - a live write during the commit adds its key to `skip`, which is
+     *     read at every row, so a later chunk leaves it as the live write put
+     *     it, and an earlier chunk's row is simply overwritten by it;
+     *   - a crash part-way leaves backfill_state 'running' (set when the
+     *     backfill started; 'complete' only in the last transaction), so the
+     *     account's next request runs the backfill again ("initial"), and
+     *     the leftover stage is cleared by it.
+     */
+    async commitStageChunked(
+      did: string,
+      collections: string[],
+      skip: Set<string>,
+      stats: { pages: number; ms: number; at: number },
+      opts: { chunk?: number; pause?: () => Promise<void> } = {},
+    ): Promise<CommitCounts> {
+      const chunk = Math.max(1, opts.chunk ?? COMMIT_CHUNK);
+      const pause = opts.pause ?? (() => new Promise<void>((r) => setImmediate(r)));
+      const c = stageCommit(did, collections, skip, stats);
+      while (tx(() => c.step(chunk), "commit")) await pause();
+      return c.counts;
     },
 
     // --- diagnostics -------------------------------------------------------

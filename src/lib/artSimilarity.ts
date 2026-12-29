@@ -15,7 +15,10 @@
  * *and* of colour (colour weighed by how much of it both windows have,
  * COLOUR_FULL; what it can't say counts as UNKNOWN_COLOUR); brightness and contrast changes don't matter. 1 is
  * identical, around 0.5 or less unrelated. About 100ms of CPU per pair.
+ *
+ * The one side effect: runStepsAsync counts its step time (../metrics).
  */
+import { count, peak } from "./metrics/counters.ts";
 
 export interface Pixels {
   /** RGB or RGBA, row-major. */
@@ -259,12 +262,27 @@ export function runSteps<T>(steps: Generator<void, T>): T {
   }
 }
 
-/** Runs a stepped computation to the end, giving way to other work between steps. */
+/**
+ * Runs a stepped computation to the end, giving way to other work between
+ * steps. Each step holds the event loop, so its time is counted: summed in
+ * `backdrop.stepMs` (the picker's main-thread CPU), the longest in the
+ * `backdrop.stepMaxMs` peak (a step that grows shows there before it shows
+ * as an event-loop stall). Timings only.
+ */
 export async function runStepsAsync<T>(steps: Generator<void, T>): Promise<T> {
-  for (;;) {
-    const r = steps.next();
-    if (r.done) return r.value;
-    await new Promise<void>((resolve) => setImmediate(resolve));
+  let total = 0;
+  try {
+    for (;;) {
+      const t0 = performance.now();
+      const r = steps.next();
+      const ms = performance.now() - t0;
+      total += ms;
+      peak("backdrop.stepMaxMs", ms);
+      if (r.done) return r.value;
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+  } finally {
+    count("backdrop.stepMs", total);
   }
 }
 

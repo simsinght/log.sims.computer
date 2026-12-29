@@ -25,7 +25,7 @@
 import { getStore, readyStore } from "@/lib/appview/service";
 import type { RecordRouting } from "@/lib/atproto/routing";
 import { RETENTION_MS, friendName } from "@/lib/friends/feed";
-import { addMsSince, count } from "@/lib/metrics/counters";
+import { addMsSince, count, msStart } from "@/lib/metrics/counters";
 import { singleton } from "@/lib/singleton";
 import { tierFor } from "@/lib/tiers/server";
 import { getRecommendationsShared, getShowDetailShared, type ShowDetail } from "@/lib/tmdb";
@@ -129,7 +129,7 @@ export async function discoverRowFor(ctx: DiscoverContext): Promise<DiscoverItem
 }
 
 export async function discoverRowDetailed(ctx: DiscoverContext): Promise<DiscoverResult> {
-  const t0 = performance.now();
+  const t0 = msStart();
   const now = ctx.now ?? Date.now();
   const store = getStore();
   const activity = [...new Set(ctx.activity ?? [])].sort((a, b) => a - b);

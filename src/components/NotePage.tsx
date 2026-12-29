@@ -40,7 +40,8 @@ export default function NoteView({ note, viewer }: { note: NotePageData; viewer:
   const [sheet, setSheet] = useState(false);
   // Asked now so the editor opens with its visibility line in place.
   useNoteChoice();
-  const social = note.audience !== "private";
+  // A Popfeed-sourced note is read only: no heart, replies or edit.
+  const social = note.audience !== "private" && !note.readOnly;
   const ep = note.season !== null && note.episode !== null ? `S${note.season}E${note.episode}` : null;
   const label = ep ?? note.title ?? "this show";
   const epHref =
@@ -113,7 +114,13 @@ export default function NoteView({ note, viewer }: { note: NotePageData; viewer:
             }
           />
           <div className="mt-3 flex items-center">
-            {note.own && (
+            {/* Its author flagged it as containing spoilers: a quiet word, nothing hidden. */}
+            {note.spoiler && (
+              <span className="text-sm text-gray-500" data-note-spoiler>
+                Spoilers
+              </span>
+            )}
+            {note.own && !note.readOnly && (
               <button
                 type="button"
                 onClick={() => (ep ? setSheet(true) : setEditing(true))}

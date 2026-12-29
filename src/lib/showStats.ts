@@ -368,6 +368,9 @@ export function showStats(watches: StatWatch[], info: StatShowInfo): ShowStats {
 export function countLabel(s: ShowStats): string {
   const plural = (n: number, one: string, many: string) =>
     `${n} ${n === 1 ? one : many}`;
+  // A History row with nothing counted: a show or season someone rated,
+  // wrote about or logged as a whole (Popfeed), never counted as episodes.
+  if (s.watched === 0) return "Watched";
   if (s.specialsOnly) return plural(s.watched, "special", "specials");
   if (s.complete && s.aired) {
     return s.aired === 1 ? "1 episode" : `All ${s.aired} episodes`;

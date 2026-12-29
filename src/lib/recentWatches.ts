@@ -153,6 +153,9 @@ export interface RecentSeason {
   watchedAtPrecision?: WatchPrecision;
   // The season's own poster, else the show's; null when TMDB has neither.
   posterUrl: string | null;
+  // A card for the whole show (a show-level Popfeed log: "watched this show
+  // on this day"); `season` is then -1 and means nothing.
+  show?: true;
 }
 
 /**
@@ -186,6 +189,8 @@ export interface RecentSeasonKey {
   season: number;
   watchedAt: string;
   watchedAtPrecision?: WatchPrecision;
+  // A whole-show card (season -1): see RecentSeason.show.
+  show?: true;
 }
 
 /**

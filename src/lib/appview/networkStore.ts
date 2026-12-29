@@ -429,6 +429,8 @@ export function networkStore(q: Q, tx: Tx) {
             `DELETE FROM network_profiles
              WHERE NOT EXISTS (SELECT 1 FROM accounts a WHERE a.did = network_profiles.did)
                AND NOT EXISTS (SELECT 1 FROM network_accounts n WHERE n.did = network_profiles.did AND n.logs_seen = 1)
+               -- Authors of the Popfeed notes shown here keep theirs (name and avatar on the rows).
+               AND NOT EXISTS (SELECT 1 FROM pf_notes p WHERE p.did = network_profiles.did)
                AND (fetched_at < ?
                  OR (NOT EXISTS (SELECT 1 FROM network_logs l WHERE l.did = network_profiles.did)
                    AND NOT EXISTS (SELECT 1 FROM tv_follows t WHERE t.subject = network_profiles.did OR t.did = network_profiles.did)))`,

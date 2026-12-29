@@ -11,11 +11,10 @@
  * wide, textless first, then the best voted; up to MAX_TRIED measured; the
  * first that isn't the season poster's own art, isn't a one-face close-up
  * (the show pick's tests, src/lib/artSimilarity.ts) and isn't mostly
- * black where the hero shows it (darkShare) is the season's backdrop; once
- * a candidate has been passed over as a repeat of the season poster, later
- * ones must be supported key art (supportedAfterRepeat), so the pick never
- * digs down to a lesser image. That is the
- * season's backdrop. None (an older season from before backdrops were
+ * black where the hero shows it (darkShare) is the season's backdrop, key
+ * art or a scene grab alike (the owner likes scene grabs: past the
+ * season's key art when that repeats its poster, the next passing image is
+ * taken, whatever its votes). None (an older season from before backdrops were
  * uploaded with dates, nothing that passes): null, and the page keeps
  * today's choice (src/lib/showBackdrop.ts).
  *
@@ -40,8 +39,9 @@ import { count } from "@/lib/metrics/counters";
 import { artSimilarityAsync, CLOSE_UP_THRESHOLD, SAME_ART_THRESHOLD, type Pixels } from "@/lib/artSimilarity";
 import { closeUpScoreAsync } from "@/lib/faceCloseUp";
 import { runPicker } from "@/lib/pickQueue";
+import { singleton } from "@/lib/singleton";
 import { todayIso } from "@/lib/showPages";
-import { changeLogSpans, seasonWindow, supportedAfterRepeat } from "@/lib/seasonWindow";
+import { changeLogSpans, seasonWindow } from "@/lib/seasonWindow";
 
 // The page doesn't wait for a season never measured: it shows today's
 // choice and settles in place when the art is ready (BackdropSettle).
@@ -49,7 +49,8 @@ const PICK_BUDGET_MS = 0;
 const FETCH_TIMEOUT_MS = 4000;
 const MAX_TRIED = 4;
 const MIN_WIDTH = 1920;
-const VERSION = "s2"; // s2: past a poster repeat, only supported key art
+// s3: past a poster repeat, the next passing image again (s2's vote rule dropped).
+const VERSION = "s3";
 // The hero shows about the middle 65% of the width; a picture whose middle
 // is mostly near-black (a small image floating on black) is passed over.
 const MAX_DARK = 0.6;
@@ -76,10 +77,10 @@ export function darkShare(img: Pixels): number {
 const RETRY_AFTER_MS = 10 * 60_000;
 
 type Answer = { path: string | null; v: string };
-let store: KeyValueMap<Answer> | null = null;
-const answers = () => (store ??= openKeyValueMap<Answer>("season-backdrops"));
-const inFlight = new Map<string, Promise<Answer | null>>();
-const failedUntil = new Map<string, number>();
+// One per process (singleton), like showBackdrop.ts's store.
+const answers = (): KeyValueMap<Answer> => singleton("__tvlogSeasonBackdrops", () => openKeyValueMap<Answer>("season-backdrops"));
+const inFlight = singleton("__tvlogSeasonBackdropsInFlight", () => new Map<string, Promise<Answer | null>>());
+const failedUntil = singleton("__tvlogSeasonBackdropsFailed", () => new Map<string, number>());
 
 
 async function pixels(path: string, size: string): Promise<Pixels | null> {
@@ -107,16 +108,10 @@ async function measure(show: ShowIn, posterPath: string, window: { start: string
     if (candidates.length === 0) return { path: null, v: VERSION };
     const poster = await pixels(posterPath, "w185");
     if (!poster) return null;
-    let passedRepeat = false;
     for (const c of candidates) {
-      // Past a poster repeat, only supported key art (supportedAfterRepeat).
-      if (passedRepeat && !supportedAfterRepeat(c)) continue;
       const img = await pixels(c.filePath, "w300");
       if (!img) continue;
-      if ((await artSimilarityAsync(poster, img)) >= SAME_ART_THRESHOLD) {
-        passedRepeat = true;
-        continue;
-      }
+      if ((await artSimilarityAsync(poster, img)) >= SAME_ART_THRESHOLD) continue;
       if ((await closeUpScoreAsync(img)) >= CLOSE_UP_THRESHOLD) continue;
       if (darkShare(img) >= MAX_DARK) continue;
       return { path: c.filePath, v: VERSION };

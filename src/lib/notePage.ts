@@ -40,6 +40,8 @@ const POSTER_SIZE = "w342";
 import { count } from "@/lib/metrics/counters";
 import { personHistoryIndexed } from "@/lib/social/person";
 import { handleAsName } from "@/lib/displayName";
+import { popfeedReadOn } from "@/lib/sources/read";
+import { hiddenDids } from "@/lib/sources/popfeedIngest";
 
 export interface NotePageData {
   author: { did: string; name: string; handle: string | null; avatar: string | null };
@@ -75,6 +77,14 @@ export interface NotePageData {
   replies: ReplyItem[];
   /** Some friends' replies weren't read in time (the page asks again). */
   partial: boolean;
+  /**
+   * A Popfeed review or note shown as a note (src/lib/sources/popfeedNotes.ts):
+   * read only here (no edit, heart or replies: those records name an
+   * at.stim.tv.log), never labelled as Popfeed's.
+   */
+  readOnly?: boolean;
+  /** Its author flagged the text as containing spoilers: a quiet word on the page, the text shown. */
+  spoiler?: boolean;
 }
 
 function store() {
@@ -121,6 +131,8 @@ export async function notePageFor(agent: Agent, viewer: string, author: string, 
     publicLog: () => publicLog(author, rkey),
   });
   if (!resolved) {
+    const pf = popfeedNotePage(author, rkey);
+    if (pf) return pf;
     count("replies.notePagesNotFound");
     return null;
   }
@@ -175,5 +187,57 @@ export async function notePageFor(agent: Agent, viewer: string, author: string, 
     like: social ? (likeViewsFor(viewer, [social]).get(`${author}/${rkey}`) ?? null) : null,
     replies: thread.replies,
     partial: thread.partial,
+  };
+}
+
+/**
+ * A Popfeed review or note with text (the index's pf_notes, any author on the
+ * network) as a note's page: when no tvlog note answers at this key. Its
+ * date is its linked log's day, else none (a review's createdAt is often
+ * years after the watch). Read only. Null with TVLOG_POPFEED=off or for a
+ * hidden account.
+ */
+async function popfeedNotePage(author: string, rkey: string): Promise<NotePageData | null> {
+  const st = store();
+  if (!st || !popfeedReadOn() || !isPlausibleDid(author) || !isPlausibleRkey(rkey) || hiddenDids().has(author)) return null;
+  let n: ReturnType<NonNullable<typeof st>["popfeedNote"]> = null;
+  try {
+    n = st.popfeedNote(author, rkey);
+  } catch {
+    n = null;
+  }
+  if (!n) return null;
+  const [profiles, show, episodes] = await Promise.all([
+    profilesFor([author], 800).catch(() => new Map()),
+    getShowDetailShared(n.tmdbId).catch(() => null),
+    n.season !== null && n.episode !== null ? getSeasonEpisodesShared(n.tmdbId, n.season).catch(() => []) : Promise.resolve([]),
+  ]);
+  const p = profiles.get(author) ?? null;
+  const indexed = st.getAccount(author)?.handle;
+  const handle = p?.handle ?? (indexed && indexed !== author ? indexed : null);
+  const ep = episodes.find((e) => e.episodeNumber === n.episode) ?? null;
+  const seasonPoster = n.season !== null ? (show?.seasons.find((s) => s.seasonNumber === n.season)?.posterPath ?? null) : null;
+  return {
+    author: { did: author, name: friendName(p) ?? handleAsName(handle) ?? "Someone", handle, avatar: p?.avatar ?? null },
+    rkey,
+    audience: "public",
+    text: n.text,
+    own: false,
+    tagLinks: "none",
+    tmdbId: n.tmdbId,
+    title: show?.title ?? null,
+    episodeTitle: ep?.name?.trim() || null,
+    season: n.season,
+    episode: n.episode,
+    watchedAt: n.dayPrecision ? new Date(n.atMs).toISOString() : null,
+    precision: n.dayPrecision ? "day" : null,
+    rewatch: n.revisit,
+    stillUrl: tmdbImageUrl(ep?.stillPath ?? null, HEADER_IMAGE_SIZE) ?? tmdbImageUrl(show?.backdropPath ?? null, HEADER_IMAGE_SIZE),
+    posterUrl: tmdbImageUrl(seasonPoster ?? show?.posterPath ?? null, POSTER_SIZE),
+    like: null,
+    replies: [],
+    partial: false,
+    readOnly: true,
+    ...(n.spoiler ? { spoiler: true } : {}),
   };
 }

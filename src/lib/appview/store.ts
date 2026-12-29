@@ -20,6 +20,7 @@
  *   ./discoverStore.ts       the home's Discover row (its reads, dismissals)
  *   ./membersStore.ts        profiles and the members directory (network_profiles)
  *   ./socialStore.ts         likes on notes, notifications
+ *   ./popfeedStore.ts        Popfeed TV notes and dated logs, every account (pf_notes, pf_logs)
  *   ./storeRows.ts           what they share: the q/tx types, the row mappers
  *
  * Each module is a function of the cached prepare (`q`) and, when it
@@ -42,7 +43,9 @@
 import fs from "node:fs";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { WATCH } from "./derive.ts";
-import { addMsSince, count } from "../metrics/counters.ts";
+import { count, msStart, peak, type TxKind } from "../metrics/counters.ts";
+import type { Tx } from "./storeRows.ts";
+import { createCheckpointer, type Checkpointer } from "../sqliteCheckpointer.ts";
 import { accountsStore } from "./accountsStore.ts";
 import { favoritesStore } from "./favoritesStore.ts";
 import { followsStore } from "./followsStore.ts";
@@ -60,6 +63,7 @@ import { REPLIES_MIGRATION, repliesStore } from "./repliesStore.ts";
 import { SHOW_META_MIGRATION, showMetaStore } from "./showMetaStore.ts";
 import { SOCIAL_MIGRATION, socialStore } from "./socialStore.ts";
 import { RATINGS_MIGRATION, RATINGS_OPTIONAL_MIGRATION, ratingsStore } from "./ratingsStore.ts";
+import { POPFEED_MIGRATION, popfeedStore } from "./popfeedStore.ts";
 
 export type { AccountRow, BackfillState, RoutingKind } from "./accountsStore.ts";
 export type { ListItemWithEpisodes } from "./listsStore.ts";
@@ -560,6 +564,10 @@ const MIGRATIONS: string[] = [
   // 19: a rating without stars (a review or a finished date alone):
   // ratings.rating may be NULL (./ratingsStore.ts; the table is rebuilt).
   RATINGS_OPTIONAL_MIGRATION,
+  // 20: Popfeed TV reviews/notes with text and dated TV logs, from every
+  // account on the network (./popfeedStore.ts): pf_notes, pf_logs. New
+  // tables only; filled by the network socket and the operator's backfill.
+  POPFEED_MIGRATION,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
@@ -592,15 +600,28 @@ export function openStore(file: string) {
     fs.chmodSync(file, 0o600);
   }
   const db: DatabaseSync = new DatabaseSync(file);
+  // First, so the pragmas below wait briefly rather than fail if the last
+  // connection (a closing checkpoint worker) still holds the file.
+  db.exec("PRAGMA busy_timeout = 250");
   db.exec("PRAGMA journal_mode = WAL");
   db.exec("PRAGMA synchronous = NORMAL");
+  // The log is checkpointed by a worker while writes go on, so it can grow
+  // past SQLite's usual ~4 MB in a burst; cut it back to this when it
+  // restarts from the top.
+  db.exec("PRAGMA journal_size_limit = 8388608");
   // The app is the only writer, on one connection, so a lock can only come
   // from outside (e.g. a sqlite3 shell). Calls are synchronous and block the
   // event loop while they wait: give up fast and let the caller log it.
   db.exec("PRAGMA busy_timeout = 250");
   db.exec("PRAGMA foreign_keys = OFF");
   migrate(db);
-  return makeStore(db, file);
+  // WAL checkpoints in a worker thread, not inside a COMMIT on this one
+  // (../sqliteCheckpointer.ts).
+  const ckpt =
+    file === ":memory:"
+      ? null
+      : createCheckpointer(db, file, { peakName: "appview.checkpointMaxMs", log: (m, f) => console.warn(`[appview] ${m}`, f ?? {}) });
+  return makeStore(db, file, ckpt);
 }
 
 function userVersion(db: DatabaseSync): number {
@@ -627,7 +648,7 @@ function migrate(db: DatabaseSync): void {
   }
 }
 
-function makeStore(db: DatabaseSync, file: string) {
+function makeStore(db: DatabaseSync, file: string, ckpt: Checkpointer | null = null) {
   const cache = new Map<string, StatementSync>();
   const q = (sql: string): StatementSync => {
     let s = cache.get(sql);
@@ -646,14 +667,20 @@ function makeStore(db: DatabaseSync, file: string) {
   const bump = (did: string) => generations.set(did, (generations.get(did) ?? 0) + 1);
 
   let depth = 0;
-  function tx<T>(fn: () => T): T {
+  function tx<T>(fn: () => T, kind: TxKind = "other"): T {
     if (depth > 0) return fn();
-    const started = performance.now();
+    const started = msStart();
     db.exec("BEGIN IMMEDIATE");
     depth++;
     try {
       const out = fn();
+      // Timed apart: an automatic WAL checkpoint (every ~1000 pages) runs
+      // inside the COMMIT that crosses the line, and on a slow disk it is
+      // the long part.
+      const c = performance.now();
       db.exec("COMMIT");
+      peak("appview.commitMaxMs", performance.now() - c);
+      ckpt?.noteCommit();
       count("appview.writeTx");
       return out;
     } catch (err) {
@@ -662,34 +689,50 @@ function makeStore(db: DatabaseSync, file: string) {
       throw err;
     } finally {
       depth--;
-      addMsSince("appview.writeTxMs", started);
+      const ms = performance.now() - started;
+      count("appview.writeTxMs", ms);
+      peak("appview.writeTxMaxMs", ms);
+      peak(`appview.writeTxMaxMs.${kind}`, ms);
     }
   }
+  /** `tx` with a module's own kind as the default. */
+  const txAs =
+    (kind: TxKind): Tx =>
+    <T,>(fn: () => T, k?: TxKind) =>
+      tx(fn, k ?? kind);
 
   return {
     file,
 
     // Likes on notes and notifications (schema v14).
-    ...socialStore(q, tx),
+    ...socialStore(q, txAs("social")),
     // Replies on notes (schema v15).
-    ...repliesStore(q, tx),
+    ...repliesStore(q, txAs("social")),
     // Show genres for History's genre filter (schema v17).
-    ...showMetaStore(q, tx),
+    ...showMetaStore(q, txAs("meta")),
 
     ...accountsStore(q),
-    ...membersStore(q, tx),
+    ...membersStore(q, txAs("members")),
     ...watchesStore(q),
     ...listsStore(q),
     ...favoritesStore(q),
     ...ratingsStore(q),
-    ...privateNotesStore(q, tx),
-    ...friendNotesStore(q, tx),
+    ...privateNotesStore(q, txAs("notes")),
+    ...friendNotesStore(q, txAs("friends")),
     ...followsStore(q),
     ...peopleHereStore(q),
-    ...suggestionsStore(q, tx),
-    ...networkStore(q, tx),
-    ...discoverStore(q, tx),
-    ...recordsStore(q, tx, bump),
+    ...suggestionsStore(q, txAs("suggestions")),
+    ...networkStore(q, txAs("network")),
+    ...discoverStore(q, txAs("discover")),
+    ...recordsStore(q, txAs("live"), bump),
+    ...popfeedStore(q, txAs("popfeed"), bump),
+    // The Popfeed backfill asks for a checkpoint after each transaction; the
+    // worker already runs one after every commit, off this thread, so only
+    // without it does this checkpoint here.
+    popfeedCheckpoint(): void {
+      if (ckpt?.state().active) return;
+      q("PRAGMA wal_checkpoint(PASSIVE)").get();
+    },
 
     schemaVersion(): number {
       return userVersion(db);
@@ -700,7 +743,13 @@ function makeStore(db: DatabaseSync, file: string) {
     },
 
     close(): void {
+      ckpt?.close();
       db.close();
+    },
+
+    /** Resolves when no WAL checkpoint is running or due (checks). */
+    checkpointIdle(): Promise<void> {
+      return ckpt?.idle() ?? Promise.resolve();
     },
 
     // --- diagnostics -------------------------------------------------------

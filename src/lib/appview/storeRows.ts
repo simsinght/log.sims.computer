@@ -8,13 +8,17 @@
  *
  * Relative imports only (with .ts), for Node's strip-types.
  */
+import type { TxKind } from "../metrics/counters.ts";
 import type { StatementSync } from "node:sqlite";
 import type { WatchRow } from "./derive.ts";
 
 /** The connection's cached prepare (one StatementSync per SQL text). */
 export type Q = (sql: string) => StatementSync;
-/** One write transaction (nested calls join the outer one). */
-export type Tx = <T>(fn: () => T) => T;
+/**
+ * One write transaction (nested calls join the outer one). `kind` names who
+ * holds the write lock in the metrics (the module's own kind by default).
+ */
+export type Tx = <T>(fn: () => T, kind?: TxKind) => T;
 
 export type Row = Record<string, unknown>;
 

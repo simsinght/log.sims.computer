@@ -25,7 +25,7 @@
  * it. A season names its show by identifiers.tmdbTvSeriesId (its tmdbId is
  * TMDB's season id); a rating of 0 is no rating (tvlog's scale is 1-10); a
  * subject reviewed twice shows the latest; a text flagged containsSpoilers
- * is left out (tvlog has no spoiler flag), its stars are kept.
+ * is shown like any other (the owner's call: no spoiler hiding).
  *
  * Erasable TS, relative imports only (the checks load it under strip-types).
  */
@@ -100,7 +100,7 @@ export function popfeedRatings(reviews: KeyedRecord[]): Map<string, SourcedRatin
     const stars = typeof v.rating === "number" && Number.isInteger(v.rating) && v.rating >= 1 && v.rating <= 10 ? v.rating : null;
     if (stars === null) continue;
     const createdAt = typeof v.createdAt === "string" ? v.createdAt : "";
-    const text = typeof v.text === "string" && v.containsSpoilers !== true ? v.text.trim() : "";
+    const text = typeof v.text === "string" ? v.text.trim() : "";
     const rkey = ratingRkey({ tmdbId, season, episode: null });
     const rating = toRating(rkey, {
       $type: RATING_COLLECTION,

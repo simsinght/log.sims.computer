@@ -1,6 +1,7 @@
 /**
- * Full re-read of one account's indexed collections into the appview, swapped
- * in atomically at the end (so records deleted on the PDS disappear here too).
+ * Full re-read of one account's indexed collections into the appview, staged
+ * and then swapped in at the end (so records deleted on the PDS disappear
+ * here too).
  *
  * Where each collection is read from follows the account's routing, exactly as
  * the app reads it: the diary (at.stim.tv.log) from the public repo or
@@ -12,7 +13,9 @@
  * skipped (rows kept as they are) without one.
  *
  * Sequential pages of 100, like the app's existing scans, one staging
- * transaction per page.
+ * transaction per page; the swap is in chunks too (recordsStore.ts
+ * commitStageChunked: what a reader can see while it runs, and why that is
+ * safe).
  */
 import { AtpAgent, type Agent } from "@atproto/api";
 import {
@@ -135,7 +138,9 @@ export async function runBackfill(opts: {
       done.push(item.collection);
     }
     const ms = Date.now() - started;
-    const counts = store.commitStage(account.did, done, touched, {
+    // In short transactions with a yield between them: a whole account in
+    // one held the event loop for seconds on a slow server.
+    const counts = await store.commitStageChunked(account.did, done, touched, {
       pages,
       ms,
       at: Date.now(),

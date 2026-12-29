@@ -70,6 +70,10 @@ import {
 } from "@/lib/watching";
 import { watchingCutoffMs, watchlistAddsSinceMs } from "@/lib/watchingRank";
 import { getStore, indexReadiness, noteIndexReadFailure, readyListStore, readyStore } from "./service";
+import { withPopfeedHistory } from "./withSources";
+const POPFEED_PREFIX = "social.popfeed.";
+import { popfeedReadOn } from "@/lib/sources/read";
+import { hiddenDids } from "@/lib/sources/popfeedIngest";
 import { overlayFriendsNotes, overlayNotes } from "@/lib/atproto/privateNotes";
 import { ownFriendsNotesFor } from "@/lib/friendsNotes/server";
 import { privateNotesFor } from "@/lib/privateNotesIndex";
@@ -126,7 +130,17 @@ function watchUri(did: string, rkey: string): string {
 }
 
 function asWatchRecords(did: string, records: RawRecord[]) {
-  return records.flatMap((r) => toWatchRecord({ uri: watchUri(did, r.rkey), value: r.value }) ?? []);
+  // A Popfeed log, review or note merged into History (withPopfeedHistory) keeps its own uri.
+  return records.flatMap(
+    (r) =>
+      toWatchRecord({
+        uri:
+          r.cid === "" && typeof r.value.$type === "string" && r.value.$type.startsWith(POPFEED_PREFIX)
+            ? `at://${did}/${r.value.$type}/${r.rkey}`
+            : watchUri(did, r.rkey),
+        value: r.value,
+      }) ?? [],
+  );
 }
 
 // For continuing a walk the index started: the rows are still valid while a
@@ -209,7 +223,7 @@ export async function historyPage(
     "history",
     store,
     async (store) => {
-      const page = store.watchRecordsPage(did, {
+      const page = withPopfeedHistory(store, did).watchRecordsPage(did, {
         limit: HISTORY_PAGE_SIZE,
         cursor: fromIndex ? cursor!.slice(INDEX_CURSOR.length) : null,
       });
@@ -252,10 +266,11 @@ export async function historyShowsPage(
 }
 
 export async function showsPageFromIndex(
-  store: Store,
+  base: Store,
   did: string,
   cursor?: string,
 ): Promise<HistoryShowsPage> {
+  const store = withPopfeedHistory(base, did);
   const after = cursor ? decodeShowsCursor(cursor) : null;
   const rows = store.showsByLastEpisodeWatch(did, {
     limit: SHOWS_PAGE_SIZE + 1,
@@ -320,10 +335,11 @@ export async function historySeasonsPage(
 }
 
 export async function seasonsPageFromIndex(
-  store: Store,
+  base: Store,
   did: string,
   cursor?: string,
 ): Promise<HistorySeasonsPage> {
+  const store = withPopfeedHistory(base, did);
   const after = cursor ? decodeSeasonsCursor(cursor) : null;
   const rows = store.seasonsByLastEpisodeWatch(did, {
     limit: SEASONS_PAGE_SIZE + 1,
@@ -420,7 +436,7 @@ export async function episodeWatchFacts(
 function factsFromIndex(store: Store, did: string): { watches: EpisodeWatch[]; key: string } {
   const key = `g${store.changeGeneration(did)}`;
   const watches = cachedWatches(did, key, () =>
-    store.episodeWatchFacts(did).map((r) => ({
+    withPopfeedHistory(store, did).episodeWatchFacts(did).map((r) => ({
       rkey: r.rkey,
       tmdbId: r.tmdbId,
       season: r.season,
@@ -488,8 +504,15 @@ export function favoritesIndexed(did: string): boolean {
 export function ratingValuesFor(did: string): Map<string, number> {
   const store = getStore();
   try {
-    if (!store || store.getAccount(did)?.ratingsIndexedAt == null) return new Map();
-    return store.ratingValues(did);
+    if (!store) return new Map();
+    const own = store.getAccount(did)?.ratingsIndexedAt == null ? new Map<string, number>() : store.ratingValues(did);
+    // Their Popfeed show and season ratings where tvlog has none (same 1-10 scale; 0 is none).
+    if (!popfeedReadOn() || hiddenDids().has(did)) return own;
+    const pf = store.popfeedRatingValues(did);
+    if (pf.size === 0) return own;
+    const out = new Map(pf);
+    for (const [k, v] of own) out.set(k, v);
+    return out;
   } catch (err) {
     noteIndexReadFailure(err);
     return new Map();
@@ -567,6 +590,10 @@ export function publicHistoryStore(did: string, continuing = false): Store | nul
   try {
     const store = getStore();
     const acct = store?.getAccount(did);
+    // Someone never signed in here whose Popfeed logs, ratings or notes the
+    // index holds: their History is those (withPopfeedHistory; they have no
+    // tvlog diary here to wait for).
+    if (store && !acct && popfeedReadOn() && !hiddenDids().has(did) && store.hasPopfeedHistory(did)) return store;
     if (!store || !acct || acct.routing !== "public") return null;
     if (continuing) return acct.backfillCompletedAt ? store : null;
     return indexReadiness(did).ready ? store : null;
@@ -603,7 +630,7 @@ export async function publicHistoryPage(
       ordered: true,
     };
   }
-  const page = store.watchRecordsPage(did, {
+  const page = withPopfeedHistory(store, did).watchRecordsPage(did, {
     limit: HISTORY_PAGE_SIZE,
     cursor: cursor?.startsWith(INDEX_CURSOR) ? cursor.slice(INDEX_CURSOR.length) : null,
   });
@@ -705,7 +732,7 @@ export async function recentSeasons(
 }
 
 export function recentSeasonKeysFromIndex(store: Store, did: string, limit: number) {
-  return pickRecentSeasons(episodeWatchesForCards(store, did), limit);
+  return pickRecentSeasons(episodeWatchesForCards(withPopfeedHistory(store, did), did), limit);
 }
 
 // isEpisodeWatch's rule (records.ts / recentWatches.ts) over the index's

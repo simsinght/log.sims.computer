@@ -8,6 +8,18 @@ export const HERO_DIM = { 0: "", 1: "opacity-[.86]", 2: "opacity-75" } as const;
 export type HeroDim = keyof typeof HERO_DIM;
 
 /**
+ * The TMDB size the hero's picture is fetched at (the pages build the URL).
+ * w1280 (1280x720, ~120-190 KB) rather than "original" (1920 or 3840 wide,
+ * 0.4-1.5 MB): sharp's first resize of an original cost ~100-140 ms here and
+ * 1.5-2 s on the production server; of a w1280, ~40 ms (~0.6 s there). On a
+ * 402pt 3x phone the box is ~402x350 pt and the 16:9 picture covers it at
+ * ~622x350 pt, so 720 rows are ~2 device px per point: crisp at 2x, a touch
+ * soft at 3x (under the dim and the fade). TMDB has no size between w1280
+ * and original. The poster lightbox's full-size link is separate.
+ */
+export const HERO_BACKDROP_SIZE = "w1280";
+
+/**
  * The show and season pages' "hero" backdrop (src/components/showHero.ts):
  * 40% of the screen, up under the status bar in the installed app, a light
  * shade at the top for the clock and the wordmark, and a long eased fade

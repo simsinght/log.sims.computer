@@ -67,13 +67,14 @@ export function RecentRow({ seasons }: { seasons: RecentSeason[] }) {
   return (
     <CardRow>
       {seasons.map((s) => {
-        const label = seasonLabel(s.season);
+        // A whole-show card (a show-level log) names no season.
+        const label = s.show ? "" : seasonLabel(s.season);
         return (
-          <CardRowItem key={`${s.tmdbId}:${s.season}`}>
+          <CardRowItem key={`${s.tmdbId}:${s.show ? "show" : s.season}`}>
             <Link
-              href={seasonHref(s.tmdbId, s.season)}
+              href={s.show ? showHref(s.tmdbId) : seasonHref(s.tmdbId, s.season)}
               prefetch={false}
-              aria-label={`${s.title} ${label}`}
+              aria-label={label ? `${s.title} ${label}` : s.title}
               className="block"
             >
               <Poster url={s.posterUrl} />

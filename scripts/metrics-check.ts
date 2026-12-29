@@ -22,7 +22,12 @@ import {
   counterTotals,
   hostClass,
   httpGroup,
+  msStart,
+  peak,
+  recordHttp,
   resetCounters,
+  takePeaks,
+  type MsStart,
   tmdbKind,
 } from "../src/lib/metrics/counters.ts";
 import {
@@ -33,6 +38,8 @@ import {
   findIdentifiers,
   mergeSamples,
   rollupHourly,
+  SERIES_FIELDS,
+  compactSeries,
   summarize,
   type Sample,
 } from "../src/lib/metrics/core.ts";
@@ -77,7 +84,7 @@ console.log("counters: arithmetic and classes");
   // An unknown name is dropped at runtime (the type forbids it too).
   count("did:plc:abc" as never, 1);
   count("jetstream.messages", Number.NaN);
-  const t0 = performance.now() - 12;
+  const t0 = (msStart() - 12) as MsStart;
   addMsSince("jetstream.handleMs", t0);
   const t = counterTotals();
   check("count adds", t["jetstream.messages"] === 5, t["jetstream.messages"]);
@@ -110,7 +117,10 @@ console.log("counters: arithmetic and classes");
   check("http: page", httpGroup("/show/1396") === "pages");
   check("http: home", httpGroup("/") === "pages");
   check("http: profile with a handle is a page", httpGroup("/profile/alice.bsky.social") === "pages");
-  check("http: static", httpGroup("/_next/static/chunks/a.js") === "static");
+  check("http: next static", httpGroup("/_next/static/chunks/a.js") === "next_static");
+  check("http: image optimizer", httpGroup("/_next/image") === "image");
+  check("http: og cards", httpGroup("/og/show/1396.jpg") === "og" && httpGroup("/og/note/did:plc:x/3k/abc.jpg") === "og");
+  check("http: public files", httpGroup("/icons/icon-192.png") === "static" && httpGroup("/sw.js") === "static");
   check("http: icon", httpGroup("/icon.svg") === "static");
   check("http: api/log", httpGroup("/api/log") === "api_log" && httpGroup("/api/log/watch") === "api_log");
   check("http: api/import", httpGroup("/api/import") === "api_import" && httpGroup("/api/import/status") === "api_import");
@@ -321,6 +331,99 @@ console.log("summary digest");
   const hourly = rollupHourly(samples);
   const dh = summarize(hourly);
   check("same digest from hourly roll-ups", dh.jetstream.msgsPerMin === 12 && dh.process.rssMbPeak === 310 && dh.process.cpuPctPeak === 9, { j: dh.jetstream, p: dh.process });
+}
+
+// --- 5b. stalls and peaks: what made today's stall visible ---------------------------
+
+console.log("stalls and peaks: event-loop max, per-group slow responses, write-tx peak");
+{
+  resetCounters();
+  // A wall-clock start (Date.now()) is refused, not added as a huge negative.
+  addMsSince("replies.threadMs", Date.now() as MsStart);
+  const bad = counterTotals();
+  check("addMsSince: a Date.now() start is dropped", bad["replies.threadMs"] === 0 && bad["metrics.badStarts"] === 1, {
+    ms: bad["replies.threadMs"],
+    bad: bad["metrics.badStarts"],
+  });
+  const st = msStart();
+  addMsSince("replies.threadMs", st);
+  check("addMsSince: an msStart() start adds >= 0", counterTotals()["replies.threadMs"] >= 0);
+
+  // HTTP: slow count and the per-sample max, per group.
+  recordHttp("/show/1?x=1", 200, 120);
+  recordHttp("/show/2", 200, 1800);
+  recordHttp("/_next/image?url=x&w=1200&q=75", 200, 1400);
+  recordHttp("/og/show/1.jpg", 500, 3100);
+  recordHttp("/_next/static/chunks/a.js", 200, undefined);
+  const t = counterTotals();
+  check("http: slow counted per group", t["http.pages.slow"] === 1 && t["http.image.slow"] === 1 && t["http.og.slow"] === 1, t);
+  check("http: og 5xx counted", t["http.og.errors"] === 1 && t["http.og.requests"] === 1);
+  check("http: a response without a start is counted, not timed", t["http.next_static.requests"] === 1 && t["http.next_static.ms"] === 0);
+  peak("appview.writeTxMaxMs", 40);
+  peak("appview.writeTxMaxMs", 2600);
+  peak("appview.writeTxMaxMs", 10);
+  // The backdrop picker: jobs, summed step time, the longest step.
+  count("backdrop.jobs", 2);
+  count("backdrop.jobMs", 9000);
+  count("backdrop.stepMs", 3000);
+  peak("backdrop.stepMaxMs", 45);
+  peak("backdrop.stepMaxMs", 310);
+
+  let clock = Date.UTC(2026, 11, 7, 12, 0, 0);
+  let elMax = 30;
+  const sampler = createSampler({
+    store: null,
+    timer: false,
+    now: () => clock,
+    processGauges: () => ({ elP99Ms: 4, elMaxMs: elMax }),
+  });
+  clock += 5 * MINUTE;
+  elMax = 3400;
+  const s1 = sampler.tick();
+  check("sample: per-group max as gauges", s1?.g["http.pages.maxMs"] === 1800 && s1?.g["http.og.maxMs"] === 3100 && s1?.g["http.image.maxMs"] === 1400, s1?.g);
+  check("sample: longest write tx", s1?.g["appview.writeTxMaxMs"] === 2600, s1?.g);
+  check("sample: picker jobs, step time and longest step", s1?.d["backdrop.jobs"] === 2 && s1?.d["backdrop.stepMs"] === 3000 && s1?.g["backdrop.stepMaxMs"] === 310, { d: s1?.d, g: s1?.g });
+  check("sample: a stall over 250 ms counted in this sample", s1?.d["metrics.eventLoopStalls"] === 1, s1?.d);
+  check("sample: slow deltas", s1?.d["http.pages.slow"] === 1 && s1?.d["http.og.slow"] === 1, s1?.d);
+  check("sample passes the privacy scan", s1 !== null && findIdentifiers(s1).length === 0, s1 && findIdentifiers(s1));
+  clock += 5 * MINUTE;
+  elMax = 20;
+  const s2 = sampler.tick();
+  check("peaks start again after a sample", s2 !== null && !("http.pages.maxMs" in s2.g) && !("appview.writeTxMaxMs" in s2.g), s2?.g);
+  check("no stall: not counted", s2 !== null && !("metrics.eventLoopStalls" in s2.d), s2?.d);
+  check("takePeaks empty after the sample", Object.keys(takePeaks()).length === 0);
+
+  const dg = summarize([s1!, s2!]);
+  check("digest: event-loop max peak", dg.process.eventLoopMaxMsPeak === 3400 && dg.process.eventLoopStalls === 1, dg.process);
+  check("digest: event-loop max line", dg.lines.some((l) => l.startsWith("event-loop max peak: 3400 ms; 1 samples with a stall over 250 ms")), dg.lines);
+  check("digest: http max and slow", dg.http.og?.maxMs === 3100 && dg.http.og?.slow === 1 && dg.lines.some((l) => l.includes("og 1 (1 5xx, 3100 ms avg, 3100 ms max, 1 over 1 s)")), dg.http);
+  check("digest: longest write tx", dg.db.writeTxMaxMs === 2600 && dg.lines.some((l) => l.includes("longest 2600 ms")), dg.db);
+  check(
+    "digest: backdrop picker line",
+    dg.backdrop.jobs === 2 && dg.backdrop.stepMaxMs === 310 && dg.lines.some((l) => l.startsWith("backdrop picker: 2 jobs (4500 ms avg), 3000 ms of maths (") && l.includes("longest step 310 ms")),
+    dg.lines,
+  );
+  const hourly = rollupHourly([s1!, s2!]);
+  const dh = summarize(hourly);
+  check("hourly roll-up keeps the stall and the peak", dh.process.eventLoopMaxMsPeak === 3400 && dh.process.eventLoopStalls === 1, dh.process);
+  check("series carries elMaxMs and the write-tx peak", SERIES_FIELDS.includes("elMaxMs" as never) && SERIES_FIELDS.includes("appview.writeTxMaxMs" as never));
+  const ser = compactSeries(hourly, SERIES_FIELDS);
+  check("hourly series: elMaxMs is the hour's peak, not its mean", ser.fields.elMaxMs?.[0] === 3400, ser.fields.elMaxMs);
+  const ser5 = compactSeries([s1!, s2!], SERIES_FIELDS);
+  check("5-minute series: elMaxMs per sample", ser5.fields.elMaxMs?.join(",") === "3400,20", ser5.fields.elMaxMs);
+
+  // healthz: the resources section names elMaxMs (source check: the route
+  // needs the whole server to load).
+  const fs = await import("node:fs");
+  const srv = fs.readFileSync(path.join(ROOT, "src/lib/metrics/server.ts"), "utf8");
+  check("healthz resources carry elMaxMs", /elMaxMs: r1\(last\?\.g\.elMaxMs\)/.test(srv));
+  check("the HTTP hook goes through recordHttp", srv.includes("recordHttp("));
+  // Every addMsSince start in src is an msStart() (the type enforces it; this
+  // catches a cast).
+  const { execFileSync } = await import("node:child_process");
+  const casts = execFileSync("grep", ["-rn", "as MsStart", path.join(ROOT, "src")], { encoding: "utf8" }).split("\n").filter(Boolean);
+  check("no cast to MsStart in src outside counters.ts", casts.every((l) => l.includes("src/lib/metrics/counters.ts")), casts);
+  resetCounters();
 }
 
 // --- 6. who may read it ----------------------------------------------------------------

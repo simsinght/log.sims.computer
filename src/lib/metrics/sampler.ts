@@ -13,8 +13,8 @@
  *
  * Wiring (app collectors, HTTP, start-up): ./server.ts. Relative imports only.
  */
-import { monitorEventLoopDelay, type IntervalHistogram } from "node:perf_hooks";
-import { count, counterTotals } from "./counters.ts";
+import { PerformanceObserver, monitorEventLoopDelay, type IntervalHistogram } from "node:perf_hooks";
+import { EL_STALL_MS, count, counterTotals, takePeaks } from "./counters.ts";
 import { DAY, HOUR, findIdentifiers, makeSample, type Sample } from "./core.ts";
 import type { MetricsStore } from "./store.ts";
 
@@ -57,6 +57,22 @@ export function createProcessGauges() {
   } catch {
     histogram = null;
   }
+  // Garbage-collection pauses: the longest since the last read, and their
+  // total (a long GC holds the event loop too; this tells it from our code).
+  let gcMax = 0;
+  let gcTotal = 0;
+  let gcObserver: PerformanceObserver | null = null;
+  try {
+    gcObserver = new PerformanceObserver((list) => {
+      for (const e of list.getEntries()) {
+        gcTotal += e.duration;
+        if (e.duration > gcMax) gcMax = e.duration;
+      }
+    });
+    gcObserver.observe({ entryTypes: ["gc"] });
+  } catch {
+    gcObserver = null;
+  }
   let lastCpu = process.cpuUsage();
   let lastAt = performance.now();
   return {
@@ -78,7 +94,11 @@ export function createProcessGauges() {
         elP50Ms: null,
         elP99Ms: null,
         elMaxMs: null,
+        gcMaxMs: gcObserver ? gcMax : null,
+        gcMs: gcObserver ? gcTotal : null,
       };
+      gcMax = 0;
+      gcTotal = 0;
       if (histogram && histogram.count > 0) {
         out.elP50Ms = ns(histogram.percentile(50));
         out.elP99Ms = ns(histogram.percentile(99));
@@ -89,6 +109,7 @@ export function createProcessGauges() {
     },
     stop(): void {
       histogram?.disable();
+      gcObserver?.disconnect();
     },
   };
 }
@@ -125,6 +146,12 @@ export function createSampler(opts: SamplerOptions) {
     } catch {
       // left out
     }
+    try {
+      // The largest values since the last sample (HTTP per group, write tx).
+      Object.assign(g, takePeaks());
+    } catch {
+      // left out
+    }
     if (opts.appGauges) {
       try {
         Object.assign(g, opts.appGauges());
@@ -141,9 +168,12 @@ export function createSampler(opts: SamplerOptions) {
     let sample: Sample | null = null;
     try {
       const at = now();
-      const cur = totals();
       const periodMs = at - prevAt;
-      sample = makeSample({ ts: at, periodMs, prevTotals, totals: cur, gauges: gauges(periodMs) });
+      // Gauges first, so a stall this period is counted in this sample's deltas.
+      const g = gauges(periodMs);
+      if (typeof g.elMaxMs === "number" && g.elMaxMs > EL_STALL_MS) count("metrics.eventLoopStalls");
+      const cur = totals();
+      sample = makeSample({ ts: at, periodMs, prevTotals, totals: cur, gauges: g });
       const leaks = findIdentifiers(sample);
       if (leaks.length) {
         // Can't happen with the fixed key lists; refuse rather than store it.

@@ -253,7 +253,19 @@ export function NoteEditor({
  * (/note/<author>/<rkey>), where its likes, replies and (for your own)
  * editing live. Nothing else on the row is interactive.
  */
-export function NoteRow({ href, note, meta, tags, short = false }: { href: string; note: string; meta: React.ReactNode; tags?: string[]; short?: boolean }) {
+export function NoteRow({
+  href,
+  note,
+  meta,
+  tags,
+  short = false,
+}: {
+  href: string;
+  note: string;
+  meta: React.ReactNode;
+  tags?: string[];
+  short?: boolean;
+}) {
   const tagText = tagLine(tags);
   return (
     <li>

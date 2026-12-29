@@ -29,6 +29,18 @@ Sign-ins survive restarts and redeploys as long as the volume does (the session 
 
 Some releases need an order (publish lexicons, then deploy, sometimes a flag after). Each lexicon change in [lexicons.md](./lexicons.md) has its own "Deploy order".
 
+## Popfeed backfill
+
+Popfeed TV notes and dated logs ([records](./records.md#popfeed-notes-and-history)) reach the index live over the network socket, which only carries new events. What was written before is read once by an explicit operator action, never on a timer or at boot:
+
+```sh
+curl -s -X POST -H "Authorization: Bearer $TVLOG_METRICS_TOKEN" 'https://<your host>/api/admin/popfeed-backfill'   # start or continue
+curl -s -H "Authorization: Bearer $TVLOG_METRICS_TOKEN" 'https://<your host>/api/admin/popfeed-backfill'           # progress
+curl -s -X DELETE -H "Authorization: Bearer $TVLOG_METRICS_TOKEN" 'https://<your host>/api/admin/popfeed-backfill' # stop (keeps its place)
+```
+
+The owner's signed-in session works too; anyone else gets a bare 404. It runs inside the server (its one SQLite connection), in the background: the relay's `listReposByCollection` for `social.popfeed.feed.review`, `.note` and `.log` (3 requests; about 1,200 repos in December 2026), then each repo's public `listRecords` (100 a page), 4 repos at a time with 200 ms between one worker's requests, through the same filter as the socket; each page (at most 100 records) is applied in one transaction and the event loop is handed back between pages and between repos, so pages keep being served while it runs. Its place is kept in the index after every repo (`ingest_state` `popfeed.backfill`), so a restart or deploy mid-way continues from there with the next POST; a finished walk runs again only with `?restart=1` (a re-run also drops rows for records a repo no longer has); `?max=N` stops after N repos. Measured on 2026-12-28 (from a laptop, the same pacing): 1,213 repos, 4,697 requests (3 to the relay, one DID resolution per repo, 3,531 `listRecords` pages), 6 min 24 s; 85,955 records read and 9,458 kept (Popfeed is mostly movies): 2,013 notes with text, 6,194 bare ratings, 1,251 logs (505 episode-level), from 484 people; the index grew by about 7 MB. 50 repos (4%) failed (deleted accounts, unreachable servers) and are counted, not retried until the next run. Logs and the GET carry counts only. With the server stopped, `TVLOG_DATA_DIR=<dir> node scripts/popfeed-backfill.ts [--max N] [--restart] [--profiles]` does the same against the data directory.
+
 ## Adding a domain
 
 1. **DNS**: a record for the name, proxied through the CDN.
@@ -39,7 +51,7 @@ Some releases need an order (publish lexicons, then deploy, sometimes a flag aft
 
 ## Health
 
-`GET /api/healthz` (public, no session) answers `ok`, `sessions` (`"durable"` or `"memory"`), `appview`, `tmdbCache`, `tiers`, `resources`, `friends`, `friendsNotes`, `hosts` (a count) and `build` (`{ commit, id }`): states, counts and durations only, never a DID, handle or title. The sections are described where their subsystem is: [appview](./appview.md#what-is-indexed), [TMDB](./tmdb.md#tmdb-cache), [tiers](./auth.md#friends-and-guests), [Activity](./activity.md#network-log-index-the-activity-row), [metrics](#resource-metrics) below.
+`GET /api/healthz` (public, no session) answers `ok`, `sessions` (`"durable"` or `"memory"`), `appview`, `tmdbCache`, `tiers`, `resources`, `friends`, `friendsNotes`, `backdropPick` (the backdrop picker: answers saved; since the start measured, failed, late, stale served, skipped, backoff, `jobs` run, `stepMs` (the maths's main-thread time, summed over its steps) and `jobMs` (their wall time); `queue: { running, waiting }`), `hosts` (a count) and `build` (`{ commit, id }`): states, counts and durations only, never a DID, handle or title. It is computed at most once a second (callers within the second get the same body), and one address may ask 60 times at once and 60 a minute after that; past it, 429 with `Retry-After`. The sections are described where their subsystem is: [appview](./appview.md#what-is-indexed), [TMDB](./tmdb.md#tmdb-cache), [tiers](./auth.md#friends-and-guests), [Activity](./activity.md#network-log-index-the-activity-row), [metrics](#resource-metrics) below.
 
 ## Gotchas
 
@@ -73,7 +85,7 @@ flowchart LR
   HOOKS["counters in the hot paths<br/>(src/lib/metrics/counters.ts)"] --> S["sampler, every 5 min<br/>(src/lib/metrics/sampler.ts)"]
   S --> DB[("metrics.sqlite")]
   DB --> API["GET /api/metrics<br/>owner or bearer token"]
-  S --> HZ["/api/healthz resources<br/>(six numbers)"]
+  S --> HZ["/api/healthz resources<br/>(seven numbers)"]
 ```
 
 **What is counted.** Plain in-memory numbers, always on (one property increment per event), named from a fixed list:
@@ -81,15 +93,16 @@ flowchart LR
 | Area | Counters (deltas per sample) | Where the hook is |
 |---|---|---|
 | Jetstream | messages, bytes, handling ms, applied / duplicate / ignored, unparseable, handler errors, #sync resyncs, connects, reconnects, gap repairs | `appview/jetstream.ts` (socket), `appview/service.ts` (`onEvent`, `repairGap`) |
-| Appview store | write transactions, their ms, failed ones; write-throughs; backfills, failures, pages, records, ms; reconcile-started backfills | `appview/store.ts` (`tx`), `appview/service.ts` (`backfill`, `onWrite`) |
+| Appview store | write transactions, their ms, failed ones, the longest one per sample (`appview.writeTxMaxMs`, a gauge) and per kind (`appview.writeTxMaxMs.<kind>`: `live` Jetstream/write-through, `stage` and `commit` a backfill's pages and swap, `network`, `social`, `popfeed`, `friends`, `suggestions`, `members`, `discover`, `meta`, `notes`, `other`; the digest names the longest), the longest COMMIT alone (`appview.commitMaxMs`) and the longest WAL checkpoint (`appview.checkpointMaxMs`, run off the event loop, below); the TMDB disk cache's longest write and checkpoint (`tmdbCache.writeMaxMs`, `tmdbCache.checkpointMaxMs`); write-throughs; backfills, failures, pages, records, ms; reconcile-started backfills | `appview/store.ts` (`tx`), `appview/service.ts` (`backfill`, `onWrite`) |
 | TMDB | upstream calls by kind (show, season, episode, credits, person, movie, search, trending, import, other), failures, upstream ms, guest refusals, poster fetches; cache memory/disk hits, misses, stale served, background refreshes (the cache's own counters, folded in) | `tmdb.ts` (`countedUpstream` around the cache's `fetchRaw` and search, `admitLookup`), `import/tmdb.ts` |
 | PDS | reads and writes by host class (`bsky`: `bsky.social`, `*.bsky.network`; `other`), read / write failures, 429s, write points spent (as handed to the write budget), bulk time paused for the budget | `atproto/write.ts` (`countedRead`, `budgeted`), `atproto/writeBudget.ts` (`waitForBulkBudget`) |
-| HTTP | requests, 5xx and handling ms per route group: `pages`, `api_log`, `api_import`, `api_auth`, `api_other`, `static` | Node's `http.server.request.start` / `http.server.response.finish` diagnostics channels (`metrics/server.ts`): every response, the middleware's 401s and redirects included, no route wrapped |
+| HTTP | requests, 5xx, handling ms, responses over 1 s (`slow`) and the slowest response per sample (`http.<group>.maxMs`, a gauge) per route group: `pages`, `api_log`, `api_import`, `api_auth`, `api_other`, `next_static` (`/_next/*` but the optimizer), `image` (`/_next/image`, sharp on a miss), `og` (`/og/*`, link-preview cards drawn on a miss), `static` (files from `public/`). Before 2026-12-29 `static` covered all four | Node's `http.server.request.start` / `http.server.response.finish` diagnostics channels (`metrics/server.ts`): every response, the middleware's 401s and redirects included, no route wrapped |
 | Imports | started, finished, failed, records written | `import/job.ts` |
+| Backdrop picker | jobs run (`backdrop.jobs`), their wall time (`backdrop.jobMs`), the maths's main-thread time summed over its steps (`backdrop.stepMs`) and the longest single step per sample (`backdrop.stepMaxMs`, a gauge); measured, failed, late, stale served, skipped (queue full), backoff, settle refusals | `pickQueue.ts` (`runPicker`), `artSimilarity.ts` (`runStepsAsync`, which the face finder shares), `showBackdrop.ts`, `seasonBackdrop.ts` |
 | Activity row | network socket: messages, bytes, handling ms, applied / ignored / invalid, unparseable, handler errors, connects, reconnects, gaps; catch-ups, failures, records read, ms; discoveries and failures; Bluesky follows fetches (opted-in viewers only) and failures; opt-ins and opt-outs; suggestion queries; profile fetches and failures; queries and their ms | `friends/server.ts` (socket counters), `friends/core.ts` |
-| Sampler | samples, its own ms, failures | `metrics/sampler.ts` |
+| Sampler | samples, its own ms, failures; samples whose event-loop max delay was over 250 ms (`metrics.eventLoopStalls`); timings dropped because their start wasn't a `performance.now()` reading (`metrics.badStarts`, should stay 0) | `metrics/sampler.ts`, `metrics/counters.ts` |
 
-Gauges at each sample: RSS, heap used/total, external (MB); CPU (user + system time over the period, % of one core); event-loop delay p50/p99/max (`monitorEventLoopDelay`, 50 ms resolution, the resolution subtracted); uptime; `appview.sqlite` and its WAL, `tmdb-cache.sqlite`, `metrics.sqlite` (MB); appview row counts (accounts, records, watches, list items, lists, private notes, favorites, follows); accounts (stored sessions, friends cached, guests, test guests, indexed); Jetstream open and DIDs followed; the network index's socket open, known accounts, Bluesky follow lists, viewers with Bluesky suggestions on, profiles and `network_logs` rows; imports running, guest imports running and queued.
+Gauges at each sample: RSS, heap used/total, external (MB); CPU (user + system time over the period, % of one core); event-loop delay p50/p99/max (`monitorEventLoopDelay`, 50 ms resolution, the resolution subtracted; the max is the one that shows a single long block, which p99 hides); garbage-collection pauses (`gcMaxMs` the longest, `gcMs` their sum, from a `PerformanceObserver`), to tell a GC pause from our own code; the peaks since the last sample (slowest response per HTTP group, longest appview write transaction, longest backdrop-maths step); the backdrop picker's queue (`backdrop.running`, `backdrop.waiting`); uptime; `appview.sqlite` and its WAL, `tmdb-cache.sqlite`, `metrics.sqlite` (MB); appview row counts (accounts, records, watches, list items, lists, private notes, favorites, follows); accounts (stored sessions, friends cached, guests, test guests, indexed); Jetstream open and DIDs followed; the network index's socket open, known accounts, Bluesky follow lists, viewers with Bluesky suggestions on, profiles and `network_logs` rows; imports running, guest imports running and queued.
 
 PDS calls outside `write.ts` (spaces admin calls in `spaces.ts`, the credential reads in `space-credentials.ts`, identity resolution, OAuth token refreshes) are not counted.
 
@@ -99,15 +112,22 @@ PDS calls outside `write.ts` (spaces admin calls in `spaces.ts`, the credential 
 
 | Query | Answer |
 |---|---|
-| (none), `?hours=24` | `current` (totals since start, deltas since the last sample), `latest` (the last sample), `series` (column arrays aligned with `ts`: cpuPct, rssMb, heapMb, elP99Ms, dbMb, Jetstream messages and handling ms, TMDB misses, PDS writes, page requests) |
+| (none), `?hours=24` | `current` (totals since start, deltas since the last sample), `latest` (the last sample), `series` (column arrays aligned with `ts`: cpuPct, rssMb, heapMb, elP99Ms, elMaxMs, gcMaxMs, appview.writeTxMaxMs, appview.commitMaxMs, tmdbCache.writeMaxMs, backdrop.stepMaxMs (peaks: an hourly row gives the hour's peak, not its mean), dbMb, the picker's jobs and step ms, Jetstream messages and handling ms, TMDB misses, PDS writes, page requests) |
 | `?res=5m` / `?res=1h` | series resolution (default 5m up to 48 h, hourly beyond; up to 180 days) |
 | `?samples=1` | also every full sample of the period (5m, ≤ 48 h) |
-| `?summary=1&hours=168` | a digest: averages, peaks, rates and the top consumers of handling time, plus `lines`, e.g. `jetstream: 12 msgs/min, … ; tmdb: 31 upstream calls/h, 94% cache hits; … RSS 310 MB peak; db 18 MB, +0.4 MB/day` |
+| `?summary=1&hours=168` | a digest: averages, peaks, rates and the top consumers of handling time, plus `lines`, e.g. `jetstream: 12 msgs/min, … ; tmdb: 31 upstream calls/h, 94% cache hits; … RSS 310 MB peak; event-loop max peak: 3400 ms; 2 samples with a stall over 250 ms; http: pages 240 (0 5xx, 150 ms avg, 1800 ms max, 3 over 1 s); db 18 MB, +0.4 MB/day; … longest 2600 ms; backdrop picker: 2 jobs (4500 ms avg), 3000 ms of maths (1% of wall, longest step 310 ms); …` |
 
 ```sh
 curl -s -H "Authorization: Bearer $TVLOG_METRICS_TOKEN" 'https://<your host>/api/metrics?summary=1&hours=24'
 ```
 
-`/api/healthz` carries only `resources: { rssMb, heapMb, cpuPercent, eventLoopP99Ms, dbMb, jetstreamMsgsPerMin }` (memory read now, the rest from the last sample; null before the first).
+`/api/healthz` carries only `resources: { rssMb, heapMb, cpuPercent, eventLoopP99Ms, elMaxMs, dbMb, jetstreamMsgsPerMin }` (memory read now, the rest from the last sample; null before the first).
 
-**Privacy.** The rule that governs logs and healthz: counts, durations and sizes only — never a DID, handle, title, URL with identifiers, or note text. It holds by construction: counter names come from a fixed list (an unknown name is dropped), callers pass a class (`bsky`/`other`, a route group, a TMDB request kind) and never the value, and every stored value is a number. The sampler also runs each sample through a scan (`findIdentifiers` in `src/lib/metrics/core.ts`) and refuses one that fails. Checks: `node scripts/metrics-check.ts` (counter arithmetic, delta sampling, retention and roll-up, failure isolation, the digest, owner/token/404 access, and a scan of a sample produced by the real PDS, appview and Jetstream code paths fed with DIDs, handles, at:// URIs and note text).
+**After a deploy, read these** (`?summary=1&hours=24`, against the same window before it):
+
+- **event-loop max peak** and **samples with a stall over 250 ms** (`event-loop max peak:` line): process-wide, so they cover the picker, the optimizer's sharp callbacks and everything else on the one thread.
+- **per-group max and slow counts** (`http:` line, `maxMs` and `over 1 s` per group): `pages`, `image` and `og` first.
+- **write-transaction max** (`db:` line, `longest … ms`).
+- **picker queue and cpu** (`backdrop picker:` line: jobs, ms of maths and its % of wall, longest step, skipped, queue peak; live in healthz `backdropPick`). A longest step past ~100 ms or a queue that stays full is the picker's surprise slowdown.
+
+**Privacy.** The rule that governs logs and healthz: counts, durations and sizes only — never a DID, handle, title, URL with identifiers, or note text. It holds by construction: counter names come from a fixed list (an unknown name is dropped), callers pass a class (`bsky`/`other`, a route group, a TMDB request kind) and never the value, and every stored value is a number. The sampler also runs each sample through a scan (`findIdentifiers` in `src/lib/metrics/core.ts`) and refuses one that fails. Checks: `node scripts/metrics-check.ts` (counter arithmetic, the wall-clock start guard, delta sampling, stalls and peaks (event-loop max, per-group slow and max, write-tx peak) through samples, roll-ups, series and the digest, retention and roll-up, failure isolation, the digest, owner/token/404 access, and a scan of a sample produced by the real PDS, appview and Jetstream code paths fed with DIDs, handles, at:// URIs and note text).

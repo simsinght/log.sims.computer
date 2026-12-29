@@ -48,6 +48,9 @@ export interface PublicProfile {
   recent: RecentSeason[];
   favorites: Favorite[];
   lists: CustomList[];
+  // How many public notes (the index: peopleHereStore.notesByAuthor with no
+  // viewer, the reader behind every profile's Notes row; no text read).
+  notes: number;
 }
 
 async function cachedShows(ids: number[]): Promise<Map<number, ShowDetail>> {
@@ -90,6 +93,8 @@ export async function publicProfile(input: string): Promise<PublicProfile | null
     favorites: data.favorites,
     // Public lists only (the index holds no other kind; checked anyway).
     lists: data.lists.filter((l) => !l.home || l.home === "public"),
+    // Public notes only: no viewer, so never a friends-only or private one.
+    notes: st ? st.notesByAuthor(actor.did, null).length : 0,
   };
 }
 

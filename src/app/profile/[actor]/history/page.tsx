@@ -3,7 +3,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireAgent } from "@/lib/requireAuth";
 import { parseActor, resolveActor, type Actor } from "@/lib/social/actor";
-import { personHistoryIndexed, personHistoryPage } from "@/lib/social/person";
+import { personHistoryIndexed, personHistoryEpisodesEmpty, personHistoryPage } from "@/lib/social/person";
 import { memberDisplayName } from "@/lib/displayNameServer";
 import { handleAsName } from "@/lib/displayName";
 import { personHistoryHref, profileHref } from "@/lib/routes";
@@ -122,6 +122,7 @@ export default async function PersonHistoryPage({
       account={agent.did}
       api={`/api${personHistoryHref(actor.did)}`}
       noteAuthor={actor.did}
+      {...(personHistoryEpisodesEmpty(actor.did) ? { startView: "shows" as const } : {})}
     >
       <HistoryTitle />
       {whose}

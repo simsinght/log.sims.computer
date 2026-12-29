@@ -65,7 +65,7 @@ import ClampedText from "@/components/ClampedText";
 import { showTagline } from "@/lib/showTagline";
 import ShowListButton from "@/components/ShowListButton";
 import { yearLineGenres } from "@/lib/yearLineGenres";
-import HeroBackdrop, { type HeroDim } from "@/components/HeroBackdrop";
+import HeroBackdrop, { HERO_BACKDROP_SIZE, type HeroDim } from "@/components/HeroBackdrop";
 import { pickShowBackdropState } from "@/lib/showBackdrop";
 import BackdropSettle from "@/components/BackdropSettle";
 import { SHOW_HERO_POSTER_BOX, SHOW_HERO_PULL, SHOW_HERO_TEXT_DROP } from "@/components/showHero";
@@ -344,8 +344,8 @@ export default async function ShowPage({
       ? pickShowBackdropState(show, { fresh: choice.fresh })
       : Promise.resolve({ path: show.backdropPath, settled: true }),
   ]);
-  // The hero's picture, at the size show.backdropUrl uses.
-  const heroBackdropUrl = tmdbImageUrl(heroBackdrop.path, "original") ?? show.backdropUrl;
+  // The hero's picture, at the hero's size (HERO_BACKDROP_SIZE, not "original").
+  const heroBackdropUrl = tmdbImageUrl(heroBackdrop.path ?? show.backdropPath, HERO_BACKDROP_SIZE) ?? show.backdropUrl;
   const favorites = new Set(state.favorites);
   // Every aired regular episode logged (src/lib/fullyWatched.ts): the sheet
   // offers no dates, the control reads Review, and the year line says

@@ -13,15 +13,20 @@
  *           when no candidate is light, drawn white (CSS brightness(0)
  *           invert(1)), which keeps its shape.
  *   dark + coloured: never used. Nothing usable: the text title.
- * Tones are kept in memory by file path (bounded), so the work is once per
- * logo per server process; nothing runs on a timer or per page view. The
- * first view of a show after a restart waits at most PICK_BUDGET_MS for it
- * and otherwise shows the text title while the measuring finishes.
+ * Tones are kept in memory by file path (bounded) and on disk
+ * (<TVLOG_DATA_DIR>/logo-tones.json, written soon and coalesced by
+ * ../durableStore.ts; a TMDB file path is content-addressed, so a tone never
+ * changes), so the work is once per logo, not once per logo per deploy;
+ * nothing runs on a timer or per page view. A show's first view ever waits
+ * at most PICK_BUDGET_MS for it and otherwise shows the text title while
+ * the measuring finishes.
  */
 import "server-only";
 import sharp from "sharp";
 import { getShowDetailShared, getShowImages, tmdbImageUrl } from "@/lib/tmdb";
 import { errName } from "@/lib/errors";
+import { openKeyValueMap, type KeyValueMap } from "@/lib/durableStore";
+import { singleton } from "@/lib/singleton";
 
 export interface ShowLogo {
   url: string;
@@ -38,8 +43,13 @@ const MAX_CANDIDATES = 4;
 const PICK_BUDGET_MS = 1500;
 const FETCH_TIMEOUT_MS = 4000;
 const TONE_CACHE_MAX = 5000;
+// Stored tones (~60 bytes each): past this many, new ones stay in memory only.
+const TONE_STORE_MAX = 20_000;
 
 const tones = new Map<string, Promise<Tone>>();
+type KnownTone = Exclude<Tone, "unknown">;
+const storedTones = (): KeyValueMap<KnownTone> => singleton("__tvlogLogoTones", () => openKeyValueMap<KnownTone>("logo-tones"));
+const isKnownTone = (v: unknown): v is KnownTone => v === "light" || v === "dark-mono" || v === "dark-colour";
 
 // Linear-light luminance (WCAG) from an sRGB channel 0–255.
 function linear(c: number): number {
@@ -96,11 +106,30 @@ function toneOf(filePath: string): Promise<Tone> {
   let t = tones.get(filePath);
   if (!t) {
     if (tones.size >= TONE_CACHE_MAX) tones.delete(tones.keys().next().value as string);
+    let saved: unknown;
+    try {
+      saved = storedTones().get(filePath);
+    } catch {
+      saved = undefined;
+    }
+    if (isKnownTone(saved)) {
+      t = Promise.resolve(saved);
+      tones.set(filePath, t);
+      return t;
+    }
     t = measure(filePath);
     tones.set(filePath, t);
-    // A failure isn't kept: the next view measures again.
     void t.then((v) => {
+      // A failure isn't kept: the next view measures again.
       if (v === "unknown") tones.delete(filePath);
+      else {
+        try {
+          const store = storedTones();
+          if ((store.size ?? 0) < TONE_STORE_MAX) store.set(filePath, v);
+        } catch {
+          // memory only
+        }
+      }
     });
   }
   return t;

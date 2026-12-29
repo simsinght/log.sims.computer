@@ -87,9 +87,14 @@ Everything the server keeps is under `TVLOG_DATA_DIR`, created with mode 0700; J
 | `friends.json` | optional hand-written allow/deny list for the friend tier | your overrides |
 | `tmdb-cache.sqlite` | TMDB responses (no user data, at most 50 MB) | yes |
 | `show-links.sqlite` | cached Wikipedia links per show | yes |
+| `logo-tones.json` | each measured title logo's tone (light / dark), by TMDB file path | yes, measured again |
+| `show-backdrops.json` | the backdrop picker's answer per show and poster (which TMDB backdrop the hero shows, its score, the pick version), by TMDB ids and file paths | yes, measured again (first views show TMDB's default until then) |
+| `season-backdrops.json` | the season art answer per season and air window (the season's own backdrop path, or none) | yes, measured again |
 | `metrics.sqlite` | resource-metrics history (counts and sizes only) | yes |
 | `og-cache/` | drawn link-preview cards | yes |
 | `image-cache/` | Next's optimized posters (in the container, `.next/cache/images` links here; at most 512 MB) | yes |
+
+The JSON files are rewritten whole after a change, atomically (temp file, fsync, rename) and asynchronously: a change is written on the next turn of the event loop, at most one write per file at a time with the file's latest state, so a burst of changes is one write and no request waits on the disk (`writeFileSoon` in `src/lib/durableStore.ts`). A SIGTERM (`docker stop`, a redeploy) writes everything pending at once, and every change after it synchronously; a process exit writes what is still pending. Only a hard kill (SIGKILL, out of memory, power loss) in the few milliseconds between a change and its write loses that change; the file is then the version before it, never a torn one. For an OAuth token refresh that means that account signs in again. The signing key is written synchronously before it is used. Checks: `node scripts/durable-store-check.ts`.
 
 Without `TVLOG_DATA_DIR` everything is in memory: a restart signs everyone out (the signing key is regenerated), and the index and disk caches are off. `/api/healthz` reports `"sessions": "durable"` or `"memory"`.
 

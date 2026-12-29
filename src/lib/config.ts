@@ -95,6 +95,16 @@ export function popfeedReadOff(): boolean {
   return lower(process.env.TVLOG_POPFEED) === "off";
 }
 
+/**
+ * TVLOG_HIDDEN_DIDS: the operator's denylist of accounts whose Popfeed
+ * notes and logs tvlog never shows (dropped at ingest, purged at start,
+ * filtered at read). Comma- or space-separated DIDs; raw string here,
+ * parsed by src/lib/sources/popfeedNotes.ts parseHiddenDids.
+ */
+export function hiddenDidsEnv(): string {
+  return process.env.TVLOG_HIDDEN_DIDS ?? "";
+}
+
 /** Whether the permission-set consent is on (TVLOG_OAUTH_INCLUDE=on). */
 export function includeEnabled(env: Env = process.env): boolean {
   return lower(env.TVLOG_OAUTH_INCLUDE) === "on";

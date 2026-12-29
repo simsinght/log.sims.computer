@@ -58,6 +58,8 @@ import { singleton } from "@/lib/singleton";
 import { friendsEnabled, jetstreamHosts, relayUrl } from "@/lib/config";
 import { handleAsName } from "@/lib/displayName";
 import { airedToday } from "@/lib/airedToday";
+import { POPFEED_INGEST_COLLECTIONS, isPopfeedIngestCollection } from "@/lib/sources/popfeedNotes";
+import { applyPopfeedCommit, popfeedIngestOn, purgeHidden } from "@/lib/sources/popfeedIngest";
 
 const FETCH_TIMEOUT_MS = 8_000;
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -212,9 +214,20 @@ export function startFriends(): void {
     if (!f || S.started) return;
     S.started = true;
     const hosts = jetstreamHosts();
+    // Popfeed's TV notes and dated logs, from every account (src/lib/sources/popfeedIngest.ts).
+    const popfeed = popfeedIngestOn();
+    const store = getStore();
+    if (popfeed && store) purgeHidden(store);
     S.jet = createJetstream({
       hosts,
-      collections: [NETWORK_COLLECTION, FOLLOW_COLLECTION, ...EVENT_COLLECTION_NSIDS, LIKE_COLLECTION, REPLY_COLLECTION],
+      collections: [
+        NETWORK_COLLECTION,
+        FOLLOW_COLLECTION,
+        ...EVENT_COLLECTION_NSIDS,
+        LIKE_COLLECTION,
+        REPLY_COLLECTION,
+        ...(popfeed ? POPFEED_INGEST_COLLECTIONS : []),
+      ],
       dids: null,
       kinds: ["commit"],
       counters: {
@@ -228,7 +241,17 @@ export function startFriends(): void {
       },
       loadCursor: () => f.loadCursor(),
       saveCursor: (t) => f.saveCursor(t),
-      onEvent: (e) => f.onEvent(e),
+      onEvent: (e) => {
+        if (e.kind === "commit" && isPopfeedIngestCollection(e.commit.collection)) {
+          if (popfeed && store) {
+            const r = applyPopfeedCommit(store, e.commit);
+            // A new author's name and avatar, fetched now rather than when a page first shows the note.
+            if (r === "inserted" && e.commit.collection !== "social.popfeed.feed.log") f.wantProfiles([e.commit.did]);
+          }
+          return;
+        }
+        f.onEvent(e);
+      },
       onGap: (openedUs) => f.onGap(openedUs),
       log: (m, fields) => console.info(`[friends] network ${m}`, fields ?? ""),
     });
@@ -865,4 +888,66 @@ export function friendsGauges(): Record<string, number> {
     "friends.profiles": h.profiles,
     "rows.networkLogs": h.rows,
   };
+}
+
+/**
+ * The network reads of the operator's Popfeed backfill
+ * (src/lib/sources/popfeedBackfill.ts), with this file's stranger-fetch
+ * rules: the relay's listReposByCollection, and each repo's public
+ * listRecords on the PDS its DID document names (safeFetch). One DID
+ * resolution per repo per run. Outbound: a collection name to the relay, a
+ * DID to the PLC directory and to that account's PDS.
+ */
+export function popfeedBackfillReads(): {
+  listRepos: (collection: string, cursor: string | undefined) => Promise<{ dids: string[]; cursor?: string }>;
+  listRecords: (
+    did: string,
+    collection: string,
+    cursor: string | undefined,
+  ) => Promise<{ records: { uri: string; cid: string; value: unknown }[]; cursor?: string; extra?: number }>;
+} {
+  const pds = new Map<string, Promise<URL>>();
+  return {
+    async listRepos(collection, cursor) {
+      const url = new URL("/xrpc/com.atproto.sync.listReposByCollection", RELAY);
+      url.searchParams.set("collection", collection);
+      url.searchParams.set("limit", "2000");
+      if (cursor) url.searchParams.set("cursor", cursor);
+      const body = (await getJson(url, "Discovery")) as { repos?: { did?: unknown }[]; cursor?: unknown };
+      return {
+        dids: (Array.isArray(body.repos) ? body.repos : []).map((r) => r?.did).filter((d): d is string => isPlausibleDid(d)),
+        cursor: typeof body.cursor === "string" && body.cursor ? body.cursor : undefined,
+      };
+    },
+    async listRecords(did, collection, cursor) {
+      let extra = 0;
+      let host = pds.get(did);
+      if (!host) {
+        host = inRoot(() => pdsFor(did));
+        pds.set(did, host);
+        extra = 1;
+      }
+      const url = new URL("/xrpc/com.atproto.repo.listRecords", await host);
+      url.searchParams.set("repo", did);
+      url.searchParams.set("collection", collection);
+      url.searchParams.set("limit", "100");
+      if (cursor) url.searchParams.set("cursor", cursor);
+      const body = (await inRoot(() => guardedGetJson(url, { name: "PopfeedBackfill", maxBytes: 4 * 1024 * 1024 }))) as { records?: unknown; cursor?: unknown };
+      const list = Array.isArray(body.records) ? (body.records as { uri?: unknown; cid?: unknown; value?: unknown }[]) : [];
+      return {
+        records: list.flatMap((r) => (typeof r?.uri === "string" ? [{ uri: r.uri, cid: typeof r.cid === "string" ? r.cid : "", value: r.value }] : [])),
+        cursor: typeof body.cursor === "string" && body.cursor ? body.cursor : undefined,
+        extra,
+      };
+    },
+  };
+}
+
+/** Fetch these accounts' public profiles in the background (names and avatars for their notes). */
+export function warmProfiles(dids: string[]): void {
+  try {
+    friends()?.wantProfiles(dids);
+  } catch {
+    // shown with what is known
+  }
 }

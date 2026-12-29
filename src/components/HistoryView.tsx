@@ -69,12 +69,16 @@ export function HistoryViewProvider({
   account,
   api = OWN_API,
   noteAuthor = null,
+  startView,
 }: {
   children: React.ReactNode;
   initialFilter?: HistoryFilter;
   account?: string | null;
   api?: string;
   noteAuthor?: string | null;
+  // Opens on this view whatever was last chosen (someone's history with no
+  // episode rows, only shows and seasons they rated or logged: Shows).
+  startView?: HistoryViewName;
 }) {
   // Where this history keeps its place: yours, or theirs (by API base).
   const [store] = useState(() => historySnapshotsFor(api === OWN_API ? null : api));
@@ -106,6 +110,7 @@ export function HistoryViewProvider({
       const saved = localStorage.getItem(VIEW_KEY);
       if (saved === "shows" || saved === "seasons") v = saved;
     } catch {}
+    if (startView) v = startView;
     setViewState(v);
     // Once, on mount.
     // eslint-disable-next-line react-hooks/exhaustive-deps

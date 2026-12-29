@@ -345,7 +345,7 @@ console.log("migration from production's v17");
   const os = await import("node:os");
   const path = await import("node:path");
   const { SCHEMA_VERSION } = await import("../src/lib/appview/store.ts");
-  check("ladder ends at v19", SCHEMA_VERSION === 19, SCHEMA_VERSION);
+  check("ladder ends at v20", SCHEMA_VERSION === 20, SCHEMA_VERSION);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ratings-mig-"));
   const file = path.join(dir, "appview.sqlite");
   // A v17 file: today's schema minus v18's step.
@@ -361,7 +361,7 @@ console.log("migration from production's v17");
   raw.exec("DROP TABLE ratings; ALTER TABLE accounts DROP COLUMN ratings_indexed_at; PRAGMA user_version = 17;");
   raw.close();
   const m = openStore(file);
-  check("v17 opens and migrates to v19", m.schemaVersion() === 19, m.schemaVersion());
+  check("v17 opens and migrates to v20", m.schemaVersion() === 20, m.schemaVersion());
   check("existing rows kept", m.derivedCounts("did:plc:a").watches === 1);
   check("a backfilled account is marked as holding its (no) ratings", m.getAccount("did:plc:a")?.ratingsIndexedAt === 1234);
   check("an account never backfilled is not", m.getAccount("did:plc:b")?.ratingsIndexedAt === null);
@@ -369,7 +369,7 @@ console.log("migration from production's v17");
   check("the new table takes live writes", m.ratingOf("did:plc:a", "5")?.rating === 4);
   m.close();
   const again = openStore(file);
-  check("reopening at v19 is a no-op and keeps the rating", again.schemaVersion() === 19 && again.ratingOf("did:plc:a", "5")?.rating === 4);
+  check("reopening at v20 is a no-op and keeps the rating", again.schemaVersion() === 20 && again.ratingOf("did:plc:a", "5")?.rating === 4);
   again.close();
   fs.rmSync(dir, { recursive: true, force: true });
 }
@@ -404,7 +404,7 @@ console.log("migration v18 -> v19 (stars optional)");
   raw.exec("PRAGMA user_version = 18;");
   raw.close();
   const m = openStore(file);
-  check("v18 opens and migrates to v19", m.schemaVersion() === 19, m.schemaVersion());
+  check("v18 opens and migrates to v20", m.schemaVersion() === 20, m.schemaVersion());
   const show = m.ratingOf("did:plc:a", "5");
   check("every row copied as it was", show?.rating === 8 && show.finishedAtPrecision === "month" && show.review === "Good" && show.title === "Show" && show.updatedMs === 2 &&
     m.ratingOf("did:plc:a", "5-s1")?.rating === 3 && m.showRatings("did:plc:a", 5).length === 2, show);

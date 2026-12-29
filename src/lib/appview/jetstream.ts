@@ -20,7 +20,7 @@
  * The only things sent are the protocol's filter (DIDs + collections) and a
  * cursor. Uses Node's global WebSocket (undici); no dependency.
  */
-import { addMsSince, count, type CounterName } from "../metrics/counters.ts";
+import { addMsSince, count, type CounterName, msStart } from "../metrics/counters.ts";
 
 export interface JetCommit {
   did: string;
@@ -315,7 +315,7 @@ export function createJetstream(opts: JetstreamOptions) {
       if (ws !== sock) return;
       armIdle();
       if (typeof ev.data !== "string") return;
-      const started = performance.now();
+      const started = msStart();
       count(C.messages);
       count(C.bytes, Buffer.byteLength(ev.data));
       let e: JetEvent;
