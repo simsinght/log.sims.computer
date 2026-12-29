@@ -67,7 +67,7 @@ console.log("checkpoint worker: falls back when the worker dies");
   // is dropped and SQLite's own automatic checkpoint comes back.
   const logs: string[] = [];
   const bad = new DatabaseSync(":memory:");
-  const ck2 = createCheckpointer(bad, path.join(dir, "nope", "missing.sqlite"), { log: (m) => logs.push(m) });
+  const ck2 = createCheckpointer(bad, path.join(dir, "nope", "missing.sqlite"), { log: (m) => logs.push(m), warmBytes: 1 << 20 });
   for (let i = 0; i < 6 && ck2.state().active; i++) {
     ck2.noteCommit();
     await new Promise((r) => setTimeout(r, 150));
@@ -75,6 +75,7 @@ console.log("checkpoint worker: falls back when the worker dies");
   const auto = (bad.prepare("PRAGMA wal_autocheckpoint").get() as { wal_autocheckpoint: number }).wal_autocheckpoint;
   check("a worker that can't open the file: automatic checkpoint back on", !ck2.state().active && auto === 1000, { state: ck2.state(), auto, logs });
   check("logged once, without the path", logs.length === 1 && !logs[0].includes(dir), logs);
+  check("no warm-up read when the worker fell back", ck2.state().warmed === null);
   ck2.close();
   bad.close();
 }
@@ -93,6 +94,12 @@ console.log("checkpoint worker: warms the file once, off the thread");
   await ck.idle();
   const w = ck.state().warmed;
   check("the worker read the file through before its first checkpoint", w !== null && w.bytes >= fs.statSync(file).size, w);
+  for (let i = 0; i < 3; i++) {
+    db.exec("INSERT INTO t VALUES ('again')");
+    ck.noteCommit();
+    await ck.idle();
+  }
+  check("read once per worker (later checkpoints don't read again)", ck.state().warmed === w);
   ck.close();
   db.close();
 }
