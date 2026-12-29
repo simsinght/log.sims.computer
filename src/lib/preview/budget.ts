@@ -18,10 +18,19 @@ import { createTokenBuckets } from "../tiers/bucket.ts";
 
 export const LOOKUP_BURST = 30;
 export const LOOKUPS_PER_MIN = 60;
-export const RENDER_BURST = 10;
-export const RENDERS_PER_MIN = 30;
-export const IP_BURST = 4;
-export const IP_RENDERS_PER_MIN = 6;
+// Cold renders run on the main thread (satori + resvg, then the JPEG
+// encode): ~215 ms of blocked event loop each on a recent laptop, ~3 s on
+// the production server. These bound what an unauthenticated caller can
+// make the server spend: at most 3 back to back (~10 s there, in pieces of
+// at most ~2.7 s: ./card.tsx yields between render and encode), then 4 a
+// minute, ~13 s a minute (~21%) sustained. It was 10 / 30 a minute, i.e. a
+// loop blocked back to back without end. A share is one render (the crawlers
+// behind it hit the disk cache); a refused one gets the default card for 5
+// minutes. A worker thread would lift this (docs/link-previews.md).
+export const RENDER_BURST = 3;
+export const RENDERS_PER_MIN = 4;
+export const IP_BURST = 2;
+export const IP_RENDERS_PER_MIN = 2;
 export const QUEUE_MAX = 3;
 export const QUEUE_WAIT_MS = 8_000;
 // Past this many distinct IPs holding a part-spent bucket, new IPs are

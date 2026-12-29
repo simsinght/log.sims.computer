@@ -425,12 +425,18 @@ function PosterBackdrop({ images, colors }: { images: string[]; colors: Rgb[] | 
   );
 }
 
+/** One turn of the event loop (setImmediate), so queued I/O and requests run. */
+function yieldToLoop(): Promise<void> {
+  return new Promise((r) => setImmediate(r));
+}
+
 /** The card as JPEG bytes. Throws on a render failure. */
 export async function renderCard(cardInput: CardInput): Promise<Uint8Array> {
   const { font, mark } = loadAssets();
   // A profile's tinted backdrop; when it can't be had, the dark card.
   const images = cardInput.layout === "avatar" ? (cardInput.backdrop ?? []) : [];
   const colors = images.length ? await posterColors(images, font).catch(() => null) : null;
+  if (images.length) await yieldToLoop(); // a small render of its own before the card's
   const backdrop = images.length ? <PosterBackdrop images={images} colors={colors} /> : null;
   const input = backdrop ? cardInput : { ...cardInput, backdrop: [] };
   const element =
@@ -453,5 +459,8 @@ export async function renderCard(cardInput: CardInput): Promise<Uint8Array> {
     },
   );
   const png = new Uint8Array(await res.arrayBuffer());
+  // The render and the encode are each one long synchronous stretch; let
+  // waiting requests run between them (~2.7 s and ~0.6 s on the server).
+  await yieldToLoop();
   return encodeJpeg(decodePng(png), JPEG_QUALITY);
 }
