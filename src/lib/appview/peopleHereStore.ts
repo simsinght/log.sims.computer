@@ -50,8 +50,114 @@ function scope(alias: string, where: { season?: number; episode?: number }): { s
   return { sql: parts.map((p) => ` AND ${p}`).join(""), args };
 }
 
+/** One note by an author, without its text (someone's profile: their Notes row and list). */
+export interface AuthorNoteKey {
+  rkey: string;
+  tmdbId: number;
+  season: number;
+  episode: number;
+  // The log's watch time (ms; a friends note whose log the index doesn't
+  // hold: the note's own updated time).
+  watchedMs: number;
+  // The log's own watchedAt when the index holds the record, else null.
+  watchedAt: string | null;
+  precision: string | null;
+  home: "public" | "friends";
+}
+
 export function peopleHereStore(q: Q) {
   return {
+    /**
+     * Every note by `author` that someone else may see, without the text
+     * (someone's profile: the Notes row's count and their notes list),
+     * TV episode logs only, unordered. The same public sources and rule as
+     * publicNotesHere (the Notes sections' All and Following): the public
+     * diary of an account indexed here (routing 'public', backfill
+     * complete), else its recent public logs in network_logs. With
+     * `friendsFor` (a viewer whose sign-in reads friends spaces), also the
+     * author's friends-only notes when that viewer is their CURRENT tvlog
+     * mutual (checked in the query, as friendNotesForViewer), and only while
+     * the log exists when the author's index is complete. Never a private
+     * note (the private-notes table is not read), never a diary kept in a space.
+     */
+    notesByAuthor(author: string, friendsFor: string | null): AuthorNoteKey[] {
+      type Pub = { rkey: string; tmdb_id: string | number; season: number; episode: number; watched_ms: number; watched_at: string | null; watched_precision: string | null };
+      const indexed = q(
+        `SELECT rkey, tmdb_id, season, episode, watched_ms, watched_at, watched_precision FROM watches
+          WHERE did = ? AND has_note = 1 AND note IS NOT NULL AND TRIM(note) != '' AND media_type = 'tv'
+            AND season IS NOT NULL AND episode IS NOT NULL AND did IN (${PUBLIC_INDEXED})`,
+      ).all(author) as Pub[];
+      const network = q(
+        `SELECT rkey, tmdb_id, season, episode, watched_ms, NULL AS watched_at, watched_precision FROM network_logs
+          WHERE did = ? AND note IS NOT NULL AND TRIM(note) != '' AND did NOT IN (${PUBLIC_INDEXED})`,
+      ).all(author) as Pub[];
+      const out = new Map<string, AuthorNoteKey>();
+      for (const r of [...indexed, ...network]) {
+        out.set(r.rkey, {
+          rkey: r.rkey,
+          tmdbId: Number(r.tmdb_id),
+          season: r.season,
+          episode: r.episode,
+          watchedMs: r.watched_ms,
+          watchedAt: r.watched_at,
+          precision: r.watched_precision,
+          home: "public",
+        });
+      }
+      if (friendsFor && friendsFor !== author) {
+        const friends = q(
+          `SELECT f.rkey, f.tmdb_id, f.season, f.episode, f.updated_ms,
+                  w.rkey AS w_rkey, w.media_type, w.watched_ms, w.watched_at, w.watched_precision,
+                  (SELECT backfill_state FROM accounts WHERE did = f.did) AS backfill
+             FROM friend_notes f LEFT JOIN watches w ON w.did = f.did AND w.rkey = f.rkey
+            WHERE f.did = ?1 AND f.season IS NOT NULL AND f.episode IS NOT NULL
+              AND EXISTS (SELECT 1 FROM tv_follows a JOIN tv_follows b ON b.did = a.subject AND b.subject = a.did
+                          WHERE a.did = ?2 AND a.subject = ?1)`,
+        ).all(author, friendsFor) as {
+          rkey: string; tmdb_id: string; season: number; episode: number; updated_ms: number;
+          w_rkey: string | null; media_type: string | null; watched_ms: number | null; watched_at: string | null; watched_precision: string | null;
+          backfill: string | null;
+        }[];
+        for (const r of friends) {
+          // The log is gone (the author's index is complete and lacks it), or isn't TV.
+          if (r.w_rkey === null && r.backfill === "complete") continue;
+          if (r.media_type !== null && r.media_type !== "tv") continue;
+          // A log has one home; a friends note wins over a stray public copy (as everywhere).
+          out.set(r.rkey, {
+            rkey: r.rkey,
+            tmdbId: Number(r.tmdb_id),
+            season: r.season,
+            episode: r.episode,
+            watchedMs: r.watched_ms ?? r.updated_ms,
+            watchedAt: r.watched_at,
+            precision: r.watched_precision,
+            home: "friends",
+          });
+        }
+      }
+      return [...out.values()];
+    },
+
+    /** The public note text of these logs of `author` (the sources of notesByAuthor), rkey → text. */
+    publicNoteTexts(author: string, rkeys: readonly string[]): Map<string, string> {
+      const out = new Map<string, string>();
+      if (rkeys.length === 0) return out;
+      const w = q(
+        `SELECT note FROM watches WHERE did = ? AND rkey = ? AND has_note = 1 AND did IN (${PUBLIC_INDEXED})`,
+      );
+      const n = q(`SELECT note FROM network_logs WHERE did = ? AND rkey = ? AND did NOT IN (${PUBLIC_INDEXED})`);
+      for (const rkey of rkeys) {
+        const r = (w.get(author, rkey) ?? n.get(author, rkey)) as { note: string | null } | undefined;
+        if (r && typeof r.note === "string" && r.note.trim()) out.set(rkey, r.note);
+      }
+      return out;
+    },
+
+    /** Whether `author` has any friends-only notes in the index (metadata; no text). */
+    hasFriendNotes(author: string): boolean {
+      return q("SELECT 1 FROM friend_notes WHERE did = ? LIMIT 1").get(author) !== undefined;
+    },
+
     /**
      * Public notes on this show / season / episode, newest watch first, at
      * most `limit`: by everyone the index knows (`audience` "all"), or by

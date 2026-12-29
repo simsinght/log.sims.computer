@@ -4,6 +4,7 @@ import { NoteHead } from "@/components/NotePage";
 import ProfileHeader, { profilePageClass } from "@/components/ProfileHeader";
 import FollowCounts from "@/components/FollowCounts";
 import ListTile from "@/components/ListTile";
+import ProfileNotesRow from "@/components/ProfileNotesRow";
 import { CardRow, CardRowItem, FavoritesSection, RecentRow } from "@/components/ProfileRows";
 import { sectionHeading } from "@/components/ui/headings";
 import { initials } from "@/lib/format";
@@ -139,6 +140,8 @@ export function PublicProfileView({ profile, path }: { profile: PublicProfile; p
           </CardRow>
         </section>
       )}
+      {/* Their public notes; the list itself is for signed-in visitors (the tap signs in first, as Favorites' "See all"). */}
+      <ProfileNotesRow count={profile.notes} href={`${profileHref(canonical)}/notes`} />
       <SignInLine path={path} text={`Follow ${actor.name} and keep your own TV log.`} />
     </div>
   );

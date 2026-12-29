@@ -1,5 +1,4 @@
 import { Suspense } from "react";
-import Link from "next/link";
 import type { Agent } from "@atproto/api";
 import { requireAgent } from "@/lib/requireAuth";
 import { getSession, type AppSession } from "@/lib/session";
@@ -24,7 +23,7 @@ import {
 } from "@/components/ProfileRows";
 import { ownDisplayName } from "@/lib/displayNameServer";
 import { ownNotesCount } from "@/lib/ownNotes";
-import { ChevronRightIcon } from "@/components/ui/icons/ChevronRightIcon";
+import ProfileNotesRow from "@/components/ProfileNotesRow";
 import ProfileHeader, { profilePageClass } from "@/components/ProfileHeader";
 import FollowCounts from "@/components/FollowCounts";
 import { followersOf, ownFollowing } from "@/lib/social/follow";
@@ -131,20 +130,7 @@ async function Notes({ agent, session }: { agent: Agent & { did: string }; sessi
   } catch (err) {
     console.error("[profile] notes count failed; rendering none", errFields(err));
   }
-  if (count === 0) return null;
-  return (
-    <Link
-      href="/profile/notes"
-      prefetch={false}
-      className="mb-20 mt-8 flex min-h-11 items-center justify-between border-y border-gray-800/70 py-1 text-sm font-medium text-gray-200 transition-colors hover:text-white"
-    >
-      Notes
-      <span className="flex items-center gap-1.5 text-gray-500">
-        <span className="tabular-nums">{count}</span>
-        <ChevronRightIcon className="h-4 w-4" />
-      </span>
-    </Link>
-  );
+  return <ProfileNotesRow count={count} href="/profile/notes" />;
 }
 
 // "Following 3 · Followers 2" right under the handle (the header's counts
