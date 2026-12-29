@@ -46,6 +46,7 @@ import { WATCH } from "./derive.ts";
 import { count, msStart, peak, type TxKind } from "../metrics/counters.ts";
 import type { Tx } from "./storeRows.ts";
 import { createCheckpointer, type Checkpointer } from "../sqliteCheckpointer.ts";
+import { TABLE_COUNT_SQL, type TableCounts } from "./recordsStore.ts";
 import { accountsStore } from "./accountsStore.ts";
 import { favoritesStore } from "./favoritesStore.ts";
 import { followsStore } from "./followsStore.ts";
@@ -590,6 +591,10 @@ export type Store = ReturnType<typeof openStore>;
  * Opens (creating 0600 if needed) and migrates the database at `file`.
  * Throws on any failure; the caller decides to run without an appview.
  */
+// How much of the file the checkpoint worker reads once at open, to warm the
+// OS page cache off the event loop (production's file: ~36 MB).
+const WARM_BYTES = 256 * 1024 * 1024;
+
 export function openStore(file: string) {
   const { DatabaseSync } = loadSqlite();
   if (file !== ":memory:") {
@@ -620,7 +625,7 @@ export function openStore(file: string) {
   const ckpt =
     file === ":memory:"
       ? null
-      : createCheckpointer(db, file, { peakName: "appview.checkpointMaxMs", log: (m, f) => console.warn(`[appview] ${m}`, f ?? {}) });
+      : createCheckpointer(db, file, { peakName: "appview.checkpointMaxMs", warmBytes: WARM_BYTES, warmPeakName: "appview.warmMs", log: (m, f) => console.warn(`[appview] ${m}`, f ?? {}) });
   return makeStore(db, file, ckpt);
 }
 
@@ -665,6 +670,9 @@ function makeStore(db: DatabaseSync, file: string, ckpt: Checkpointer | null = n
   // Not persisted: a new process starts every account at 0 with empty caches.
   const generations = new Map<string, number>();
   const bump = (did: string) => generations.set(did, (generations.get(did) ?? 0) + 1);
+
+  let lastCounts: TableCounts | null = null;
+  let countsInFlight: Promise<void> | null = null;
 
   let depth = 0;
   function tx<T>(fn: () => T, kind: TxKind = "other"): T {
@@ -745,6 +753,25 @@ function makeStore(db: DatabaseSync, file: string, ckpt: Checkpointer | null = n
     close(): void {
       ckpt?.close();
       db.close();
+    },
+
+    /**
+     * The main tables' row counts for the metrics, without scanning them on
+     * this thread: the checkpoint worker counts (a full scan of records is
+     * ~5 ms here, ~100 ms on the production server, every sample), and this
+     * answers the last result and asks for the next. Null until the first
+     * one lands. Without the worker, counted here.
+     */
+    tableCountsSoon(): TableCounts | null {
+      if (!ckpt?.state().active) return this.tableCounts();
+      if (!countsInFlight) {
+        const keys = Object.keys(TABLE_COUNT_SQL) as (keyof TableCounts)[];
+        countsInFlight = ckpt.counts(keys.map((k) => TABLE_COUNT_SQL[k])).then((v) => {
+          countsInFlight = null;
+          if (v) lastCounts = Object.fromEntries(keys.map((k, i) => [k, v[i]])) as TableCounts;
+        });
+      }
+      return lastCounts;
     },
 
     /** Resolves when no WAL checkpoint is running or due (checks). */

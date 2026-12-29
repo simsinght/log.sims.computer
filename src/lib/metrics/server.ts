@@ -92,7 +92,9 @@ function appGauges(): Record<string, number | null | undefined> {
     if (!store) return;
     out.dbMb = fileMb(store.file);
     out.dbWalMb = fileMb(`${store.file}-wal`) ?? 0;
-    const rows = store.tableCounts();
+    // Counted by the checkpoint worker: the last result (none yet: left out).
+    const rows = store.tableCountsSoon();
+    if (!rows) return;
     out["rows.accounts"] = rows.accounts;
     out["rows.records"] = rows.records;
     out["rows.watches"] = rows.watches;

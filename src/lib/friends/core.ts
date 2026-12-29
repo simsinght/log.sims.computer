@@ -548,12 +548,30 @@ export function createFriends(deps: FriendsDeps) {
     const t = now();
     if (stopped || t - housekeptAt < L.housekeepEveryMs) return;
     housekeptAt = t;
+    // After the caller (a socket message, a page's Activity row) is done,
+    // and the prune a statement at a time with a yield between: the first
+    // run after a start reads cold pages (production: one 125 ms
+    // transaction in the message handler that triggered it).
     flushCursor();
-    prune();
-    void discover();
-    void kickCatchups();
+    // Its queries are small, and the row being drawn joins the profile batch it starts.
     refreshDirectory();
+    housekeeping = new Promise<void>((resolve) =>
+      setImmediate(() => {
+        if (stopped) return resolve();
+        void pruneInSteps()
+          .then(() => {
+            if (stopped) return;
+            void discover();
+            void kickCatchups();
+          })
+          .finally(() => {
+            housekeeping = null;
+            resolve();
+          });
+      }),
+    );
   }
+  let housekeeping: Promise<void> | null = null;
 
   let catchupLoop: Promise<void> | null = null;
 
@@ -670,10 +688,29 @@ export function createFriends(deps: FriendsDeps) {
   }
 
   /** Retention: old rows, rows past each account's cap, forgotten viewers' follow lists, orphan profiles. */
+  /** Retention at once, in one transaction (the checks; housekeeping uses pruneInSteps). */
   function prune(): void {
     try {
       const t = now();
       const rows = store.pruneNetwork(t - RETENTION_MS, PER_ACCOUNT_CAP);
+      const caches = store.pruneFriendsCaches(t - L.followsKeepMs, t - 7 * L.profileTtlMs);
+      if (rows || caches.followLists || caches.profiles) {
+        log("info", "pruned", { rows, followLists: caches.followLists, profiles: caches.profiles });
+      }
+    } catch (err) {
+      log("warn", "prune failed", { error: errCode(err) });
+    }
+  }
+
+  /** The same retention, a statement per transaction with a yield between. */
+  async function pruneInSteps(): Promise<void> {
+    try {
+      const t = now();
+      let rows = 0;
+      for (const step of store.pruneNetworkSteps(t - RETENTION_MS, PER_ACCOUNT_CAP)) {
+        rows += step();
+        await new Promise<void>((r) => setImmediate(r));
+      }
       const caches = store.pruneFriendsCaches(t - L.followsKeepMs, t - 7 * L.profileTtlMs);
       if (rows || caches.followLists || caches.profiles) {
         log("info", "pruned", { rows, followLists: caches.followLists, profiles: caches.profiles });
@@ -1223,7 +1260,7 @@ export function createFriends(deps: FriendsDeps) {
     /** Tests: wait for the background queues to drain. */
     async settle(): Promise<void> {
       for (let i = 0; i < 50; i++) {
-        const pending = [catchupLoop, profileLoop, tvNameLoop, ...followsInflight.values()].filter(Boolean);
+        const pending = [housekeeping, catchupLoop, profileLoop, tvNameLoop, ...followsInflight.values()].filter(Boolean);
         if (pending.length === 0) return;
         await Promise.all(pending);
       }

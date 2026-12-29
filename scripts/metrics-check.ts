@@ -336,6 +336,12 @@ console.log("summary digest");
 // --- 5b. stalls and peaks: what made today's stall visible ---------------------------
 
 console.log("stalls and peaks: event-loop max, per-group slow responses, write-tx peak");
+/** The current peaks without starting them again. */
+function takePeaksPeek(): Record<string, number> {
+  const p = takePeaks();
+  for (const [k, v] of Object.entries(p)) peak(k as Parameters<typeof peak>[0], v);
+  return p;
+}
 {
   resetCounters();
   // A wall-clock start (Date.now()) is refused, not added as a huge negative.
@@ -359,6 +365,9 @@ console.log("stalls and peaks: event-loop max, per-group slow responses, write-t
   check("http: slow counted per group", t["http.pages.slow"] === 1 && t["http.image.slow"] === 1 && t["http.og.slow"] === 1, t);
   check("http: og 5xx counted", t["http.og.errors"] === 1 && t["http.og.requests"] === 1);
   check("http: a response without a start is counted, not timed", t["http.next_static.requests"] === 1 && t["http.next_static.ms"] === 0);
+  check("http: the first response per group is kept once", takePeaksPeek()["http.pages.firstMs"] === 120 && takePeaksPeek()["http.og.firstMs"] === 3100, takePeaksPeek());
+  peak("startup.appviewMs", 12);
+  peak("jetstream.handleMaxMs", 67);
   peak("appview.writeTxMaxMs", 40);
   peak("appview.writeTxMaxMs", 2600);
   peak("appview.writeTxMaxMs", 10);
@@ -382,6 +391,7 @@ console.log("stalls and peaks: event-loop max, per-group slow responses, write-t
   const s1 = sampler.tick();
   check("sample: per-group max as gauges", s1?.g["http.pages.maxMs"] === 1800 && s1?.g["http.og.maxMs"] === 3100 && s1?.g["http.image.maxMs"] === 1400, s1?.g);
   check("sample: longest write tx", s1?.g["appview.writeTxMaxMs"] === 2600, s1?.g);
+  check("sample: startup step and handler peaks", s1?.g["startup.appviewMs"] === 12 && s1?.g["jetstream.handleMaxMs"] === 67, s1?.g);
   check("sample: picker jobs, step time and longest step", s1?.d["backdrop.jobs"] === 2 && s1?.d["backdrop.stepMs"] === 3000 && s1?.g["backdrop.stepMaxMs"] === 310, { d: s1?.d, g: s1?.g });
   check("sample: a stall over 250 ms counted in this sample", s1?.d["metrics.eventLoopStalls"] === 1, s1?.d);
   check("sample: slow deltas", s1?.d["http.pages.slow"] === 1 && s1?.d["http.og.slow"] === 1, s1?.d);
@@ -389,6 +399,9 @@ console.log("stalls and peaks: event-loop max, per-group slow responses, write-t
   clock += 5 * MINUTE;
   elMax = 20;
   const s2 = sampler.tick();
+  recordHttp("/show/9", 200, 50);
+  check("http: a later first response of a group already seen is not kept", !("http.pages.firstMs" in takePeaksPeek()));
+  takePeaks();
   check("peaks start again after a sample", s2 !== null && !("http.pages.maxMs" in s2.g) && !("appview.writeTxMaxMs" in s2.g), s2?.g);
   check("no stall: not counted", s2 !== null && !("metrics.eventLoopStalls" in s2.d), s2?.d);
   check("takePeaks empty after the sample", Object.keys(takePeaks()).length === 0);

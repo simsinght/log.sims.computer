@@ -35,7 +35,38 @@ const db = new DatabaseSync(workerData.file);
 db.exec("PRAGMA busy_timeout = 250");
 db.exec("PRAGMA wal_autocheckpoint = 0");
 const closed = new Int32Array(workerData.closed);
+// Read the database file through once, so the OS has its pages in memory
+// before the app's first queries need them (after a restart on a small
+// server they are often gone, and each cold page is a disk read inside a
+// synchronous call on the event loop). Off the app's thread; best effort.
+if (workerData.warmBytes > 0) {
+  const fs = require("node:fs");
+  const t = performance.now();
+  let read = 0;
+  try {
+    for (const f of [workerData.file, workerData.file + "-wal"]) {
+      let fd;
+      try { fd = fs.openSync(f, "r"); } catch { continue; }
+      const buf = Buffer.allocUnsafe(1 << 20);
+      try {
+        let n;
+        while (read < workerData.warmBytes && (n = fs.readSync(fd, buf, 0, buf.length, null)) > 0) read += n;
+      } finally { fs.closeSync(fd); }
+    }
+  } catch {}
+  parentPort.postMessage({ warm: true, ms: performance.now() - t, bytes: read });
+}
 parentPort.on("message", (m) => {
+  if (m && typeof m === "object" && Array.isArray(m.counts)) {
+    // Row counts for the metrics, read here rather than on the app's thread.
+    try {
+      const out = m.counts.map((sql) => Number(db.prepare(sql).get().n));
+      parentPort.postMessage({ countsReply: m.id, counts: out });
+    } catch (e) {
+      parentPort.postMessage({ countsReply: m.id, counts: null });
+    }
+    return;
+  }
   if (m === "close") {
     try { db.close(); } catch {}
     Atomics.store(closed, 0, 1);
@@ -58,10 +89,12 @@ const DEFAULT_AUTOCHECKPOINT = 1000;
 export interface Checkpointer {
   /** A write transaction committed on the app's connection. Never throws. */
   noteCommit(): void;
+  /** `SELECT COUNT(*) AS n …` statements run on the worker's connection (null: no worker, or failed). */
+  counts(sqls: string[]): Promise<number[] | null>;
   /** Resolves when no checkpoint is running or due (tests, close). */
   idle(): Promise<void>;
   /** Checkpoints running or done, failures, and whether the worker is in use. */
-  state(): { running: boolean; runs: number; failures: number; active: boolean };
+  state(): { running: boolean; runs: number; failures: number; active: boolean; warmed: { ms: number; bytes: number } | null };
   /** Stops the worker (after the running checkpoint). */
   close(): void;
 }
@@ -69,7 +102,13 @@ export interface Checkpointer {
 export function createCheckpointer(
   db: DatabaseSync,
   file: string,
-  opts: { peakName?: PeakName; log?: (msg: string, fields?: Record<string, unknown>) => void } = {},
+  opts: {
+    peakName?: PeakName;
+    /** Read up to this many bytes of the file (and its WAL) once, off the thread, to warm the OS cache. */
+    warmBytes?: number;
+    warmPeakName?: PeakName;
+    log?: (msg: string, fields?: Record<string, unknown>) => void;
+  } = {},
 ): Checkpointer {
   const log = opts.log ?? (() => {});
   let worker: Worker | null = null;
@@ -77,6 +116,9 @@ export function createCheckpointer(
   let due = false;
   let runs = 0;
   let failures = 0;
+  let warmed: { ms: number; bytes: number } | null = null;
+  const countWaiters = new Map<number, (v: number[] | null) => void>();
+  let countSeq = 0;
   let waiters: (() => void)[] = [];
   // Set by the worker once its connection is closed (see close()).
   const closedFlag = new Int32Array(new SharedArrayBuffer(4));
@@ -93,14 +135,27 @@ export function createCheckpointer(
       // the connection is gone
     }
     log("checkpoint worker off; SQLite checkpoints on its own again", { why });
+    for (const r of countWaiters.values()) r(null);
+    countWaiters.clear();
     void w.terminate().catch(() => {});
     for (const f of waiters.splice(0)) f();
   };
 
   try {
-    worker = new Worker(WORKER_SRC, { eval: true, workerData: { file, closed: closedFlag.buffer } });
+    worker = new Worker(WORKER_SRC, { eval: true, workerData: { file, closed: closedFlag.buffer, warmBytes: opts.warmBytes ?? 0 } });
     db.exec("PRAGMA wal_autocheckpoint = 0");
-    worker.on("message", (m: { ok: boolean; ms: number; error?: string }) => {
+    worker.on("message", (m: { ok: boolean; ms: number; error?: string; warm?: boolean; bytes?: number; countsReply?: number; counts?: number[] | null }) => {
+      if (m.countsReply !== undefined) {
+        const r = countWaiters.get(m.countsReply);
+        countWaiters.delete(m.countsReply);
+        r?.(m.counts ?? null);
+        return;
+      }
+      if (m.warm) {
+        warmed = { ms: m.ms, bytes: m.bytes ?? 0 };
+        if (opts.warmPeakName) peak(opts.warmPeakName, m.ms);
+        return;
+      }
       running = false;
       runs++;
       if (opts.peakName) peak(opts.peakName, m.ms);
@@ -138,6 +193,12 @@ export function createCheckpointer(
       if (running) due = true;
       else start();
     },
+    counts(sqls: string[]): Promise<number[] | null> {
+      if (!worker) return Promise.resolve(null);
+      const id = ++countSeq;
+      worker.postMessage({ counts: sqls, id });
+      return new Promise((r) => countWaiters.set(id, r));
+    },
     idle() {
       if (!running && !due) return Promise.resolve();
       // Someone waits on it: keep the process alive until it ends.
@@ -151,7 +212,7 @@ export function createCheckpointer(
       );
     },
     state() {
-      return { running, runs, failures, active: worker !== null };
+      return { running, runs, failures, active: worker !== null, warmed };
     },
     close() {
       const w = worker;

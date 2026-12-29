@@ -45,6 +45,20 @@ export interface StagedRecord {
 
 export type ApplyResult = "inserted" | "updated" | "unchanged" | "skipped";
 
+/** The main tables' row counts (metrics gauges), as statements another connection can run too. */
+export const TABLE_COUNT_SQL = {
+  accounts: "SELECT COUNT(*) AS n FROM accounts",
+  records: "SELECT COUNT(*) AS n FROM records",
+  watches: "SELECT COUNT(*) AS n FROM watches",
+  listItems: "SELECT COUNT(*) AS n FROM list_items",
+  lists: "SELECT COUNT(*) AS n FROM lists",
+  privateNotes: "SELECT COUNT(*) AS n FROM private_notes",
+  favorites: "SELECT COUNT(*) AS n FROM favorites",
+  follows: "SELECT COUNT(*) AS n FROM tv_follows",
+  ratings: "SELECT COUNT(*) AS n FROM ratings",
+} as const;
+export type TableCounts = Record<keyof typeof TABLE_COUNT_SQL, number>;
+
 export type CommitCounts = { inserted: number; updated: number; unchanged: number; deleted: number };
 
 /**
@@ -476,19 +490,10 @@ export function recordsStore(q: Q, tx: Tx, bump: (did: string) => void) {
     // --- diagnostics -------------------------------------------------------
 
     /** Row counts of the main tables, for the resource metrics (src/lib/metrics). */
-    tableCounts(): Record<"accounts" | "records" | "watches" | "listItems" | "lists" | "privateNotes" | "favorites" | "follows" | "ratings", number> {
-      const n = (sql: string) => countOf(q(sql).get());
-      return {
-        accounts: n("SELECT COUNT(*) AS n FROM accounts"),
-        records: n("SELECT COUNT(*) AS n FROM records"),
-        watches: n("SELECT COUNT(*) AS n FROM watches"),
-        listItems: n("SELECT COUNT(*) AS n FROM list_items"),
-        lists: n("SELECT COUNT(*) AS n FROM lists"),
-        privateNotes: n("SELECT COUNT(*) AS n FROM private_notes"),
-        favorites: n("SELECT COUNT(*) AS n FROM favorites"),
-        follows: n("SELECT COUNT(*) AS n FROM tv_follows"),
-        ratings: n("SELECT COUNT(*) AS n FROM ratings"),
-      };
+    tableCounts(): TableCounts {
+      const out = {} as TableCounts;
+      for (const [k, sql] of Object.entries(TABLE_COUNT_SQL)) out[k as keyof TableCounts] = countOf(q(sql).get());
+      return out;
     },
 
     recordCounts(did: string): Record<string, number> {

@@ -107,6 +107,17 @@ export function createProcessGauges() {
       }
       return out;
     },
+    /**
+     * The longest event-loop delay so far (ms, the resolution subtracted),
+     * and the histogram started again: the server's start is reported apart
+     * (startup.loopMaxMs, instrumentation.ts) from serving (elMaxMs).
+     */
+    resetLoop(): number | null {
+      if (!histogram || histogram.count === 0) return null;
+      const max = Math.max(0, histogram.max / 1e6 - EL_RESOLUTION_MS);
+      histogram.reset();
+      return max;
+    },
     stop(): void {
       histogram?.disable();
       gcObserver?.disconnect();
@@ -217,6 +228,10 @@ export function createSampler(opts: SamplerOptions) {
       if (timer || opts.timer === false) return;
       timer = setInterval(tick, intervalMs);
       timer.unref?.();
+    },
+    /** See createProcessGauges().resetLoop. */
+    resetLoop(): number | null {
+      return proc?.resetLoop() ?? null;
     },
     stop(): void {
       if (timer) clearInterval(timer);

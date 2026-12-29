@@ -34,6 +34,14 @@ export type HttpGroup = (typeof HTTP_GROUPS)[number];
 export const TX_KINDS = ["live", "stage", "commit", "network", "social", "popfeed", "friends", "suggestions", "members", "discover", "meta", "notes", "other"] as const;
 export type TxKind = (typeof TX_KINDS)[number];
 
+/** The server start's steps (src/instrumentation.ts), timed once each. */
+// `firstTurn`: from the end of register() to the event loop's first check
+// phase (most of Next's preloading of every route's modules happens in it).
+// `middleware`: loading the middleware module ahead of the first request.
+// `loopMax`: the longest event-loop block from the metrics' start to then.
+export const STARTUP_PHASES = ["session", "friendsNotes", "appview", "friends", "tmdbCache", "metrics", "tiers", "imports", "register", "firstTurn", "middleware", "loopMax"] as const;
+export type StartupPhase = (typeof STARTUP_PHASES)[number];
+
 export const TMDB_KINDS = ["show", "season", "episode", "credits", "person", "movie", "search", "trending", "recommendations", "import", "other"] as const;
 export type TmdbKind = (typeof TMDB_KINDS)[number];
 
@@ -367,6 +375,13 @@ export const PEAKS = [
   "appview.checkpointMaxMs", // the longest WAL checkpoint (in the checkpoint worker, off the event loop)
   "tmdbCache.writeMaxMs", // the longest TMDB disk-cache write (on the event loop)
   "tmdbCache.checkpointMaxMs", // ... and its longest WAL checkpoint (worker)
+  "appview.warmMs", // the worker's one read of appview.sqlite at open (off the event loop)
+  "jetstream.handleMaxMs", // the longest synchronous handling of one Jetstream message
+  "network.handleMaxMs", // ... of one network-socket message (the Activity row)
+  // The first response per HTTP group after a start (route modules load then).
+  ...HTTP_GROUPS.map((g) => `http.${g}.firstMs` as const),
+  // Startup (src/instrumentation.ts): each start step's synchronous ms, once.
+  ...STARTUP_PHASES.map((p) => `startup.${p}Ms` as const),
   "backdrop.stepMaxMs", // the longest single step of the backdrop maths (it holds the event loop)
 ] as const;
 export type PeakName = (typeof PEAKS)[number];
@@ -392,6 +407,10 @@ export function takePeaks(): Record<string, number> {
     delete b[k];
   }
   return out;
+}
+
+function firstSeen(): Set<string> {
+  return singleton("__tvlogHttpFirstSeen", () => new Set<string>());
 }
 
 /** HTTP responses slower than this are counted in `http.<group>.slow`. */
@@ -448,6 +467,11 @@ export function recordHttp(url: string, statusCode: number, ms: number | undefin
   if (statusCode >= 500) count(`http.${grp}.errors`);
   if (ms === undefined) return;
   count(`http.${grp}.ms`, ms);
+  const seen = firstSeen();
+  if (!seen.has(grp)) {
+    seen.add(grp);
+    peak(`http.${grp}.firstMs`, ms);
+  }
   peak(`http.${grp}.maxMs`, ms);
   if (ms > SLOW_HTTP_MS) count(`http.${grp}.slow`);
 }

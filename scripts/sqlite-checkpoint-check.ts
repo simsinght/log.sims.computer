@@ -79,6 +79,24 @@ console.log("checkpoint worker: falls back when the worker dies");
   bad.close();
 }
 
+console.log("checkpoint worker: warms the file once, off the thread");
+{
+  const file = path.join(dir, "w.sqlite");
+  const db = new DatabaseSync(file);
+  db.exec("PRAGMA journal_mode = WAL; CREATE TABLE t (v TEXT)");
+  db.exec("BEGIN");
+  const ins = db.prepare("INSERT INTO t VALUES (?)");
+  for (let i = 0; i < 2000; i++) ins.run("z".repeat(1000));
+  db.exec("COMMIT");
+  const ck = createCheckpointer(db, file, { warmBytes: 64 * 1024 * 1024 });
+  ck.noteCommit();
+  await ck.idle();
+  const w = ck.state().warmed;
+  check("the worker read the file through before its first checkpoint", w !== null && w.bytes >= fs.statSync(file).size, w);
+  ck.close();
+  db.close();
+}
+
 console.log("checkpoint worker: never keeps the process alive");
 {
   const probe = `
@@ -125,6 +143,10 @@ console.log("appview store: transaction kinds, commit and checkpoint peaks");
     return performance.now() - t < 50;
   })());
   check("rows indexed", s.derivedCounts(DID).watches === 901);
+  const first = s.tableCountsSoon();
+  for (let i = 0; i < 40 && !s.tableCountsSoon(); i++) await new Promise((r) => setTimeout(r, 25));
+  const later = s.tableCountsSoon();
+  check("row counts come from the worker: none at first, then the counts", first === null && later?.records === 901 && later?.accounts === 1, { first, later });
   s.close();
 }
 

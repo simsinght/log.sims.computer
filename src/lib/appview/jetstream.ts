@@ -20,7 +20,7 @@
  * The only things sent are the protocol's filter (DIDs + collections) and a
  * cursor. Uses Node's global WebSocket (undici); no dependency.
  */
-import { addMsSince, count, type CounterName, msStart } from "../metrics/counters.ts";
+import { addMsSince, count, type CounterName, msStart, peak, type MsStart, type PeakName } from "../metrics/counters.ts";
 
 export interface JetCommit {
   did: string;
@@ -222,6 +222,13 @@ export function createJetstream(opts: JetstreamOptions) {
   const hosts = opts.hosts?.length ? opts.hosts : JETSTREAM_HOSTS;
   const log = opts.log ?? (() => {});
   const C = opts.counters ?? TRACKED_COUNTERS;
+  // One message's synchronous handling: its ms, and the longest per sample.
+  const handleMax: PeakName = C.handleMs.startsWith("network.") ? "network.handleMaxMs" : "jetstream.handleMaxMs";
+  const handled = (started: MsStart) => {
+    const ms = performance.now() - started;
+    addMsSince(C.handleMs, started);
+    peak(handleMax, ms);
+  };
   const didFilter = opts.dids;
   let ws: WebSocket | null = null;
   let hostIdx = 0;
@@ -323,7 +330,7 @@ export function createJetstream(opts: JetstreamOptions) {
         e = parseMessage(ev.data);
       } catch {
         count(C.unparseable);
-        addMsSince(C.handleMs, started);
+        handled(started);
         log("unparseable message dropped");
         return;
       }
@@ -344,7 +351,7 @@ export function createJetstream(opts: JetstreamOptions) {
           log("cursor save failed", { name: err instanceof Error ? err.name : "unknown" });
         }
       }
-      addMsSince(C.handleMs, started);
+      handled(started);
     };
     sock.onerror = () => {
       // onclose follows; handled there.

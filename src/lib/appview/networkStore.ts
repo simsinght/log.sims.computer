@@ -22,6 +22,45 @@ import { countOf, didsOf, type Q, type Tx } from "./storeRows.ts";
 const TRACKED = (col: string) => `EXISTS (SELECT 1 FROM follows f WHERE f.did = ${col})`;
 
 export function networkStore(q: Q, tx: Tx) {
+  // The retention statements (pruneNetwork), one function each.
+  function pruneSteps(minCreatedMs: number, cap: number): (() => number)[] {
+    return [
+      () => Number(q("DELETE FROM network_logs WHERE created_ms < ?").run(minCreatedMs).changes),
+      () => Number(q(`DELETE FROM network_logs WHERE NOT ${TRACKED("network_logs.did")}`).run().changes),
+      () => {
+        q(
+          `UPDATE network_accounts SET catchup_state = 'idle', catchup_attempts = 0
+           WHERE catchup_state != 'idle'
+             AND NOT ${TRACKED("network_accounts.did")}`,
+        ).run();
+        return 0;
+      },
+      () =>
+        Number(
+          q(
+            `DELETE FROM network_logs WHERE (did, rkey) IN (
+               SELECT did, rkey FROM (
+                 SELECT did, rkey, ROW_NUMBER() OVER (PARTITION BY did ORDER BY created_ms DESC, rkey DESC) AS rn
+                 FROM network_logs)
+               WHERE rn > ?)`,
+          ).run(cap).changes,
+        ),
+      // Favorites and Watchlist adds: the same window, tracking and cap (per kind).
+      () => Number(q("DELETE FROM network_events WHERE created_ms < ?").run(minCreatedMs).changes),
+      () => Number(q(`DELETE FROM network_events WHERE NOT ${TRACKED("network_events.did")}`).run().changes),
+      () =>
+        Number(
+          q(
+            `DELETE FROM network_events WHERE (did, collection, rkey) IN (
+               SELECT did, collection, rkey FROM (
+                 SELECT did, collection, rkey, ROW_NUMBER() OVER (PARTITION BY did, kind ORDER BY created_ms DESC, rkey DESC) AS rn
+                 FROM network_events)
+               WHERE rn > ?)`,
+          ).run(cap).changes,
+        ),
+    ];
+  }
+
   return {
     // --- accounts and their catch-ups -----------------------------------------
 
@@ -370,42 +409,16 @@ export function networkStore(q: Q, tx: Tx) {
      * idle, so a later follow catches it up again).
      */
     pruneNetwork(minCreatedMs: number, cap: number): number {
-      return tx(() => {
-        let n = Number(q("DELETE FROM network_logs WHERE created_ms < ?").run(minCreatedMs).changes);
-        n += Number(
-          q(
-            `DELETE FROM network_logs
-             WHERE NOT ${TRACKED("network_logs.did")}`,
-          ).run().changes,
-        );
-        q(
-          `UPDATE network_accounts SET catchup_state = 'idle', catchup_attempts = 0
-           WHERE catchup_state != 'idle'
-             AND NOT ${TRACKED("network_accounts.did")}`,
-        ).run();
-        n += Number(
-          q(
-            `DELETE FROM network_logs WHERE (did, rkey) IN (
-               SELECT did, rkey FROM (
-                 SELECT did, rkey, ROW_NUMBER() OVER (PARTITION BY did ORDER BY created_ms DESC, rkey DESC) AS rn
-                 FROM network_logs)
-               WHERE rn > ?)`,
-          ).run(cap).changes,
-        );
-        // Favorites and Watchlist adds: the same window, tracking and cap (per kind).
-        n += Number(q("DELETE FROM network_events WHERE created_ms < ?").run(minCreatedMs).changes);
-        n += Number(q(`DELETE FROM network_events WHERE NOT ${TRACKED("network_events.did")}`).run().changes);
-        n += Number(
-          q(
-            `DELETE FROM network_events WHERE (did, collection, rkey) IN (
-               SELECT did, collection, rkey FROM (
-                 SELECT did, collection, rkey, ROW_NUMBER() OVER (PARTITION BY did, kind ORDER BY created_ms DESC, rkey DESC) AS rn
-                 FROM network_events)
-               WHERE rn > ?)`,
-          ).run(cap).changes,
-        );
-        return n;
-      });
+      return tx(() => pruneSteps(minCreatedMs, cap).reduce((n, step) => n + step(), 0));
+    },
+
+    /**
+     * pruneNetwork as separate statements, each its own transaction when run
+     * on its own: the caller yields between them (the first run after a
+     * start reads cold pages and is the slow one).
+     */
+    pruneNetworkSteps(minCreatedMs: number, cap: number): (() => number)[] {
+      return pruneSteps(minCreatedMs, cap).map((step) => () => tx(step));
     },
 
     /**

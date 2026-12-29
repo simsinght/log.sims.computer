@@ -106,7 +106,7 @@ export function openCacheStore(file: string, opts: { checkpointPeak?: PeakName; 
   // WAL checkpoints in a worker thread, not inside a write on this one
   // (../sqliteCheckpointer.ts). The TMDB cache and the show-links cache share
   // this module; `opts` names the metrics' peaks (the TMDB cache's only).
-  const ckpt = file === ":memory:" ? null : createCheckpointer(db, file, { peakName: opts.checkpointPeak });
+  const ckpt = file === ":memory:" ? null : createCheckpointer(db, file, { peakName: opts.checkpointPeak, warmBytes: 64 * 1024 * 1024 });
   return makeStore(db, ckpt, opts.writePeak);
 }
 
