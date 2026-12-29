@@ -13,7 +13,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { dataDir } from "@/lib/durableStore";
 import { linkPreviewsOff } from "@/lib/config";
-import { addMsSince, count } from "@/lib/metrics/counters";
+import { addMsSince, count, msStart } from "@/lib/metrics/counters";
 import { singleton } from "@/lib/singleton";
 import { renderCard } from "./card";
 import { loadPreview, previewBudget } from "./data";
@@ -113,7 +113,7 @@ export async function cardResponse(pathname: string, headers: Headers): Promise<
     if (again) return card(again, target, "hit");
     const data = noteData ?? (await loadPreview(target));
     if (!data) return fallback(target.kind === "note" ? MISSING_NOTE : MISSING);
-    const started = performance.now();
+    const started = msStart();
     try {
       const [photo, poster, avatar, backdrop] = await Promise.all([
         fetchCardImage(data.photo),

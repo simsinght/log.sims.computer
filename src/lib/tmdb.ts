@@ -4,7 +4,7 @@ import { createTmdbCache, TmdbNotCached, type Hot, type TmdbCache } from "@/lib/
 import { parseWikidataId } from "@/lib/showLinks";
 import { openOrRecreateCacheStore } from "@/lib/tmdbCache/store";
 import { SLOW_DOWN_MESSAGE, takeGuestLookup } from "@/lib/tiers/server";
-import { addMsSince, count, tmdbKind } from "@/lib/metrics/counters";
+import { addMsSince, count, tmdbKind, msStart } from "@/lib/metrics/counters";
 import {
   deriveRecommendations,
   deriveTrendingTv,
@@ -120,7 +120,7 @@ async function admitLookup(): Promise<void> {
 /** Resource metrics (src/lib/metrics): one upstream TMDB call, by kind. */
 async function countedUpstream<T>(path: string, call: () => Promise<T>): Promise<T> {
   count(`tmdb.upstream.${tmdbKind(path)}`);
-  const started = performance.now();
+  const started = msStart();
   try {
     return await call();
   } catch (err) {

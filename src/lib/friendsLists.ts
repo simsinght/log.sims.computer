@@ -31,7 +31,7 @@ import {
   type ListRecordIn,
 } from "@/lib/lists";
 import { labelled } from "@/lib/listHomes";
-import { count, addMsSince } from "@/lib/metrics/counters";
+import { count, addMsSince, msStart } from "@/lib/metrics/counters";
 import { inRoot } from "@/lib/rootContext";
 import { singleton } from "@/lib/singleton";
 import { errName } from "@/lib/errors";
@@ -82,7 +82,7 @@ function fetchFor(agent: Agent, viewer: string, author: string): Promise<void> {
   const inflight = S.inflight.get(key);
   if (inflight) return inflight;
   const p = inRoot(async () => {
-    const started = Date.now();
+    const started = msStart();
     try {
       const uri = (c: string, rkey: string) => `at://${author}/${c}/${rkey}`;
       const lists = await readFriendsSpaceAs(agent, viewer, author, LIST_COLLECTION, 1);

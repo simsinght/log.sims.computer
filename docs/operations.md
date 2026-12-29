@@ -73,7 +73,7 @@ flowchart LR
   HOOKS["counters in the hot paths<br/>(src/lib/metrics/counters.ts)"] --> S["sampler, every 5 min<br/>(src/lib/metrics/sampler.ts)"]
   S --> DB[("metrics.sqlite")]
   DB --> API["GET /api/metrics<br/>owner or bearer token"]
-  S --> HZ["/api/healthz resources<br/>(six numbers)"]
+  S --> HZ["/api/healthz resources<br/>(seven numbers)"]
 ```
 
 **What is counted.** Plain in-memory numbers, always on (one property increment per event), named from a fixed list:
@@ -81,15 +81,15 @@ flowchart LR
 | Area | Counters (deltas per sample) | Where the hook is |
 |---|---|---|
 | Jetstream | messages, bytes, handling ms, applied / duplicate / ignored, unparseable, handler errors, #sync resyncs, connects, reconnects, gap repairs | `appview/jetstream.ts` (socket), `appview/service.ts` (`onEvent`, `repairGap`) |
-| Appview store | write transactions, their ms, failed ones; write-throughs; backfills, failures, pages, records, ms; reconcile-started backfills | `appview/store.ts` (`tx`), `appview/service.ts` (`backfill`, `onWrite`) |
+| Appview store | write transactions, their ms, failed ones, the longest one per sample (`appview.writeTxMaxMs`, a gauge); write-throughs; backfills, failures, pages, records, ms; reconcile-started backfills | `appview/store.ts` (`tx`), `appview/service.ts` (`backfill`, `onWrite`) |
 | TMDB | upstream calls by kind (show, season, episode, credits, person, movie, search, trending, import, other), failures, upstream ms, guest refusals, poster fetches; cache memory/disk hits, misses, stale served, background refreshes (the cache's own counters, folded in) | `tmdb.ts` (`countedUpstream` around the cache's `fetchRaw` and search, `admitLookup`), `import/tmdb.ts` |
 | PDS | reads and writes by host class (`bsky`: `bsky.social`, `*.bsky.network`; `other`), read / write failures, 429s, write points spent (as handed to the write budget), bulk time paused for the budget | `atproto/write.ts` (`countedRead`, `budgeted`), `atproto/writeBudget.ts` (`waitForBulkBudget`) |
-| HTTP | requests, 5xx and handling ms per route group: `pages`, `api_log`, `api_import`, `api_auth`, `api_other`, `static` | Node's `http.server.request.start` / `http.server.response.finish` diagnostics channels (`metrics/server.ts`): every response, the middleware's 401s and redirects included, no route wrapped |
+| HTTP | requests, 5xx, handling ms, responses over 1 s (`slow`) and the slowest response per sample (`http.<group>.maxMs`, a gauge) per route group: `pages`, `api_log`, `api_import`, `api_auth`, `api_other`, `next_static` (`/_next/*` but the optimizer), `image` (`/_next/image`, sharp on a miss), `og` (`/og/*`, link-preview cards drawn on a miss), `static` (files from `public/`). Before 2026-12-29 `static` covered all four | Node's `http.server.request.start` / `http.server.response.finish` diagnostics channels (`metrics/server.ts`): every response, the middleware's 401s and redirects included, no route wrapped |
 | Imports | started, finished, failed, records written | `import/job.ts` |
 | Activity row | network socket: messages, bytes, handling ms, applied / ignored / invalid, unparseable, handler errors, connects, reconnects, gaps; catch-ups, failures, records read, ms; discoveries and failures; Bluesky follows fetches (opted-in viewers only) and failures; opt-ins and opt-outs; suggestion queries; profile fetches and failures; queries and their ms | `friends/server.ts` (socket counters), `friends/core.ts` |
-| Sampler | samples, its own ms, failures | `metrics/sampler.ts` |
+| Sampler | samples, its own ms, failures; samples whose event-loop max delay was over 250 ms (`metrics.eventLoopStalls`); timings dropped because their start wasn't a `performance.now()` reading (`metrics.badStarts`, should stay 0) | `metrics/sampler.ts`, `metrics/counters.ts` |
 
-Gauges at each sample: RSS, heap used/total, external (MB); CPU (user + system time over the period, % of one core); event-loop delay p50/p99/max (`monitorEventLoopDelay`, 50 ms resolution, the resolution subtracted); uptime; `appview.sqlite` and its WAL, `tmdb-cache.sqlite`, `metrics.sqlite` (MB); appview row counts (accounts, records, watches, list items, lists, private notes, favorites, follows); accounts (stored sessions, friends cached, guests, test guests, indexed); Jetstream open and DIDs followed; the network index's socket open, known accounts, Bluesky follow lists, viewers with Bluesky suggestions on, profiles and `network_logs` rows; imports running, guest imports running and queued.
+Gauges at each sample: RSS, heap used/total, external (MB); CPU (user + system time over the period, % of one core); event-loop delay p50/p99/max (`monitorEventLoopDelay`, 50 ms resolution, the resolution subtracted; the max is the one that shows a single long block, which p99 hides); the peaks since the last sample (slowest response per HTTP group, longest appview write transaction); uptime; `appview.sqlite` and its WAL, `tmdb-cache.sqlite`, `metrics.sqlite` (MB); appview row counts (accounts, records, watches, list items, lists, private notes, favorites, follows); accounts (stored sessions, friends cached, guests, test guests, indexed); Jetstream open and DIDs followed; the network index's socket open, known accounts, Bluesky follow lists, viewers with Bluesky suggestions on, profiles and `network_logs` rows; imports running, guest imports running and queued.
 
 PDS calls outside `write.ts` (spaces admin calls in `spaces.ts`, the credential reads in `space-credentials.ts`, identity resolution, OAuth token refreshes) are not counted.
 
@@ -99,15 +99,15 @@ PDS calls outside `write.ts` (spaces admin calls in `spaces.ts`, the credential 
 
 | Query | Answer |
 |---|---|
-| (none), `?hours=24` | `current` (totals since start, deltas since the last sample), `latest` (the last sample), `series` (column arrays aligned with `ts`: cpuPct, rssMb, heapMb, elP99Ms, dbMb, Jetstream messages and handling ms, TMDB misses, PDS writes, page requests) |
+| (none), `?hours=24` | `current` (totals since start, deltas since the last sample), `latest` (the last sample), `series` (column arrays aligned with `ts`: cpuPct, rssMb, heapMb, elP99Ms, elMaxMs, appview.writeTxMaxMs (both peaks: an hourly row gives the hour's peak, not its mean), dbMb, Jetstream messages and handling ms, TMDB misses, PDS writes, page requests) |
 | `?res=5m` / `?res=1h` | series resolution (default 5m up to 48 h, hourly beyond; up to 180 days) |
 | `?samples=1` | also every full sample of the period (5m, ≤ 48 h) |
-| `?summary=1&hours=168` | a digest: averages, peaks, rates and the top consumers of handling time, plus `lines`, e.g. `jetstream: 12 msgs/min, … ; tmdb: 31 upstream calls/h, 94% cache hits; … RSS 310 MB peak; db 18 MB, +0.4 MB/day` |
+| `?summary=1&hours=168` | a digest: averages, peaks, rates and the top consumers of handling time, plus `lines`, e.g. `jetstream: 12 msgs/min, … ; tmdb: 31 upstream calls/h, 94% cache hits; … RSS 310 MB peak; event-loop max peak: 3400 ms; 2 samples with a stall over 250 ms; http: pages 240 (0 5xx, 150 ms avg, 1800 ms max, 3 over 1 s); db 18 MB, +0.4 MB/day; … longest 2600 ms` |
 
 ```sh
 curl -s -H "Authorization: Bearer $TVLOG_METRICS_TOKEN" 'https://<your host>/api/metrics?summary=1&hours=24'
 ```
 
-`/api/healthz` carries only `resources: { rssMb, heapMb, cpuPercent, eventLoopP99Ms, dbMb, jetstreamMsgsPerMin }` (memory read now, the rest from the last sample; null before the first).
+`/api/healthz` carries only `resources: { rssMb, heapMb, cpuPercent, eventLoopP99Ms, elMaxMs, dbMb, jetstreamMsgsPerMin }` (memory read now, the rest from the last sample; null before the first).
 
-**Privacy.** The rule that governs logs and healthz: counts, durations and sizes only — never a DID, handle, title, URL with identifiers, or note text. It holds by construction: counter names come from a fixed list (an unknown name is dropped), callers pass a class (`bsky`/`other`, a route group, a TMDB request kind) and never the value, and every stored value is a number. The sampler also runs each sample through a scan (`findIdentifiers` in `src/lib/metrics/core.ts`) and refuses one that fails. Checks: `node scripts/metrics-check.ts` (counter arithmetic, delta sampling, retention and roll-up, failure isolation, the digest, owner/token/404 access, and a scan of a sample produced by the real PDS, appview and Jetstream code paths fed with DIDs, handles, at:// URIs and note text).
+**Privacy.** The rule that governs logs and healthz: counts, durations and sizes only — never a DID, handle, title, URL with identifiers, or note text. It holds by construction: counter names come from a fixed list (an unknown name is dropped), callers pass a class (`bsky`/`other`, a route group, a TMDB request kind) and never the value, and every stored value is a number. The sampler also runs each sample through a scan (`findIdentifiers` in `src/lib/metrics/core.ts`) and refuses one that fails. Checks: `node scripts/metrics-check.ts` (counter arithmetic, the wall-clock start guard, delta sampling, stalls and peaks (event-loop max, per-group slow and max, write-tx peak) through samples, roll-ups, series and the digest, retention and roll-up, failure isolation, the digest, owner/token/404 access, and a scan of a sample produced by the real PDS, appview and Jetstream code paths fed with DIDs, handles, at:// URIs and note text).

@@ -29,7 +29,7 @@ export interface HealthCheckResponse {
   // "ok", "stale" (last refresh failed; the cached list is in use) or "none"
   // (no list at all: everyone but the owner and friends.json is a guest).
   tiers: ReturnType<typeof tiersHealth> & ReturnType<typeof importQueueHealth>;
-  // Resource use: six numbers (memory now; CPU, event-loop p99, DB size and
+  // Resource use: seven numbers (memory now; CPU, event-loop p99 and max, DB size and
   // Jetstream rate from the last 5-minute sample). The rest is owner-only at
   // /api/metrics.
   resources: ReturnType<typeof resourcesHealth>;
