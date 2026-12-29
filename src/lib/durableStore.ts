@@ -309,6 +309,8 @@ export function readJsonFile<T>(file: string): T | undefined {
  * set/delete.
  */
 export interface KeyValueMap<V> {
+  /** Entries held (both backings have it; optional for hand-made maps). */
+  readonly size?: number;
   get(key: string): V | undefined;
   set(key: string, value: V): unknown;
   delete(key: string): unknown;

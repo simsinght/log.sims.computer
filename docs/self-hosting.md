@@ -87,6 +87,7 @@ Everything the server keeps is under `TVLOG_DATA_DIR`, created with mode 0700; J
 | `friends.json` | optional hand-written allow/deny list for the friend tier | your overrides |
 | `tmdb-cache.sqlite` | TMDB responses (no user data, at most 50 MB) | yes |
 | `show-links.sqlite` | cached Wikipedia links per show | yes |
+| `logo-tones.json` | each measured title logo's tone (light / dark), by TMDB file path | yes, measured again |
 | `metrics.sqlite` | resource-metrics history (counts and sizes only) | yes |
 | `og-cache/` | drawn link-preview cards | yes |
 | `image-cache/` | Next's optimized posters (in the container, `.next/cache/images` links here; at most 512 MB) | yes |
