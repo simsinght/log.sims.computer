@@ -23,6 +23,8 @@ check("not aired yet: no window", seasonWindow(["2027-03-01"], today) === null &
 check("still airing: the window stops today", seasonWindow(["2026-12-10"], today)?.end === today);
 const spans = changeLogSpans(w!);
 check("14 days a request, back to back, covering the window", spans[0][0] === w!.start && spans[spans.length - 1][1] === w!.end && spans.every(([a, b]) => (Date.parse(b) - Date.parse(a)) / 86_400_000 <= 13) && spans.every((s, i) => i === 0 || Date.parse(s[0]) - Date.parse(spans[i - 1][1]) === 86_400_000), spans);
+check("nothing asked of the change log before it starts (2012-10-05; TMDB refuses earlier dates)", changeLogSpans(seasonWindow(["2009-03-08", "2009-05-31"], today)!).length === 0);
+check("a window across the start begins there", changeLogSpans({ start: "2012-09-01", end: "2012-10-20" })[0][0] === "2012-10-05");
 check("a one-day drop costs 7 requests", changeLogSpans(seasonWindow(["2024-06-26"], today)!).length === 7);
 // The Atlanta S4 shape: its key art and another repeat are passed over as
 // the season poster's own art; the next image that passes the tests is taken,

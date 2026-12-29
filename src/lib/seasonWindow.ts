@@ -16,10 +16,18 @@ export function seasonWindow(airDates: (string | null)[], today: string): { star
   return { start: shift(aired[0], -LEAD_DAYS), end: end > today ? today : end };
 }
 
-/** The window cut into the change log's 14-day requests. */
+/**
+ * TMDB's change log starts here: a request for earlier dates is refused
+ * (400, "The first change record in our database wasn't created until
+ * 2012-10-05"), so a season before it has no dated uploads to look for.
+ */
+export const CHANGE_LOG_START = "2012-10-05";
+
+/** The window cut into the change log's 14-day requests (none before CHANGE_LOG_START). */
 export function changeLogSpans(window: { start: string; end: string }): [string, string][] {
   const out: [string, string][] = [];
-  for (let a = window.start; a <= window.end; a = shift(a, 14)) {
+  const start = window.start < CHANGE_LOG_START ? CHANGE_LOG_START : window.start;
+  for (let a = start; a <= window.end; a = shift(a, 14)) {
     const b = shift(a, 13);
     out.push([a, b > window.end ? window.end : b]);
   }
