@@ -9,7 +9,9 @@ import FloatingNav, {
   stackClearance,
   type FloatingNavPage,
 } from "@/components/FloatingNav";
+import BackButton from "@/components/BackButton";
 import { useHistoryBarShown } from "@/lib/client/historyBar";
+import { backButtonShown } from "@/lib/client/backButton";
 
 // Pages with no floating corner: /search has its own Close button in that
 // spot, and sign-in and install are reached signed out.
@@ -43,12 +45,16 @@ export default function AppChrome({ signedIn }: { signedIn: boolean }) {
   // Phones only: at desktop widths the header carries the wordmark (home),
   // the search field and the profile icon instead.
   const navPage = signedIn && isPhone ? floatingNavPage(pathname, historyBar) : null;
+  // The Back button: phones, signed in or out (a shared link opened signed
+  // out has no other way off the page), every page but the home.
+  const back = isPhone && backButtonShown(pathname);
 
   return (
     <>
       {signedIn && <AppHeader />}
       {/* Keyed by path: a new page starts with the corner showing. */}
       {navPage && <FloatingNav key={pathname} page={navPage} />}
+      {back && <BackButton key={pathname} />}
       <InstallPrompt clearance={navPage ? stackClearance(navPage) : null} />
       <SearchOverlay />
     </>

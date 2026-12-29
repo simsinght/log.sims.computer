@@ -33,6 +33,8 @@ import { SettingsIcon } from "@/components/ui/icons/SettingsIcon";
  * (globals.css, keyed on data-floating-nav), the install banner sits above
  * it (stackClearance), and off the home screen it tucks away while the page
  * scrolls down and while a text field has focus (the keyboard is up).
+ * The Back button at the top left (BackButton.tsx) is the main button's
+ * twin and tucks with it.
  */
 
 export type FloatingNavPage = "home" | "profile" | "history" | "note" | "other";
@@ -71,7 +73,7 @@ function isEditable(el: Element | null): boolean {
  * clears. Also while a page asks (useTuckFloatingNav: an edit mode whose rows
  * have their own controls at the right edge).
  */
-function useTucked(onScroll: boolean): boolean {
+export function useTucked(onScroll: boolean): boolean {
   const [typing, setTyping] = useState(false);
   const [asked, setAsked] = useState(false);
 
@@ -139,7 +141,8 @@ const CORNER_POSITION = {
 // backdrop-filter under a translucent ancestor until its fade ends.
 const buttonClass =
   "glass-float glass-float-icon fixed z-50 flex items-center justify-center rounded-full transition-[opacity,transform] duration-200 motion-reduce:transition-none";
-const mainClass = `${buttonClass} h-14 w-14 hover:scale-105 active:scale-95`;
+// The 56px main button; the Back button (BackButton.tsx) is the same.
+export const mainClass = `${buttonClass} h-14 w-14 hover:scale-105 active:scale-95`;
 const cornerClass = `${buttonClass} h-10 w-10 before:absolute before:-inset-1 before:content-[''] active:scale-95`;
 
 export default function FloatingNav({ page }: { page: FloatingNavPage }) {
