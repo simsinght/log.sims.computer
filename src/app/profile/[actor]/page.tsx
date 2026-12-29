@@ -26,14 +26,18 @@ import { Page } from "@/components/ui/Page";
 import { sectionHeading } from "@/components/ui/headings";
 import { handleAsName } from "@/lib/displayName";
 import { HeldFallback } from "@/components/NavHold";
+import ProfileNotesRow from "@/components/ProfileNotesRow";
+import { authorNotesCount } from "@/lib/authorNotes";
 
 export const dynamic = "force-dynamic";
 
 // Someone else's profile: what they have made public on tvlog (their recent
 // watches, favorites and lists, in that order; src/lib/social/person.ts),
 // read-only; for their tvlog mutual, their Friends lists after the public
-// ones. Each list opens read-only at /profile/<handle>/lists/<rkey>.
-// Signed-in viewers only (the middleware's gate). /profile/<your handle> is
+// ones; last, the Notes row to the notes this viewer may see, as on your
+// own. Each list opens read-only at /profile/<handle>/lists/<rkey>.
+// Signed-in viewers (the middleware's gate; signed out, the preview shell's
+// PublicProfileView). /profile/<your handle> is
 // /profile; a DID or a differently-cased handle redirects to the handle.
 
 const LISTS_LIMIT = 12;
@@ -87,6 +91,17 @@ async function Counts({ actor, canonical }: { actor: Actor; canonical: string })
 }
 
 type Viewer = Awaited<ReturnType<typeof requireAgent>>;
+
+// Their Notes row, last on the page as on your own profile: the notes this
+// viewer may see (src/lib/authorNotes.ts: public, and friends-only for a
+// current mutual whose sign-in reads friends spaces; never private). The
+// index only, no note text (no network read, but the viewer's cached
+// friends-route check for a mutual with friends-only notes); nothing while
+// it loads, nothing at zero. Its own boundary: it never waits on Sections.
+async function Notes({ viewer, actor, canonical }: { viewer: Viewer; actor: Actor; canonical: string }) {
+  const n = await authorNotesCount({ agent: viewer, session: await getSession() }, actor.did);
+  return <ProfileNotesRow count={n} href={`${profileHref(canonical)}/notes`} />;
+}
 
 // Their Friends lists (src/lib/friendsLists.ts), for a viewer who is their
 // tvlog mutual: read from their friends space with the viewer's own
@@ -241,6 +256,10 @@ export default async function PersonPage({ params }: { params: Promise<{ actor: 
       <div id="follow-note" className="mt-2 text-center empty:hidden" />
       <Suspense fallback={<HeldFallback><SectionsSkeleton /></HeldFallback>}>
         <Sections viewer={agent} actor={actor} canonical={canonical} />
+      </Suspense>
+      {/* Last on the page, below every section. */}
+      <Suspense fallback={null}>
+        <Notes viewer={agent} actor={actor} canonical={canonical} />
       </Suspense>
     </Shell>
   );
