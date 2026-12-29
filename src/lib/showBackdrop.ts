@@ -44,7 +44,7 @@ const FETCH_TIMEOUT_MS = 4000;
 const MAX_ALTERNATIVES = 4;
 // Part of every stored answer's key: bump it when the measure, the
 // threshold or the candidate rules change, so old answers are measured again.
-const PICK_VERSION = "v4";
+const PICK_VERSION = "v5";
 
 /** The pick: the backdrop path to show instead of the default, or null (the default). */
 type Pick = { path: string | null; score: number; closeUp?: number };

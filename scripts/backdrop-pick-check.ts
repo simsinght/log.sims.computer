@@ -17,6 +17,10 @@
  * re-cropped). Different art over the bar: Mr. Robot 0.73 (dark hood on
  * black vs a dark jumper on red) and Fullmetal Alchemist 0.68; just under
  * it Dexter 0.68, Stranger Things 0.68, Reacher 0.66, The Witcher 0.66.
+ * Re-checked on 100 shows with colour weighed by what both pictures have:
+ * Psycho-Pass (ink on white, re-cropped) now 0.72 and switched; Westworld's
+ * desert skyline 0.62 as a candidate (kept); Wizards Beyond Waverly Place
+ * (0.65, a repeat) still missed among different-art pairs at 0.66-0.68.
  */
 import fs from "node:fs";
 import {
@@ -127,6 +131,35 @@ for (const seed of [1, 7, 42]) {
   check(`greyscale art with colour noise, re-cropped: still the same art (${s1.toFixed(2)})`, s1 >= SAME_ART_THRESHOLD, s1);
   const s2 = artSimilarity(poster, grey(crop(scene(SW, SH, 1011), 0, 150, SW, SW * (9 / 16), 300, 169), 3, 24));
   check(`greyscale, different art: under it (${s2.toFixed(2)})`, s2 < SAME_ART_THRESHOLD, s2);
+}
+
+// Westworld's shape: a near-monochrome picture with little in it (a few
+// soft shapes in an even orange haze) against a near-greyscale poster of
+// something else. Colour can't vouch either way, so luminance alone must
+// not carry a loose match over the bar (before UNKNOWN_COLOUR it did).
+{
+  const tint = (img: Pixels): Pixels => {
+    const data = new Uint8Array(img.data.length);
+    for (let i = 0; i < img.width * img.height; i++) {
+      const l = 0.3 * img.data[i * 3] + 0.59 * img.data[i * 3 + 1] + 0.11 * img.data[i * 3 + 2];
+      data.set([Math.min(255, l * 0.5 + 128), l * 0.45 + 90, l * 0.4 + 70], i * 3);
+    }
+    return { ...img, data };
+  };
+  const grey = (img: Pixels): Pixels => {
+    const data = new Uint8Array(img.data.length);
+    for (let i = 0; i < img.width * img.height; i++) {
+      const l = 0.3 * img.data[i * 3] + 0.59 * img.data[i * 3 + 1] + 0.11 * img.data[i * 3 + 2];
+      data.set([l, l, l], i * 3);
+    }
+    return { ...img, data };
+  };
+  for (const seed of [21, 22, 23]) {
+    const haze = tint(crop(scene(SW, SH, seed, 3), 0, 150, SW, SW * (9 / 16), 300, 169));
+    const poster = withTitle(grey(crop(scene(SW, SH, seed + 500), 300, 60, 380, 570, 185, 278)));
+    const w = artSimilarity(poster, haze);
+    check(`seed ${seed}: a sparse near-monochrome scene against a greyscale poster of something else: under the bar (${w.toFixed(2)})`, w < SAME_ART_THRESHOLD, w);
+  }
 }
 
 // Two pictures that share only a smooth sky gradient (no blobs): not the same art.

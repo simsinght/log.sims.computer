@@ -12,8 +12,8 @@
  * plane (so a plain sky or sunset gradient can't match another), and
  * compared with normalised cross-correlation on luminance and on two
  * colour-opponent channels: a match needs the same layout of light and dark
- * *and* of colour (colour weighed by how much of it both windows have:
- * COLOUR_FULL); brightness and contrast changes don't matter. 1 is
+ * *and* of colour (colour weighed by how much of it both windows have,
+ * COLOUR_FULL; what it can't say counts as UNKNOWN_COLOUR); brightness and contrast changes don't matter. 1 is
  * identical, around 0.5 or less unrelated. About 100ms of CPU per pair.
  */
 
@@ -45,11 +45,17 @@ const LUMA_WEIGHT = 0.6;
 /**
  * Colour counts in full only when both windows have at least this much
  * colour detail (RMS of the colour channels, 0-255 scale, after the plane);
- * less, it counts that much less, down to luminance alone. Near-greyscale art
- * (Psycho-Pass's poster: ink figures on white) has colour channels of
- * little but noise, and they pulled a re-cropped copy of it under the bar.
+ * with less, its correlation counts that much less and the rest of its share
+ * is UNKNOWN_COLOUR instead. Near-greyscale art (Psycho-Pass's poster: ink
+ * figures on white) has colour channels of little but noise, which pulled
+ * a re-cropped copy of it under the bar; but a near-monochrome picture must
+ * not pass on luminance alone either (Westworld's flat desert skyline
+ * against its skull poster): colour that can't be read is neither for nor
+ * against, so it counts as an unrelated pair's typical agreement, and the
+ * luminance has to carry the rest (about 0.8 of it to reach the bar).
  */
 const COLOUR_FULL = 10;
+const UNKNOWN_COLOUR = 0.5;
 
 type Signature = { l: Float64Array; a: Float64Array; b: Float64Array; colour: number };
 
@@ -149,7 +155,7 @@ function dot(x: Float64Array, y: Float64Array): number {
 function compare(p: Signature, q: Signature): number {
   const c = (dot(p.a, q.a) + dot(p.b, q.b)) / 2;
   const wc = (1 - LUMA_WEIGHT) * Math.min(1, Math.min(p.colour, q.colour) / COLOUR_FULL);
-  return (LUMA_WEIGHT * dot(p.l, q.l) + wc * c) / (LUMA_WEIGHT + wc);
+  return LUMA_WEIGHT * dot(p.l, q.l) + wc * c + (1 - LUMA_WEIGHT - wc) * UNKNOWN_COLOUR;
 }
 
 /** Root mean square about the mean. */
