@@ -107,7 +107,8 @@ function NeighbourLink({
  * src/lib/showLogo.ts: the show page's picker, cache and dark-logo rule)
  * when it has one that reads on the dark page; else the text crumb. Modest:
  * it names the parent, not the page (at most EPISODE_LOGO_MAX_HEIGHT tall
- * and 60% of the row). Still a link to the show, alt = its title.
+ * and 60% of the row; the text title until the art has loaded). Still a
+ * link to the show, named by its title.
  */
 const EPISODE_SHOW_LOGO = true;
 const EPISODE_LOGO_MAX_HEIGHT = 36;
@@ -137,7 +138,7 @@ async function ShowCrumbLogo({
       prefetch={false}
       className={`${className} flex min-w-0 max-w-[60%] shrink-0 items-end gap-0.5 transition-opacity hover:opacity-80`}
     >
-      <ShowTitleLogo logo={logo} alt={show.title} maxHeight={EPISODE_LOGO_MAX_HEIGHT} />
+      <ShowTitleLogo logo={logo} title={show.title} maxHeight={EPISODE_LOGO_MAX_HEIGHT} />
       <ChevronRightIcon className="mb-[3px] h-3.5 w-3.5 shrink-0 text-gray-600" />
     </Link>
   );

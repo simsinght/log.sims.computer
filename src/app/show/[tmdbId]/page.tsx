@@ -407,7 +407,7 @@ export default async function ShowPage({
       className={className}
     >
       {artHeader.logo ? (
-        <ShowTitleLogo logo={artHeader.logo} alt={show.title} maxHeight={maxHeight} priority />
+        <ShowTitleLogo logo={artHeader.logo} title={show.title} maxHeight={maxHeight} priority />
       ) : (
         show.title
       )}
