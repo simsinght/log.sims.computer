@@ -33,8 +33,9 @@ check("the tap highlight is replaced", /html \{\s*-webkit-tap-highlight-color: t
 check("images in links dim on press and while pending; a card's photo for its links only", /a:active img,\s*a\[data-pending\] img,\s*\.press-card:has\(a:active, a\[data-pending\]\) img \{\s*filter: brightness\(0\.75\);/.test(css));
 check("the quick log button grows (transform), not with reduced motion", /\.press-grow:active \{\s*transform: scale\(1\.06\);/.test(css) && /prefers-reduced-motion: reduce\) \{\s*\.press-grow:active \{\s*transform: none;/.test(css));
 check("text rows lift", /\.press-row:active,\s*\.press-row\[data-pending\] \{\s*background-color: rgb\(255 255 255 \/ 0\.06\);/.test(css));
-const w = src("src/components/Watching.tsx");
-check("Next up card: press-card, and its log button grows instead of shrinking", /className="press-card /.test(w) && /press-grow"/.test(w) && !/active:scale-95/.test(w));
+// The card's markup lives in NextUpTile (Watching renders it).
+const w = src("src/components/NextUpTile.tsx");
+check("Next up card: press-card, and its log button grows instead of shrinking", /className="press-card /.test(w) && /"press-grow /.test(w) && !/active:scale-95/.test(w));
 check("note rows, Activity's note line and season rows lift instead of fading", ["src/components/DiaryNotes.tsx", "src/components/OwnNotesList.tsx", "src/components/ActivityFeed.tsx", "src/components/SeasonList.tsx"].every((f) => /press-row/.test(src(f))));
 check("service worker: the request goes out before the cache lookup (pages and payloads)", /const network = tryNetwork\(req\);\s*const saved = saveable \? await savedPage/.test(sw) && /const network = tryNetwork\(req\);\s*const meta = await loadMeta\(\);/.test(sw));
 console.log(failures === 0 ? "\nall press-feedback checks passed" : `\n${failures} press-feedback check(s) FAILED`);

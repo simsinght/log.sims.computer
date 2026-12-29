@@ -28,6 +28,6 @@ check("an image already cached shows before paint, without a fade", /useLayoutEf
 check("a loaded image fades in over 150ms; none with reduced motion", /transition-opacity duration-150 motion-reduce:transition-none/.test(art) && /onLoad=\{\(\) => \{[\s\S]*?setFade\(true\)/.test(art));
 check("a failed image ends the wait (the frame's own fallback background)", /onError=\{\(\) => setReady\(src\)\}/.test(art));
 check("every EpisodeArt image goes through ArtImage (still/backdrop and poster)", (ep.match(/<ArtImage /g) ?? []).length === 2 && !/<Image\b/.test(ep));
-check("Next up cards are keyed by show, so their art changes in place (why this is needed)", /<WatchingCard\s+key=\{show\.tmdbId\}/.test(src("src/components/Watching.tsx")) && /<EpisodeArt/.test(src("src/components/Watching.tsx")));
+check("Next up cards are keyed by show, so their art changes in place (why this is needed)", /<WatchingCard\s+key=\{show\.tmdbId\}/.test(src("src/components/Watching.tsx")) && /<EpisodeArt/.test(src("src/components/NextUpTile.tsx")));
 console.log(failures === 0 ? "\nall episode-art checks passed" : `\n${failures} episode-art check(s) FAILED`);
 process.exit(failures === 0 ? 0 : 1);

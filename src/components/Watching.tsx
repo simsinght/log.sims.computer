@@ -5,7 +5,6 @@ import { useFlipList } from "@/lib/client/flipList";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import LogDialog, { LogTarget } from "@/components/LogDialog";
-import EpisodeArt from "@/components/EpisodeArt";
 import {
   WATCHING_GRID_CLASS,
   WATCHING_IMAGE_SIZES,
@@ -17,27 +16,22 @@ import {
 } from "@/components/PosterRow";
 import { emptyKind, emptyLine, type EmptyPart } from "@/lib/homeEmpty";
 import type { WatchingShow } from "@/lib/watching";
-import { CheckIcon } from "@/components/ui/icons/CheckIcon";
 import { Page } from "@/components/ui/Page";
 import { sectionHeading } from "@/components/ui/headings";
 import { useNextUpHold } from "@/components/NextUpMenu";
 import { showToast } from "@/components/Toaster";
 import { apiJson } from "@/lib/client/apiFetch";
 import { prefetchArt } from "@/lib/client/prefetchArt";
-import NextUpTile, { type SeStyle, type TileVariant } from "@/components/NextUpTile";
+import NextUpTile from "@/components/NextUpTile";
 
 function WatchingCard({
   show,
   onLog,
   onRemove,
-  variant,
-  se,
 }: {
   show: WatchingShow;
   onLog: (target: LogTarget) => void;
   onRemove: () => void;
-  variant: TileVariant;
-  se?: SeStyle;
 }) {
   // Press and hold (components/NextUpMenu): Go to show / season, Remove.
   const hold = useNextUpHold({
@@ -86,109 +80,20 @@ function WatchingCard({
       {`More for ${show.title}`}
     </button>
   );
-  if (variant !== "now") {
-    return (
-      <NextUpTile
-        show={show}
-        variant={variant}
-        href={href}
-        label={label}
-        episodeName={episodeName}
-        upcoming={!!upcoming}
-        se={se}
-        onLog={log}
-        cardProps={hold.cardProps}
-        menuButton={menuButton}
-        menu={hold.menu}
-      />
-    );
-  }
   return (
-    <div
-      {...hold.cardProps}
-      data-next-up-card
-      data-flip-key={show.tmdbId}
-      className="press-card flex select-none flex-col overflow-hidden rounded-lg border border-gray-800 bg-surface [-webkit-touch-callout:none] [-webkit-user-select:none]"
-    >
-      <div className="relative">
-        <Link
-          href={href}
-          prefetch={false}
-          draggable={false}
-          aria-label={`${show.title} ${label}${upcoming ? `, ${upcoming.label}` : ""}`}
-          className="block [-webkit-user-drag:none]"
-        >
-          <EpisodeArt
-            stillUrl={show.stillUrl}
-            backdropUrl={show.backdropUrl}
-            posterUrl={show.posterUrl}
-            sizes={WATCHING_IMAGE_SIZES}
-          />
-        </Link>
-        {!upcoming && (
-          <button
-            onClick={() =>
-              onLog({
-                tmdbId: show.tmdbId,
-                mediaType: "tv",
-                title: show.title,
-                year: show.year,
-                season: show.next.seasonNumber,
-                episode: show.next.episodeNumber,
-                episodeName: show.next.name,
-                airDate: show.next.airDate,
-                progress: {
-                  watched: show.watched,
-                  seasonEpisodeCounts: show.seasonEpisodeCounts,
-                },
-              })
-            }
-            aria-label={`Log ${label}`}
-            className="absolute bottom-2 right-2 z-10 flex h-10 w-10 items-center justify-center rounded-full glass-on-image text-white press-grow"
-          >
-            <CheckIcon strokeWidth={2.5} className="h-5 w-5" />
-          </button>
-        )}
-      </div>
-      <Link
-        href={href}
-        prefetch={false}
-        draggable={false}
-        className="group flex flex-1 flex-col gap-0.5 p-3 [-webkit-user-drag:none]"
-      >
-        {/* The title gives way (ellipsis) so S#E# always shows in full. */}
-        <p className="flex min-w-0 text-sm">
-          <span className="truncate font-medium transition-colors group-hover:text-white">
-            {show.title}
-          </span>
-          <span className="shrink-0 whitespace-pre text-gray-500">
-            {" · "}
-            {label}
-          </span>
-        </p>
-        <p
-          className={`truncate text-xs ${upcoming ? "text-gray-500" : "text-gray-300"}`}
-        >
-          {episodeName}
-        </p>
-      </Link>
-      {/* For screen readers (swipe or browse to it); not a tab stop. */}
-      <button
-        type="button"
-        tabIndex={-1}
-        aria-haspopup="menu"
-        onClick={(e) => hold.openFromButton(e.currentTarget)}
-        className="sr-only"
-      >
-        {`More for ${show.title}`}
-      </button>
-      {hold.menu}
-    </div>
+    <NextUpTile
+      show={show}
+      href={href}
+      label={label}
+      episodeName={episodeName}
+      upcoming={!!upcoming}
+      onLog={log}
+      cardProps={hold.cardProps}
+      menuButton={menuButton}
+      menu={hold.menu}
+    />
   );
 }
-
-/** The Next up tiles' look ("now": the card before the redesign). */
-export const NEXT_UP_TILES: TileVariant = "c";
 
 const EMPTY_LINKS = { watchlist: "/watchlist", trakt: "/settings" } as const;
 
@@ -223,8 +128,6 @@ export default function Watching({
   hasWatchlist,
   discover,
   friends,
-  tiles = NEXT_UP_TILES,
-  se,
 }: {
   shows: WatchingShow[];
   inProgressCount: number;
@@ -237,10 +140,6 @@ export default function Watching({
   // The Activity row (and the one-time Bluesky question), under
   // Discover (server-rendered; null when empty).
   friends?: ReactNode;
-  // The tiles' look (components/NextUpTile); the default is the app's.
-  tiles?: TileVariant;
-  // Variant c's S#E# treatment (NextUpTile SeStyle); default SE_STYLE.
-  se?: SeStyle;
 }) {
   const router = useRouter();
   const [logTarget, setLogTarget] = useState<LogTarget | null>(null);
@@ -330,8 +229,6 @@ export default function Watching({
                   show={show}
                   onLog={setLogTarget}
                   onRemove={() => void remove(show)}
-                  variant={tiles}
-                  se={se}
                 />
               ))}
             </div>
