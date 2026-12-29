@@ -83,6 +83,9 @@ function Avatar({ url, name }: { url: string | null; name: string }) {
 // A suggested person's tile: narrow, so several fit before the first card.
 const TILE_WIDTH = "w-[88px]";
 
+/** A long display name keeps at least this much of an Activity card's line (avatar included). */
+const NAME_FLOOR = "5.5rem";
+
 /** The tile's quiet line: why they are here. */
 function captionFor(p: Suggestion): string {
   return p.followsYou ? "Follows you" : p.justJoined ? "Just joined" : "On tvlog";
@@ -191,11 +194,19 @@ export default function FriendsRow({
   /**
    * A card's one line under the picture: the person (avatar and name, to
    * their profile), then what they did (to the entry on /activity) and the
-   * glyphs. The name gives way first (it shrinks 100x faster, down to about
-   * 2.5rem, then an ellipsis; at most 70% of the line); "4 eps" / "Season 2" / "S2E4" and the glyphs
-   * never truncate; an episode's title does, last. One 16px line whatever
-   * the name holds (emoji included: the line box is fixed and clipped).
+   * glyphs, right after it. The name takes all the room the rest doesn't
+   * need; only when the line is full does it give way, first (it shrinks
+   * 100x faster) and down to its floor (a short name whole, a long one its
+   * first ~10 characters, nameFloor), then an episode's title gives way;
+   * "4 eps" / "Season 2" / "S2E4" and the glyphs never truncate. One 16px
+   * line whatever the name holds (emoji included: fixed and clipped).
    */
+  // Width a name needs, roughly (12px text: ~0.55em a character, an emoji
+  // two), plus the avatar and its gap; never more than NAME_FLOOR.
+  const nameFloor = (name: string) => {
+    const units = [...name].reduce((n, ch) => n + (/\p{Extended_Pictographic}/u.test(ch) ? 2 : 1), 0);
+    return `min(calc(20px + ${units * 0.55}em), ${NAME_FLOOR})`;
+  };
   const line = (
     it: { did: string; handle: string | null; avatar: string | null; name: string },
     what: React.ReactNode,
@@ -205,7 +216,11 @@ export default function FriendsRow({
       <Link
         href={profileHref(it.handle ?? it.did)}
         prefetch={false}
-        className="flex min-w-[2.5rem] max-w-[70%] shrink-[100] items-center gap-1 text-gray-400 hover:text-gray-200"
+        className="flex shrink-[100] items-center gap-1 text-gray-400 hover:text-gray-200"
+        // The name's floor while it gives way: a short name whole, a long
+        // one its first ~10 characters (NAME_FLOOR); past that the episode
+        // title gives way instead.
+        style={{ minWidth: nameFloor(it.name) }}
       >
         <Avatar url={it.avatar} name={it.name} />
         <span className="block min-w-0 truncate leading-4">{it.name}</span>

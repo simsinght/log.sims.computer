@@ -149,7 +149,7 @@ console.log("Activity uses the same lookup, and a hold menu of existing actions 
   check("Activity cards: the logo on the still (TileTitle, text fallback), the hold on every card", /<TileTitle /.test(row) && (row.match(/linkProps: hold\.linkProps\(subject\)/g) ?? []).length === 2);
   check(
     "Activity cards: one line (the name gives way first, never the what), no 'The show'",
-    /shrink-\[100\]/.test(row) && /max-w-\[70%\]/.test(row) && !/"The show"/.test(row) && !/caption: \(\s*<p className="flex h-4 items-center gap-1(\.5)? text-xs leading-4 text-gray-200">/.test(row),
+    /shrink-\[100\]/.test(row) && !/max-w-\[\d+%\] shrink-\[100\]/.test(row) && !/"The show"/.test(row) && !/caption: \(\s*<p className="flex h-4 items-center gap-1(\.5)? text-xs leading-4 text-gray-200">/.test(row),
   );
   const menu = read("../src/components/ActivityMenu.tsx");
   const calls = [...menu.matchAll(/"\/api\/[a-z/-]+"/g)].map((m) => m[0]);
