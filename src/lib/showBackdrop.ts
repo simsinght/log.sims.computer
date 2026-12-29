@@ -17,9 +17,11 @@
  * airs or premiered lately (freshBackdrop): TMDB's images carry no date or
  * season, and the default is then the new season's art. The answer is kept durably
  * (`<TVLOG_DATA_DIR>/show-backdrops.json`; in memory without a data dir),
- * so nothing is measured per page view or on a timer. A page waits at most
- * PICK_BUDGET_MS for a show's first answer, then shows the default while
- * the measuring finishes for the next view.
+ * so nothing is measured per page view or on a timer. A page doesn't wait
+ * for a show's first answer (PICK_BUDGET_MS 0): it shows the default and
+ * settles in place when the pick is ready (BackdropSettle). Measurements run
+ * one at a time process-wide (src/lib/pickQueue.ts, a bounded queue); a
+ * failure backs off RETRY_AFTER_MS.
  */
 import "server-only";
 import sharp from "sharp";
@@ -39,8 +41,15 @@ import {
 } from "@/lib/artSimilarity";
 import { closeUpScoreAsync } from "@/lib/faceCloseUp";
 import { todayIso } from "@/lib/showPages";
+import { pickQueueHealth, runPicker } from "@/lib/pickQueue";
 
-const PICK_BUDGET_MS = 1000;
+// A page doesn't wait for a show never measured: it shows TMDB's default
+// and settles in place when the pick is ready (BackdropSettle). Waiting
+// here held every first view up to a second on the NAS for optional work.
+const PICK_BUDGET_MS = 0;
+// After a failed measurement (an image or the images list that didn't
+// load), a show isn't measured again for this long; nothing is stored.
+const RETRY_AFTER_MS = 10 * 60_000;
 const FETCH_TIMEOUT_MS = 4000;
 const MAX_ALTERNATIVES = 4;
 // Stamped on every stored answer: bump it when the measure, the threshold
@@ -59,6 +68,7 @@ type Pick = { path: string | null; score: number; closeUp?: number; v?: string }
 let store: KeyValueMap<Pick> | null = null;
 const picks = () => (store ??= openKeyValueMap<Pick>("show-backdrops"));
 const inFlight = new Map<string, Promise<Pick | null>>();
+const failedUntil = new Map<string, number>();
 
 /** The stored answer for a key: this version's or an older one (v absent: from a legacy key). */
 function storedPick(key: string): Pick | undefined {
@@ -76,7 +86,16 @@ function storedPick(key: string): Pick | undefined {
  * started how many were measured, failed, missed a first view's wait, and
  * how often an older version's answer was served while re-measuring.
  */
-export function backdropPickHealth(): { saved: number | null; measured: number; failed: number; late: number; staleServed: number } {
+export function backdropPickHealth(): {
+  saved: number | null;
+  measured: number;
+  failed: number;
+  late: number;
+  staleServed: number;
+  skipped: number;
+  backoff: number;
+  queue: ReturnType<typeof pickQueueHealth>;
+} {
   const size = (picks() as { size?: number }).size;
   const t = counterTotals();
   return {
@@ -85,6 +104,9 @@ export function backdropPickHealth(): { saved: number | null; measured: number; 
     failed: t["backdrop.failed"] ?? 0,
     late: t["backdrop.late"] ?? 0,
     staleServed: t["backdrop.staleServed"] ?? 0,
+    skipped: t["backdrop.skipped"] ?? 0,
+    backoff: t["backdrop.backoff"] ?? 0,
+    queue: pickQueueHealth(),
   };
 }
 
@@ -169,13 +191,24 @@ export async function pickShowBackdropState(
   const key = `${show.tmdbId}:${posterPath}:${backdropPath}`;
   const kept = storedPick(key);
   if (kept && kept.v === PICK_VERSION) return settled(kept.path ?? backdropPath);
+  // A recent failure: the old answer or the default, no new attempt yet.
+  if ((failedUntil.get(key) ?? 0) > Date.now()) {
+    count("backdrop.backoff");
+    return settled(kept?.path ?? backdropPath);
+  }
   let job = inFlight.get(key);
   if (!job) {
-    job = measure({ ...show, posterPath, backdropPath }).then((pick) => {
-      // A failure (null) is never stored: the next view measures again.
+    job = runPicker(() => measure({ ...show, posterPath, backdropPath })).then((pick) => {
+      // Not queued (too many waiting): nothing stored, no backoff.
+      if (pick === "skipped") return null;
+      // A failure (null) is never stored; it backs off RETRY_AFTER_MS.
       if (pick) {
         count("backdrop.measured");
         picks().set(key, { ...pick, v: PICK_VERSION });
+        failedUntil.delete(key);
+      } else {
+        if (failedUntil.size > 1000) failedUntil.clear();
+        failedUntil.set(key, Date.now() + RETRY_AFTER_MS);
       }
       return pick;
     });
@@ -187,6 +220,10 @@ export async function pickShowBackdropState(
   if (kept) {
     count("backdrop.staleServed");
     return settled(kept.path ?? backdropPath);
+  }
+  if (waitMs <= 0) {
+    count("backdrop.late");
+    return { path: backdropPath, settled: false };
   }
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<"late">((resolve) => {

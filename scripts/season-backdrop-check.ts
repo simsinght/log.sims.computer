@@ -32,7 +32,14 @@ check("...nor an unvoted one", !supportedAfterRepeat({ voteAverage: 0, voteCount
 check("...but supported key art is (White Lotus S2 1.43/5, The Bear S5 3.33/1, Edgerunners S2 2.07/5)", supportedAfterRepeat({ voteAverage: 1.43, voteCount: 5 }) && supportedAfterRepeat({ voteAverage: 3.33, voteCount: 1 }) && supportedAfterRepeat({ voteAverage: 2.07, voteCount: 5 }));
 const pick = fs.readFileSync("src/lib/seasonBackdrop.ts", "utf8");
 check("the pick applies it only after a repeat", /if \(passedRepeat && !supportedAfterRepeat\(c\)\) continue;/.test(pick) && /SAME_ART_THRESHOLD\) \{\s*passedRepeat = true;/.test(pick));
-check("one season measured at a time; a second view joins the one under way", /const MAX_CONCURRENT = 1;/.test(pick) && /limited\(\(\) => measure\(/.test(pick) && /let job = inFlight\.get\(key\);/.test(pick));
+const queue = fs.readFileSync("src/lib/pickQueue.ts", "utf8");
+const showPick = fs.readFileSync("src/lib/showBackdrop.ts", "utf8");
+check("one measurement at a time process-wide, shows and seasons, bounded queue", /let running = false;/.test(queue) && /if \(waiting\.length >= MAX_WAITING\)/.test(queue) && /MAX_WAITING = 8;/.test(queue) && /runPicker\(\(\) => measure\(show, posterPath, window\)\)/.test(pick) && /runPicker\(\(\) => measure\(\{ \.\.\.show, posterPath, backdropPath \}\)\)/.test(showPick));
+check("a second view joins the measuring under way", /let job = inFlight\.get\(key\);/.test(pick) && /let job = inFlight\.get\(key\);/.test(showPick));
+check("pages don't wait for a never-measured pick (settle in place instead)", /const PICK_BUDGET_MS = 0;/.test(pick) && /const PICK_BUDGET_MS = 0;/.test(showPick));
+check("the show pick backs off after a failure too", /failedUntil\.set\(key, Date\.now\(\) \+ RETRY_AFTER_MS\)/.test(showPick));
+const api = fs.readFileSync("src/app/api/backdrop/route.ts", "utf8");
+check("/api/backdrop: rate-limited per account, holds at most 12s", /if \(!buckets\(\)\.take\(agent\.did\)\)/.test(api) && /SETTLE_WAIT_MS = 12_000/.test(api));
 check("a failure isn't stored and isn't retried for 10 minutes", /failedUntil\.set\(key, Date\.now\(\) \+ RETRY_AFTER_MS\)/.test(pick) && /RETRY_AFTER_MS = 10 \* 60_000/.test(pick) && /if \(a\) \{\s*count\("backdrop\.measured"\);\s*answers\(\)\.set\(key, a\);/.test(pick));
 const page = fs.readFileSync("src/app/show/[tmdbId]/season/[season]/page.tsx", "utf8");
 check("the season page tries the season's own art first, else today's choice", /pickSeasonArtState\(show, season/.test(page) && /path: seasonArt\.path \?\? showBackdrop\.path/.test(page));

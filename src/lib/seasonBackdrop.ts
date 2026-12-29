@@ -24,11 +24,12 @@
  * about 10, a season dropped in one day about 7) plus TMDB's small copies
  * of up to MAX_TRIED backdrops and the season poster, measured with the
  * show pick's stepped maths (it gives way to other requests). Stored in
- * `<TVLOG_DATA_DIR>/season-backdrops.json`; the page waits at most
- * PICK_BUDGET_MS and settles in place afterwards (BackdropSettle). One
- * season is measured at a time (MAX_CONCURRENT; a second view of the same
- * season joins the one under way); a failure is never stored and the season
- * isn't tried again for RETRY_AFTER_MS.
+ * `<TVLOG_DATA_DIR>/season-backdrops.json`; the page doesn't wait for it
+ * (PICK_BUDGET_MS 0) and settles in place afterwards (BackdropSettle). One
+ * measurement runs at a time, process-wide, shows and seasons alike
+ * (src/lib/pickQueue.ts; a second view of the same season joins the one
+ * under way); a failure is never stored and the season isn't tried again
+ * for RETRY_AFTER_MS.
  */
 import "server-only";
 import sharp from "sharp";
@@ -38,10 +39,13 @@ import { openKeyValueMap, type KeyValueMap } from "@/lib/durableStore";
 import { count } from "@/lib/metrics/counters";
 import { artSimilarityAsync, CLOSE_UP_THRESHOLD, SAME_ART_THRESHOLD, type Pixels } from "@/lib/artSimilarity";
 import { closeUpScoreAsync } from "@/lib/faceCloseUp";
+import { runPicker } from "@/lib/pickQueue";
 import { todayIso } from "@/lib/showPages";
 import { changeLogSpans, seasonWindow, supportedAfterRepeat } from "@/lib/seasonWindow";
 
-const PICK_BUDGET_MS = 1000;
+// The page doesn't wait for a season never measured: it shows today's
+// choice and settles in place when the art is ready (BackdropSettle).
+const PICK_BUDGET_MS = 0;
 const FETCH_TIMEOUT_MS = 4000;
 const MAX_TRIED = 4;
 const MIN_WIDTH = 1920;
@@ -67,9 +71,6 @@ export function darkShare(img: Pixels): number {
   return n ? dark / n : 0;
 }
 
-// Seasons measured at once (others wait their turn): the work is
-// background, and a slow CPU shouldn't run several at a time.
-const MAX_CONCURRENT = 1;
 // After a failure (TMDB error, 429, an image that didn't load), a season is
 // not tried again for this long; nothing is stored, so a later view retries.
 const RETRY_AFTER_MS = 10 * 60_000;
@@ -80,19 +81,6 @@ const answers = () => (store ??= openKeyValueMap<Answer>("season-backdrops"));
 const inFlight = new Map<string, Promise<Answer | null>>();
 const failedUntil = new Map<string, number>();
 
-let running = 0;
-const waiting: (() => void)[] = [];
-/** Runs `job` when fewer than MAX_CONCURRENT are running, in arrival order. */
-async function limited<T>(job: () => Promise<T>): Promise<T> {
-  if (running >= MAX_CONCURRENT) await new Promise<void>((resolve) => waiting.push(resolve));
-  running++;
-  try {
-    return await job();
-  } finally {
-    running--;
-    waiting.shift()?.();
-  }
-}
 
 async function pixels(path: string, size: string): Promise<Pixels | null> {
   const url = tmdbImageUrl(path, size);
@@ -160,10 +148,15 @@ export async function pickSeasonArtState(
   const kept = answers().get(key);
   if (kept && kept.v === VERSION) return { path: kept.path, settled: true };
   // A recent failure: today's choice, no new attempt until RETRY_AFTER_MS.
-  if ((failedUntil.get(key) ?? 0) > Date.now()) return { path: null, settled: true };
+  if ((failedUntil.get(key) ?? 0) > Date.now()) {
+    count("backdrop.backoff");
+    return { path: null, settled: true };
+  }
   let job = inFlight.get(key);
   if (!job) {
-    job = limited(() => measure(show, posterPath, window)).then((a) => {
+    job = runPicker(() => measure(show, posterPath, window)).then((a) => {
+      // Not queued (too many waiting): nothing stored, no backoff.
+      if (a === "skipped") return null;
       if (a) {
         count("backdrop.measured");
         answers().set(key, a);
@@ -176,6 +169,10 @@ export async function pickSeasonArtState(
     });
     inFlight.set(key, job);
     void job.finally(() => inFlight.delete(key));
+  }
+  if (waitMs <= 0) {
+    count("backdrop.late");
+    return { path: null, settled: false };
   }
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<"late">((resolve) => {
