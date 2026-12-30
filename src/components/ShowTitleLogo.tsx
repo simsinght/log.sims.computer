@@ -1,7 +1,7 @@
 "use client";
 
 import { useLayoutEffect, useRef, useState } from "react";
-import { logoSources } from "@/lib/logoImage";
+import { logoSources } from "@/lib/tmdbCdnImage";
 import type { ShowLogo } from "@/lib/showLogo";
 
 /**
@@ -49,7 +49,7 @@ export default function ShowTitleLogo({
         // container: a percentage alone would collapse in a shrink-to-fit row.
         style={{ aspectRatio: String(logo.aspectRatio), width: `${natural}px`, maxWidth }}
       >
-        {/* Straight from TMDB's image CDN (lib/logoImage), never through the
+        {/* Straight from TMDB's image CDN (lib/tmdbCdnImage), never through the
             image optimizer: no server work for a logo. */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img

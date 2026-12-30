@@ -1,9 +1,9 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { Poster } from "@/components/ui/Poster";
+import { SmallTmdbPoster } from "@/components/ui/Poster";
+import { smallProfileSrc } from "@/lib/tmdbCdnImage";
 import { sectionHeading } from "@/components/ui/headings";
 import { BookmarkIcon } from "@/components/ui/icons/BookmarkIcon";
 import { CloseIcon } from "@/components/ui/icons/CloseIcon";
@@ -153,7 +153,9 @@ export function ShowRow({
         onClick={() => onOpen(show)}
         className="flex min-w-0 flex-1 items-center gap-3 rounded-lg py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-white/70"
       >
-        <Poster
+        {/* Straight from TMDB's image CDN (lib/tmdbCdnImage), never through
+            the image optimizer: no server work for a search row's poster. */}
+        <SmallTmdbPoster
           url={posterSrc(show.posterPath, "w185")}
           sizes="48px"
           box="relative aspect-[2/3] w-12 shrink-0 overflow-hidden rounded bg-raised"
@@ -212,7 +214,7 @@ function RoundRow({
   name: string;
   line: string | null;
   image: string | null;
-  /** A TMDB photo (through the image optimizer) rather than a member's avatar URL. */
+  /** A TMDB photo (straight from TMDB's CDN) rather than a member's avatar URL. */
   tmdbImage: boolean;
   onOpen?: () => void;
   end?: ReactNode;
@@ -222,7 +224,8 @@ function RoundRow({
       <Link href={href} prefetch={false} onClick={onOpen} className={roundRowLink}>
         <span className={avatarBox}>
           {image && tmdbImage ? (
-            <Image src={image} alt="" fill sizes="48px" className="object-cover" />
+            // eslint-disable-next-line @next/next/no-img-element -- TMDB's own w185 copy (lib/tmdbCdnImage); no optimizer job
+            <img src={smallProfileSrc(image)} alt="" decoding="async" loading="lazy" className="absolute inset-0 h-full w-full object-cover" />
           ) : image ? (
             // eslint-disable-next-line @next/next/no-img-element -- a small third-party avatar; no optimizer round trip
             <img src={image} alt="" width={48} height={48} referrerPolicy="no-referrer" className="h-12 w-12 object-cover" />

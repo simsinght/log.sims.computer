@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import Image from "next/image";
+import { smallPosterSources } from "@/lib/tmdbCdnImage";
 
 // Artwork boxes. No "use client": server and client components render them.
 
@@ -61,6 +62,47 @@ export function Poster({
           {...(priority ? { priority: true } : { loading: "lazy" as const })}
           className={imageClassName}
           draggable={draggable}
+        />
+      ) : (
+        fallback
+      )}
+    </div>
+  );
+}
+
+/**
+ * Poster's sibling for a small TMDB poster (a search row's 48px box): a plain
+ * `img` straight from TMDB's image CDN (src/lib/tmdbCdnImage), so the server
+ * does no optimizer job for it. Same box, cover fit, fallback and loading
+ * rules as Poster; `sizes` is the box's drawn width.
+ */
+export function SmallTmdbPoster({
+  url,
+  sizes,
+  priority = false,
+  alt = "",
+  box,
+  fallback = <NoPoster />,
+}: {
+  /** A TMDB poster URL at any size. */
+  url: string | null | undefined;
+  sizes: string;
+  priority?: boolean;
+  alt?: string;
+  box: string;
+  fallback?: ReactNode;
+}) {
+  return (
+    <div className={box}>
+      {url ? (
+        // eslint-disable-next-line @next/next/no-img-element -- TMDB's own sized copy; no optimizer job
+        <img
+          {...smallPosterSources(url)}
+          sizes={sizes}
+          alt={alt}
+          decoding="async"
+          {...(priority ? { fetchPriority: "high" as const } : { loading: "lazy" as const })}
+          className="absolute inset-0 h-full w-full object-cover"
         />
       ) : (
         fallback

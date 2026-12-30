@@ -254,9 +254,16 @@ console.log("the home's settle ask (GET /api/home-logos)");
   const tile = read("../src/components/NextUpTile.tsx");
   const title = read("../src/components/ShowTitleLogo.tsx");
   check("logos never go through the image optimizer (TMDB's CDN copies, srcset)", /\.\.\.logoSources\(logo\.url\)/.test(tile) && /\.\.\.logoSources\(logo\.url\)/.test(title) && !/from "next\/image"/.test(title) && !/from "next\/image"/.test(tile));
-  const { logoSources } = await import("../src/lib/logoImage.ts");
+  const { logoSources } = await import("../src/lib/tmdbCdnImage.ts");
   const src = logoSources("https://image.tmdb.org/t/p/w500/abc.png");
   check("…w185, w300, w500 from the same file (a PNG keeps its transparency)", src.srcSet === "https://image.tmdb.org/t/p/w185/abc.png 185w, https://image.tmdb.org/t/p/w300/abc.png 300w, https://image.tmdb.org/t/p/w500/abc.png 500w" && src.src.endsWith("/w300/abc.png"));
+  // Search rows' posters and person photos take the same road.
+  const { smallPosterSources, smallProfileSrc } = await import("../src/lib/tmdbCdnImage.ts");
+  const poster = smallPosterSources("https://image.tmdb.org/t/p/w185/p.jpg");
+  check("search posters: w92 / w154 / w185 straight from TMDB", poster.srcSet === "https://image.tmdb.org/t/p/w92/p.jpg 92w, https://image.tmdb.org/t/p/w154/p.jpg 154w, https://image.tmdb.org/t/p/w185/p.jpg 185w" && poster.src.endsWith("/w154/p.jpg"));
+  check("search person photos: w185 (from any stored size)", smallProfileSrc("https://image.tmdb.org/t/p/h632/f.jpg") === "https://image.tmdb.org/t/p/w185/f.jpg");
+  const parts = read("../src/components/search2/parts.tsx");
+  check("search rows never go through the image optimizer", !/from "next\/image"/.test(parts) && /<SmallTmdbPoster/.test(parts) && !/<Poster\b/.test(parts));
 }
 
 fs.rmSync(DATA, { recursive: true, force: true });
