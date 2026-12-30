@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { useBingeCardVariant } from "@/lib/client/bingeCardVariant";
 import Image from "next/image";
 import Link from "next/link";
 import { PosterRowSection, POSTER_ROW_SECTION_GAP, type PosterRowItem } from "@/components/PosterRow";
@@ -45,7 +46,10 @@ function LogoStill({
   backdropUrl,
   posterUrl,
   priority,
+  corner = null,
 }: {
+  // Drawn at the picture's foot on the right (?bcard=b: the binge word); the title keeps clear of it.
+  corner?: React.ReactNode;
   tmdbId: number;
   title: string;
   logo?: ShowLogo;
@@ -61,9 +65,10 @@ function LogoStill({
         aria-hidden
         className="pointer-events-none absolute inset-x-0 bottom-0 h-3/4 bg-gradient-to-t from-background via-background/40 to-transparent"
       />
-      <span className="absolute inset-x-0 bottom-0 px-2 pb-1.5">
+      <span className={`absolute inset-x-0 bottom-0 pb-1.5 pl-2 ${corner ? "pr-[3.25rem]" : "pr-2"}`}>
         <TileTitle title={title} logo={logo} tmdbId={tmdbId} sizing={ACTIVITY_LOGO} height={18} textClass="text-sm font-semibold leading-tight text-white" lines={2} />
       </span>
+      {corner && <span className="pointer-events-none absolute bottom-1.5 right-1 z-10 flex h-4 items-center text-xs leading-4">{corner}</span>}
     </span>
   );
 }
@@ -156,6 +161,7 @@ export default function FriendsRow({
 
   const knownSet = useMemo(() => new Set(known), [known]);
   const hold = useActivityHold(knownSet);
+  const variant = useBingeCardVariant();
   // The page stays put under a finger dragging from a held card to a row of the menu (HoldMenu).
   const hasCards = items.length > 0;
   useEffect(() => {
@@ -219,6 +225,7 @@ export default function FriendsRow({
     it: { did: string; handle: string | null; avatar: string | null; name: string },
     what: React.ReactNode,
     aboveFire = false,
+    nameMin = "min-w-[2.5rem]",
   ) => (
     // Clipped across only (overflow-x: clip keeps the other axis visible,
     // unlike hidden): what doesn't fit is cut at the card's edge, while a
@@ -228,7 +235,7 @@ export default function FriendsRow({
       <Link
         href={profileHref(it.handle ?? it.did)}
         prefetch={false}
-        className="flex min-w-[2.5rem] shrink-[100] items-center gap-1 text-gray-400 hover:text-gray-200"
+        className={`flex ${nameMin} shrink-[100] items-center gap-1 text-gray-400 hover:text-gray-200`}
       >
         <Avatar url={it.avatar} name={it.name} />
         <span className="block min-w-0 truncate leading-4">{it.name}</span>
@@ -300,38 +307,97 @@ export default function FriendsRow({
       episode: it.episodes > 1 ? null : it.episode,
       person: { name: it.name, actor: it.handle ?? it.did },
     };
+    const entryHref = `/activity#${activityAnchor(it.key)}`;
+    // Pieces of the line (data-* names: the fixture's measurements).
+    const word =
+      binge > 0 ? (
+        <span data-binge-word className="shrink-0 whitespace-nowrap text-gray-500">
+          {bingeDrawn ? <BingeBadge level={binge} /> : "binged"}
+        </span>
+      ) : null;
+    // "S2E4" in Next up's S#E# face (its title is the second line);
+    // otherwise the quiet "3 eps" / "Season 2".
+    const whatEl =
+      it.episodes === 1 && !it.runLabel ? (
+        <span data-what className={`shrink-0 text-gray-200 ${SE_FACE}`}>{what}</span>
+      ) : (
+        <span data-what className="shrink-0 text-gray-400">{what}</span>
+      );
+    const glyphs = (
+      <span className="flex shrink-0 items-center">
+        <ActivityGlyphs flags={it.flags} />
+      </span>
+    );
+    const entry = (children: React.ReactNode) => (
+      <Link href={entryHref} prefetch={false} tabIndex={-1} aria-hidden className="flex min-w-0 items-center gap-1.5">
+        {children}
+      </Link>
+    );
+    const fire = binge > 0 && bingeDrawn;
+    const plainCaption = episodeTitleLine(it.episodes === 1 && !it.runLabel ? it.episodeTitle : null, it.episode);
+    // Where the binge word goes (bingeCardVariant.ts; "lead" without a binge).
+    const v = binge > 0 ? variant : "lead";
+    const byline =
+      v === "a" ? (
+        line(
+          it,
+          entry(
+            <>
+              {whatEl}
+              <span aria-hidden className="shrink-0 text-gray-500">·</span>
+              {word}
+              {glyphs}
+            </>,
+          ),
+          fire,
+          "min-w-[3.25rem]",
+        )
+      ) : v === "b" ? (
+        line(it, entry(<>{whatEl}{glyphs}</>))
+      ) : v === "d2" || v === "d2x" || v === "d2f" ? (
+        line(it, entry(word), fire)
+      ) : v === "e1" && it.runLabel === "Finished" ? (
+        line(it, entry(<>{word}{glyphs}</>), fire)
+      ) : (
+        line(it, entry(<>{word}{whatEl}{glyphs}</>), fire)
+      );
+    // d2: the second line (kept empty on every run card) says what: "5 eps",
+    // "Season 2", "Finished", under the name (past the avatar; d2x: at the
+    // card's edge; d2f: nothing for "Finished", the word says it).
+    const caption =
+      v === "d2" || v === "d2x" || v === "d2f" ? (
+        <span className={`mt-0.5 flex h-4 items-center gap-1.5 overflow-x-clip text-xs leading-4 ${v === "d2x" ? "" : "pl-5"}`}>
+          {!(v === "d2f" && it.runLabel === "Finished") && whatEl}
+          {glyphs}
+        </span>
+      ) : (
+        plainCaption
+      );
     return {
       key: subject.key,
-      href: `/activity#${activityAnchor(it.key)}`,
+      href: entryHref,
       posterUrl: it.posterUrl,
       stillUrl: it.stillUrl,
       backdropUrl: it.backdropUrl,
       label: `${it.name}: ${it.title}, ${binge ? "binged " : ""}${what}`,
-      byline: line(
-        it,
-        <Link href={`/activity#${activityAnchor(it.key)}`} prefetch={false} tabIndex={-1} aria-hidden className="flex min-w-0 items-center gap-1.5">
-          {binge > 0 && (
-            <span className="shrink-0 whitespace-nowrap text-gray-500">{bingeDrawn ? <BingeBadge level={binge} /> : "binged"}</span>
-          )}
-          {/* "S2E4" in Next up's S#E# face (its title is the second line);
-              otherwise the quiet "3 eps" / "Season 2". */}
-          {it.episodes === 1 && !it.runLabel ? (
-            <span className={`shrink-0 text-gray-200 ${SE_FACE}`}>{what}</span>
-          ) : (
-            <span className="shrink-0 text-gray-400">{what}</span>
-          )}
-          <span className="flex shrink-0 items-center">
-            <ActivityGlyphs flags={it.flags} />
-          </span>
-        </Link>,
-        binge > 0 && bingeDrawn,
-      ),
+      byline,
       // With the logo the show's name is on the picture: a single episode
       // gives its title instead, on a second line of its own.
-      caption: episodeTitleLine(it.episodes === 1 && !it.runLabel ? it.episodeTitle : null, it.episode),
+      caption,
       linkProps: hold.linkProps(subject),
       overlay: hold.menuButton(subject, it.title),
-      art: <LogoStill tmdbId={it.tmdbId} title={it.title} logo={it.logo} stillUrl={it.stillUrl} backdropUrl={it.backdropUrl} posterUrl={it.posterUrl} priority={i < 3} />,
+      art: (
+        <LogoStill
+          tmdbId={it.tmdbId}
+          title={it.title}
+          logo={it.logo}
+          stillUrl={it.stillUrl}
+          backdropUrl={it.backdropUrl}
+          posterUrl={it.posterUrl}
+          priority={i < 3}
+          corner={v === "b" ? word : null}
+        />
+      ),
     };
   });
 

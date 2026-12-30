@@ -167,7 +167,7 @@ console.log("Activity uses the same lookup, and a hold menu of existing actions 
   );
   check(
     "a single episode's title is a second line of its own (log and favorite), never on the name's line",
-    (row.match(/caption: [^\n]*episodeTitleLine\(/g) ?? []).length === 2 && !/truncate text-gray-200">\{(after|sj\.episodeTitle)\}/.test(row),
+    (row.match(/(?:caption: |plainCaption = )[^\n]*episodeTitleLine\(/g) ?? []).length === 2 && !/truncate text-gray-200">\{(after|sj\.episodeTitle)\}/.test(row),
   );
   const { shownEpisodeTitle } = await import("../src/lib/episodeTitle.ts");
   const shown = [
