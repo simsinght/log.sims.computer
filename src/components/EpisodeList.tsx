@@ -178,7 +178,7 @@ export default function EpisodeList({
                   stillUrl={ep.stillUrl}
                   backdropUrl={backdropUrl}
                   posterUrl={posterUrl}
-                  sizes="112px"
+                  sizes="(min-width: 640px) 112px, 96px"
                   className="!w-24 shrink-0 rounded sm:!w-28"
                 />
               </Link>

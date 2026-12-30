@@ -1,7 +1,8 @@
 "use client";
 
-import Image from "next/image";
 import { useLayoutEffect, useRef, useState } from "react";
+import TmdbImage from "@/components/ui/TmdbImage";
+import type { TmdbArt } from "@/lib/tmdbCdnImage";
 
 /**
  * One fill image of EpisodeArt that may change in place: a tile kept by its
@@ -15,11 +16,13 @@ import { useLayoutEffect, useRef, useState } from "react";
  */
 export default function ArtImage({
   src,
+  art,
   sizes,
   priority,
   className,
 }: {
   src: string;
+  art: TmdbArt;
   sizes: string;
   priority: boolean;
   className: string;
@@ -38,12 +41,11 @@ export default function ArtImage({
   }, [src, ready]);
   return (
     <>
-      <Image
+      <TmdbImage
         key={src}
         ref={img}
         src={src}
-        alt=""
-        fill
+        art={art}
         sizes={sizes}
         priority={priority}
         onLoad={() => {

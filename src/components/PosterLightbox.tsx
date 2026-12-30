@@ -24,10 +24,9 @@ const SPRING_BACK = "transform .2s cubic-bezier(.32,.72,0,1)";
  * The show / season page's header poster, tappable: it opens the poster in
  * a lightbox (a labelled modal dialog): the page dimmed, the poster as large
  * as fits with safe-area margins (2:3), growing from where it sat (reduced
- * motion: a plain fade). The poster already on the page (the optimizer's
- * small copy, in the browser cache) shows at once; `largeUrl` (TMDB's w780,
- * loaded straight from TMDB's CDN, not through tvlog's image optimizer)
- * fades in over it once it has loaded, in the same box: no flash, no
+ * motion: a plain fade). The poster already on the page (TMDB's small
+ * copy it drew, in the browser cache) shows at once; `largeUrl` (TMDB's
+ * w780, also straight from TMDB's CDN) fades in over it once it has loaded, in the same box: no flash, no
  * layout shift.
  *
  * Closes on a tap on the backdrop or the poster, the close button, Escape,
@@ -111,7 +110,7 @@ function Lightbox({
   const [closing, setClosing] = useState(false);
   const closingRef = useRef(false);
   const pushed = useRef(false);
-  // The small poster the page already shows (its optimizer URL, cached).
+  // The small poster the page already shows (the copy it picked, cached).
   const small = (from?.querySelector("img") as HTMLImageElement | null)?.currentSrc || null;
   const reduced = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 

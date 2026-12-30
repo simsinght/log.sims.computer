@@ -34,9 +34,9 @@ export default function EpisodeArt({
       className={`relative aspect-video w-full overflow-hidden bg-raised ${className}`}
     >
       {wide ? (
-        <ArtImage src={wide} sizes={sizes} priority={priority} className="object-cover" />
+        <ArtImage src={wide} art="wide" sizes={sizes} priority={priority} className="object-cover" />
       ) : posterUrl ? (
-        <ArtImage src={posterUrl} sizes={sizes} priority={priority} className="object-contain" />
+        <ArtImage src={posterUrl} art="poster" sizes={sizes} priority={priority} className="object-contain" />
       ) : (
         <div className="flex h-full items-center justify-center text-gray-600">
           <TvIcon className="h-1/3 max-h-10 w-auto" />

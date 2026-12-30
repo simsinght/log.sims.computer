@@ -21,7 +21,7 @@ function check(name: string, cond: boolean): void {
 const src = (p: string) => fs.readFileSync(p, "utf8");
 const art = src("src/components/ArtImage.tsx");
 const ep = src("src/components/EpisodeArt.tsx");
-check("a new URL is a new <img> (keyed by src), never the old bitmap reused", /<Image\s+key=\{src\}/.test(art));
+check("a new URL is a new <img> (keyed by src), never the old bitmap reused", /<TmdbImage\s+key=\{src\}/.test(art));
 check("until the new URL has loaded: hidden, with the page-loading grey pulse over the frame", /const waiting = ready !== src;/.test(art) && /waiting \? "opacity-0" : "opacity-100"/.test(art) && /\{waiting && <div aria-hidden className="absolute inset-0 animate-pulse bg-raised" data-art-loading \/>\}/.test(art));
 check("the first URL shows as before (visible from the server HTML)", /useState\(src\)/.test(art));
 check("an image already cached shows before paint, without a fade", /useLayoutEffect\(\(\) => \{[\s\S]*?el\?\.complete && el\.naturalWidth > 0\)[\s\S]*?setFade\(false\)/.test(art));

@@ -242,7 +242,7 @@ export default function Watching({
           onClose={() => setLogTarget(null)}
           // Log tapped (not the check that opened the sheet, so a cancelled
           // sheet costs nothing): the card's next image starts loading, the
-          // same /_next/image URL its EpisodeArt will ask for.
+          // same TMDB copy its EpisodeArt will ask for.
           onSubmitting={() => {
             const card = shows.find(
               (s) =>

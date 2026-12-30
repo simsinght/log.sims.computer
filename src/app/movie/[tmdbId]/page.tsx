@@ -1,4 +1,4 @@
-import Image from "next/image";
+import TmdbImage from "@/components/ui/TmdbImage";
 import { notFound } from "next/navigation";
 import {
   getMovieDetail,
@@ -51,10 +51,9 @@ export default async function MoviePage({
     <Page>
       {movie.backdropUrl && (
         <div className="hero-under-header relative h-48 w-full sm:h-64">
-          <Image
+          <TmdbImage
             src={movie.backdropUrl}
-            alt=""
-            fill
+            art="wide"
             sizes="100vw"
             className="object-cover object-top opacity-40"
             priority

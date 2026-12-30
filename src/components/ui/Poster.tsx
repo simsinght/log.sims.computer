@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
-import Image from "next/image";
-import { smallPosterSources } from "@/lib/tmdbCdnImage";
+import TmdbImage from "@/components/ui/TmdbImage";
+import { smallPosterSources, type TmdbArt } from "@/lib/tmdbCdnImage";
 
 // Artwork boxes. No "use client": server and client components render them.
 
@@ -24,11 +24,13 @@ function NoPoster() {
 }
 
 /**
- * A 2:3 artwork box with a Next <Image> filling it, or `fallback` when there
- * is no image ("No poster" unless given; `null` for an empty box). The image
- * is decorative (alt "") unless `alt` is given: rows put the title as text in
- * the same link, which names it. `priority` for artwork in the first
- * screenful; the rest loads lazily.
+ * A 2:3 artwork box with the image filling it (TmdbImage: TMDB's own sized
+ * copies, no optimizer job), or `fallback` when there is no image ("No
+ * poster" unless given; `null` for an empty box). The image is decorative
+ * (alt "") unless `alt` is given: rows put the title as text in the same
+ * link, which names it. `priority` for artwork in the first screenful; the
+ * rest loads lazily. `art`: "profile" for a person's photo (TMDB's profile
+ * sizes).
  */
 export function Poster({
   url,
@@ -39,8 +41,10 @@ export function Poster({
   imageClassName = "object-cover",
   fallback = <NoPoster />,
   draggable,
+  art = "poster",
 }: {
   url: string | null | undefined;
+  art?: Extract<TmdbArt, "poster" | "profile">;
   sizes?: string;
   priority?: boolean;
   alt?: string;
@@ -54,12 +58,12 @@ export function Poster({
   return (
     <div className={box}>
       {url ? (
-        <Image
+        <TmdbImage
           src={url}
+          art={art}
           alt={alt}
-          fill
           sizes={sizes}
-          {...(priority ? { priority: true } : { loading: "lazy" as const })}
+          priority={priority}
           className={imageClassName}
           draggable={draggable}
         />

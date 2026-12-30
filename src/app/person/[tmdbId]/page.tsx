@@ -80,6 +80,7 @@ export default async function PersonPage({
         <div className="flex gap-4">
           <Poster
             url={person.profileUrl}
+            art="profile"
             priority
             box="relative aspect-[2/3] w-24 shrink-0 overflow-hidden rounded-md bg-raised"
             fallback={

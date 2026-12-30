@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
+import TmdbImage from "@/components/ui/TmdbImage";
 import { useRouter } from "next/navigation";
 import { PosterRowSection, type PosterRowItem } from "@/components/PosterRow";
 import { Poster } from "@/components/ui/Poster";
@@ -434,7 +435,7 @@ function PosterMenu({
           {show.season?.wide ? (
             <SeasonCardArt show={show} />
           ) : (
-            show.posterUrl && <Image src={show.posterUrl} alt="" fill sizes="82px" className="object-cover" />
+            show.posterUrl && <TmdbImage src={show.posterUrl} art="poster" sizes="82px" className="object-cover" />
           )}
         </div>
       )}

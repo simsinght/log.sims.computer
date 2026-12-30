@@ -266,6 +266,35 @@ console.log("the home's settle ask (GET /api/home-logos)");
   check("search rows never go through the image optimizer", !/from "next\/image"/.test(parts) && /<SmallTmdbPoster/.test(parts) && !/<Poster\b/.test(parts));
 }
 
+{
+  // Every other TMDB image too: posters, stills, backdrops, person photos.
+  const { tmdbSources, isTmdbImage } = await import("../src/lib/tmdbCdnImage.ts");
+  const at = (u: string, art: "poster" | "wide" | "profile") => tmdbSources(u, art).srcSet.split(", ").map((c) => c.replace(/^https:\/\/image\.tmdb\.org\/t\/p\/([a-z0-9]+)\/x\.jpg/, "$1"));
+  check("posters: w92 / w154 / w185 / w342 / w500 / w780", JSON.stringify(at("https://image.tmdb.org/t/p/w500/x.jpg", "poster")) === JSON.stringify(["w92 92w", "w154 154w", "w185 185w", "w342 342w", "w500 500w", "w780 780w"]), at("https://image.tmdb.org/t/p/w500/x.jpg", "poster"));
+  check("stills and backdrops: w300 / w500 / w780 / w1280 (from original too)", JSON.stringify(at("https://image.tmdb.org/t/p/original/x.jpg", "wide")) === JSON.stringify(["w300 300w", "w500 500w", "w780 780w", "w1280 1280w"]));
+  check("person photos: w45 / w185 / w300 / h632", JSON.stringify(at("https://image.tmdb.org/t/p/w185/x.jpg", "profile")) === JSON.stringify(["w45 45w", "w185 185w", "w300 300w", "h632 421w"]));
+  check("a TMDB URL is recognised, anything else is not", isTmdbImage("https://image.tmdb.org/t/p/w780/a.jpg") && !isTmdbImage("https://cdn.bsky.app/img/avatar/plain/x@jpeg") && !isTmdbImage(null));
+  // next/image is left only for Bluesky avatars and the install page's own files.
+  const AVATAR_ONLY = ["ActivityFeed", "DiaryNotes", "DiscoverRow", "FriendsRow", "InstallSteps", "NoteLike", "NotePage", "NoteReplies", "NotificationsList", "PeopleList", "ProfileHeader", "PublicViews", "WatchedByLine"];
+  const users: string[] = [];
+  const walk = (dir: string) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const f = path.join(dir, e.name);
+      if (e.isDirectory()) walk(f);
+      else if (/\.tsx?$/.test(e.name) && /from "next\/image"/.test(fs.readFileSync(f, "utf8"))) users.push(path.basename(f).replace(/\.tsx?$/, ""));
+    }
+  };
+  walk(new URL("../src", import.meta.url).pathname);
+  const unexpected = users.filter((u) => !AVATAR_ONLY.includes(u) && u !== "TmdbImage" && u !== "prefetchArt");
+  check("next/image only where it draws avatars (TmdbImage keeps it for a non-TMDB URL)", unexpected.length === 0, unexpected);
+  const read = (f: string) => fs.readFileSync(new URL(f, import.meta.url), "utf8");
+  for (const f of ["DiscoverRow", "NotePage"]) {
+    const src = read(`../src/components/${f}.tsx`);
+    const tmdbish = [...src.matchAll(/<Image src=\{([^}]+)\}/g)].map((m) => m[1]).filter((v) => !/avatar/i.test(v));
+    check(`${f}: its next/image elements are avatars only`, tmdbish.length === 0, tmdbish);
+  }
+}
+
 fs.rmSync(DATA, { recursive: true, force: true });
 
 if (failures > 0) {

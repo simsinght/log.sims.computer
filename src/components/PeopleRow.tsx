@@ -27,6 +27,7 @@ function PersonCard({
       <Link href={personHref(person.id)} prefetch={false} className="block">
         <Poster
           url={person.profileUrl}
+          art="profile"
           fallback={
             <span
               aria-hidden

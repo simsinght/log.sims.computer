@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Image from "next/image";
+import TmdbImage from "@/components/ui/TmdbImage";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { refreshOnReturn } from "@/components/RouterSettle";
@@ -267,7 +268,7 @@ export function NoteHead({ note, home }: { note: NoteHeadData; home: string | nu
           simply starts at the top. */}
       {note.stillUrl && (
         <div className="hero-under-header relative -mx-4 aspect-video overflow-hidden sm:mx-0 sm:rounded-lg" data-note-art>
-          <Image src={note.stillUrl} alt="" fill priority sizes="(min-width: 672px) 672px, 100vw" className="object-cover" />
+          <TmdbImage src={note.stillUrl} art="wide" priority sizes="(min-width: 672px) 672px, 100vw" className="object-cover" />
           <div aria-hidden className="absolute inset-x-0 bottom-0 h-2/3 bg-gradient-to-t from-background via-background/60 to-transparent" />
         </div>
       )}
@@ -360,7 +361,7 @@ export function NoteHead({ note, home }: { note: NoteHeadData; home: string | nu
             className="relative mt-1 aspect-[2/3] w-[26%] max-w-[120px] shrink-0 overflow-hidden rounded-md bg-raised ring-1 ring-white/10"
             data-note-poster
           >
-            <Image src={note.posterUrl} alt="" fill sizes="120px" className="object-cover" />
+            <TmdbImage src={note.posterUrl} art="poster" sizes="120px" className="object-cover" />
           </Link>
         )}
       </div>

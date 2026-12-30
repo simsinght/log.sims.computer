@@ -1,6 +1,6 @@
 import { showFullyWatched } from "@/lib/fullyWatched";
 import { Suspense } from "react";
-import Image from "next/image";
+import TmdbImage from "@/components/ui/TmdbImage";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
@@ -483,10 +483,9 @@ export default async function ShowPage({
           </>
         ) : layout === "backdrop" ? (
           <div className="hero-under-header relative h-64 w-full sm:h-80">
-            <Image
+            <TmdbImage
               src={show.backdropUrl}
-              alt=""
-              fill
+              art="wide"
               sizes="100vw"
               className="object-cover object-top opacity-80"
               priority
@@ -496,10 +495,9 @@ export default async function ShowPage({
           </div>
         ) : (
           <div className="hero-under-header relative h-48 w-full sm:h-64">
-            <Image
+            <TmdbImage
               src={show.backdropUrl}
-              alt=""
-              fill
+              art="wide"
               sizes="100vw"
               className="object-cover object-top opacity-40"
               priority

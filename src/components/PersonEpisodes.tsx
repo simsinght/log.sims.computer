@@ -1,4 +1,4 @@
-import Image from "next/image";
+import TmdbImage from "@/components/ui/TmdbImage";
 import Link from "next/link";
 import EpisodeList from "@/components/EpisodeList";
 import type { EpisodeRef } from "@/lib/nextEpisode";
@@ -88,10 +88,9 @@ export default function PersonEpisodes({
       <div className="flex items-center gap-3 rounded-lg bg-surface py-1.5 pl-2 pr-1">
         <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-full bg-raised">
           {filter.profileUrl ? (
-            <Image
+            <TmdbImage
               src={filter.profileUrl}
-              alt=""
-              fill
+              art="profile"
               sizes="40px"
               className="object-cover"
             />
