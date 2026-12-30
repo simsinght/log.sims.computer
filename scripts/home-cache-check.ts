@@ -17,6 +17,8 @@
  *    toast, not this device's last write;
  *  - optimized images: TMDB never re-fetched, avatars after a week, bounded
  *    by count and bytes, least recently used out first.
+ *  - TMDB images drawn straight from its CDN: asked again as CORS (an opaque
+ *    answer is never saved), the same cache rules, gone at sign-out.
  * And the page side (src/lib/client/homeAge.ts): the home's age clock.
  * No network, no accounts. Run: node scripts/home-cache-check.ts
  * (Node >= 22.18). Exits non-zero on any failure.
@@ -50,13 +52,15 @@ const DAY = 24 * 60 * MIN;
 // Same-origin fetches answer type "basic" in a worker; Node's say "default"
 // (and a clone would lose a per-object override).
 const OPAQUE = new WeakSet<Response>();
+const TYPED = new WeakMap<Response, string>();
 Object.defineProperty(Response.prototype, "type", {
   get(this: Response) {
-    return OPAQUE.has(this) ? "opaqueredirect" : "basic";
+    return TYPED.get(this) ?? (OPAQUE.has(this) ? "opaqueredirect" : "basic");
   },
 });
 function basic(res: Response, type = "basic"): Response {
   if (type === "opaqueredirect") OPAQUE.add(res);
+  else if (type !== "basic") TYPED.set(res, type);
   return res;
 }
 
@@ -109,7 +113,8 @@ class FakeCaches {
   }
 }
 
-type Responder = (url: string) => Response | Promise<Response> | "fail";
+type Responder = (url: string, init?: FetchInit) => Response | Promise<Response> | "fail";
+type FetchInit = { mode?: string; credentials?: string; headers?: Record<string, string> };
 
 function page(acct: string | null, body: string, build = BUILD): Response {
   const headers: Record<string, string> = { "content-type": "text/html; charset=utf-8" };
@@ -124,6 +129,7 @@ function makeWorker() {
   const listeners = new Map<string, (e: unknown) => void>();
   const caches = new FakeCaches();
   const fetched: string[] = [];
+  const inits: (FetchInit | undefined)[] = [];
   const posted: { clientId: string; message: unknown }[] = [];
   let respond: Responder = () => "fail";
   let now = Date.UTC(2026, 11, 18, 12);
@@ -162,9 +168,11 @@ function makeWorker() {
       t.unref();
       return t;
     },
-    fetch: async (req: { url: string }) => {
-      fetched.push(req.url);
-      const r = await respond(req.url);
+    fetch: async (req: string | { url: string }, init?: FetchInit) => {
+      const url = typeof req === "string" ? req : req.url;
+      fetched.push(url);
+      inits.push(init);
+      const r = await respond(url, init);
       if (r === "fail") throw new TypeError("network");
       return r;
     },
@@ -207,6 +215,12 @@ function makeWorker() {
       request: { url: `${ORIGIN}/_next/image?url=${encodeURIComponent(src)}&w=${w}&q=75`, method: "GET", mode: "no-cors", headers: new Headers() },
       clientId: "c1",
     });
+  // An <img> asking TMDB's CDN directly (no-cors, as a plain img does).
+  const direct = (src: string, accept = "image/webp,image/avif,image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5") =>
+    dispatch("fetch", {
+      request: { url: src, method: "GET", mode: "no-cors", headers: new Headers({ accept }) },
+      clientId: "c1",
+    });
   const message = (data: unknown, clientId = "c1") => {
     const replies: unknown[] = [];
     listeners.get("message")!({
@@ -224,12 +238,15 @@ function makeWorker() {
     navigate,
     payload,
     image,
+    direct,
+    inits,
     write,
     message,
     setRespond: (r: Responder) => (respond = r),
     advance: (ms: number) => (now += ms),
     reset: () => {
       fetched.length = 0;
+      inits.length = 0;
       posted.length = 0;
     },
   };
@@ -640,18 +657,18 @@ console.log("images");
 {
   const w = await primed();
   w.setRespond(() => img(100 * 1024));
-  for (let i = 0; i < 700; i++) await w.image(TMDB(i));
+  for (let i = 0; i < 1700; i++) await w.image(TMDB(i));
   await w.settle();
   await new Promise((r) => setTimeout(r, 3100));
   await w.settle();
   const cacheName = [...w.caches.stores.keys()].find((k) => k.endsWith("-img"))!;
   const left = await (await w.caches.open(cacheName)).keys();
-  check("bytes are bounded: 700 x 100 KB keeps the newest 60 MB", left.length === 614 && left.at(-1)!.url.includes("poster699"), left.length);
+  check("bytes are bounded: 1700 x 100 KB keeps the newest 150 MB", left.length === 1536 && left.at(-1)!.url.includes("poster1699"), left.length);
 }
 {
   const w = await primed();
   w.setRespond(() => img(10));
-  for (let i = 0; i < 1005; i++) await w.image(TMDB(i));
+  for (let i = 0; i < 2005; i++) await w.image(TMDB(i));
   w.advance(2 * DAY);
   await w.image(TMDB(10)); // a hit older than a day: touched to the back
   await w.settle();
@@ -659,7 +676,7 @@ console.log("images");
   await w.settle();
   const cacheName = [...w.caches.stores.keys()].find((k) => k.endsWith("-img"))!;
   const urls = (await (await w.caches.open(cacheName)).keys()).map((r) => decodeURIComponent(r.url));
-  check("count is bounded at 1000", urls.length === 1000, urls.length);
+  check("count is bounded at 2000", urls.length === 2000, urls.length);
   check("...the oldest unused go first, a recently used one moves to the back", !urls.some((u) => u.includes("poster1.jpg")) && urls.at(-1)!.includes("poster10.jpg"), urls.slice(-2));
 }
 
@@ -721,6 +738,94 @@ console.log("images: the cache never fails an image");
   w.reset();
   const res3 = await w.image(TMDB(1));
   check("a good saved copy: served without a request", w.fetched.length === 0 && (await res3!.arrayBuffer()).byteLength === 500, w.fetched);
+}
+
+console.log("images straight from TMDB's CDN");
+{
+  const tmdbImg = (bytes = 800, type = "image/webp") =>
+    basic(new Response(new Uint8Array(bytes), { status: 200, headers: { "content-type": type } }), "cors");
+  const w = await primed();
+  const SRC = "https://image.tmdb.org/t/p/w500/abc.jpg";
+  w.setRespond(() => tmdbImg());
+  const first = await w.direct(SRC, "image/webp,*/*;q=0.8");
+  await w.settle();
+  const init = w.inits[0];
+  check("first view: fetched from TMDB once, as CORS without cookies", w.fetched.length === 1 && w.fetched[0] === SRC && init?.mode === "cors" && init?.credentials === "omit", w.inits);
+  check("...with the image's own Accept (TMDB sends WebP by it)", init?.headers?.accept === "image/webp,*/*;q=0.8", init);
+  check("...and the page gets the image", first?.status === 200 && (await first.arrayBuffer()).byteLength === 800);
+  const cacheName = [...w.caches.stores.keys()].find((k) => k.endsWith("-img"))!;
+  check("...saved in the account's image cache", !!cacheName && (await (await w.caches.open(cacheName)).keys()).some((r) => r.url === SRC));
+  w.reset();
+  w.advance(400 * DAY);
+  const again = await w.direct(SRC);
+  await w.settle();
+  check("second view (a year on): no request, served from the cache", w.fetched.length === 0 && again?.status === 200 && (await again.arrayBuffer()).byteLength === 800, w.fetched);
+  w.reset();
+  w.setRespond(() => "fail");
+  const offline = await w.direct(SRC);
+  check("offline: still drawn from the cache", offline?.status === 200 && (await offline.arrayBuffer()).byteLength === 800 && w.fetched.length === 0);
+  const missing = await w.direct("https://image.tmdb.org/t/p/w500/never-seen.jpg").catch(() => "error");
+  check("offline and never seen: a plain network error (the page draws the placeholder)", missing === "error");
+  w.reset();
+  w.setRespond(() => tmdbImg());
+  const longAccept = await w.direct("https://image.tmdb.org/t/p/w92/long.jpg", "image/webp," + "x".repeat(200));
+  await w.settle();
+  check("an Accept too long to send without a preflight: a short WebP-first one instead", longAccept?.status === 200 && w.inits[0]?.headers?.accept === "image/webp,image/*;q=0.8,*/*;q=0.5", w.inits[0]);
+}
+{
+  const w = await primed();
+  const SRC = "https://image.tmdb.org/t/p/w342/fallback.jpg";
+  // The CORS ask fails (TMDB dropping its header, say); the page's own
+  // no-cors request then answers opaque.
+  w.setRespond((_url, init) => (init?.mode === "cors" ? "fail" : basic(new Response(new Uint8Array(300), { status: 200, headers: { "content-type": "image/webp" } }), "opaque")));
+  const res = await w.direct(SRC);
+  await w.settle();
+  check("CORS refused: the page's own request goes out and its answer reaches the page", w.fetched.length === 2 && res?.status === 200, w.fetched);
+  const cacheName = [...w.caches.stores.keys()].find((k) => k.endsWith("-img"));
+  check("...an opaque answer is never saved", !cacheName || (await (await w.caches.open(cacheName)).keys()).length === 0);
+}
+{
+  const w = await primed();
+  const SRC = "https://image.tmdb.org/t/p/w300/fail.jpg";
+  w.setRespond(() => basic(new Response(new Uint8Array(500), { status: 200, headers: { "content-type": "image/webp" } }), "cors"));
+  const put = FakeCache.prototype.put;
+  FakeCache.prototype.put = async () => {
+    throw new DOMException("quota", "QuotaExceededError");
+  };
+  const res = await w.direct(SRC).catch(() => undefined);
+  await w.settle();
+  FakeCache.prototype.put = put;
+  check("storage full: the TMDB image still reaches the page", res?.status === 200 && (await res.arrayBuffer()).byteLength === 500, res?.status);
+  const match = FakeCaches.prototype.match;
+  FakeCaches.prototype.match = async () => {
+    throw new TypeError("cache unreadable");
+  };
+  const res2 = await w.direct(SRC).catch(() => undefined);
+  await w.settle();
+  FakeCaches.prototype.match = match;
+  check("cache unreadable: the TMDB image still reaches the page", res2?.status === 200 && (await res2.arrayBuffer()).byteLength === 500, res2?.status);
+  w.reset();
+  w.setRespond(() => basic(new Response("not found", { status: 404, headers: { "content-type": "text/html" } }), "cors"));
+  await w.direct("https://image.tmdb.org/t/p/w300/missing.jpg");
+  await w.settle();
+  w.reset();
+  w.setRespond(() => "fail");
+  const gone = await w.direct("https://image.tmdb.org/t/p/w300/missing.jpg").catch(() => "error");
+  check("a 404 from TMDB is not saved", gone === "error");
+}
+{
+  const w = await primed();
+  w.setRespond(() => basic(new Response(new Uint8Array(100), { status: 200, headers: { "content-type": "image/webp" } }), "cors"));
+  check("other TMDB paths and other origins: left to the browser", (await w.direct("https://image.tmdb.org/robots.txt")) === undefined && (await w.direct("https://example.com/t/p/w92/a.jpg")) === undefined && w.fetched.length === 0);
+  await w.direct("https://image.tmdb.org/t/p/w92/a.jpg");
+  await w.settle();
+  w.message({ type: "account", key: null });
+  await w.settle();
+  check("sign-out: the saved TMDB images go with the account's caches", ![...w.caches.stores.keys()].some((k) => k.endsWith("-img")), [...w.caches.stores.keys()]);
+  w.reset();
+  const signedOut = await w.direct("https://image.tmdb.org/t/p/w92/a.jpg");
+  await w.settle();
+  check("signed out: fetched and drawn, nothing saved", signedOut?.status === 200 && w.fetched.length === 1 && ![...w.caches.stores.keys()].some((k) => k.endsWith("-img")));
 }
 
 // --- page side -------------------------------------------------------------

@@ -21,8 +21,8 @@
 //     page is told to refresh itself in place. The own profile ("/profile")
 //     follows the same rules for the payload a client navigation to it
 //     fetches (the profile button), not for a refresh of the profile itself.
-//   - Never cached: /api/*, /login, non-GET, redirects, errors, cross-origin,
-//     Next prefetches.
+//   - Never cached: /api/*, /login, non-GET, redirects, errors, cross-origin
+//     (except TMDB's image CDN, below), Next prefetches.
 //   - A POST marked x-tvlog-dry-run (the catch-up route's dry run: a read
 //     sent as a POST) is not a write: not touched, not counted as one.
 //
@@ -53,13 +53,22 @@ const DOWN_WINDOW_MS = 30000; // "server looks down" after a failure this recent
 const MAX_PAGES = 150;
 const MAX_PAYLOADS = 300;
 const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
-// Optimized images (/_next/image). TMDB file paths are content hashes, so a
-// TMDB image is never fetched again while saved; other sources (Bluesky
-// avatars: CID URLs too, but kept moderate) are re-fetched in the background
-// after IMAGE_REVALIDATE_MS. Bounded by count and bytes, least recently used
-// first out (a hit older than IMAGE_TOUCH_MS moves to the back).
-const MAX_IMAGES = 1000;
-const MAX_IMAGE_BYTES = 60 * 1024 * 1024;
+// Images: optimized ones (/_next/image) and TMDB's own sized copies drawn
+// straight from its CDN (TMDB_IMAGE_ORIGIN), in one per-account cache. TMDB
+// file paths are content hashes, so a TMDB image is never fetched again
+// while saved; other sources (Bluesky avatars: CID URLs too, but kept
+// moderate) are re-fetched in the background after IMAGE_REVALIDATE_MS.
+// Bounded by count and bytes, least recently used first out (a hit older
+// than IMAGE_TOUCH_MS moves to the back). Per account like the pages,
+// though TMDB art is public: which posters a phone holds says what its
+// owner watched, so sign-out takes them too. Typical entries: a poster or still
+// 5-60 KB, a hero backdrop 80-190 KB, a lightbox poster 150-230 KB.
+const MAX_IMAGES = 2000;
+const MAX_IMAGE_BYTES = 150 * 1024 * 1024;
+const TMDB_IMAGE_ORIGIN = "https://image.tmdb.org";
+// The Accept sent with a TMDB fetch when the image request's own can't be
+// forwarded: TMDB picks WebP or JPEG by it (WebP is about half the bytes).
+const TMDB_ACCEPT = "image/webp,image/*;q=0.8,*/*;q=0.5";
 const IMAGE_REVALIDATE_MS = 7 * 24 * 60 * 60 * 1000;
 const IMAGE_TOUCH_MS = 24 * 60 * 60 * 1000;
 const IMAGE_BYTES_PASS_MS = 10 * 60 * 1000; // the byte count is summed at most this often
@@ -402,6 +411,12 @@ async function savedPage(url) {
 self.addEventListener("fetch", (event) => {
   const req = event.request;
   const url = new URL(req.url);
+  if (url.origin === TMDB_IMAGE_ORIGIN) {
+    if (req.method === "GET" && url.pathname.startsWith("/t/p/") && !req.headers.has("range")) {
+      event.respondWith(handleImage(event, true));
+    }
+    return;
+  }
   if (url.origin !== self.location.origin) return;
 
   if (req.method !== "GET") {
@@ -444,7 +459,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
   if (url.pathname === "/_next/image") {
-    event.respondWith(handleImage(event));
+    event.respondWith(handleImage(event, false));
     return;
   }
   if (
@@ -801,9 +816,10 @@ async function handleStatic(event) {
   return res;
 }
 
-// Optimized images (posters, stills, avatars): cache-first; see MAX_IMAGES.
+// Images (posters, stills, avatars): cache-first; see MAX_IMAGES.
 function imageIsImmutable(req) {
   try {
+    if (new URL(req.url).origin === TMDB_IMAGE_ORIGIN) return true;
     const src = new URL(new URL(req.url).searchParams.get("url") || "");
     return src.hostname === "image.tmdb.org";
   } catch {
@@ -835,13 +851,42 @@ async function savedImage(name, req) {
   return undefined;
 }
 
+// A TMDB image straight from its CDN. The page's <img> asks without CORS,
+// and a no-cors answer is opaque: no status to check, no bytes to count (and
+// browsers charge it a large padded size against storage), so it is never
+// saved. TMDB's CDN allows any origin (Access-Control-Allow-Origin: *), so
+// the worker asks again as a CORS request without cookies: a readable answer
+// the page's <img> takes as it would its own (a CORS answer to a no-cors
+// request is allowed, and the image is no more restricted for it). The
+// image's Accept goes along so TMDB still sends WebP. Should a CORS fetch
+// ever fail (TMDB dropping the header, say), the page's own request goes
+// out as it would without a worker, and its opaque answer isn't saved.
+function fetchTmdbImage(req) {
+  const accept = req.headers.get("accept");
+  const headers = { accept: accept && accept.length <= 128 ? accept : TMDB_ACCEPT };
+  return fetch(req.url, { mode: "cors", credentials: "omit", headers }).catch(() => fetch(req));
+}
+
+// What may be saved: a whole 200 image from tvlog (basic) or TMDB (cors).
+function savableImage(res) {
+  return (
+    res &&
+    res.status === 200 &&
+    (res.type === "basic" || res.type === "cors") &&
+    !res.redirected &&
+    !res.headers.has("set-cookie") &&
+    (res.headers.get("content-type") || "").startsWith("image/")
+  );
+}
+
 // The saved copies only ever spare a request, they never fail one: the
 // network answer goes to the page as it arrives and is saved behind it, and
 // anything the cache throws (storage full, an entry that can't be read)
 // leaves the page with the network answer, as if there were no worker. (It
 // used to wait for the save, so a failed save was a broken image.)
-async function handleImage(event) {
+async function handleImage(event, direct) {
   const req = event.request;
+  const network = () => (direct ? fetchTmdbImage(req) : fetch(req));
   let name = null;
   let hit;
   try {
@@ -856,7 +901,7 @@ async function handleImage(event) {
   // Clones at once (the page reads the original); the promise never rejects.
   const save = (res) => {
     const type = res.headers.get("content-type") || "";
-    if (!name || !savable(res) || !type.startsWith("image/")) return Promise.resolve();
+    if (!name || !savableImage(res)) return Promise.resolve();
     const copy = res.clone();
     return (async () => {
       const blob = await copy.blob();
@@ -869,7 +914,7 @@ async function handleImage(event) {
   if (hit) {
     const age = Date.now() - Number(hit.headers.get(SAVED_AT_HEADER) || 0);
     if (!imageIsImmutable(req) && age > IMAGE_REVALIDATE_MS) {
-      event.waitUntil(fetch(req).then(save).catch(() => {}));
+      event.waitUntil(network().then(save).catch(() => {}));
     } else if (age > IMAGE_TOUCH_MS) {
       // Still used: re-put (same bytes) so eviction takes it last.
       const type = hit.headers.get("content-type") || "image/webp";
@@ -877,7 +922,7 @@ async function handleImage(event) {
     }
     return new Response(hit.blob, { status: 200, headers: hit.headers });
   }
-  const res = await fetch(req);
+  const res = await network();
   event.waitUntil(save(res));
   return res;
 }
