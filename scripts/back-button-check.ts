@@ -58,7 +58,10 @@ check("tucks as the floating buttons do", /useTucked\(true\)/.test(btn) && /expo
 check("labelled Back, a button (48px ring >= 44pt)", /aria-label="Back"/.test(btn) && /type="button"/.test(btn));
 check("left edge on the wordmark's (the header's 1rem gutter)", /left: "1rem"/.test(btn) && /container mx-auto flex h-14 max-w-3xl items-center gap-3 px-4/.test(src("src/components/AppHeader.tsx")));
 check("clears the status bar (--sat)", /under: "calc\(var\(--sat\) \+ 30px\)"/.test(btn) && /cover: "calc\(var\(--sat\) \+ 8px\)"/.test(btn));
-check("phones only, keyed by path", /const back = isPhone && backButtonShown\(pathname\)/.test(chrome) && /<BackButton key=\{pathname\} \/>/.test(chrome));
+check("phones only, keyed by path", /const back = isPhone && backButtonShown\(pathname\)/.test(chrome) && /<BackButton key=\{`back:\$\{pathname\}`\} \/>/.test(chrome));
+// FloatingNav is its sibling, also keyed by path: the same key left the old
+// page's Home/Settings on the next page (stacked over /history's bar).
+check("its key differs from FloatingNav's", /<FloatingNav key=\{`nav:\$\{pathname\}`\}/.test(chrome));
 check("cover hides the wordmark", /body:has\(\[data-back-button="cover"\]\) \.app-wordmark \{\s*visibility: hidden;/.test(src("src/app/globals.css")));
 
 console.log("stacking");

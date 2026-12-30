@@ -56,9 +56,11 @@ export default function AppChrome({ signedIn }: { signedIn: boolean }) {
   return (
     <>
       {signedIn && <AppHeader />}
-      {/* Keyed by path: a new page starts with the corner showing. */}
-      {navPage && <FloatingNav key={pathname} page={navPage} />}
-      {back && <BackButton key={pathname} />}
+      {/* Keyed by path: a new page starts with the corner showing. The two
+          are siblings, so their keys must differ: with the same key React
+          leaves the old page's corner (Home, Settings) on the new page. */}
+      {navPage && <FloatingNav key={`nav:${pathname}`} page={navPage} />}
+      {back && <BackButton key={`back:${pathname}`} />}
       <InstallPrompt clearance={navPage ? stackClearance(navPage) : null} />
       <SearchOverlay />
     </>
