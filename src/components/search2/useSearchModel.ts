@@ -126,21 +126,3 @@ function useSearchContext(url: string | null): SearchContext | null {
   }, [url, value]);
   return value;
 }
-
-// Signed in? One probe per page load (as the old SearchView did).
-let sessionKnown: boolean | null = null;
-
-export function useSignedIn(): boolean | null {
-  const [signedIn, setSignedIn] = useState<boolean | null>(sessionKnown);
-  useEffect(() => {
-    if (sessionKnown !== null) return;
-    fetch("/api/auth/session")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        sessionKnown = Boolean(data?.authenticated);
-        setSignedIn(sessionKnown);
-      })
-      .catch(() => setSignedIn(false));
-  }, []);
-  return signedIn;
-}

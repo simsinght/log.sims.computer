@@ -50,7 +50,7 @@ export function useOpenSearch() {
   }, [pathname, router]);
 }
 
-export default function SearchOverlay() {
+export default function SearchOverlay({ signedIn }: { signedIn: boolean }) {
   const pathname = usePathname();
   const historyBack = useHistoryBack();
   const opening = useSyncExternalStore(
@@ -82,5 +82,5 @@ export default function SearchOverlay() {
   }, [pathname, historyBack]);
 
   if (!open) return null;
-  return <Search onUrl={onSearch} onClose={onClose} />;
+  return <Search signedIn={signedIn} onUrl={onSearch} onClose={onClose} />;
 }
