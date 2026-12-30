@@ -220,7 +220,11 @@ export default function FriendsRow({
     what: React.ReactNode,
     aboveFire = false,
   ) => (
-    <div className={`flex h-4 min-w-0 items-center gap-1.5 overflow-hidden text-xs leading-4 ${aboveFire ? "relative z-10" : ""}`}>
+    // Clipped across only (overflow-x: clip keeps the other axis visible,
+    // unlike hidden): what doesn't fit is cut at the card's edge, while a
+    // binge drawing rises out of the line onto the picture, above it (z-10;
+    // the drawing takes no taps).
+    <div className={`flex h-4 min-w-0 items-center gap-1.5 overflow-x-clip overflow-y-visible text-xs leading-4 ${aboveFire ? "relative z-10" : ""}`}>
       <Link
         href={profileHref(it.handle ?? it.did)}
         prefetch={false}
