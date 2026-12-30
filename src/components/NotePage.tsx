@@ -228,6 +228,7 @@ export function NoteHead({ note, home }: { note: NoteHeadData; home: string | nu
   const ep = note.season !== null && note.episode !== null ? `S${note.season}E${note.episode}` : null;
   const epHref =
     note.season !== null && note.episode !== null ? episodeHref(note.tmdbId, note.season, note.episode) : showHref(note.tmdbId);
+  const watched = note.rewatch || hasWatchDate(note.watchedAt);
   return (
     <>
       {/* The episode's still (else the show's backdrop), full bleed at the
@@ -295,11 +296,17 @@ export function NoteHead({ note, home }: { note: NoteHeadData; home: string | nu
             )}
           </h1>
 
-          <p className="mt-2 text-sm text-gray-500" data-note-watched>
-            <WatchedLine iso={note.watchedAt} precision={note.precision} rewatch={note.rewatch} />
-            {home && <span className="text-gray-600"> · </span>}
-            {home && <span data-note-home>{home}</span>}
-          </p>
+          {/* "Watched <date>", "Rewatched" and the note's home, as far as
+              each says something: a bare "Watched" (no date, not a rewatch,
+              as a Popfeed note without a linked log's day) is left out, and
+              with nothing left the line isn't drawn at all. */}
+          {(watched || home) && (
+            <p className="mt-2 text-sm text-gray-500" data-note-watched>
+              {watched && <WatchedLine iso={note.watchedAt} precision={note.precision} rewatch={note.rewatch} />}
+              {watched && home && <span className="text-gray-600"> · </span>}
+              {home && <span data-note-home>{home}</span>}
+            </p>
+          )}
         </div>
 
         {note.posterUrl && (
@@ -349,11 +356,16 @@ export function NoteTags({ tags, hrefFor }: { tags?: string[]; hrefFor: ((tag: s
   );
 }
 
+/** Whether WatchedLine has a date to show after "Watched" (the same test its format makes). */
+function hasWatchDate(iso: string | null): boolean {
+  return !!iso && !Number.isNaN(new Date(iso).getTime());
+}
+
 /**
  * "Watched Dec 11, 2026" / "Rewatched …", as much as the log knows: a
  * month ("Watched December 2026"), a year ("Watched 2026"), or nothing
- * ("Watched"). A month or year is read without a timezone (coarsePeriod),
- * so the server's render is already final; a day is placed in the viewer's
+ * ("Rewatched"; NoteHead leaves a bare "Watched" out). A month or year is
+ * read without a timezone (coarsePeriod), so the server's render is already final; a day is placed in the viewer's
  * timezone once mounted (the server renders UTC first, as WatchDate does).
  */
 export function WatchedLine({ iso, precision, rewatch }: { iso: string | null; precision: "day" | "month" | "year" | null; rewatch: boolean }) {
