@@ -15,7 +15,7 @@ import {
   ShowRowSkeleton,
   TextAction,
 } from "@/components/search2/parts";
-import { useSearchModel, useSignedIn } from "@/components/search2/useSearchModel";
+import { useSearchModel } from "@/components/search2/useSearchModel";
 import { recentKey } from "@/lib/searchRecents";
 import { matchesAllWords } from "@/lib/searchText";
 import { SLOW_DOWN_MESSAGE } from "@/lib/tiers/messages";
@@ -32,22 +32,30 @@ import { SLOW_DOWN_MESSAGE } from "@/lib/tiers/messages";
  * members, near misses for a typo). Before typing: Recent, what was opened
  * from search on this device (src/components/search2/recents.ts), drawn
  * from the device alone.
+ *
+ * `signedIn` is the root layout's read of the session cookie for this page
+ * load (AppChrome), not a request of its own: an earlier probe of
+ * /api/auth/session read a failed answer (a 502 from the proxy while the
+ * server restarted) as "signed out" and kept it until the app was relaunched,
+ * so a signed-in owner got "Sign in to search". Signing in or out is always a
+ * full page load, so the layout's answer is current for this page.
  */
 export default function Search({
+  signedIn,
   onUrl,
   onClose,
   endpoint = "/api/search",
   contextUrl = "/api/search/mine",
   saveWatchlist = true,
 }: {
+  signedIn: boolean;
   onUrl: boolean;
   onClose: () => void;
   endpoint?: string;
   contextUrl?: string;
   saveWatchlist?: boolean;
 }) {
-  const signedIn = useSignedIn();
-  const m = useSearchModel({ endpoint, contextUrl, onUrl, signedIn: signedIn === true, saveWatchlist });
+  const m = useSearchModel({ endpoint, contextUrl, onUrl, signedIn, saveWatchlist });
   const { input, search, recents, rows, mine } = m;
   const a = search.answer;
   const people = a?.people ?? [];
@@ -65,7 +73,7 @@ export default function Search({
   );
   const nothing = a && rows.length === 0 && people.length === 0 && members.length === 0 && a.didYouMean.length === 0;
 
-  if (signedIn === false) return <SignInPrompt />;
+  if (!signedIn) return <SignInPrompt />;
 
   return (
     <SearchFrame

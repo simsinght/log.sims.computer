@@ -62,7 +62,7 @@ export default function AppChrome({ signedIn }: { signedIn: boolean }) {
       {navPage && <FloatingNav key={`nav:${pathname}`} page={navPage} />}
       {back && <BackButton key={`back:${pathname}`} />}
       <InstallPrompt clearance={navPage ? stackClearance(navPage) : null} />
-      <SearchOverlay />
+      <SearchOverlay signedIn={signedIn} />
     </>
   );
 }
