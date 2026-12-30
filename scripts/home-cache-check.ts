@@ -663,6 +663,66 @@ console.log("images");
   check("...the oldest unused go first, a recently used one moves to the back", !urls.some((u) => u.includes("poster1.jpg")) && urls.at(-1)!.includes("poster10.jpg"), urls.slice(-2));
 }
 
+console.log("images: the cache never fails an image");
+{
+  const w = await primed();
+  w.setRespond(() => img(500));
+  const put = FakeCache.prototype.put;
+  FakeCache.prototype.put = async () => {
+    throw new DOMException("quota", "QuotaExceededError");
+  };
+  const res = await w.image(TMDB(1)).catch(() => undefined);
+  await w.settle();
+  FakeCache.prototype.put = put;
+  check("storage full: the network image still reaches the page", res?.status === 200 && (await res.arrayBuffer()).byteLength === 500, res?.status);
+}
+{
+  const w = await primed();
+  w.setRespond(() => img(500));
+  const match = FakeCaches.prototype.match;
+  FakeCaches.prototype.match = async () => {
+    throw new TypeError("cache unreadable");
+  };
+  const res = await w.image(TMDB(1)).catch(() => undefined);
+  await w.settle();
+  FakeCaches.prototype.match = match;
+  check("cache unreadable: the network image still reaches the page", res?.status === 200 && (await res.arrayBuffer()).byteLength === 500, res?.status);
+}
+{
+  const w = await primed();
+  w.setRespond(() => img(500));
+  await w.image(TMDB(1));
+  await w.settle();
+  const cacheName = [...w.caches.stores.keys()].find((k) => k.endsWith("-img"))!;
+  const cache = await w.caches.open(cacheName);
+  const key = (await cache.keys())[0].url;
+  const unreadable = () =>
+    new Response(
+      new ReadableStream({
+        pull(c) {
+          c.error(new TypeError("body gone"));
+        },
+      }),
+      { status: 200, headers: { "content-type": "image/webp", "x-tvlog-saved-at": String(Date.now()) } },
+    );
+  cache.entries.set(key, unreadable());
+  w.reset();
+  const res = await w.image(TMDB(1)).catch(() => undefined);
+  const body = res ? await res.arrayBuffer().catch(() => null) : null;
+  await w.settle();
+  check("a saved copy whose bytes can't be read: fetched from the network instead", w.fetched.length === 1 && body?.byteLength === 500, w.fetched);
+  const again = await cache.match(key);
+  check("...and saved again whole", (await again!.arrayBuffer().catch(() => new ArrayBuffer(0))).byteLength === 500);
+  cache.entries.set(key, new Response(new Uint8Array(0), { status: 200, headers: { "content-type": "image/webp", "x-tvlog-saved-at": String(Date.now()) } }));
+  w.reset();
+  const res2 = await w.image(TMDB(1));
+  await w.settle();
+  check("an empty saved copy: fetched again", w.fetched.length === 1 && (await res2!.arrayBuffer()).byteLength === 500, w.fetched);
+  w.reset();
+  const res3 = await w.image(TMDB(1));
+  check("a good saved copy: served without a request", w.fetched.length === 0 && (await res3!.arrayBuffer()).byteLength === 500, w.fetched);
+}
+
 // --- page side -------------------------------------------------------------
 
 console.log("home clock");

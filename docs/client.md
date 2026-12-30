@@ -84,7 +84,7 @@ flowchart LR
 | RSC payload (`RSC: 1`, client navigation / `router.refresh()`) | network first, no timeout unless the server failed in the last 30 s (then 2.5 s); saved payload on failure; none saved → network error, which makes Next do a full document load that the row above answers | 200 `text/x-component` with `x-tvlog-acct`; keyed by the full URL (`_rsc` is Next's hash of the router-state headers, so a URL match is an exact match); one cache per build |
 | Prefetch (`Next-Router-Prefetch`) | not touched | never |
 | `/_next/static/**` | cache first (content-hashed) | 200; tagged with the build that last used it; current + previous build kept |
-| `/_next/image` | cache first; a TMDB source (content-hashed file paths) is never fetched again while saved, other sources (Bluesky avatars) get a background refresh after 7 days; a hit saved over a day ago is re-put so it is evicted last | 200 `image/*`, max 1000 and 60 MB (least recently used out first; bytes summed at most every 10 min) |
+| `/_next/image` | cache first; a TMDB source (content-hashed file paths) is never fetched again while saved, other sources (Bluesky avatars) get a background refresh after 7 days; a hit saved over a day ago is re-put so it is evicted last; the network answer goes to the page as it arrives and is saved behind it, and a cache that throws (storage full, unreadable) or a saved copy whose bytes can't be read (dropped) leaves the page with the network answer, never a failed image | 200 `image/*`, max 1000 and 60 MB (least recently used out first; bytes summed at most every 10 min) |
 | icons, manifest, `/offline.html` | network first, saved copy offline | 200 |
 | `/api/*` GET, `/sw.js`, range requests, cross-origin | not touched | never |
 | `/api/*` non-GET (writes) | network; device offline or server unreachable → `503 {"error":"You're offline — not saved"}` plus a toast. Never aborted once sent (it may have been saved) | never |
@@ -103,6 +103,10 @@ Saved pages: max 150 URLs and 30 days, payloads max 300 per build; pruned after 
 **What the user sees.** Online: nothing different, apart from the home above — the network answer always wins when it arrives (a document that takes over 4 s while a saved copy exists is the one exception: the saved copy shows, the late answer refreshes it and the page refreshes itself). Saved copy: a slim pill top-right, "Offline · saved copy from 2:14 PM" (`src/components/OfflineIndicator.tsx`; documents mark themselves via a `Server-Timing: tvlog-saved` entry, payloads via a worker message). While shown, the page probes `/api/auth/session` every 15 s (and on `online` / becoming visible) and calls `router.refresh()` once it answers; the fresh payload clears the pill. Never-visited page: `/offline.html` with links to up to 30 saved pages.
 
 **iOS.** Installed web apps keep their own storage (not Safari's 7-day no-use rule) with the browser's quota, but WebKit can still evict under storage pressure, so a saved copy is best-effort. A standalone cold start goes through the worker, so the start URL `/` is served from the saved home when the server is down. Navigation preload is deliberately not used (it would add a second request path for OAuth navigations); range requests are passed through untouched.
+
+## Failed images
+
+The browser's broken-image icon is never drawn: an inline script at the top of the root layout's body (`src/lib/brokenImages.ts`, before any image loads or hydration) marks an `<img>` whose load failed with `data-broken`, globals.css draws it transparent so its box's placeholder shows, and a later load of the same element clears the mark. Every image on every page, no per-component handler, no request.
 
 ## The status bar
 
