@@ -104,7 +104,6 @@ export function PublicProfileView({ profile, path }: { profile: PublicProfile; p
         displayName={actor.name}
         avatar={actor.avatar ?? undefined}
         sharePath={profileHref(canonical)}
-        readOnly
         counts={
           <FollowCounts
             parts={[

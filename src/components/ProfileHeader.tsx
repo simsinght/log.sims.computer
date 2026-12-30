@@ -1,9 +1,7 @@
 import type { ReactNode } from "react";
 import Image from "next/image";
-import Link from "next/link";
 import ShareButton from "@/components/ShareButton";
 import { profileHref } from "@/lib/routes";
-import { SettingsIcon } from "@/components/ui/icons/SettingsIcon";
 import { handleAsName } from "@/lib/displayName";
 
 function initial(name: string): string {
@@ -34,7 +32,6 @@ export default function ProfileHeader({
   displayName,
   avatar,
   sharePath,
-  readOnly = false,
   counts,
   action,
 }: {
@@ -45,8 +42,6 @@ export default function ProfileHeader({
   // handle), also on your own profile, since /profile is whoever is signed in.
   // Defaults to profileHref(handle).
   sharePath?: string;
-  // Someone else's profile: no Settings beside Share.
-  readOnly?: boolean;
   // Right under the @handle line: "Following N · Followers N" (FollowCounts).
   counts?: ReactNode;
   // Someone else's profile: the small Follow control, beside Share.
@@ -73,25 +68,15 @@ export default function ProfileHeader({
       </div>
       {/* Share: by the avatar, a small badge on its edge at about half
           past seven (the page colour behind the glyph, so it reads over the
-          photo), in a 40px target that covers only the avatar's rim. On a
-          phone, Settings is in the floating corner (FloatingNav); at desktop
-          widths, where there is no floating corner, it sits at the left. */}
+          photo), in a 40px target that covers only the avatar's rim. Settings
+          is the floating corner on a phone (FloatingNav) and the header's
+          profile menu at desktop widths (ProfileLink). */}
       <ShareButton
         title={`${name} on tvlog`}
         path={sharePath ?? profileHref(handle)}
         label="Share profile"
         className="pointer-events-auto absolute right-[35px] top-[calc(3.5rem_-_64px/3_+_34px)] z-[60] flex h-10 w-10 items-center justify-center sm:top-[34px] [&>svg]:h-[18px] [&>svg]:w-[18px] [&>svg]:rounded-full [&>svg]:bg-background [&>svg]:p-[5px] [&>svg]:box-content"
       />
-      {!readOnly && (
-      <Link
-        href="/settings"
-        prefetch={false}
-        aria-label="Settings"
-        className="absolute left-[33px] top-1/2 z-50 hidden h-11 w-11 -translate-y-1/2 items-center justify-center text-gray-500 transition-colors hover:text-gray-200 active:text-gray-200 sm:flex"
-      >
-        <SettingsIcon className="h-[22px] w-[22px]" />
-      </Link>
-      )}
       <h1
         className="max-w-full truncate pt-6 text-2xl font-bold leading-8 tracking-tight sm:pt-0"
         title={name}

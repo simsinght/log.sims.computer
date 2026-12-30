@@ -341,6 +341,12 @@ img[data-broken] {
 .app-header {
   padding-top: var(--sat);
 }
+/* The profile menu (ProfileLink) hangs below the header: while it is open the
+   header goes over the page's own raised parts (the profile's avatar, z-50,
+   and Share badge, z-60), still under the status-bar strip (65). */
+.app-header:has([aria-haspopup="menu"][aria-expanded="true"]) {
+  z-index: 62;
+}
 .status-strip {
   position: fixed;
   top: 0;

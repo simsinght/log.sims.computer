@@ -240,7 +240,6 @@ export default async function PersonPage({ params }: { params: Promise<{ actor: 
         displayName={tvName ?? actor.displayName ?? undefined}
         avatar={actor.avatar ?? undefined}
         sharePath={profileHref(canonical)}
-        readOnly
         counts={
           <Suspense fallback={null}>
             <Counts actor={actor} canonical={canonical} />
