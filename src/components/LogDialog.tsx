@@ -1569,26 +1569,34 @@ export default function LogDialog({
         <label htmlFor={noteId} className="sr-only">
           Note
         </label>
-        {/* The visibility control above the text (?vis=menu|inline): its
-            line is always there, empty until the note has text, so the
-            control appearing moves nothing; the text's top padding gives
-            way for it. It stays with the keyboard up. */}
+        {/* The visibility control above the text (?vis=menu|inline), on a
+            line of its own: "Note" (the rows' label style, as "Date") on the
+            left, always (an empty line over an empty note read as a gap),
+            and from the first character "Visibility" and the control on the
+            right, which moves nothing. The same 12px above it as between it
+            and the text (the textarea's top padding). It stays with the
+            keyboard up. */}
         {visAbove && (
-          <div className="flex h-6 shrink-0 items-end justify-end">
-            {noteText && shownVisibility &&
-              (visPlacement === "menu" ? (
-                <NoteVisibilityMenu value={shownVisibility} onChange={setNoteVisPicked} disabled={submitting} />
-              ) : (
-                <div data-note-vis>
-                  <NoteVisibilityPicker
-                    value={shownVisibility}
-                    onChange={setNoteVisPicked}
-                    disabled={submitting}
-                    keepFocus
-                    className="-my-2.5 -mr-2"
-                  />
-                </div>
-              ))}
+          <div className="box-content flex h-5 shrink-0 items-center justify-between gap-3 pt-3 text-sm">
+            <span className="text-gray-200">Note</span>
+            {noteText && shownVisibility && (
+              <span className="flex items-center gap-1">
+                <span className="text-gray-500">Visibility</span>
+                {visPlacement === "menu" ? (
+                  <NoteVisibilityMenu value={shownVisibility} onChange={setNoteVisPicked} disabled={submitting} />
+                ) : (
+                  <span data-note-vis>
+                    <NoteVisibilityPicker
+                      value={shownVisibility}
+                      onChange={setNoteVisPicked}
+                      disabled={submitting}
+                      keepFocus
+                      className="-my-3 -mr-2"
+                    />
+                  </span>
+                )}
+              </span>
+            )}
           </div>
         )}
         <textarea
@@ -1598,7 +1606,7 @@ export default function LogDialog({
           onChange={(e) => setNote(e.target.value)}
           rows={2}
           placeholder="Add note…"
-          className={`block w-full resize-none bg-transparent ${visAbove ? "pb-3 pt-1" : "py-3"} text-sm leading-5 placeholder-gray-500 outline-none ${
+          className={`block w-full resize-none bg-transparent py-3 text-sm leading-5 placeholder-gray-500 outline-none ${
             expanded ? "min-h-[120px] flex-1" : keyboardUp ? "min-h-[44px] shrink" : "min-h-[64px]"
           }`}
         />

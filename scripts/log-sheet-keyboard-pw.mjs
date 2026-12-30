@@ -7,8 +7,13 @@
  *  - resize:  the layout viewport itself shrinks (the iOS 27 home-screen
  *             app): the browser window is made KB px shorter;
  *  - overlay: the visual viewport shrinks inside an unchanged layout
- *             viewport (Safari's tab): window.visualViewport is replaced by
- *             a stand-in KB px shorter.
+ *             viewport: window.visualViewport is replaced by a stand-in KB
+ *             px shorter;
+ *  - safari:  as overlay, but as Safari's tab does it: the page behind the
+ *             sheet is scrolled (the sheet's scroll lock pins <body> at
+ *             -scrollY) and the visual viewport is also panned down
+ *             (offsetTop PAN px). Only the numbers pan: the browser still
+ *             draws from the layout viewport's top.
  *
  * Either way, with any text field of the sheet focused (the tag field, the
  * note) the sheet takes its one keyboard layout: Log / Save in the header's
@@ -37,7 +42,8 @@ const BASE = process.env.BASE ?? "http://127.0.0.1:3471";
 const PAGE = process.env.PAGE ?? "/install/log-sheet?open=log";
 const SHOTS = process.env.SHOTS_DIR;
 const VIS = process.env.VIS ?? "";
-const MODES = (process.env.MODES ?? "resize,overlay").split(",");
+const MODES = (process.env.MODES ?? "resize,overlay,safari").split(",");
+const PAN = Number(process.env.PAN ?? 120);
 const W = 402;
 const H = 874;
 const KB = Number(process.env.KB ?? 336);
@@ -67,22 +73,25 @@ function api(url, method) {
   return {};
 }
 
-// overlay mode: a stand-in visualViewport whose height is innerHeight - __kb.
+// overlay / safari modes: a stand-in visualViewport whose height is
+// innerHeight - __kb, panned down by __pan.
 const OVERLAY = () => {
   const real = window.visualViewport;
   const fake = new EventTarget();
   window.__kb = 0;
+  window.__pan = 0;
   Object.defineProperties(fake, {
     height: { get: () => window.innerHeight - window.__kb },
     width: { get: () => window.innerWidth },
-    offsetTop: { get: () => 0 },
+    offsetTop: { get: () => window.__pan },
     offsetLeft: { get: () => 0 },
     pageTop: { get: () => window.scrollY },
     scale: { get: () => (real ? real.scale : 1) },
   });
   Object.defineProperty(window, "visualViewport", { get: () => fake, configurable: true });
-  window.__setKb = (px) => {
+  window.__setKb = (px, pan = 0) => {
     window.__kb = px;
+    window.__pan = pan;
     fake.dispatchEvent(new Event("resize"));
   };
 };
@@ -121,14 +130,32 @@ async function run(mode) {
   console.log(`\n== ${mode}${VIS ? ` vis=${VIS}` : ""}`);
   const browser = await pw.webkit.launch();
   const context = await browser.newContext({ viewport: { width: W, height: H }, deviceScaleFactor: 3, isMobile: true, hasTouch: true });
-  if (mode === "overlay") await context.addInitScript(OVERLAY);
+  if (mode !== "resize") await context.addInitScript(OVERLAY);
   await context.route("**/api/**", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(api(route.request().url(), route.request().method())) }),
   );
   const page = await context.newPage();
   const url = new URL(PAGE, BASE);
   if (VIS) url.searchParams.set("vis", VIS);
-  await page.goto(url.href);
+  const open = url.searchParams.get("open");
+  if (mode === "safari" && open) {
+    // Open the sheet over a page scrolled 600px down.
+    url.searchParams.delete("open");
+    await page.goto(url.href);
+    await page.waitForTimeout(1500);
+    await page.evaluate(() => {
+      const pad = document.createElement("div");
+      pad.style.height = "2400px";
+      document.querySelector("main").append(pad);
+      window.scrollTo(0, 600);
+    });
+    const label = { log: "Log", again: "Log again", edit: "Edit log" }[open];
+    await page.waitForTimeout(1500);
+    // A script click: a Playwright click would scroll the button into view.
+    await page.evaluate((label) => [...document.querySelectorAll("main button")].find((b) => b.textContent.trim() === label).click(), label);
+  } else {
+    await page.goto(url.href);
+  }
   await page.waitForSelector('[role="dialog"] textarea');
   await page.waitForTimeout(700);
   const tag = (s) => `${mode}${VIS ? `-${VIS}` : ""}-${s}`;
@@ -138,7 +165,7 @@ async function run(mode) {
 
   const kbUp = async () => {
     if (mode === "resize") await page.setViewportSize({ width: W, height: H - KB });
-    else await page.evaluate((kb) => window.__setKb(kb), KB);
+    else await page.evaluate(([kb, pan]) => window.__setKb(kb, pan), [KB, mode === "safari" ? PAN : 0]);
     await frames(page, 6);
     await page.waitForTimeout(150);
   };
@@ -178,6 +205,18 @@ async function run(mode) {
     const shift = Math.round((s.noteTextTop - before) * 10) / 10;
     console.log(`  note text shift when the control appears: ${shift}px`);
     check("text: control appears, note text does not move", s.vis !== null && Math.abs(shift) < 0.5, `shift ${shift}`);
+    // The line's spacing: divider to the label = label to the note's text.
+    const g = await page.evaluate(() => {
+      const note = document.querySelector('[role="dialog"] textarea');
+      const block = note.parentElement;
+      const label = [...block.querySelectorAll("span")].find((e) => e.textContent === "Note");
+      const top = block.getBoundingClientRect().top + parseFloat(getComputedStyle(block).borderTopWidth);
+      const l = label.getBoundingClientRect();
+      const text = note.getBoundingClientRect().top + parseFloat(getComputedStyle(note).paddingTop);
+      return { above: l.top - top, below: text - l.bottom };
+    });
+    console.log(`  divider to the line: ${g.above}px, line to the note's text: ${g.below}px`);
+    check("the line sits as far from the divider as from the text", Math.abs(g.above - g.below) < 0.5, JSON.stringify(g));
     await page.keyboard.type("ark's best episode. The bit with the cupboard.");
     await frames(page);
   }
@@ -191,7 +230,34 @@ async function run(mode) {
       await page.tap("[data-note-vis] button[aria-haspopup]");
       await frames(page);
       await shot("4-menu-open");
-      await page.tap('[data-note-vis] [role="menuitemradio"]:has-text("Friends")');
+      // The menu is drawn by its button, inside the sheet, clear of the
+      // header's Log / Save. "Its button" is the visible control (the line's
+      // text box, not the 44px target overhanging it).
+      const m = await page.evaluate(() => {
+        const r = (el) => { const b = el.getBoundingClientRect(); return { top: b.top, bottom: b.bottom, left: b.left, right: b.right }; };
+        const dialog = document.querySelector('[role="dialog"]');
+        const scroller = dialog.querySelector("textarea").closest(".overflow-y-auto");
+        return {
+          button: r(document.querySelector("[data-note-vis]")),
+          menu: r(document.querySelector("[data-note-vis-panel]")),
+          panel: r(dialog),
+          area: r(scroller),
+          cta: r(dialog.querySelector("[data-sheet-cta]")),
+          scrollY: window.scrollY,
+          bodyTop: document.body.style.top,
+        };
+      });
+      // Below or above the control, or laid over its own line.
+      const gap = m.menu.top >= m.button.bottom - 1 ? m.menu.top - m.button.bottom
+        : m.menu.bottom <= m.button.top + 1 ? m.button.top - m.menu.bottom
+        : 0;
+      console.log(`  menu ${Math.round(m.menu.top)}-${Math.round(m.menu.bottom)}, control ${Math.round(m.button.top)}-${Math.round(m.button.bottom)}, gap ${Math.round(gap)}px (page lock top ${m.bodyTop || "none"})`);
+      check("menu: overlaps or touches its control's line", m.menu.top <= m.button.bottom + 12 && m.menu.bottom >= m.button.top - 12 && m.menu.right >= m.button.right, JSON.stringify(m));
+      check("menu: inside the sheet's scroll area (not clipped, not over the header)", m.menu.top >= m.area.top && m.menu.bottom <= m.area.bottom && m.menu.left >= m.panel.left && m.menu.right <= m.panel.right, JSON.stringify(m));
+      check("menu: inside the sheet panel", m.menu.top >= m.panel.top && m.menu.bottom <= m.panel.bottom && m.menu.left >= m.panel.left && m.menu.right <= m.panel.right, JSON.stringify(m));
+      check("menu: clear of the header's Log", m.menu.top >= m.cta.bottom || m.menu.right <= m.cta.left, JSON.stringify(m));
+      check("menu: inside the visible area", m.menu.top >= s.bottom - (await page.evaluate(() => window.visualViewport.height)) && m.menu.bottom <= s.bottom, JSON.stringify(m));
+      await page.tap('[data-note-vis-panel] [role="radio"]:has-text("Friends")');
     } else {
       await page.tap('[data-note-vis] [role="radio"]:has-text("Friends")');
     }
@@ -200,6 +266,36 @@ async function run(mode) {
     const chosen = await page.evaluate(() => document.querySelector("[data-note-vis]")?.textContent ?? "");
     check("choosing a value keeps the note focused", hadFocus === "note" && s.active === "note", `${hadFocus} -> ${s.active}`);
     check("the choice took", /Friends/.test(chosen), chosen);
+    if (VIS === "menu") {
+      // A long note, scrolled inside the field: the menu still opens on its
+      // line, inside the sheet.
+      await page.evaluate(() => {
+        const t = document.querySelector('[role="dialog"] textarea');
+        const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set;
+        set.call(t, Array.from({ length: 40 }, (_, i) => `Line ${i + 1} of a long note.`).join("\n"));
+        t.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await frames(page);
+      await page.evaluate(() => { const t = document.querySelector('[role="dialog"] textarea'); t.scrollTop = t.scrollHeight; });
+      await page.tap("[data-note-vis] button[aria-haspopup]");
+      await frames(page);
+      const L = await page.evaluate(() => {
+        const r = (el) => el.getBoundingClientRect();
+        const dialog = document.querySelector('[role="dialog"]');
+        const t = dialog.querySelector("textarea");
+        const c = r(document.querySelector("[data-note-vis]"));
+        const m = r(document.querySelector("[data-note-vis-panel]"));
+        const a = r(t.closest(".overflow-y-auto"));
+        return { scrolled: t.scrollTop, near: m.top <= c.bottom + 12 && m.bottom >= c.top - 12, inside: m.top >= a.top && m.bottom <= a.bottom, focus: document.activeElement === t };
+      });
+      check("long note, scrolled: menu on its line, inside the sheet, note still focused", L.scrolled > 0 && L.near && L.inside && L.focus, JSON.stringify(L));
+      await shot("6-long-note-menu");
+      // Escape closes the menu, not the sheet.
+      await page.keyboard.press("Escape");
+      await frames(page);
+      const after = await page.evaluate(() => ({ menu: !!document.querySelector("[data-note-vis-panel]"), sheet: !!document.querySelector('[role="dialog"]') }));
+      check("Escape closes the menu and leaves the sheet open", !after.menu && after.sheet, JSON.stringify(after));
+    }
   } else {
     await page.keyboard.type(" Great.");
     await frames(page);

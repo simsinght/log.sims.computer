@@ -1,9 +1,7 @@
 "use client";
 
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { holdMenuRow } from "@/components/HoldMenu";
+import { useEffect, useId, useRef, useState } from "react";
 import { ChevronDownIcon } from "@/components/ui/icons/ChevronDownIcon";
-import { MenuCheckIcon } from "@/components/ui/icons/MenuCheckIcon";
 
 export type NoteVisibility = "public" | "friends" | "private";
 export type FriendsAccess = "ok" | "reauth" | "unavailable";
@@ -165,20 +163,23 @@ export function NoteVisibilityPicker({
   );
 }
 
-// The menu's width and its gap from the button (CSS px).
-const MENU_W = 160;
-const MENU_GAP = 4;
-const MENU_EDGE = 8;
-
 /**
  * The same choice as a compact button ("Public ⌄", the Date row's grey and
- * chevron) opening a small menu (the profile menu's look: the hold menu's
- * rows, a tick on the current one). Neither the button nor a row takes
- * focus, so the note keeps it and the on-screen keyboard stays. The menu is
- * fixed to the screen under the button, or above it when the visible area
- * (above the keyboard) has no room below; a pick, Escape, a press outside
- * or a scroll closes it. The button's 44px target overhangs its line
- * (-my-2.5) so the line stays short.
+ * chevron) that opens the three words in place: a small panel (the menus'
+ * surface: sheet grey, hairline ring, shadow) laid over the button's own
+ * line, right-aligned, 44px tall and centred on it, the picker's words
+ * inside. A pick, Escape, a press outside or a scroll closes it. Neither the
+ * button nor a word takes focus, so the note keeps it and the on-screen
+ * keyboard stays.
+ *
+ * Why in place rather than a list dropping down: with the keyboard up the
+ * sheet is only as tall as its rows, so there may be just the note's first
+ * line under this line and a couple of rows over it, too little for a
+ * three-row menu without covering the header's Log / Save or leaving the
+ * sheet. The panel takes no more height than the line and the 12px above
+ * and below it, all inside the sheet, wherever the line is; and it is
+ * positioned against the line's own box (absolute, no viewport maths), so
+ * how iOS reports its keyboard can't move it.
  */
 export function NoteVisibilityMenu({
   value,
@@ -189,39 +190,9 @@ export function NoteVisibilityMenu({
   onChange: (v: NoteVisibility) => void;
   disabled?: boolean;
 }) {
-  const shown = useShownOptions(value);
   const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const wrap = useRef<HTMLDivElement>(null);
-  const button = useRef<HTMLButtonElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
-  const menuId = useId();
-
-  useLayoutEffect(() => {
-    if (!open) {
-      setPos(null);
-      return;
-    }
-    const place = () => {
-      const r = button.current?.getBoundingClientRect();
-      if (!r) return;
-      const h = menu.current?.offsetHeight ?? 0;
-      const vv = window.visualViewport;
-      const top0 = vv ? vv.offsetTop : 0;
-      const bottom = vv ? vv.offsetTop + vv.height : window.innerHeight;
-      const below = r.bottom + MENU_GAP;
-      const top = below + h <= bottom - MENU_EDGE ? below : Math.max(top0 + MENU_EDGE, r.top - MENU_GAP - h);
-      const left = Math.max(MENU_EDGE, Math.min(r.right - MENU_W, window.innerWidth - MENU_W - MENU_EDGE));
-      setPos({ left, top });
-    };
-    place();
-    window.visualViewport?.addEventListener("resize", place);
-    window.addEventListener("resize", place);
-    return () => {
-      window.visualViewport?.removeEventListener("resize", place);
-      window.removeEventListener("resize", place);
-    };
-  }, [open]);
+  const panelId = useId();
 
   useEffect(() => {
     if (!open) return;
@@ -234,9 +205,7 @@ export function NoteVisibilityMenu({
       e.preventDefault();
       setOpen(false);
     };
-    const onScroll = (e: Event) => {
-      if (!menu.current?.contains(e.target as Node)) setOpen(false);
-    };
+    const onScroll = () => setOpen(false);
     document.addEventListener("pointerdown", onDown, true);
     document.addEventListener("keydown", onKey);
     window.addEventListener("scroll", onScroll, { capture: true, passive: true });
@@ -248,50 +217,38 @@ export function NoteVisibilityMenu({
   }, [open]);
 
   return (
-    <div ref={wrap} data-note-vis className="flex justify-end">
+    <div ref={wrap} data-note-vis className="relative flex">
       <button
-        ref={button}
         type="button"
         aria-label={`Who can read this note: ${LABELS[value]}`}
-        aria-haspopup="menu"
+        aria-haspopup="true"
         aria-expanded={open}
-        aria-controls={open ? menuId : undefined}
+        aria-controls={open ? panelId : undefined}
         onClick={() => setOpen((o) => !o)}
         {...keepFocusProps}
         disabled={disabled}
-        className="-my-2.5 -mr-2 flex min-h-11 items-center gap-1 px-2 text-sm text-gray-400 transition-colors hover:text-gray-200 disabled:opacity-50"
+        className="-my-3 -mr-2 flex min-h-11 items-center gap-1 px-2 text-sm text-gray-400 transition-colors hover:text-gray-200 disabled:opacity-50"
       >
         {LABELS[value]}
         <ChevronDownIcon className={`h-4 w-4 shrink-0 transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
       {open && (
         <div
-          ref={menu}
-          id={menuId}
-          role="menu"
-          aria-label="Who can read this note"
+          id={panelId}
+          data-note-vis-panel
           // Not the start of a sheet drag.
           onPointerDown={(e) => e.stopPropagation()}
-          className="fixed z-[110] rounded-xl bg-sheet py-1 shadow-lg ring-1 ring-white/10"
-          style={{ width: MENU_W, left: pos?.left ?? -9999, top: pos?.top ?? -9999 }}
+          className="absolute -right-2 top-1/2 z-10 -translate-y-1/2 rounded-xl bg-sheet px-1 shadow-lg ring-1 ring-white/10"
         >
-          {shown.map((v) => (
-            <button
-              key={v}
-              type="button"
-              role="menuitemradio"
-              aria-checked={value === v}
-              {...keepFocusProps}
-              onClick={() => {
-                onChange(v);
-                setOpen(false);
-              }}
-              className={`${holdMenuRow} justify-between [@media(hover:hover)]:hover:bg-white/[0.08]`}
-            >
-              {LABELS[v]}
-              {value === v && <MenuCheckIcon className="h-4 w-4 shrink-0" />}
-            </button>
-          ))}
+          <NoteVisibilityPicker
+            value={value}
+            onChange={(v) => {
+              onChange(v);
+              setOpen(false);
+            }}
+            disabled={disabled}
+            keepFocus
+          />
         </div>
       )}
     </div>
