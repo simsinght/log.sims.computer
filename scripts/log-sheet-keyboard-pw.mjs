@@ -16,6 +16,11 @@
  * and the content inside the visible area. Moving focus between the fields
  * keeps that layout; leaving them brings the footer back.
  *
+ * With VIS=<menu|inline> (the note-visibility placement switch, ?vis=,
+ * src/lib/client/noteVisPlacement.ts), also: the control is absent with no text, appears with text
+ * without moving the note, stays visible while the note is written with the
+ * keyboard up, and choosing a value keeps the note focused.
+ *
  * Every /api request is answered by the script with sample data
  * (page.route), so nothing is written. PAGE must be a page that opens the
  * log sheet by itself (e.g. a fixture page with ?open=log|edit). Optional:
@@ -31,6 +36,7 @@ import path from "node:path";
 const BASE = process.env.BASE ?? "http://127.0.0.1:3471";
 const PAGE = process.env.PAGE ?? "/install/log-sheet?open=log";
 const SHOTS = process.env.SHOTS_DIR;
+const VIS = process.env.VIS ?? "";
 const MODES = (process.env.MODES ?? "resize,overlay").split(",");
 const W = 402;
 const H = 874;
@@ -96,19 +102,23 @@ const state = (page) =>
     const cta = dialog.querySelector("[data-sheet-cta]");
     const ctaShown = cta ? !cta.parentElement.inert && getComputedStyle(cta.parentElement).opacity !== "0" : false;
     const note = dialog.querySelector("textarea");
+    const vis = dialog.querySelector("[data-note-vis]");
+    const visBox = vis && vis.offsetParent ? vis.getBoundingClientRect() : null;
     const active = document.activeElement;
     return {
       bottom,
       footer: box ? { top: box.top, bottom: box.bottom } : null,
       ctaShown,
       noteTop: note.getBoundingClientRect().top,
+      noteTextTop: note.getBoundingClientRect().top + parseFloat(getComputedStyle(note).paddingTop),
+      vis: visBox ? { top: visBox.top, bottom: visBox.bottom, right: visBox.right } : null,
       active: active === note ? "note" : active?.getAttribute("aria-label") === "Add a tag" ? "tags" : active?.tagName ?? null,
       panelBottom: dialog.getBoundingClientRect().bottom,
     };
   });
 
 async function run(mode) {
-  console.log(`\n== ${mode}`);
+  console.log(`\n== ${mode}${VIS ? ` vis=${VIS}` : ""}`);
   const browser = await pw.webkit.launch();
   const context = await browser.newContext({ viewport: { width: W, height: H }, deviceScaleFactor: 3, isMobile: true, hasTouch: true });
   if (mode === "overlay") await context.addInitScript(OVERLAY);
@@ -117,10 +127,11 @@ async function run(mode) {
   );
   const page = await context.newPage();
   const url = new URL(PAGE, BASE);
+  if (VIS) url.searchParams.set("vis", VIS);
   await page.goto(url.href);
   await page.waitForSelector('[role="dialog"] textarea');
   await page.waitForTimeout(700);
-  const tag = (s) => `${mode}-${s}`;
+  const tag = (s) => `${mode}${VIS ? `-${VIS}` : ""}-${s}`;
   const shot = (s) => (SHOTS ? page.screenshot({ path: path.join(SHOTS, `${tag(s)}.png`) }) : null);
   const editing = await page.evaluate(() => /Save/.test(document.querySelector('[role="dialog"]').textContent));
   if (!editing) await page.fill('[role="dialog"] textarea', "");
@@ -158,9 +169,42 @@ async function run(mode) {
   await frames(page);
   s = await state(page);
   check("note focused: still the keyboard layout", s.ctaShown && (s.footer === null || s.footer.top >= s.bottom), JSON.stringify(s));
-  await page.keyboard.type(" Great.");
-  await frames(page);
-  await shot("3-writing");
+  if (VIS && !editing) {
+    check("no text: no visibility control", s.vis === null, JSON.stringify(s.vis));
+    const before = s.noteTextTop;
+    await page.keyboard.type("M");
+    await frames(page);
+    s = await state(page);
+    const shift = Math.round((s.noteTextTop - before) * 10) / 10;
+    console.log(`  note text shift when the control appears: ${shift}px`);
+    check("text: control appears, note text does not move", s.vis !== null && Math.abs(shift) < 0.5, `shift ${shift}`);
+    await page.keyboard.type("ark's best episode. The bit with the cupboard.");
+    await frames(page);
+  }
+  if (VIS) {
+    s = await state(page);
+    check("writing: visibility control visible above the keyboard", s.vis !== null && s.vis.bottom <= s.bottom && s.vis.top >= 0, JSON.stringify(s.vis));
+    await shot("3-writing");
+    // Choose Friends without leaving the note.
+    const hadFocus = s.active;
+    if (VIS === "menu") {
+      await page.tap("[data-note-vis] button[aria-haspopup]");
+      await frames(page);
+      await shot("4-menu-open");
+      await page.tap('[data-note-vis] [role="menuitemradio"]:has-text("Friends")');
+    } else {
+      await page.tap('[data-note-vis] [role="radio"]:has-text("Friends")');
+    }
+    await frames(page);
+    s = await state(page);
+    const chosen = await page.evaluate(() => document.querySelector("[data-note-vis]")?.textContent ?? "");
+    check("choosing a value keeps the note focused", hadFocus === "note" && s.active === "note", `${hadFocus} -> ${s.active}`);
+    check("the choice took", /Friends/.test(chosen), chosen);
+  } else {
+    await page.keyboard.type(" Great.");
+    await frames(page);
+    await shot("3-writing");
+  }
 
   // Leaving the fields: the keyboard goes, the footer comes back.
   await page.evaluate(() => document.activeElement?.blur());

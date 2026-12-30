@@ -10,6 +10,7 @@ import {
   NoteGrantLine,
   needsGrant,
   useNoteOptions,
+  NoteVisibilityMenu,
   NoteVisibilityPicker,
   useNoteChoice,
   type NoteVisibility,
@@ -34,6 +35,7 @@ import { tagSuggestions } from "@/lib/tags";
 import { useRowLimit } from "@/lib/client/useRowLimit";
 import { draftAccount, draftStore } from "@/lib/client/draftAccount";
 import { useSheetKeyboard } from "@/lib/client/useSheetKeyboard";
+import { noteVisPlacement } from "@/lib/client/noteVisPlacement";
 import {
   clearDraft,
   draftKey,
@@ -331,6 +333,11 @@ export default function LogDialog({
   // Settings default.
   const noteChoice = useNoteChoice();
   const [noteVisPicked, setNoteVisPicked] = useState<NoteVisibility | null>(null);
+  // Where that control sits (a design switch, ?vis=): "row", today's line
+  // under the text, or above the text ("menu", "inline"), where it stays
+  // with the keyboard up.
+  const [visPlacement] = useState(() => (typeof window === "undefined" ? "row" : noteVisPlacement()));
+  const visAbove = visPlacement !== "row";
   const noteId = useId();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1562,6 +1569,28 @@ export default function LogDialog({
         <label htmlFor={noteId} className="sr-only">
           Note
         </label>
+        {/* The visibility control above the text (?vis=menu|inline): its
+            line is always there, empty until the note has text, so the
+            control appearing moves nothing; the text's top padding gives
+            way for it. It stays with the keyboard up. */}
+        {visAbove && (
+          <div className="flex h-6 shrink-0 items-end justify-end">
+            {noteText && shownVisibility &&
+              (visPlacement === "menu" ? (
+                <NoteVisibilityMenu value={shownVisibility} onChange={setNoteVisPicked} disabled={submitting} />
+              ) : (
+                <div data-note-vis>
+                  <NoteVisibilityPicker
+                    value={shownVisibility}
+                    onChange={setNoteVisPicked}
+                    disabled={submitting}
+                    keepFocus
+                    className="-my-2.5 -mr-2"
+                  />
+                </div>
+              ))}
+          </div>
+        )}
         <textarea
           ref={noteRef}
           id={noteId}
@@ -1569,7 +1598,7 @@ export default function LogDialog({
           onChange={(e) => setNote(e.target.value)}
           rows={2}
           placeholder="Add note…"
-          className={`block w-full resize-none bg-transparent py-3 text-sm leading-5 placeholder-gray-500 outline-none ${
+          className={`block w-full resize-none bg-transparent ${visAbove ? "pb-3 pt-1" : "py-3"} text-sm leading-5 placeholder-gray-500 outline-none ${
             expanded ? "min-h-[120px] flex-1" : keyboardUp ? "min-h-[44px] shrink" : "min-h-[64px]"
           }`}
         />
@@ -1593,7 +1622,7 @@ export default function LogDialog({
         {/* Who can read the note: only once there is one to read, labelled so
             the choice reads as the note's. Its 44px targets' slack is taken
             back (-mt-2) so it sits close under the text. */}
-        {noteText && shownVisibility && (
+        {noteText && shownVisibility && !visAbove && (
           <div
             ref={visibilityRowRef}
             className={`${expanded ? "" : "-mt-2"} ${keyboardUp ? "hidden" : "flex"} items-center justify-between gap-3`}
@@ -1608,7 +1637,7 @@ export default function LogDialog({
           </div>
         )}
         <NoteGrantLine
-          visibility={noteText && !keyboardUp ? shownVisibility : null}
+          visibility={noteText && (visAbove || !keyboardUp) ? shownVisibility : null}
           onBeforeSignIn={beforeSignIn}
         />
         {restoredNotice && !keyboardUp && (
