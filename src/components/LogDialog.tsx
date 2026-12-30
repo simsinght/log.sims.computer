@@ -1570,16 +1570,17 @@ export default function LogDialog({
           Note
         </label>
         {/* The visibility control above the text (?vis=menu|inline), on a
-            line of its own: "Note" (the rows' label style, as "Date") on the
-            left, always (an empty line over an empty note read as a gap),
-            and from the first character "Visibility" and the control on the
-            right, which moves nothing. The same 12px above it as between it
-            and the text (the textarea's top padding). It stays with the
-            keyboard up. */}
-        {visAbove && (
-          <div className="box-content flex h-5 shrink-0 items-center justify-between gap-3 pt-3 text-sm">
+            line of its own once the note has text: "Note" (the rows' label
+            style, as "Date") on the left, "Visibility" and the control on
+            the right, fading in as the footer does. While the note is empty
+            there is no line and "Add note…" sits where the sheet has always
+            had it; the first character brings the line in over the text. The
+            same 12px above the line as between it and the text (the
+            textarea's top padding). It stays with the keyboard up. */}
+        {visAbove && noteText && (
+          <div className="sheet-footer-in box-content flex h-5 shrink-0 items-center justify-between gap-3 pt-3 text-sm">
             <span className="text-gray-200">Note</span>
-            {noteText && shownVisibility && (
+            {shownVisibility && (
               <span className="flex items-center gap-1">
                 <span className="text-gray-500">Visibility</span>
                 {visPlacement === "menu" ? (

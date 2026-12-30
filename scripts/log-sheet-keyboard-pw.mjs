@@ -120,6 +120,8 @@ const state = (page) =>
       ctaShown,
       noteTop: note.getBoundingClientRect().top,
       noteTextTop: note.getBoundingClientRect().top + parseFloat(getComputedStyle(note).paddingTop),
+      noteInSheet: note.getBoundingClientRect().top - dialog.getBoundingClientRect().top,
+      noteLine: !![...note.parentElement.querySelectorAll("span")].find((e) => e.textContent === "Note"),
       vis: visBox ? { top: visBox.top, bottom: visBox.bottom, right: visBox.right } : null,
       active: active === note ? "note" : active?.getAttribute("aria-label") === "Add a tag" ? "tags" : active?.tagName ?? null,
       panelBottom: dialog.getBoundingClientRect().bottom,
@@ -197,14 +199,37 @@ async function run(mode) {
   s = await state(page);
   check("note focused: still the keyboard layout", s.ctaShown && (s.footer === null || s.footer.top >= s.bottom), JSON.stringify(s));
   if (VIS && !editing) {
-    check("no text: no visibility control", s.vis === null, JSON.stringify(s.vis));
-    const before = s.noteTextTop;
+    check("no text: no visibility control, no label line", s.vis === null && !s.noteLine, JSON.stringify(s));
+    await shot("2b-note-empty");
+    // The first character brings the line in over the text: the one move.
+    const first = s;
     await page.keyboard.type("M");
     await frames(page);
     s = await state(page);
-    const shift = Math.round((s.noteTextTop - before) * 10) / 10;
-    console.log(`  note text shift when the control appears: ${shift}px`);
-    check("text: control appears, note text does not move", s.vis !== null && Math.abs(shift) < 0.5, `shift ${shift}`);
+    const onScreen = Math.round((s.noteTextTop - first.noteTextTop) * 10) / 10;
+    const inSheet = Math.round((s.noteInSheet - first.noteInSheet) * 10) / 10;
+    console.log(`  first character: note text moves ${onScreen}px on screen, ${inSheet}px down the sheet`);
+    check("first character: label line and control appear", s.vis !== null && s.noteLine, JSON.stringify(s));
+    await shot("3a-first-char");
+    // From then on nothing moves: more text, and deleting back to one character.
+    const settled = s;
+    await page.keyboard.type("ark");
+    await frames(page);
+    await page.keyboard.press("Backspace");
+    await page.keyboard.press("Backspace");
+    await page.keyboard.press("Backspace");
+    await frames(page);
+    s = await state(page);
+    const later = Math.round((s.noteTextTop - settled.noteTextTop) * 10) / 10;
+    console.log(`  typing on, then deleting back to one character: ${later}px`);
+    check("later typing / deleting to one character: 0px", Math.abs(later) < 0.5 && s.vis !== null, `shift ${later}`);
+    // Emptied: the line goes again and the note is back where it started.
+    await page.keyboard.press("Backspace");
+    await frames(page);
+    s = await state(page);
+    check("emptied: line gone, note back in place", s.vis === null && !s.noteLine && Math.abs(s.noteInSheet - first.noteInSheet) < 0.5, JSON.stringify(s));
+    await page.keyboard.type("M");
+    await frames(page);
     // The line's spacing: divider to the label = label to the note's text.
     const g = await page.evaluate(() => {
       const note = document.querySelector('[role="dialog"] textarea');
