@@ -703,21 +703,20 @@ export default function LogDialog({
   // used, which shrinks nothing). The measuring, and keeping the panel's
   // content above the keyboard, is src/lib/client/useSheetKeyboard.ts.
   const { keyboardUp } = useSheetKeyboard(panelRef);
-  // Writing the note with the on-screen keyboard: the visibility line and
-  // Log watch / Save step aside for the note. They come back in their
-  // resting place: when focus moves to the tag field (the keyboard stays,
-  // so above it), or as soon as focus leaves the fields (the sheet is laid
-  // out for no keyboard from then on, see above), fading in as it rides
-  // down. `writingOnKeyboard` keeps its name for "the footer is stepped
-  // aside".
-  const [noteFocused, setNoteFocused] = useState(false);
-  const writingOnKeyboard = keyboardUp && (noteFocused || !tagFocused);
+  // With the on-screen keyboard up, whichever field it is for (the tags or
+  // the note), the sheet has one layout: the footer (Log watch / Save, the
+  // heart) and the visibility line step aside and the header's X becomes
+  // Log / Save, so nothing sits on the keyboard's top edge (the footer kept
+  // there for the tag field was drawn smeared by iOS's keyboard). They come
+  // back in their resting place as soon as focus leaves the fields (the
+  // sheet is laid out for no keyboard from then on, see above), fading in
+  // as it rides down.
   // A short fade as they come back (none with reduced motion: globals.css).
   const footerRef = useRef<HTMLDivElement>(null);
   const visibilityRowRef = useRef<HTMLDivElement>(null);
-  const footerWasAside = useRef(writingOnKeyboard);
+  const footerWasAside = useRef(keyboardUp);
   useLayoutEffect(() => {
-    if (footerWasAside.current && !writingOnKeyboard) {
+    if (footerWasAside.current && !keyboardUp) {
       for (const el of [footerRef.current, visibilityRowRef.current]) {
         if (!el) continue;
         el.classList.remove("sheet-footer-in");
@@ -725,8 +724,8 @@ export default function LogDialog({
         el.classList.add("sheet-footer-in");
       }
     }
-    footerWasAside.current = writingOnKeyboard;
-  }, [writingOnKeyboard]);
+    footerWasAside.current = keyboardUp;
+  }, [keyboardUp]);
   // While a press on the header's Log / Save is under way: keeps that button
   // in place even if the press blurs the note first (see headerCta below).
   const [ctaHeld, setCtaHeld] = useState(false);
@@ -1568,8 +1567,6 @@ export default function LogDialog({
           id={noteId}
           value={note}
           onChange={(e) => setNote(e.target.value)}
-          onFocus={() => setNoteFocused(true)}
-          onBlur={() => setNoteFocused(false)}
           rows={2}
           placeholder="Add note…"
           className={`block w-full resize-none bg-transparent py-3 text-sm leading-5 placeholder-gray-500 outline-none ${
@@ -1599,7 +1596,7 @@ export default function LogDialog({
         {noteText && shownVisibility && (
           <div
             ref={visibilityRowRef}
-            className={`${expanded ? "" : "-mt-2"} ${writingOnKeyboard ? "hidden" : "flex"} items-center justify-between gap-3`}
+            className={`${expanded ? "" : "-mt-2"} ${keyboardUp ? "hidden" : "flex"} items-center justify-between gap-3`}
           >
             <span className="text-sm text-gray-500">Note visibility</span>
             <NoteVisibilityPicker
@@ -1611,10 +1608,10 @@ export default function LogDialog({
           </div>
         )}
         <NoteGrantLine
-          visibility={noteText && !writingOnKeyboard ? shownVisibility : null}
+          visibility={noteText && !keyboardUp ? shownVisibility : null}
           onBeforeSignIn={beforeSignIn}
         />
-        {restoredNotice && !writingOnKeyboard && (
+        {restoredNotice && !keyboardUp && (
           <p className="pb-2 text-xs text-gray-500">
             {needsGrant(shownVisibility, noteOptions)
               ? "Your note is still here."
@@ -1944,9 +1941,9 @@ export default function LogDialog({
     );
   }
 
-  // While the note is being written on the on-screen keyboard the footer's
-  // Log watch / Save steps aside; the header's X becomes that button, in the
-  // same white style. It keeps the note focused through the tap: its
+  // While the on-screen keyboard is up (tags or note) the footer's Log watch
+  // / Save steps aside; the header's X becomes that button, in the same
+  // white style. It keeps the field focused through the tap: its
   // mousedown / pointerdown default (moving focus) is prevented, so the note
   // never blurs and the keyboard state can't flip mid-tap; and `ctaHeld`
   // keeps it mounted until the click lands even if something blurs the note
@@ -1954,8 +1951,8 @@ export default function LogDialog({
   const ctaWatch = view.kind === "edit" ? view.watch : null;
   // The X and this button share one fixed slot and crossfade (the outgoing
   // one eases out as the incoming one eases in, both at once), in step with
-  // the footer: both follow `writingOnKeyboard`.
-  const ctaShown = (writingOnKeyboard || ctaHeld) && (view.kind === "log" || ctaWatch !== null);
+  // the footer: both follow `keyboardUp`.
+  const ctaShown = (keyboardUp || ctaHeld) && (view.kind === "log" || ctaWatch !== null);
   const headerCta =
     view.kind === "log" || ctaWatch ? (
       <button
@@ -2062,12 +2059,13 @@ export default function LogDialog({
           {body}
         </div>
 
-        {/* With the keyboard up the home indicator is under it: no safe-area
-            padding; while the note is being written the footer steps aside. */}
+        {/* With the keyboard up the footer steps aside (the views with no
+            text field keep theirs, without the safe-area padding: the home
+            indicator is under the keyboard). */}
         <div
           ref={footerRef}
           className={
-            writingOnKeyboard && (view.kind === "log" || view.kind === "edit")
+            keyboardUp && (view.kind === "log" || view.kind === "edit")
               ? "hidden"
               : keyboardUp
                 ? "px-5 pb-2 pt-2"
