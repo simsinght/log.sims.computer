@@ -21,10 +21,14 @@
  * and the content inside the visible area. Moving focus between the fields
  * keeps that layout; leaving them brings the footer back.
  *
- * With VIS=<menu|inline> (the note-visibility placement switch, ?vis=,
- * src/lib/client/noteVisPlacement.ts), also: the control is absent with no text, appears with text
- * without moving the note, stays visible while the note is written with the
- * keyboard up, and choosing a value keeps the note focused.
+ * The note-visibility line (src/lib/client/noteVisPlacement.ts): with no
+ * VIS the page is opened without ?vis= and the default ("menu") is checked;
+ * VIS=<menu|inline|row> opens it with that ?vis=. For menu and inline,
+ * also: no line while the note is empty; the first character brings it
+ * (the text keeps its place on screen, the sheet grows upward) and later
+ * typing moves nothing; it stays visible while the note is written with the
+ * keyboard up; choosing a value keeps the note focused; menu: it opens on
+ * its own line, inside the sheet, clear of the header's Log.
  *
  * Every /api request is answered by the script with sample data
  * (page.route), so nothing is written. PAGE must be a page that opens the
@@ -42,6 +46,8 @@ const BASE = process.env.BASE ?? "http://127.0.0.1:3471";
 const PAGE = process.env.PAGE ?? "/install/log-sheet?open=log";
 const SHOTS = process.env.SHOTS_DIR;
 const VIS = process.env.VIS ?? "";
+// The placement expected on the page: the default with no ?vis=.
+const PLACE = VIS === "row" || VIS === "inline" ? VIS : "menu";
 const MODES = (process.env.MODES ?? "resize,overlay,safari").split(",");
 const PAN = Number(process.env.PAN ?? 120);
 const W = 402;
@@ -129,7 +135,7 @@ const state = (page) =>
   });
 
 async function run(mode) {
-  console.log(`\n== ${mode}${VIS ? ` vis=${VIS}` : ""}`);
+  console.log(`\n== ${mode} ${VIS ? `vis=${VIS}` : `(no ?vis=, ${PLACE})`}`);
   const browser = await pw.webkit.launch();
   const context = await browser.newContext({ viewport: { width: W, height: H }, deviceScaleFactor: 3, isMobile: true, hasTouch: true });
   if (mode !== "resize") await context.addInitScript(OVERLAY);
@@ -160,7 +166,7 @@ async function run(mode) {
   }
   await page.waitForSelector('[role="dialog"] textarea');
   await page.waitForTimeout(700);
-  const tag = (s) => `${mode}${VIS ? `-${VIS}` : ""}-${s}`;
+  const tag = (s) => `${mode}-${VIS || "default"}-${s}`;
   const shot = (s) => (SHOTS ? page.screenshot({ path: path.join(SHOTS, `${tag(s)}.png`) }) : null);
   const editing = await page.evaluate(() => /Save/.test(document.querySelector('[role="dialog"]').textContent));
   if (!editing) await page.fill('[role="dialog"] textarea', "");
@@ -198,7 +204,7 @@ async function run(mode) {
   await frames(page);
   s = await state(page);
   check("note focused: still the keyboard layout", s.ctaShown && (s.footer === null || s.footer.top >= s.bottom), JSON.stringify(s));
-  if (VIS && !editing) {
+  if (PLACE !== "row" && !editing) {
     check("no text: no visibility control, no label line", s.vis === null && !s.noteLine, JSON.stringify(s));
     await shot("2b-note-empty");
     // The first character brings the line in over the text: the one move.
@@ -245,13 +251,13 @@ async function run(mode) {
     await page.keyboard.type("ark's best episode. The bit with the cupboard.");
     await frames(page);
   }
-  if (VIS) {
+  if (PLACE !== "row") {
     s = await state(page);
     check("writing: visibility control visible above the keyboard", s.vis !== null && s.vis.bottom <= s.bottom && s.vis.top >= 0, JSON.stringify(s.vis));
     await shot("3-writing");
     // Choose Friends without leaving the note.
     const hadFocus = s.active;
-    if (VIS === "menu") {
+    if (PLACE === "menu") {
       await page.tap("[data-note-vis] button[aria-haspopup]");
       await frames(page);
       await shot("4-menu-open");
@@ -291,7 +297,7 @@ async function run(mode) {
     const chosen = await page.evaluate(() => document.querySelector("[data-note-vis]")?.textContent ?? "");
     check("choosing a value keeps the note focused", hadFocus === "note" && s.active === "note", `${hadFocus} -> ${s.active}`);
     check("the choice took", /Friends/.test(chosen), chosen);
-    if (VIS === "menu") {
+    if (PLACE === "menu") {
       // A long note, scrolled inside the field: the menu still opens on its
       // line, inside the sheet.
       await page.evaluate(() => {

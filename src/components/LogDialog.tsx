@@ -333,10 +333,10 @@ export default function LogDialog({
   // Settings default.
   const noteChoice = useNoteChoice();
   const [noteVisPicked, setNoteVisPicked] = useState<NoteVisibility | null>(null);
-  // Where that control sits (a design switch, ?vis=): "row", today's line
-  // under the text, or above the text ("menu", "inline"), where it stays
-  // with the keyboard up.
-  const [visPlacement] = useState(() => (typeof window === "undefined" ? "row" : noteVisPlacement()));
+  // Where that control sits (src/lib/client/noteVisPlacement.ts): above the
+  // text, where it stays with the keyboard up ("menu", the default, or
+  // "inline" with ?vis=inline), or the old line under the text (?vis=row).
+  const [visPlacement] = useState(() => (typeof window === "undefined" ? "menu" : noteVisPlacement()));
   const visAbove = visPlacement !== "row";
   const noteId = useId();
   const [submitting, setSubmitting] = useState(false);
@@ -1569,35 +1569,35 @@ export default function LogDialog({
         <label htmlFor={noteId} className="sr-only">
           Note
         </label>
-        {/* The visibility control above the text (?vis=menu|inline), on a
-            line of its own once the note has text: "Note" (the rows' label
+        {/* The visibility control above the text (the default; ?vis=inline
+            for the three words), on a line of its own once the note has
+            text and this session is offered a choice (none offered: no
+            line, as before): "Note" (the rows' label
             style, as "Date") on the left, "Visibility" and the control on
             the right, fading in as the footer does. While the note is empty
             there is no line and "Add note…" sits where the sheet has always
             had it; the first character brings the line in over the text. The
             same 12px above the line as between it and the text (the
             textarea's top padding). It stays with the keyboard up. */}
-        {visAbove && noteText && (
+        {visAbove && noteText && shownVisibility && (
           <div className="sheet-footer-in box-content flex h-5 shrink-0 items-center justify-between gap-3 pt-3 text-sm">
             <span className="text-gray-200">Note</span>
-            {shownVisibility && (
-              <span className="flex items-center gap-1">
-                <span className="text-gray-500">Visibility</span>
-                {visPlacement === "menu" ? (
-                  <NoteVisibilityMenu value={shownVisibility} onChange={setNoteVisPicked} disabled={submitting} />
-                ) : (
-                  <span data-note-vis>
-                    <NoteVisibilityPicker
-                      value={shownVisibility}
-                      onChange={setNoteVisPicked}
-                      disabled={submitting}
-                      keepFocus
-                      className="-my-3 -mr-2"
-                    />
-                  </span>
-                )}
-              </span>
-            )}
+            <span className="flex items-center gap-1">
+              <span className="text-gray-500">Visibility</span>
+              {visPlacement === "menu" ? (
+                <NoteVisibilityMenu value={shownVisibility} onChange={setNoteVisPicked} disabled={submitting} />
+              ) : (
+                <span data-note-vis>
+                  <NoteVisibilityPicker
+                    value={shownVisibility}
+                    onChange={setNoteVisPicked}
+                    disabled={submitting}
+                    keepFocus
+                    className="-my-3 -mr-2"
+                  />
+                </span>
+              )}
+            </span>
           </div>
         )}
         <textarea
