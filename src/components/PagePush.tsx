@@ -28,6 +28,15 @@ const COPY_MAX_ELEMENTS = 2500;
  */
 const NO_PUSH = new Set(["/search"]);
 
+/**
+ * A mouse or trackpad is the main pointer (a laptop or desktop, at any
+ * window width): pages just change, no push or pop. The slide is the
+ * phone's native push; a touch screen (phone, iPad) keeps it. The same media
+ * query engine as CSS, read at the tap and in the commit's layout phase, so
+ * nothing slides for a frame first.
+ */
+const NO_SLIDE = "(hover: hover) and (pointer: fine)";
+
 /** Dispatched on window when a push has finished (or was cut short). */
 export const PAGE_PUSH_END = "tvlog:page-push-end";
 
@@ -241,12 +250,13 @@ function samePath(a: string, b: string): boolean {
   return d(a) === d(b);
 }
 
-/** The checks that don't depend on the new page: supported, motion allowed, no sheet open. */
+/** The checks that don't depend on the new page: supported, motion allowed, a touch screen, no sheet open. */
 function canAnimate(el: HTMLElement): boolean {
   return (
     typeof el.animate === "function" &&
     CSS.supports("overflow", "clip") &&
     !window.matchMedia("(prefers-reduced-motion: reduce)").matches &&
+    !window.matchMedia(NO_SLIDE).matches &&
     document.body.style.position !== "fixed"
   );
 }
@@ -465,7 +475,7 @@ function resetPage(o: HTMLDivElement, el: HTMLDivElement): void {
  * and calls off a tapped push); nor do router.replace, query-only changes,
  * #hash links within the page (they scroll), reduced motion, a locked page
  * (a sheet open) or (unless the tap already started it) a page that isn't
- * at the top when it commits. A #hash link to another page is a push like
+ * at the top when it commits, nor with a mouse or trackpad (NO_SLIDE). A #hash link to another page is a push like
  * any other; a page that scrolls to its anchor mid-slide (/activity) keeps
  * the slide's box at the bottom of the screen.
  *
@@ -574,6 +584,7 @@ export default function PagePush({ children }: { children: ReactNode }) {
     if (NO_PUSH.has(pathname)) return callOff();
     if (typeof el.animate !== "function" || !CSS.supports("overflow", "clip")) return callOff();
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return callOff();
+    if (window.matchMedia(NO_SLIDE).matches) return callOff();
     if ((!e && window.scrollY > 1) || document.body.style.position === "fixed") return callOff();
 
     el.style.visibility = "";

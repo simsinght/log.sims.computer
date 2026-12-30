@@ -36,6 +36,7 @@ check("push only: pushState patched, popstate clears", /h\.pushState = ours;/.te
 check("no animation for same-path pushes (#hash within the page); a #hash on another page is a push", !/!to\.hash/.test(pp) && /to\.origin === window\.location\.origin && !samePath\(to\.pathname, window\.location\.pathname\)/.test(pp));
 check("a scroll mid-slide keeps the box at the bottom of the screen; listener removed at the end", /window\.addEventListener\("scroll", onScroll, \{ passive: true \}\)/.test(pp) && /window\.removeEventListener\("scroll", onScroll\)/.test(pp));
 check("skipped with reduced motion", /prefers-reduced-motion: reduce\)"\)\.matches\) return callOff\(\);/.test(pp) && /!window\.matchMedia\("\(prefers-reduced-motion: reduce\)"\)\.matches/.test(pp));
+check("skipped with a mouse or trackpad (desktop): at the tap, on the Back pop and at the commit", /const NO_SLIDE = "\(hover: hover\) and \(pointer: fine\)";/.test(pp) && /!window\.matchMedia\(NO_SLIDE\)\.matches &&/.test(pp) && /if \(window\.matchMedia\(NO_SLIDE\)\.matches\) return callOff\(\);/.test(pp));
 check("skipped where unsupported", /typeof el\.animate !== "function" \|\| !CSS\.supports\("overflow", "clip"\)/.test(pp));
 check("skipped off the top (unless the tap started it) or under a scroll lock", /\(!e && window\.scrollY > 1\) \|\| document\.body\.style\.position === "fixed"\) return callOff\(\);/.test(pp));
 check("runs in the layout phase (before paint, after Next's scroll to top)", /useLayoutEffect\(\(\) => \{\s*if \(!PAGE_PUSH \|\| shown\.current === pathname\) return;/.test(pp));

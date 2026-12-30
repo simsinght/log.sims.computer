@@ -13,7 +13,7 @@ import { useClientRender } from "@/lib/client/useClientRender";
  * the skeleton shows. Not sooner: once a skeleton is on screen React holds
  * it at least 300ms (its Suspense reveal throttle), so a page arriving just
  * after a shorter hold would show up later than if it had waited. Without
- * the slide (reduced motion) the page you're on stays this long, its tapped
+ * the slide (reduced motion, a mouse or trackpad) the page you're on stays this long, its tapped
  * link dimmed as pending.
  */
 export const NAV_HOLD_MS = 700;
