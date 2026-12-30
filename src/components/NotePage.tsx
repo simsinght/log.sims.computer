@@ -17,6 +17,8 @@ import { formatCoarse } from "@/lib/watchDate";
 import { episodeHref, noteHref, personTagHistoryHref, profileHref, seasonHref, showHref, tagHistoryHref } from "@/lib/routes";
 import type { NotePageData } from "@/lib/notePage";
 import { isOwnTag } from "@/lib/tags";
+import { shownEpisodeTitle } from "@/lib/episodeTitle";
+import { seasonRepeatsShow } from "@/lib/seasonTitle";
 
 /**
  * /note/<author>/<rkey>, the one place a note is acted on, headed like a
@@ -212,11 +214,26 @@ export interface NoteHeadData {
   episodeTitle: string | null;
   season: number | null;
   episode: number | null;
+  /** TMDB's name for the note's season ("Season 2", "Specials", "Book Two: Earth"), when it answered. */
+  seasonName?: string | null;
   watchedAt: string | null;
   precision: "day" | "month" | "year" | null;
   rewatch: boolean;
   stillUrl: string | null;
   posterUrl: string | null;
+}
+
+/**
+ * A season's name on the note page: TMDB's ("Specials", "Book Two: Earth"),
+ * else "Season 2" ("Specials" for season 0). A name that is just the show's
+ * title again ("Show", "Show 2", the season page's showAndSeason test) would
+ * repeat the small line above it, so it reads "Season 2" instead.
+ */
+export function noteSeasonName(showTitle: string | null, season: number, seasonName?: string | null): string {
+  const plain = season === 0 ? "Specials" : `Season ${season}`;
+  const name = seasonName?.trim();
+  if (!name) return plain;
+  return showTitle && seasonRepeatsShow(showTitle, name) ? plain : name;
 }
 
 /**
@@ -229,6 +246,18 @@ export function NoteHead({ note, home }: { note: NoteHeadData; home: string | nu
   const epHref =
     note.season !== null && note.episode !== null ? episodeHref(note.tmdbId, note.season, note.episode) : showHref(note.tmdbId);
   const watched = note.rewatch || hasWatchDate(note.watchedAt);
+  const show = note.title ?? "Show";
+  const season = note.season !== null ? noteSeasonName(note.title, note.season, note.seasonName) : null;
+  // The episode's own name, or null for none or TMDB's stand-in ("Episode 5").
+  const epName = ep ? shownEpisodeTitle(note.episodeTitle, note.episode) : null;
+  // The small line's second part: an episode's code under its name, else
+  // (a stand-in name) its season, so "S1E5" and "Episode 5" don't both say 5.
+  const context =
+    ep && note.season !== null
+      ? epName
+        ? { text: ep, href: epHref, code: true }
+        : { text: season as string, href: seasonHref(note.tmdbId, note.season), code: false }
+      : null;
   return (
     <>
       {/* The episode's still (else the show's backdrop), full bleed at the
@@ -262,36 +291,50 @@ export function NoteHead({ note, home }: { note: NoteHeadData; home: string | nu
             <span className="min-w-0 truncate font-medium">{note.author.name}</span>
           </Link>
 
-          {/* What it is on: a small grey line above the title says where
-              ("The Hunting Wives · S2E2", "The Hunting Wives · Season 2",
-              each part a link), and the title is the episode's own name
-              (a season or show note: the show). One notch above the note's
-              17px reading type, so a long name sits easily beside the poster. */}
-          {(ep || note.season !== null) && (
+          {/* What it is on, each thing once: the bold title is the most
+              specific thing the note is about, the small grey line above it
+              the context (each part a link).
+               - an episode: "The Hunting Wives · S2E2", the episode's name;
+                 with only TMDB's stand-in name ("Episode 2"), "The Hunting
+                 Wives · Season 2" and "Episode 2", so the number is said once;
+               - a season: "The Hunting Wives", then the season's name
+                 ("Season 2", "Specials", or its own: "Book Two: Earth"), as
+                 the season page heads itself;
+               - the show: its title alone, no small line.
+              One notch above the note's 17px reading type, so a long name
+              sits easily beside the poster. */}
+          {note.season !== null && (
             <p className="mt-3 text-sm text-gray-400">
               <Link href={showHref(note.tmdbId)} prefetch={false} className="transition-colors hover:text-gray-200">
-                {note.title ?? "Show"}
+                {show}
               </Link>
-              <span className="text-gray-600"> · </span>
-              {ep ? (
-                <Link href={epHref} prefetch={false} className="tabular-nums transition-colors hover:text-gray-200" data-note-episode-code>
-                  {ep}
-                </Link>
-              ) : (
-                <Link href={seasonHref(note.tmdbId, note.season as number)} prefetch={false} className="transition-colors hover:text-gray-200">
-                  Season {note.season}
-                </Link>
+              {context && (
+                <>
+                  <span className="text-gray-600"> · </span>
+                  <Link
+                    href={context.href}
+                    prefetch={false}
+                    className={`${context.code ? "tabular-nums " : ""}transition-colors hover:text-gray-200`}
+                    {...(context.code ? { "data-note-episode-code": "" } : {})}
+                  >
+                    {context.text}
+                  </Link>
+                </>
               )}
             </p>
           )}
-          <h1 className={`${ep || note.season !== null ? "mt-0.5" : "mt-3"} break-words text-xl font-bold leading-snug tracking-tight`}>
+          <h1 className={`${note.season !== null ? "mt-0.5" : "mt-3"} break-words text-xl font-bold leading-snug tracking-tight`}>
             {ep ? (
               <Link href={epHref} prefetch={false} className="transition-colors hover:text-gray-300" data-note-episode>
-                {note.episodeTitle ?? `Episode ${note.episode}`}
+                {epName ?? `Episode ${note.episode}`}
+              </Link>
+            ) : note.season !== null ? (
+              <Link href={seasonHref(note.tmdbId, note.season)} prefetch={false} className="transition-colors hover:text-gray-300" data-note-season>
+                {season}
               </Link>
             ) : (
               <Link href={showHref(note.tmdbId)} prefetch={false} className="transition-colors hover:text-gray-300">
-                {note.title ?? "Show"}
+                {show}
               </Link>
             )}
           </h1>

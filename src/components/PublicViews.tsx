@@ -46,6 +46,7 @@ export function PublicNoteView({ note, path }: { note: PublicNote; path: string 
             tmdbId: note.tmdbId,
             title: note.title,
             episodeTitle: note.episodeTitle,
+            seasonName: note.seasonName,
             season: note.season,
             episode: note.episode,
             watchedAt: note.watchedAt,

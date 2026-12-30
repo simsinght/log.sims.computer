@@ -114,6 +114,8 @@ export interface PublicNote {
   tmdbId: number;
   title: string | null;
   episodeTitle: string | null;
+  /** TMDB's name for the note's season, when it is on one and TMDB answered. */
+  seasonName: string | null;
   season: number | null;
   episode: number | null;
   watchedAt: string | null;
@@ -149,8 +151,8 @@ export async function publicNote(author: string, rkey: string): Promise<PublicNo
   if (!watch) return null;
   const tmdbId = Number(watch.tmdbId);
   const show = await getShowDetailCachedOnly(tmdbId).catch(() => null);
-  const seasonPoster =
-    watch.season !== null ? (show?.seasons.find((s) => s.seasonNumber === watch.season)?.posterPath ?? null) : null;
+  const seasonInfo = watch.season !== null ? (show?.seasons.find((s) => s.seasonNumber === watch.season) ?? null) : null;
+  const seasonPoster = seasonInfo?.posterPath ?? null;
   const rows = st.repliesThread(author, rkey).filter((r) => r.visibility === "public" && r.text);
   const profiles = st.networkProfiles([...new Set(rows.map((r) => r.replier))]);
   const replies: PublicReply[] = rows.map((r) => {
@@ -173,6 +175,7 @@ export async function publicNote(author: string, rkey: string): Promise<PublicNo
     tmdbId,
     title: show?.title ?? null,
     episodeTitle: preview.note.episodeTitle,
+    seasonName: seasonInfo?.name?.trim() || null,
     season: watch.season,
     episode: watch.episode,
     watchedAt: watch.watchedAt || null,

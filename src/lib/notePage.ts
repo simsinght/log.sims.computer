@@ -64,6 +64,8 @@ export interface NotePageData {
   title: string | null;
   /** The episode's title (TMDB), when the note is on an episode and TMDB answered. */
   episodeTitle: string | null;
+  /** TMDB's name for the note's season ("Season 2", "Specials", "Book Two: Earth"), when it is on one and TMDB answered. */
+  seasonName: string | null;
   season: number | null;
   episode: number | null;
   /** When the log says it was watched (ISO), and how much of it is known; null undated. */
@@ -160,10 +162,8 @@ export async function notePageFor(agent: Agent, viewer: string, author: string, 
   const ep = episodes.find((e) => e.episodeNumber === resolved.episode) ?? null;
   // The poster: the season's when the note is on an episode or a season and
   // TMDB has one (it is the art for that run of episodes), else the show's.
-  const seasonPoster =
-    resolved.season !== null
-      ? (show?.seasons.find((s) => s.seasonNumber === resolved.season)?.posterPath ?? null)
-      : null;
+  const seasonInfo = resolved.season !== null ? (show?.seasons.find((s) => s.seasonNumber === resolved.season) ?? null) : null;
+  const seasonPoster = seasonInfo?.posterPath ?? null;
   const rewatch =
     resolved.rewatch ?? (st.recordValue(author, LOG_COLLECTION, rkey)?.value as { rewatch?: unknown } | undefined)?.rewatch === true;
   return {
@@ -177,6 +177,7 @@ export async function notePageFor(agent: Agent, viewer: string, author: string, 
     tmdbId,
     title: show?.title ?? null,
     episodeTitle: ep?.name?.trim() || null,
+    seasonName: seasonInfo?.name?.trim() || null,
     season: resolved.season,
     episode: resolved.episode,
     watchedAt: resolved.at,
@@ -216,7 +217,8 @@ async function popfeedNotePage(author: string, rkey: string): Promise<NotePageDa
   const indexed = st.getAccount(author)?.handle;
   const handle = p?.handle ?? (indexed && indexed !== author ? indexed : null);
   const ep = episodes.find((e) => e.episodeNumber === n.episode) ?? null;
-  const seasonPoster = n.season !== null ? (show?.seasons.find((s) => s.seasonNumber === n.season)?.posterPath ?? null) : null;
+  const seasonInfo = n.season !== null ? (show?.seasons.find((s) => s.seasonNumber === n.season) ?? null) : null;
+  const seasonPoster = seasonInfo?.posterPath ?? null;
   return {
     author: { did: author, name: friendName(p) ?? handleAsName(handle) ?? "Someone", handle, avatar: p?.avatar ?? null },
     rkey,
@@ -227,6 +229,7 @@ async function popfeedNotePage(author: string, rkey: string): Promise<NotePageDa
     tmdbId: n.tmdbId,
     title: show?.title ?? null,
     episodeTitle: ep?.name?.trim() || null,
+    seasonName: seasonInfo?.name?.trim() || null,
     season: n.season,
     episode: n.episode,
     watchedAt: n.dayPrecision ? new Date(n.atMs).toISOString() : null,
