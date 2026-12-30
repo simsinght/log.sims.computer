@@ -6,7 +6,7 @@ import Link from "next/link";
 import { PosterRowSection, POSTER_ROW_SECTION_GAP, type PosterRowItem } from "@/components/PosterRow";
 import { CloseIcon } from "@/components/ui/icons/CloseIcon";
 import { SeeAll } from "@/components/ProfileRows";
-import { BINGE_DRAWN, activityAnchor, friendsWhat } from "@/lib/friends/feed";
+import { BINGE_DRAWN, activityAnchor, cardBinge, friendsWhat } from "@/lib/friends/feed";
 import { apiFetch } from "@/lib/client/apiFetch";
 import { profileHref } from "@/lib/routes";
 import { initials } from "@/lib/format";
@@ -14,7 +14,6 @@ import type { Suggestion } from "@/lib/friends/core";
 import type { HomeRowItem } from "@/lib/friends/server";
 import ActivityGlyphs from "@/components/ActivityGlyphs";
 import BingeBadge from "@/components/BingeBadge";
-import type { BingeLevel } from "@/lib/showStats";
 import { HeartIcon } from "@/components/ui/icons/HeartIcon";
 import EpisodeArt from "@/components/EpisodeArt";
 import { POSTER_ROW_STILL_SIZES } from "@/components/PosterRow";
@@ -286,10 +285,9 @@ export default function FriendsRow({
       };
     }
     const what = friendsWhat(it);
-    // A binge (unitBingeLevel) leads the caption as History's binge word,
-    // drawn (BingeBadge, outside its line box, so outside the truncating
-    // span), unless the card already says what it finished.
-    const binge = !it.runLabel && (it.binge ?? 0) > 0 ? (it.binge as BingeLevel) : 0;
+    // A binge (unitBingeLevel) leads what they did as History's binge word,
+    // drawn (BingeBadge), with a finishing label too: "binged Season 2" (cardBinge).
+    const binge = cardBinge(it);
     const subject: ActivityHoldSubject = {
       key: `${it.tmdbId}-${it.createdMs}-${i}`,
       tmdbId: it.tmdbId,

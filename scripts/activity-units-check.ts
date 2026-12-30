@@ -29,6 +29,7 @@ import {
   cardHeart,
   mergeFavorites,
   unitBingeLevel,
+  cardBinge,
   collapseFriendsItems,
 } from "../src/lib/friends/feed.ts";
 
@@ -277,6 +278,18 @@ console.log("binges (History's levels on a unit)");
   const withFav = activityUnits([...at(5, 50, 55), { kind: "favorite", key: "f", notes: [], subjects: [{ tmdbId: SHOW, season: 1, episode: 3 }] }])[0];
   check("binge with an episode favorite: both kept", withFav.type === "run" && withFav.binge === 4 && favoriteCount(withFav.favorite) === "1 favorite");
   const items = collapseFriendsItems(Array.from({ length: 4 }, (_, i) => ({ did: "d", rkey: `r${i}`, tmdbId: SHOW, season: 1, episode: 4 - i, watchedMs: 5_000_000 - i * 3_600_000, createdMs: 6_000_000 - i * 3_600_000 })));
+  // The home card (the modata.dev Slow Horses report, Dec 2026): S2E3-E6
+  // logged in a minute, watched over two days (E3 and E4 at one moment, then
+  // a day apart each), the season's finale among them. Its label is
+  // "Season 2" and its level smoldering; the label used to hide the word.
+  const H = 3_600_000;
+  const run = collapseFriendsItems([6, 5, 4, 3].map((e, i) => ({ did: "d", rkey: `s${e}`, tmdbId: SHOW, season: 2, episode: e, watchedMs: [48.35, 24, 0, 0][i] * H, createdMs: 200 * H - i * 1000 })));
+  const card = run[0];
+  const label = runLabel({ members: card.members, showDone: done([[1, 6], [2, 6], [3, 6]]), personDone: [1, 2] });
+  const level = unitBingeLevel((card.members ?? []).map((m) => ({ ...m, runtime: null })));
+  check("a binged run that finished a season: label Season 2, level 1", run.length === 1 && label === "Season 2" && level === 1, { label, level });
+  check("...and the home card still shows the binge word (cardBinge)", cardBinge({ runLabel: label, binge: level }) === 1);
+  check("cardBinge: Finished and binged keeps the word; no level, none", cardBinge({ runLabel: "Finished", binge: 4 }) === 4 && cardBinge({ runLabel: "Season 2", binge: 0 }) === 0 && cardBinge({}) === 0);
   check("the row's items carry watchedAt on every member", items.length === 1 && (items[0].members ?? []).every((m) => typeof m.watchedMs === "number") && unitBingeLevel(items[0].members ?? []) === 4);
 }
 

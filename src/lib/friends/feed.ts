@@ -392,6 +392,17 @@ export function friendsWhat(
 export const BINGE_DRAWN = true;
 
 /**
+ * The binge word a home Activity card shows (0: none): the card's level,
+ * whatever its label. A run that finished a season or the show ("Season 2",
+ * "Finished") and was binged says both, "binged Season 2", as /activity's
+ * "Finished Season 2 · 4 episodes · binged" does. (Until December 2026 a
+ * label hid the word on home.)
+ */
+export function cardBinge(card: { binge?: BingeLevel | null; runLabel?: string | null }): BingeLevel {
+  return card.binge && card.binge > 0 ? card.binge : 0;
+}
+
+/**
  * A unit's binge level, by History's rule (src/lib/showStats.ts, the
  * BingeBadge levels) applied to the unit's logs: per season with at least
  * BINGE_MIN_EPISODES distinct episodes whose watch times are plausible (not
