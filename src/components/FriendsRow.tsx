@@ -1,13 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { useBingeCardVariant } from "@/lib/client/bingeCardVariant";
 import Image from "next/image";
 import Link from "next/link";
 import { PosterRowSection, POSTER_ROW_SECTION_GAP, type PosterRowItem } from "@/components/PosterRow";
 import { CloseIcon } from "@/components/ui/icons/CloseIcon";
 import { SeeAll } from "@/components/ProfileRows";
-import { BINGE_DRAWN, activityAnchor, cardBinge, friendsWhat } from "@/lib/friends/feed";
+import { BINGE_DRAWN, activityAnchor, cardBinge, cardWhat } from "@/lib/friends/feed";
 import { apiFetch } from "@/lib/client/apiFetch";
 import { profileHref } from "@/lib/routes";
 import { initials } from "@/lib/format";
@@ -46,10 +45,7 @@ function LogoStill({
   backdropUrl,
   posterUrl,
   priority,
-  corner = null,
 }: {
-  // Drawn at the picture's foot on the right (?bcard=b: the binge word); the title keeps clear of it.
-  corner?: React.ReactNode;
   tmdbId: number;
   title: string;
   logo?: ShowLogo;
@@ -65,10 +61,9 @@ function LogoStill({
         aria-hidden
         className="pointer-events-none absolute inset-x-0 bottom-0 h-3/4 bg-gradient-to-t from-background via-background/40 to-transparent"
       />
-      <span className={`absolute inset-x-0 bottom-0 pb-1.5 pl-2 ${corner ? "pr-[3.25rem]" : "pr-2"}`}>
+      <span className="absolute inset-x-0 bottom-0 px-2 pb-1.5">
         <TileTitle title={title} logo={logo} tmdbId={tmdbId} sizing={ACTIVITY_LOGO} height={18} textClass="text-sm font-semibold leading-tight text-white" lines={2} />
       </span>
-      {corner && <span className="pointer-events-none absolute bottom-1.5 right-1 z-10 flex h-4 items-center text-xs leading-4">{corner}</span>}
     </span>
   );
 }
@@ -161,7 +156,6 @@ export default function FriendsRow({
 
   const knownSet = useMemo(() => new Set(known), [known]);
   const hold = useActivityHold(knownSet);
-  const variant = useBingeCardVariant();
   // The page stays put under a finger dragging from a held card to a row of the menu (HoldMenu).
   const hasCards = items.length > 0;
   useEffect(() => {
@@ -224,18 +218,12 @@ export default function FriendsRow({
   const line = (
     it: { did: string; handle: string | null; avatar: string | null; name: string },
     what: React.ReactNode,
-    aboveFire = false,
-    nameMin = "min-w-[2.5rem]",
   ) => (
-    // Clipped across only (overflow-x: clip keeps the other axis visible,
-    // unlike hidden): what doesn't fit is cut at the card's edge, while a
-    // binge drawing rises out of the line onto the picture, above it (z-10;
-    // the drawing takes no taps).
-    <div className={`flex h-4 min-w-0 items-center gap-1.5 overflow-x-clip overflow-y-visible text-xs leading-4 ${aboveFire ? "relative z-10" : ""}`}>
+    <div className="flex h-4 min-w-0 items-center gap-1.5 overflow-hidden text-xs leading-4">
       <Link
         href={profileHref(it.handle ?? it.did)}
         prefetch={false}
-        className={`flex ${nameMin} shrink-[100] items-center gap-1 text-gray-400 hover:text-gray-200`}
+        className="flex min-w-[2.5rem] shrink-[100] items-center gap-1 text-gray-400 hover:text-gray-200"
       >
         <Avatar url={it.avatar} name={it.name} />
         <span className="block min-w-0 truncate leading-4">{it.name}</span>
@@ -295,9 +283,10 @@ export default function FriendsRow({
         art: <LogoStill tmdbId={sj.tmdbId} title={sj.title} logo={it.logo} stillUrl={sj.stillUrl} backdropUrl={sj.backdropUrl} posterUrl={sj.posterUrl} priority={i < 3} />,
       };
     }
-    const what = friendsWhat(it);
-    // A binge (unitBingeLevel) leads what they did as History's binge word,
-    // drawn (BingeBadge), with a finishing label too: "binged Season 2" (cardBinge).
+    // What they did: "5 eps", "Season 2", "S2E4"; nothing for a binged
+    // show completion, where the binge word says it (cardWhat).
+    const what = cardWhat(it);
+    // A binge (unitBingeLevel): History's drawn binge word after the name (cardBinge).
     const binge = cardBinge(it);
     const subject: ActivityHoldSubject = {
       key: `${it.tmdbId}-${it.createdMs}-${i}`,
@@ -308,17 +297,10 @@ export default function FriendsRow({
       person: { name: it.name, actor: it.handle ?? it.did },
     };
     const entryHref = `/activity#${activityAnchor(it.key)}`;
-    // Pieces of the line (data-* names: the fixture's measurements).
-    const word =
-      binge > 0 ? (
-        <span data-binge-word className="shrink-0 whitespace-nowrap text-gray-500">
-          {bingeDrawn ? <BingeBadge level={binge} /> : "binged"}
-        </span>
-      ) : null;
     // "S2E4" in Next up's S#E# face (its title is the second line);
     // otherwise the quiet "3 eps" / "Season 2".
     const whatEl =
-      it.episodes === 1 && !it.runLabel ? (
+      what === null ? null : it.episodes === 1 && !it.runLabel ? (
         <span data-what className={`shrink-0 text-gray-200 ${SE_FACE}`}>{what}</span>
       ) : (
         <span data-what className="shrink-0 text-gray-400">{what}</span>
@@ -328,75 +310,72 @@ export default function FriendsRow({
         <ActivityGlyphs flags={it.flags} />
       </span>
     );
-    const entry = (children: React.ReactNode) => (
-      <Link href={entryHref} prefetch={false} tabIndex={-1} aria-hidden className="flex min-w-0 items-center gap-1.5">
+    const hasGlyphs = it.flags.note || it.flags.rewatch || it.flags.heart;
+    const toEntry = (children: React.ReactNode, className = "flex min-w-0 items-center gap-1.5") => (
+      <Link href={entryHref} prefetch={false} tabIndex={-1} aria-hidden className={className}>
         {children}
       </Link>
     );
-    const fire = binge > 0 && bingeDrawn;
-    const plainCaption = episodeTitleLine(it.episodes === 1 && !it.runLabel ? it.episodeTitle : null, it.episode);
-    // Where the binge word goes (bingeCardVariant.ts; "lead" without a binge).
-    const v = binge > 0 ? variant : "lead";
-    const byline =
-      v === "a" ? (
-        line(
-          it,
-          entry(
-            <>
-              {whatEl}
-              <span aria-hidden className="shrink-0 text-gray-500">·</span>
-              {word}
-              {glyphs}
-            </>,
-          ),
-          fire,
-          "min-w-[3.25rem]",
-        )
-      ) : v === "b" ? (
-        line(it, entry(<>{whatEl}{glyphs}</>))
-      ) : v === "d2" || v === "d2x" || v === "d2f" ? (
-        line(it, entry(word), fire)
-      ) : v === "e1" && it.runLabel === "Finished" ? (
-        line(it, entry(<>{word}{glyphs}</>), fire)
-      ) : (
-        line(it, entry(<>{word}{whatEl}{glyphs}</>), fire)
-      );
-    // d2: the second line (kept empty on every run card) says what: "5 eps",
-    // "Season 2", "Finished", under the name (past the avatar; d2x: at the
-    // card's edge; d2f: nothing for "Finished", the word says it).
-    const caption =
-      v === "d2" || v === "d2x" || v === "d2f" ? (
-        <span className={`mt-0.5 flex h-4 items-center gap-1.5 overflow-x-clip text-xs leading-4 ${v === "d2x" ? "" : "pl-5"}`}>
-          {!(v === "d2f" && it.runLabel === "Finished") && whatEl}
-          {glyphs}
-        </span>
-      ) : (
-        plainCaption
-      );
-    return {
+    const base = {
       key: subject.key,
       href: entryHref,
       posterUrl: it.posterUrl,
       stillUrl: it.stillUrl,
       backdropUrl: it.backdropUrl,
-      label: `${it.name}: ${it.title}, ${binge ? "binged " : ""}${what}`,
-      byline,
-      // With the logo the show's name is on the picture: a single episode
-      // gives its title instead, on a second line of its own.
-      caption,
+      label: `${it.name}: ${it.title}, ${binge ? "binged" : ""}${binge && what ? " " : ""}${what ?? ""}`,
       linkProps: hold.linkProps(subject),
       overlay: hold.menuButton(subject, it.title),
-      art: (
-        <LogoStill
-          tmdbId={it.tmdbId}
-          title={it.title}
-          logo={it.logo}
-          stillUrl={it.stillUrl}
-          backdropUrl={it.backdropUrl}
-          posterUrl={it.posterUrl}
-          priority={i < 3}
-          corner={v === "b" ? word : null}
-        />
+      art: <LogoStill tmdbId={it.tmdbId} title={it.title} logo={it.logo} stillUrl={it.stillUrl} backdropUrl={it.backdropUrl} posterUrl={it.posterUrl} priority={i < 3} />,
+    };
+    if (binge === 0) {
+      return {
+        ...base,
+        byline: line(it, toEntry(<>{whatEl}{glyphs}</>)),
+        // With the logo the show's name is on the picture: a single episode
+        // gives its title instead, on a second line of its own.
+        caption: episodeTitleLine(it.episodes === 1 && !it.runLabel ? it.episodeTitle : null, it.episode),
+      };
+    }
+    /*
+     * A binge: "Mo binged Season 2" on one line when it all fits; otherwise
+     * "Season 2" (and the glyphs) wraps to the second line, under the name.
+     * Pure CSS, the same on the server: a wrapping flex box of two items,
+     * the person with the word (never wrapped apart, the word never cut;
+     * the name gives way only when that item is alone on its line), then
+     * the detail. The box is padded past the avatar (pl-5) and the first
+     * item pulled back by as much (-ml-5), so a wrapped detail starts under
+     * the name while the line-break sums are those of the plain line. Two
+     * lines tall always (16 + 2 + 16 = the line and the 18px second line
+     * every other card has), so the strip never changes height. Clipped
+     * across only, so the drawing rises onto the picture, above it.
+     */
+    return {
+      ...base,
+      byline: (
+        <div
+          data-binge-line
+          className="relative z-10 flex h-[34px] min-w-0 flex-wrap content-start items-center gap-x-1.5 gap-y-0.5 overflow-x-clip overflow-y-visible pl-5 text-xs leading-4"
+        >
+          <div className="-ml-5 flex h-4 min-w-0 max-w-[calc(100%+1.25rem)] items-center gap-1.5">
+            <Link
+              href={profileHref(it.handle ?? it.did)}
+              prefetch={false}
+              className="flex min-w-[2.5rem] shrink-[100] items-center gap-1 text-gray-400 hover:text-gray-200"
+            >
+              <Avatar url={it.avatar} name={it.name} />
+              <span className="block min-w-0 truncate leading-4">{it.name}</span>
+            </Link>
+            {toEntry(
+              <span data-binge-word className="shrink-0 whitespace-nowrap text-gray-500">
+                {bingeDrawn ? <BingeBadge level={binge} /> : "binged"}
+              </span>,
+              "flex shrink-0 items-center",
+            )}
+          </div>
+          {/* The glyphs' box only when there are glyphs: an empty one would
+              still take a gap and wrap a detail that fits. */}
+          {(whatEl || hasGlyphs) && toEntry(<>{whatEl}{hasGlyphs && glyphs}</>, "flex h-4 shrink-0 items-center gap-1.5")}
+        </div>
       ),
     };
   });

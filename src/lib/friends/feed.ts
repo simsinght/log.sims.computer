@@ -393,13 +393,21 @@ export const BINGE_DRAWN = true;
 
 /**
  * The binge word a home Activity card shows (0: none): the card's level,
- * whatever its label. A run that finished a season or the show ("Season 2",
- * "Finished") and was binged says both, "binged Season 2", as /activity's
- * "Finished Season 2 · 4 episodes · binged" does. (Until December 2026 a
- * label hid the word on home.)
+ * whatever its label. (Until December 2026 a label hid it on home.)
  */
 export function cardBinge(card: { binge?: BingeLevel | null; runLabel?: string | null }): BingeLevel {
   return card.binge && card.binge > 0 ? card.binge : 0;
+}
+
+/**
+ * What a home Activity card says it did ("5 eps", "Season 2", "Seasons 1–3",
+ * "S2E4", "Finished": friendsWhat), or null for a binged show completion: the
+ * card then says just "binged" (/activity keeps "Finished · 6 episodes · binged").
+ */
+export function cardWhat(
+  card: Pick<FriendsItem, "season" | "episode" | "episodes"> & { binge?: BingeLevel | null; runLabel?: string | null },
+): string | null {
+  return cardBinge(card) > 0 && card.runLabel === "Finished" ? null : friendsWhat(card);
 }
 
 /**

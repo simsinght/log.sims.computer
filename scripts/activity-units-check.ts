@@ -30,6 +30,7 @@ import {
   mergeFavorites,
   unitBingeLevel,
   cardBinge,
+  cardWhat,
   collapseFriendsItems,
 } from "../src/lib/friends/feed.ts";
 
@@ -289,6 +290,10 @@ console.log("binges (History's levels on a unit)");
   const level = unitBingeLevel((card.members ?? []).map((m) => ({ ...m, runtime: null })));
   check("a binged run that finished a season: label Season 2, level 1", run.length === 1 && label === "Season 2" && level === 1, { label, level });
   check("...and the home card still shows the binge word (cardBinge)", cardBinge({ runLabel: label, binge: level }) === 1);
+  const sw = { season: 2, episode: 6, episodes: 4 };
+  check("cardWhat: binged show completion says just the word (no label)", cardWhat({ ...sw, runLabel: "Finished", binge: 3 }) === null);
+  check("cardWhat: not binged, Finished stays", cardWhat({ ...sw, runLabel: "Finished", binge: 0 }) === "Finished");
+  check("cardWhat: binged season labels and counts stay", cardWhat({ ...sw, runLabel: "Season 2", binge: 1 }) === "Season 2" && cardWhat({ ...sw, runLabel: "Seasons 1–3", binge: 4 }) === "Seasons 1–3" && cardWhat({ ...sw, runLabel: null, binge: 2 }) === "4 eps");
   check("cardBinge: Finished and binged keeps the word; no level, none", cardBinge({ runLabel: "Finished", binge: 4 }) === 4 && cardBinge({ runLabel: "Season 2", binge: 0 }) === 0 && cardBinge({}) === 0);
   check("the row's items carry watchedAt on every member", items.length === 1 && (items[0].members ?? []).every((m) => typeof m.watchedMs === "number") && unitBingeLevel(items[0].members ?? []) === 4);
 }
