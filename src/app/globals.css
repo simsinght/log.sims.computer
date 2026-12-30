@@ -42,6 +42,16 @@ a[target="_blank"] img,
 }
 
 /*
+ * An image that failed to load (src/lib/brokenImages.ts marks it) is not
+ * drawn, so its box's placeholder shows instead of the browser's
+ * broken-image icon. Opacity, not visibility: its alt text stays readable to
+ * VoiceOver. A later successful load clears the mark.
+ */
+img[data-broken] {
+  opacity: 0;
+}
+
+/*
  * A page's title and synopsis (src/components/CopyHold.tsx): held, they
  * open tvlog's own menu (Copy title…), so on touch screens the browser's
  * selection handles and Copy / Look Up bar are off. A mouse keeps selecting.

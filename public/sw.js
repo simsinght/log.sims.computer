@@ -821,42 +821,65 @@ async function putImage(name, req, body, contentType, size) {
   await cache.put(req, new Response(body, { status: 200, headers }));
 }
 
+// The saved copy read whole, or undefined when there is none or it can't be
+// read (storage cleared under the entry, an empty body); an unreadable entry
+// is dropped so the image is fetched and saved again.
+async function savedImage(name, req) {
+  const hit = await caches.match(req, { cacheName: name, ignoreVary: true });
+  if (!hit) return undefined;
+  try {
+    const blob = await hit.blob();
+    if (blob.size > 0) return { blob, headers: hit.headers };
+  } catch {}
+  await (await caches.open(name)).delete(req);
+  return undefined;
+}
+
+// The saved copies only ever spare a request, they never fail one: the
+// network answer goes to the page as it arrives and is saved behind it, and
+// anything the cache throws (storage full, an entry that can't be read)
+// leaves the page with the network answer, as if there were no worker. (It
+// used to wait for the save, so a failed save was a broken image.)
 async function handleImage(event) {
   const req = event.request;
-  const meta = await loadMeta();
-  if (!meta.account) return fetch(req);
-  const name = imagesCache(meta.account);
-  const hit = await caches.match(req, { cacheName: name, ignoreVary: true });
-  const refresh = async () => {
-    const res = await fetch(req);
-    const type = res.headers.get("content-type") || "";
-    if (savable(res) && type.startsWith("image/")) {
-      const blob = await res.clone().blob();
-      const current = await loadMeta();
-      if (current.account === meta.account) {
-        await putImage(name, req, blob, type, blob.size);
-        scheduleImageTrim(name);
-      }
+  let name = null;
+  let hit;
+  try {
+    const meta = await loadMeta();
+    if (meta.account) {
+      name = imagesCache(meta.account);
+      hit = await savedImage(name, req);
     }
-    return res;
+  } catch {
+    hit = undefined;
+  }
+  // Clones at once (the page reads the original); the promise never rejects.
+  const save = (res) => {
+    const type = res.headers.get("content-type") || "";
+    if (!name || !savable(res) || !type.startsWith("image/")) return Promise.resolve();
+    const copy = res.clone();
+    return (async () => {
+      const blob = await copy.blob();
+      const current = await loadMeta();
+      if (!current.account || imagesCache(current.account) !== name) return;
+      await putImage(name, req, blob, type, blob.size);
+      scheduleImageTrim(name);
+    })().catch(() => {});
   };
   if (hit) {
     const age = Date.now() - Number(hit.headers.get(SAVED_AT_HEADER) || 0);
     if (!imageIsImmutable(req) && age > IMAGE_REVALIDATE_MS) {
-      event.waitUntil(refresh().catch(() => {}));
+      event.waitUntil(fetch(req).then(save).catch(() => {}));
     } else if (age > IMAGE_TOUCH_MS) {
       // Still used: re-put (same bytes) so eviction takes it last.
-      const copy = hit.clone();
-      event.waitUntil(
-        copy
-          .blob()
-          .then((b) => putImage(name, req, b, copy.headers.get("content-type") || "image/webp", b.size))
-          .catch(() => {}),
-      );
+      const type = hit.headers.get("content-type") || "image/webp";
+      event.waitUntil(putImage(name, req, hit.blob, type, hit.blob.size).catch(() => {}));
     }
-    return hit;
+    return new Response(hit.blob, { status: 200, headers: hit.headers });
   }
-  return refresh();
+  const res = await fetch(req);
+  event.waitUntil(save(res));
+  return res;
 }
 
 // Count first (keys only), then, at most every IMAGE_BYTES_PASS_MS, bytes:

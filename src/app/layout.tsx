@@ -15,6 +15,7 @@ import LogDraftReopener from "@/components/LogDraftReopener";
 import Toaster from "@/components/Toaster";
 import OfflineIndicator from "@/components/OfflineIndicator";
 import { accountKey } from "@/lib/offlineHeaders";
+import { BROKEN_IMAGE_SCRIPT } from "@/lib/brokenImages";
 import { requestOrigin } from "@/lib/requestOrigin";
 import { DEFAULT_CARD as CARD, DESCRIPTION } from "@/lib/siteCopy";
 import splashDevices from "@/lib/splash-devices.json";
@@ -100,6 +101,8 @@ export default async function RootLayout({
   return (
     <html lang="en">
       <body>
+        {/* Before any image: a failed one shows its placeholder, never the broken icon. */}
+        <script dangerouslySetInnerHTML={{ __html: BROKEN_IMAGE_SCRIPT }} />
         <StatusBarStrip />
         <Suspense fallback={null}>
           <AppChrome signedIn={Boolean(session.did)} />
