@@ -52,7 +52,7 @@ export const OVERRIDE_HANDLE_TTL_MS = 60 * MINUTE;
 // --- what guests get --------------------------------------------------------
 
 /** Guest accounts that may sign in at all; past it, new guests are refused. */
-export const GUEST_CEILING = envInt("TVLOG_GUEST_CEILING", 25, 0);
+export const GUEST_CEILING = envInt("TVLOG_GUEST_CEILING", 200, 0);
 
 /**
  * Test accounts: guests in every way (lookup limits, the import queue, what

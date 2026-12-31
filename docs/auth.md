@@ -80,7 +80,7 @@ flowchart LR
   F[("friends-cache.json<br/>owner's Bluesky follows")] --> T
   O[("friends.json<br/>allow / deny")] --> T
   T -->|friend| FULL["everything, unthrottled"]
-  T -->|guest| G["TMDB lookups 30/min · imports queued + slow<br/>· new guests capped at 25"]
+  T -->|guest| G["TMDB lookups 30/min · imports queued + slow<br/>· new guests capped at 200"]
 ```
 
 Not to be confused with the home's Activity row or "Friends" (mutual follows) on tvlog: this **friend tier** is only about load, and is the one place tvlog still uses a Bluesky follow list without asking, the **owner's** (never a viewer's).
@@ -91,7 +91,7 @@ Not to be confused with the home's Activity row or "Friends" (mutual follows) on
 
 | Limit | Default | Where |
 |---|---|---|
-| New guests | 25 guests that have signed in (`accounts-seen.json`, DIDs + first-seen time; seeded from the appview's accounts on first run); past it a new guest sees "tvlog isn't open to new accounts yet". Friends and returning guests are never refused. The test accounts (`TEST_GUEST_DIDS` in `src/lib/tiers/limits.ts`: the test account and two probe accounts) are guests in every other way, so guest behaviour can be tested with them, but hold no place and are let in when the places are full. | Early in `/api/auth/login` (when the identifier resolves to a DID, before the consent screen); authoritatively in `/api/auth/callback` (the fresh grant is revoked) and in app-password sign-in |
+| New guests | 200 guests that have signed in (`accounts-seen.json`, DIDs + first-seen time; seeded from the appview's accounts on first run); past it a new guest sees "tvlog isn't open to new accounts yet". Friends and returning guests are never refused. The test accounts (`TEST_GUEST_DIDS` in `src/lib/tiers/limits.ts`: the test account and two probe accounts) are guests in every other way, so guest behaviour can be tested with them, but hold no place and are let in when the places are full. | Early in `/api/auth/login` (when the identifier resolves to a DID, before the consent screen); authoritatively in `/api/auth/callback` (the fresh grant is revoked) and in app-password sign-in |
 | TMDB lookups | 30 per minute per guest (token bucket, in memory, refilled on restart). Only requests that would reach TMDB count: cache hits, joining a fetch already in flight and background refreshes are free. The home's Discover list (`getTrendingTv`, one list for every viewer) is fetched with `shared: true` and never asks the bucket. Every surface counts (search, show/season/episode/movie/person pages, and the home/history pages' lookups). A refused lookup serves an old cached copy when there is one; otherwise the API answers 429 "Slow down a little, try again in a minute." and pages show that line instead of a 404. A refusal never opens the TMDB circuit for anyone else. | The TMDB cache's `admit` hook (`src/lib/tmdbCache/cache.ts`) and `search()` in `src/lib/tmdb.ts` |
 | Imports | One guest import at a time across the server; the rest wait as "queued" (Settings shows how many are ahead). A guest's import fetches TMDB one at a time with 250 ms pauses, pauses 2 s between diary batches and 100 ms after each show write; uploads over 25 MB are refused. Friends' imports start at once at full pace and never wait behind a guest's. | `src/lib/import/job.ts` + `src/lib/tiers/importQueue.ts` |
 | Other people's profiles | 10 per minute per guest (`TVLOG_GUEST_PROFILE_READS_PER_MIN`, token bucket, in memory) for a `/profile/<handle>` view that has to read that person's PDS (an account the index doesn't hold, not cached in the last minute). Index answers and cached views are free. Refused: the page says "Slow down a little, try again in a minute." The TMDB lookups for that person's shows are ordinary lookups, so they spend the guest's own allowance (above), never the `shared` one. | `src/lib/social/person.ts` → `takeGuestProfileRead` (`src/lib/tiers/server.ts`) |
@@ -114,7 +114,7 @@ Entries are DIDs or handles. Changes are picked up within 15 s, no restart. A ha
 | Variable | Default |
 |---|---|
 | `TVLOG_OWNER_DID` | the owner's DID |
-| `TVLOG_GUEST_CEILING` | `25` (0 closes sign-in to everyone but friends) |
+| `TVLOG_GUEST_CEILING` | `200` (0 closes sign-in to everyone but friends) |
 | `TVLOG_TEST_GUEST_DIDS` | the three test accounts (comma-separated DIDs; replaces the list) |
 | `TVLOG_GUEST_TMDB_PER_MIN` | `30` |
 | `TVLOG_GUEST_PROFILE_READS_PER_MIN` | `10` |

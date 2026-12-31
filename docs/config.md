@@ -45,7 +45,7 @@ file. It also fails when the code reads a name this table doesn't list. Producti
 | `TVLOG_OWNER_DID` | the owner's DID (another instance must set its own: [self-hosting](./self-hosting.md#tvlog_owner_did)) | Whose follows make someone a friend; who may read `/api/metrics` | `src/lib/tiers/limits.ts` (`config.ts` `envInt` / `envStr`) |
 | `TVLOG_FOLLOWS_API` | `https://public.api.bsky.app` | Where Bluesky follow lists are read: the owner's (the friend tier) and, only for viewers who opted in to Bluesky suggestions, theirs | `src/lib/tiers/limits.ts` (`config.ts` `envInt` / `envStr`) |
 | `TVLOG_FOLLOWS_REFRESH_MIN` | 60 | Minutes between refreshes of the **owner's** follow list (the friend tier only; a viewer's opted-in list uses a fixed 6 h, on visits) (min 1) | `src/lib/tiers/limits.ts` (`config.ts` `envInt` / `envStr`) |
-| `TVLOG_GUEST_CEILING` | 25 | How many guests (non-friends) may sign in | `src/lib/tiers/limits.ts` (`config.ts` `envInt` / `envStr`) |
+| `TVLOG_GUEST_CEILING` | 200 | How many guests (non-friends) may sign in | `src/lib/tiers/limits.ts` (`config.ts` `envInt` / `envStr`) |
 | `TVLOG_GUEST_TMDB_PER_MIN` | 30 | A guest's TMDB lookups per minute | `src/lib/tiers/limits.ts` (`config.ts` `envInt` / `envStr`) |
 | `TVLOG_GUEST_PROFILE_READS_PER_MIN` | 10 | A guest's reads of other people's PDSes per minute | `src/lib/tiers/limits.ts` (`config.ts` `envInt` / `envStr`) |
 | `TVLOG_GUEST_IMPORT_MAX_MB` | 25 | Largest Trakt zip a guest may upload | `src/lib/tiers/limits.ts` (`config.ts` `envInt` / `envStr`) |
