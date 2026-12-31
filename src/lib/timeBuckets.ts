@@ -188,6 +188,19 @@ export interface Bucketed<T> {
   rows: { item: T; stamp: string }[];
 }
 
+/**
+ * A log's date the way History's rows stamp it outside a day bucket, any
+ * precision: "Nov 12" (this year), "Nov 12, 2024", "Mar 2019", "2019"; ""
+ * when undated. The show page's "Finished" dates (src/lib/seasonFinish.ts).
+ */
+export function historyDate(w: WatchWhen, now: Date): string {
+  return formatWatchWhen(
+    w,
+    (d) => shortDate(d, now),
+    (d) => shortDate(d, now),
+  );
+}
+
 // The last group, when the caller asks for one: items with no date.
 export const UNDATED_LABEL = "Date unknown";
 
