@@ -385,6 +385,53 @@ console.log("the snapshot landing: the PDS path's listItem cache, the home's one
   R.resetSources();
 }
 
+console.log("paging the snapshot's reads: a short page is the last");
+{
+  R.resetSources();
+  // A PDS that, like the real one, sends a cursor with every page, the last included.
+  const paged = (counts: Record<string, number>) => {
+    const asked: string[] = [];
+    const agent = {
+      com: {
+        atproto: {
+          repo: {
+            listRecords: async (p: { collection: string; limit: number; cursor?: string }) => {
+              asked.push(p.collection);
+              const total = counts[p.collection] ?? 0;
+              const from = Number(p.cursor ?? 0);
+              const n = Math.max(0, Math.min(p.limit, total - from));
+              const records = Array.from({ length: n }, (_, i) => ({
+                uri: `at://${DID}/${p.collection}/${p.collection === PF_LIST ? ["3pcw", "3pws", "3pwl"][from + i] : `3x${String(from + i).padStart(5, "0")}`}`,
+                cid: "c",
+                value: p.collection === PF_LIST ? pfLists[["3pcw", "3pws", "3pwl"][from + i]] : item(String(1000 + from + i), "3pcw"),
+              }));
+              return { data: { records, cursor: String(from + n) } };
+            },
+          },
+        },
+      },
+    } as unknown as Agent;
+    return { agent, asked };
+  };
+  const per = (asked: string[]) => [PF_LIST, PF_ITEM, P.POPFEED_REVIEW_COLLECTION].map((c) => asked.filter((x) => x === c).length).join(",");
+  {
+    const { agent, asked } = paged({ [PF_LIST]: 3, [PF_ITEM]: 7 });
+    const snap = await R.refreshPopfeedSnapshot(agent, DID);
+    check("a small account: one request per collection (was two)", per(asked) === "1,1,1" && snap.shows.length === 7, { per: per(asked), shows: snap.shows.length });
+  }
+  {
+    const { agent, asked } = paged({ [PF_LIST]: 3, [PF_ITEM]: 280 });
+    const snap = await R.refreshPopfeedSnapshot(agent, DID);
+    check("280 items: three pages (100, 100, 80), no fourth", per(asked) === "1,3,1" && snap.shows.length === 280, { per: per(asked), shows: snap.shows.length });
+  }
+  {
+    const { agent, asked } = paged({ [PF_LIST]: 3, [PF_ITEM]: 200 });
+    const snap = await R.refreshPopfeedSnapshot(agent, DID);
+    check("a full last page still goes on (200 items: 100, 100, then an empty one)", per(asked) === "1,3,1" && snap.shows.length === 200, { per: per(asked), shows: snap.shows.length });
+  }
+  R.resetSources();
+}
+
 console.log("the stored snapshot");
 {
   R.resetSources();

@@ -275,16 +275,23 @@ export function popfeedRatingsNow(did: string): Map<string, SourcedRating> {
 
 // --- the background refresh ---------------------------------------------------------
 
+const PAGE_LIMIT = 100;
+
+/**
+ * Every record of a collection, a page at a time. A page shorter than the
+ * limit is the last (the PDS still sends a cursor with it, so following it
+ * would cost one more, empty, request per collection); a full page goes on.
+ */
 async function keyed(agent: Agent, did: string, collection: string): Promise<KeyedRecord[]> {
   const out: KeyedRecord[] = [];
   let cursor: string | undefined;
   for (let page = 0; page < MAX_PAGES; page++) {
-    const res = await listRecords(agent, PUBLIC_REPO, { repo: did, collection, limit: 100, cursor });
+    const res = await listRecords(agent, PUBLIC_REPO, { repo: did, collection, limit: PAGE_LIMIT, cursor });
     count("sources.popfeedPages");
     if (res.records.length > 0) ST.seen.add(did);
     for (const r of res.records) out.push({ rkey: r.uri.split("/").pop() ?? "", value: r.value });
     cursor = res.cursor;
-    if (!cursor || res.records.length === 0) break;
+    if (!cursor || res.records.length < PAGE_LIMIT) break;
   }
   return out;
 }
