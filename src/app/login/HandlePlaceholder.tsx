@@ -1,23 +1,31 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { PLACEHOLDER_HANDLES, PLACEHOLDER_SUFFIX } from "./placeholderHandles";
-
-const EVERY_MS = 3000;
-const FADE_MS = 200;
+import { useEffect, useRef, useState } from "react";
+import {
+  PLACEHOLDER_FADE_MS,
+  PLACEHOLDER_HANDLES,
+  PLACEHOLDER_HOLD_MS,
+  PLACEHOLDER_PREFIX,
+} from "./placeholderHandles";
 
 /**
- * "you.bsky.social or your.domain", the first handle changing every 3 s
- * through PLACEHOLDER_HANDLES with a short fade. Always starts on
- * bsky.social (the server render and the first paint agree). Holds still
- * while `paused` (the field has focus; with text it isn't shown at all, so
- * its timers go with it), while the tab is hidden, and for good under
- * prefers-reduced-motion.
+ * "your.domain or you.bsky.social": the prefix never changes; only the
+ * handle after it does, slowly. It holds 4 s, fades out over 1.2 s (a CSS
+ * opacity transition on that span alone, ease-in-out), is swapped for the
+ * next once the fade has ended (transitionend, so the swap happens while it
+ * is invisible), and fades back in over 1.2 s. Being last, its changing
+ * width moves nothing. Starts on bsky.social, fully visible (the server
+ * render and the first paint agree). Holds still while `paused` (the field
+ * has focus; with text it isn't shown at all, so its timer goes with it),
+ * while the tab is hidden, and for good under prefers-reduced-motion. One
+ * timer at a time: the hold before each fade.
  */
 export function HandlePlaceholder({ paused }: { paused: boolean }) {
   const [i, setI] = useState(0);
-  const [shown, setShown] = useState(true);
+  const [fading, setFading] = useState(false);
   const [still, setStill] = useState(true);
+  // A handle was just swapped in: its fade in counts before the hold.
+  const cameIn = useRef(false);
 
   // Moves only when motion is welcome and the tab is visible.
   useEffect(() => {
@@ -32,33 +40,42 @@ export function HandlePlaceholder({ paused }: { paused: boolean }) {
     };
   }, []);
 
+  // The hold: after the handle came in (or on arrival), start the fade out.
+  // Stopped, a fade under way turns back and the handle stays.
   useEffect(() => {
     if (paused || still) {
-      setShown(true);
+      setFading(false);
       return;
     }
-    let swap: ReturnType<typeof setTimeout> | undefined;
-    const timer = setInterval(() => {
-      setShown(false);
-      swap = setTimeout(() => {
-        setI((n) => (n + 1) % PLACEHOLDER_HANDLES.length);
-        setShown(true);
-      }, FADE_MS);
-    }, EVERY_MS);
-    return () => {
-      clearInterval(timer);
-      clearTimeout(swap);
-    };
-  }, [paused, still]);
+    if (fading) return;
+    const wait = PLACEHOLDER_HOLD_MS + (cameIn.current ? PLACEHOLDER_FADE_MS : 0);
+    cameIn.current = false;
+    const hold = setTimeout(() => setFading(true), wait);
+    return () => clearTimeout(hold);
+  }, [paused, still, fading]);
 
   return (
-    <span
-      className="truncate transition-opacity duration-200 ease-out"
-      style={{ opacity: shown ? 1 : 0 }}
-      data-handle-placeholder
-    >
-      {PLACEHOLDER_HANDLES[i]}
-      {PLACEHOLDER_SUFFIX}
+    <span className="truncate" data-handle-placeholder>
+      {PLACEHOLDER_PREFIX}
+      <span
+        style={{
+          opacity: fading ? 0 : 1,
+          transitionProperty: "opacity",
+          transitionDuration: `${PLACEHOLDER_FADE_MS}ms`,
+          // CSS's own ease-in-out (symmetric), not Tailwind's steeper one.
+          transitionTimingFunction: "ease-in-out",
+        }}
+        onTransitionEnd={(e) => {
+          // Faded out: the next handle, then back in.
+          if (e.propertyName !== "opacity" || !fading) return;
+          cameIn.current = true;
+          setI((n) => (n + 1) % PLACEHOLDER_HANDLES.length);
+          setFading(false);
+        }}
+        data-handle-rotating
+      >
+        {PLACEHOLDER_HANDLES[i]}
+      </span>
     </span>
   );
 }

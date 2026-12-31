@@ -9,9 +9,10 @@
  *    inputMode email, autocomplete username, no autocapitalize, autocorrect
  *    or spellcheck), the "Create an account" sheet and its provider list
  *    untouched, and the error messages.
- *  - The placeholder's handles follow the "Create an account" providers, in
- *    their order; the rotation starts on bsky.social and holds still for
- *    focus, a hidden tab and reduced motion.
+ *  - The placeholder: "your.domain or " then a handle per "Create an
+ *    account" provider, in their order; only the handle fades (slowly, by a
+ *    CSS transition), starting on bsky.social, and holds still for focus, a
+ *    hidden tab and reduced motion.
  * No network, no accounts. Run: node scripts/signin-field-check.ts
  */
 import "./app-loader.ts";
@@ -154,9 +155,12 @@ console.log("the rotating placeholder");
   const src = fs.readFileSync(new URL("../src/app/login/HandlePlaceholder.tsx", import.meta.url), "utf8");
   check("the handles: you.<provider> in the providers' order", JSON.stringify(ph.PLACEHOLDER_HANDLES) === JSON.stringify(SIGNUP_PROVIDERS.map((p) => `you.${p.host}`)), ph.PLACEHOLDER_HANDLES);
   check("starts on you.bsky.social (server render = first paint)", ph.PLACEHOLDER_HANDLES[0] === "you.bsky.social" && src.includes("useState(0)"));
-  check("the suffix stays: ' or your.domain'", ph.PLACEHOLDER_SUFFIX === " or your.domain");
+  check("the prefix comes first and stays: 'your.domain or '", ph.PLACEHOLDER_PREFIX === "your.domain or " && src.includes("{PLACEHOLDER_PREFIX}\n      <span"));
+  check("only the handle's span animates: opacity, ease-in-out, 1.2 s", /<span\s+style=\{\{\s*opacity: fading \? 0 : 1,\s*transitionProperty: "opacity",[\s\S]{0,200}transitionTimingFunction: "ease-in-out"/.test(src) && ph.PLACEHOLDER_FADE_MS === 1200);
+  check("holds 4 s fully visible; a cycle is about 6.4 s", ph.PLACEHOLDER_HOLD_MS === 4000 && ph.PLACEHOLDER_HOLD_MS + 2 * ph.PLACEHOLDER_FADE_MS === 6400);
+  check("swaps only once faded out (transitionend)", src.includes("onTransitionEnd") && /propertyName !== "opacity" \|\| !fading/.test(src));
   check("holds still for focus, a hidden tab, reduced motion", src.includes("if (paused || still)") && src.includes("prefers-reduced-motion: reduce") && src.includes("visibilitychange"));
-  check("its timers are cleared", src.includes("clearInterval(timer)") && src.includes("clearTimeout(swap)"));
+  check("one timer, cleared", (src.match(/setTimeout\(/g) ?? []).length === 1 && !src.includes("setInterval") && src.includes("clearTimeout(hold)"));
   const field = fs.readFileSync(new URL("../src/components/HandleTypeahead.tsx", import.meta.url), "utf8");
   check("shown only on an empty field, decorative", /placeholder && !value && \(\s*<span\s+aria-hidden="true"/.test(field));
 }
