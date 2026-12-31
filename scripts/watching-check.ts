@@ -591,6 +591,35 @@ console.log("Popfeed-only accounts: gaps in Popfeed's ticks go on from the highe
   }
 }
 
+console.log("Popfeed-only accounts: dated Popfeed episode logs count as watched; a logged show off every shelf comes in");
+{
+  const { setUp, home, P1 } = PF;
+  const LIST_ITEM = (await import("../src/lib/lists.ts")).LIST_ITEM_COLLECTION;
+  const D = "did:plc:pflogsaaaaaaaaaaaaaaaaaa";
+  const profile = {
+    items: P1.items,
+    logs: [
+      ...P1.logs,
+      { id: 105, s: 1, e: 5, daysAgo: 1 }, // logged past its ticks (S1E1-3)
+      { id: 108, s: 1, e: 2, daysAgo: 2 }, // on no shelf: logged only
+      { id: 109, s: 1, e: 1, daysAgo: 400 }, // logged only, long ago
+      { id: 110, s: 1, e: 6, daysAgo: 4 }, // tvlog's own item (S1E1-2): tvlog's alone
+    ],
+  };
+  for (const path of ["index", "pds"] as const) {
+    const st = setUp(D, profile, true);
+    if (path === "index") st.applyUpsert(D, LIST_ITEM, "110", "c110", "repo", { $type: LIST_ITEM, creativeWorkType: "tv_show", identifiers: { tmdbId: "110" }, listType: "currently_watching_tv_shows", title: "Show 110", addedAt: "2025-01-01T00:00:00.000Z", watchedEpisodes: [{ seasonNumber: 1, episodeNumber: 1 }, { seasonNumber: 1, episodeNumber: 2 }] });
+    const r = await home(D, st, path);
+    const by = new Map(r.shows.map((x) => [x.tmdbId, x]));
+    check(`${path}: a Popfeed show logged past its ticks goes on from the log (S1E6)`, by.get(105)?.next.episodeNumber === 6, PF.cards(r));
+    check(`${path}: a show logged lately but on no shelf: a card, with TMDB's title`, by.get(108)?.next.episodeNumber === 3 && by.get(108)?.title === "Show 108", PF.cards(r));
+    check(`${path}: a show logged only long ago: none`, !by.has(109), PF.cards(r));
+    if (path === "index") check(`${path}: tvlog's own item ignores Popfeed's logs (S1E3)`, by.get(110)?.next.episodeNumber === 3, PF.cards(r));
+    check(`${path}: still most recently watched first`, r.shows[0]?.tmdbId === 105, PF.cards(r));
+    st.close();
+  }
+}
+
 console.log("a tvlog-only account: the recency read and Next up unchanged");
 {
   const { readers, withPopfeed, G, T, agentFor, routingFor } = PF;

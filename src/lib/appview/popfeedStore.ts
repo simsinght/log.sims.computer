@@ -397,6 +397,15 @@ export function popfeedStore(q: Q, tx: Tx, bump: (did: string) => void) {
       ).map((r) => ({ tmdbId: r.tmdb_id, lastMs: r.last_ms }));
     },
 
+    /** Every episode `did` has a dated Popfeed log of (season >= 1), once each: Next up's watched episodes for its Popfeed shows. One index-only scan. */
+    popfeedLoggedEpisodes(did: string): { tmdbId: string; season: number; episode: number }[] {
+      return (
+        q(
+          "SELECT DISTINCT tmdb_id, season, episode FROM pf_logs WHERE did = ? AND season >= 1 AND episode IS NOT NULL"
+        ).all(did) as { tmdb_id: string; season: number; episode: number }[]
+      ).map((r) => ({ tmdbId: r.tmdb_id, season: r.season, episode: r.episode }));
+    },
+
     /** Whether `did` has any Popfeed log, review or note here (History reads its merged view only then). */
     hasPopfeedHistory(did: string): boolean {
       return (

@@ -66,6 +66,7 @@ import {
 import {
   getWatching,
   watchingFrom,
+  withSourceLogs,
   type WatchingResult,
 } from "@/lib/watching";
 import { watchingCutoffMs, watchlistAddsSinceMs } from "@/lib/watchingRank";
@@ -1022,14 +1023,21 @@ export async function watching(agent: Caller, routing: RecordRouting): Promise<W
         .map(Number)
         .filter((id) => Number.isInteger(id) && id > 0);
       const flags = store.homeFlags(did);
-      return watchingFrom(items, lastWatched, now, recentAdds, olderLastWatched).then((r) => ({
+      // The account's dated Popfeed episode logs as watched episodes (one
+      // index-only scan; none for an account without such logs).
+      const logged = popfeedReadOn() ? store.popfeedLoggedEpisodes(did) : [];
+      const all = withSourceLogs(items, logged, new Set(knownTmdbIds), lastWatched, watchingCutoffMs(now));
+      return watchingFrom(all, lastWatched, now, recentAdds, olderLastWatched).then((r) => ({
         ...r,
         knownTmdbIds,
         ...flags,
         watchlistTmdbIds,
       }));
     },
-    () => getWatching(agent, did, routing.diary, popfeedRecencyForPds(did)),
+    () => {
+      const pf = popfeedRecencyForPds(did);
+      return getWatching(agent, did, routing.diary, pf, pf ? () => getStore()?.popfeedLoggedEpisodes(did) ?? [] : null);
+    },
   );
 }
 

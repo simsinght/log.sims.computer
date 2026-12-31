@@ -36,6 +36,7 @@ import {
   pickNextUpCards,
   recentInProgress,
   shownInNextUp,
+  watchingCutoffMs,
   watchlistAddsSinceMs,
 } from "@/lib/watchingRank";
 import type { WatchlistAdd } from "@/lib/atproto/records";
@@ -137,6 +138,7 @@ async function computeNext(
   backdropUrl: string | null;
   afterStillUrl?: string;
   upcoming?: boolean;
+  detail?: { title: string; year: string | null; posterUrl: string | null };
 } | null> {
   // Never watched (a watchlist add): an imaginary S1E0 as the start, so the
   // shared walk picks S1E1 (the first aired episode of season 1).
@@ -196,6 +198,7 @@ async function computeNext(
           stillUrl: tmdbImageUrl(stillPath, CARD_IMAGE_SIZE),
           backdropUrl: tmdbImageUrl(detail.backdropPath, CARD_IMAGE_SIZE),
           ...(afterStillUrl ? { afterStillUrl } : {}),
+          detail,
         };
       }
     }
@@ -229,6 +232,8 @@ export async function getWatching(
   // a cutoff (readers.ts popfeedRecencyForPds; null: none): they count
   // beside the diary pages read here, as on the index path.
   popfeedRecency: ((sinceMs: number) => Map<number, number>) | null = null,
+  // ...and the episodes those logs name (withSourceLogs).
+  popfeedLogged: (() => { tmdbId: string; season: number; episode: number }[]) | null = null,
 ): Promise<WatchingResult> {
   const now = Date.now();
   const [{ items, recentAdds, shelvedIds, hasWatchlist, watchlistIds }, values] = await Promise.all([
@@ -240,10 +245,11 @@ export async function getWatching(
   const lastWatched = lastDatedTvWatches(values);
   // Every one (as the diary map holds every dated watch it read).
   for (const [id, ms] of popfeedRecency?.(0) ?? []) if (ms > (lastWatched.get(id) ?? 0)) lastWatched.set(id, ms);
-  const result = await watchingFrom(items, lastWatched, now, recentAdds);
   // Logged shows beyond the diary window read here are nearly always on a
   // shelf too (logging files the show on Currently Watching / Watched Shows).
   const logged = loggedTvIds(values);
+  const all = popfeedLogged ? withSourceLogs(items, popfeedLogged(), new Set([...shelvedIds, ...logged]), lastWatched, watchingCutoffMs(now)) : items;
+  const result = await watchingFrom(all, lastWatched, now, recentAdds);
   return {
     ...result,
     knownTmdbIds: [...new Set([...shelvedIds, ...logged])],
@@ -262,6 +268,41 @@ function loggedTvIds(values: Record<string, unknown>[]): number[] {
     if (!isTvMediaType(v.mediaType)) continue;
     const id = Number(v.tmdbId);
     if (Number.isInteger(id) && id > 0) out.push(id);
+  }
+  return out;
+}
+
+/**
+ * Next up's items with the account's dated Popfeed episode logs (`logged`,
+ * readers.ts): they count as watched on its Popfeed shows (fromSource;
+ * tvlog's own items are tvlog's alone), and a show logged lately in Popfeed
+ * that is on no shelf or list and in no tvlog log (`known`) comes in as an
+ * in-progress Popfeed show (its title from TMDB's detail, computeNext).
+ */
+export function withSourceLogs(
+  items: CurrentlyWatchingItem[],
+  logged: { tmdbId: string; season: number; episode: number }[],
+  known: Set<number>,
+  lastWatched: Map<number, number>,
+  // A log-only show comes in when its last watch is at or after this (the 180-day window).
+  sinceMs: number,
+): CurrentlyWatchingItem[] {
+  if (logged.length === 0) return items;
+  const eps = new Map<number, EpisodeRef[]>();
+  for (const l of logged) {
+    const id = Number(l.tmdbId);
+    if (!eps.has(id)) eps.set(id, []);
+    eps.get(id)!.push({ seasonNumber: l.season, episodeNumber: l.episode });
+  }
+  const has = (w: EpisodeRef[], e: EpisodeRef) => w.some((x) => x.seasonNumber === e.seasonNumber && x.episodeNumber === e.episodeNumber);
+  const out = items.map((it) =>
+    it.fromSource && eps.has(it.tmdbId)
+      ? { ...it, watchedEpisodes: [...it.watchedEpisodes, ...eps.get(it.tmdbId)!.filter((e) => !has(it.watchedEpisodes, e))] }
+      : it,
+  );
+  for (const [tmdbId, w] of eps) {
+    if (known.has(tmdbId) || (lastWatched.get(tmdbId) ?? 0) < sinceMs) continue;
+    out.push({ tmdbId, title: "", posterUrl: null, year: null, addedAt: "", watchedEpisodes: w, fromSource: true });
   }
   return out;
 }
@@ -318,11 +359,13 @@ export async function watchingFrom(
   const toCard = async (item: CurrentlyWatchingItem, fromWatchlist: boolean) => {
     const computed = await computeNext(item, today, fromWatchlist, fromWatchlist);
     if (!computed) return null;
+    // A show known only from Popfeed logs (withSourceLogs) has no title of its own.
+    const d = item.title === "" ? computed.detail : undefined;
     return {
       tmdbId: item.tmdbId,
-      title: item.title,
-      year: item.year,
-      posterUrl: item.posterUrl,
+      title: d?.title ?? item.title,
+      year: d?.year ?? item.year,
+      posterUrl: d?.posterUrl ?? item.posterUrl,
       stillUrl: computed.stillUrl,
       backdropUrl: computed.backdropUrl,
       ...(computed.afterStillUrl ? { afterStillUrl: computed.afterStillUrl } : {}),
