@@ -63,6 +63,46 @@ export function withPopfeed(store: Store, did: string): Store {
   });
 }
 
+/**
+ * The store as Next up (readers.ts watching) sees `did`'s recent watching:
+ * the account's own dated Popfeed episode logs (pf_logs, day precision)
+ * count beside tvlog's diary in "each show's newest dated watch"
+ * (lastDatedTvWatchesSince, one query), so a show watched lately in Popfeed
+ * ranks by that and counts as recent; and such logs count as "has logs" for
+ * the empty Next up line. Only for `did`, only when Popfeed is on and the
+ * account has a Popfeed episode log here (one LIMIT 1 probe, asked once);
+ * otherwise every read is the store's own, unchanged.
+ */
+export function withPopfeedNextUp(store: Store, did: string): Store {
+  if (!popfeedReadOn()) return store;
+  let has: boolean | null = null;
+  const on = (d: string): boolean => {
+    if (d !== did) return false;
+    if (has === null) {
+      try {
+        has = store.hasPopfeedEpisodeLogs(did);
+      } catch {
+        has = false;
+      }
+    }
+    return has;
+  };
+  return new Proxy(store, {
+    get(target, prop, receiver) {
+      if (prop === "lastDatedTvWatchesSince") {
+        return (d: string, sinceMs: number) => target.lastDatedTvWatchesSince(d, sinceMs, on(d));
+      }
+      if (prop === "homeFlags") {
+        return (d: string) => {
+          const f = target.homeFlags(d);
+          return f.hasLogs || !on(d) ? f : { ...f, hasLogs: true };
+        };
+      }
+      const v = Reflect.get(target, prop, receiver);
+      return typeof v === "function" ? v.bind(target) : v;
+    },
+  });
+}
 
 /**
  * The store as History's readers see `did`'s diary: with the account's
@@ -70,8 +110,9 @@ export function withPopfeed(store: Store, did: string): Store {
  * precision, a log tvlog already has for that episode and day left out),
  * for the History views, their search and filters, and Recently watched.
  * Only those reads change, only for `did`, and only when Popfeed is on and
- * the account has such logs here; everything else (Next up, show pages,
- * ticks, the A/B check) keeps tvlog's own diary.
+ * the account has such logs here; everything else (show pages, ticks,
+ * the A/B check) keeps tvlog's own diary, and Next up reads only the
+ * episode logs' dates (withPopfeedNextUp above).
  */
 export function withPopfeedHistory(store: Store, did: string): Store {
   if (!popfeedReadOn()) return store;

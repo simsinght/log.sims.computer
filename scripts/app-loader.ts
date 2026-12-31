@@ -11,7 +11,8 @@
  * admits unless a check sets globalThis.__tvlogGuestLookup; every account is
  * a friend-tier one (tierFor) unless it sets globalThis.__tvlogFakeTier. The
  * appview's getStore answers globalThis.__tvlogFakeStore (null otherwise),
- * readyStore globalThis.__tvlogFakeReadyStore. "server-only" (a
+ * readyStore globalThis.__tvlogFakeReadyStore, readyListStore
+ * globalThis.__tvlogFakeReadyListStore. "server-only" (a
  * Next alias, not a package) resolves to an empty module. Import it first,
  * then the app's modules with `await import(...)` (static imports are linked
  * before the hook is registered): `import "./app-loader.ts";`.
@@ -47,7 +48,7 @@ const STUBS: Record<string, string> = {
   ),
   "@/lib/appview/service": stub(
     `export function readyStore() { return globalThis.__tvlogFakeReadyStore ?? null; }
-     export function readyListStore() { return null; }
+     export function readyListStore() { return globalThis.__tvlogFakeReadyListStore ?? null; }
      export function listReadiness() { return "off"; }
      export function getStore() { return globalThis.__tvlogFakeStore ?? null; }
      export function noteIndexReadFailure() {}

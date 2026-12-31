@@ -70,7 +70,7 @@ import {
 } from "@/lib/watching";
 import { watchingCutoffMs, watchlistAddsSinceMs } from "@/lib/watchingRank";
 import { getStore, indexReadiness, noteIndexReadFailure, readyListStore, readyStore } from "./service";
-import { withPopfeedHistory } from "./withSources";
+import { withPopfeedHistory, withPopfeedNextUp } from "./withSources";
 const POPFEED_PREFIX = "social.popfeed.";
 import { popfeedReadOn } from "@/lib/sources/read";
 import { hiddenDids } from "@/lib/sources/popfeedIngest";
@@ -1007,7 +1007,10 @@ export function showDiaryWatchesFromIndex(store: Store, did: string, tmdbId: num
  */
 export async function watching(agent: Caller, routing: RecordRouting): Promise<WatchingResult> {
   const did = agent.did;
-  const store = readyListStore(did, routing);
+  // With the account's own dated Popfeed episode logs in the recency read
+  // (withPopfeedNextUp; the store's own reads when it has none).
+  const ready = readyListStore(did, routing);
+  const store = ready && withPopfeedNextUp(ready, did);
   return indexOrPds(
     "watching",
     store,
@@ -1026,8 +1029,37 @@ export async function watching(agent: Caller, routing: RecordRouting): Promise<W
         watchlistTmdbIds,
       }));
     },
-    () => getWatching(agent, did, routing.diary),
+    () => getWatching(agent, did, routing.diary, popfeedRecencyForPds(did)),
   );
+}
+
+/**
+ * The PDS path's share of withPopfeedNextUp: the account's dated Popfeed
+ * episode logs from the index (ingested for every account, so there before
+ * its own tvlog index is ready), as "newest dated watch per show" since a
+ * cutoff; null when Popfeed is off, there is no index, or the account has
+ * none (the PDS path is then what it always was).
+ */
+function popfeedRecencyForPds(did: string): ((sinceMs: number) => Map<number, number>) | null {
+  try {
+    const store = getStore();
+    if (!store || !popfeedReadOn() || !store.hasPopfeedEpisodeLogs(did)) return null;
+    return (sinceMs) => {
+      const out = new Map<number, number>();
+      try {
+        for (const r of store.popfeedLastEpisodeLogsSince(did, sinceMs)) {
+          const id = Number(r.tmdbId);
+          if (Number.isInteger(id) && id > 0) out.set(id, r.lastMs);
+        }
+      } catch (err) {
+        noteIndexReadFailure(err);
+      }
+      return out;
+    };
+  } catch (err) {
+    noteIndexReadFailure(err);
+    return null;
+  }
 }
 
 export function watchingInputsFromIndex(store: Store, did: string, nowMs: number = Date.now()) {

@@ -281,8 +281,35 @@ export function watchesStore(q: Q) {
      * watched_precision is "month" or "year"; an unknown value is NULL there,
      * i.e. exact, as watchDate.ts reads it). A range scan of watches_by_time over the window, so
      * the cost follows recent activity, not the size of the history.
+     *
+     * `sources` (./withSources.ts withPopfeedNextUp, only for an account
+     * with Popfeed episode logs here): the account's dated Popfeed episode
+     * logs count too (day precision: the day's noon UTC, pf_logs.day_ms), a
+     * second range scan of pf_logs_by_time in the same query. Without it the
+     * query is the one it always was.
      */
-    lastDatedTvWatchesSince(did: string, sinceMs: number): { tmdbId: string; lastMs: number }[] {
+    lastDatedTvWatchesSince(did: string, sinceMs: number, sources = false): { tmdbId: string; lastMs: number }[] {
+      if (sources) {
+        const since = Math.max(1, sinceMs);
+        return (
+          q(
+            `SELECT tmdb_id, MAX(last_ms) AS last_ms FROM (
+               SELECT w.tmdb_id AS tmdb_id, MAX(w.watched_ms) AS last_ms
+               FROM watches w
+               WHERE w.did = ? AND w.watched_ms >= ? AND w.media_type = 'tv' AND w.tmdb_id != ''
+                 AND COALESCE(w.watched_precision, '') NOT IN ('month', 'year')
+               GROUP BY w.tmdb_id
+               UNION ALL
+               SELECT p.tmdb_id AS tmdb_id, MAX(p.day_ms) AS last_ms
+               FROM pf_logs p
+               WHERE p.did = ? AND p.day_ms >= ? AND p.season IS NOT NULL AND p.episode IS NOT NULL AND p.tmdb_id != ''
+               GROUP BY p.tmdb_id
+             )
+             GROUP BY tmdb_id
+             ORDER BY last_ms DESC, tmdb_id`,
+          ).all(did, since, did, since) as { tmdb_id: string; last_ms: number }[]
+        ).map((r) => ({ tmdbId: r.tmdb_id, lastMs: r.last_ms }));
+      }
       return (
         q(
           `SELECT w.tmdb_id, MAX(w.watched_ms) AS last_ms

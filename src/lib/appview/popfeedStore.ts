@@ -380,6 +380,23 @@ export function popfeedStore(q: Q, tx: Tx, bump: (did: string) => void) {
       );
     },
 
+    /**
+     * Each show's newest dated Popfeed EPISODE log of `did` at or after
+     * `sinceMs` (day_ms: the day's noon UTC), newest first: Next up's
+     * recency on the PDS path (readers.ts watching), where the index's
+     * tvlog diary isn't ready but these rows are (every account's are
+     * ingested). One range scan of pf_logs_by_time.
+     */
+    popfeedLastEpisodeLogsSince(did: string, sinceMs: number): { tmdbId: string; lastMs: number }[] {
+      return (
+        q(
+          `SELECT tmdb_id, MAX(day_ms) AS last_ms FROM pf_logs
+           WHERE did = ? AND day_ms >= ? AND season IS NOT NULL AND episode IS NOT NULL AND tmdb_id != ''
+           GROUP BY tmdb_id ORDER BY last_ms DESC, tmdb_id`
+        ).all(did, Math.max(1, sinceMs)) as { tmdb_id: string; last_ms: number }[]
+      ).map((r) => ({ tmdbId: r.tmdb_id, lastMs: r.last_ms }));
+    },
+
     /** Whether `did` has any Popfeed log, review or note here (History reads its merged view only then). */
     hasPopfeedHistory(did: string): boolean {
       return (

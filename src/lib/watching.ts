@@ -216,6 +216,10 @@ export async function getWatching(
   agent: Agent,
   did: string,
   diaryDest: WriteDestination = PUBLIC_REPO,
+  // The account's dated Popfeed episode logs as newest watch per show since
+  // a cutoff (readers.ts popfeedRecencyForPds; null: none): they count
+  // beside the diary pages read here, as on the index path.
+  popfeedRecency: ((sinceMs: number) => Map<number, number>) | null = null,
 ): Promise<WatchingResult> {
   const now = Date.now();
   const [{ items, recentAdds, shelvedIds, hasWatchlist, watchlistIds }, values] = await Promise.all([
@@ -224,7 +228,10 @@ export async function getWatching(
     listCurrentlyWatchingAndShelved(agent, did, watchlistAddsSinceMs(now)),
     recentDiaryValues(agent, did, diaryDest),
   ]);
-  const result = await watchingFrom(items, lastDatedTvWatches(values), now, recentAdds);
+  const lastWatched = lastDatedTvWatches(values);
+  // Every one (as the diary map holds every dated watch it read).
+  for (const [id, ms] of popfeedRecency?.(0) ?? []) if (ms > (lastWatched.get(id) ?? 0)) lastWatched.set(id, ms);
+  const result = await watchingFrom(items, lastWatched, now, recentAdds);
   // Logged shows beyond the diary window read here are nearly always on a
   // shelf too (logging files the show on Currently Watching / Watched Shows).
   const logged = loggedTvIds(values);
@@ -232,7 +239,7 @@ export async function getWatching(
     ...result,
     knownTmdbIds: [...new Set([...shelvedIds, ...logged])],
     // The newest diary pages hold a TV log whenever the account has any.
-    hasLogs: logged.length > 0,
+    hasLogs: logged.length > 0 || popfeedRecency !== null,
     // The public TV Watchlist only: a shared (space) one isn't read here.
     hasWatchlist,
     watchlistTmdbIds: watchlistIds,

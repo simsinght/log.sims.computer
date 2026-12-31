@@ -437,6 +437,179 @@ console.log("Next up: upcoming episodes (pickUpcomingEpisode, upcomingLabel)");
   check("label with no date: 'Upcoming · date TBA'", upcomingLabel(null, "2026-12-27") === "Upcoming · date TBA");
 }
 
+// --- Popfeed-only accounts ---------------------------------------------------
+// The home's real read (readers.watching -> watchingFrom, TMDB stubbed: every
+// show two seasons of ten aired episodes) for accounts shaped like the five
+// measured Popfeed-only ones (December 2026): no at.stim.tv record, their
+// Popfeed shelves in the stored snapshot, their dated Popfeed logs in the
+// index (pf_logs, ingested for every account). Index path and PDS path.
+const PF = await (async () => {
+  const R = await import("../src/lib/sources/read.ts");
+  const readers = await import("../src/lib/appview/readers.ts");
+  const { withPopfeed } = await import("../src/lib/appview/withSources.ts");
+  const { applyPopfeedRecord } = await import("../src/lib/sources/popfeedIngest.ts");
+  const { POPFEED_LOG } = await import("../src/lib/sources/popfeedNotes.ts");
+  const { invalidateListItems } = await import("../src/lib/atproto/listItemCache.ts");
+  const L = await import("../src/lib/lists.ts");
+  const G = globalThis as Record<string, unknown>;
+  const T = Date.now();
+  const dayAgo = (d: number) => new Date(T - d * DAY).toISOString().slice(0, 10);
+  globalThis.fetch = (async (input: string | URL) => {
+    const p = new URL(String(input)).pathname.replace(/^\/3/, "");
+    const json = (v: unknown) => new Response(JSON.stringify(v), { status: 200, headers: { "content-type": "application/json" } });
+    let m = /^\/tv\/(\d+)$/.exec(p);
+    if (m) return json({ id: Number(m[1]), name: `Show ${m[1]}`, seasons: [1, 2].map((n) => ({ season_number: n, episode_count: 10, name: `Season ${n}` })) });
+    m = /^\/tv\/(\d+)\/season\/(\d+)$/.exec(p);
+    if (m) return json({ episodes: Array.from({ length: 10 }, (_, i) => ({ episode_number: i + 1, name: `E${i + 1}`, air_date: "2020-01-01" })) });
+    return new Response("{}", { status: 404 });
+  }) as typeof fetch;
+
+  type Shelf = "cw" | "wl" | "ws";
+  const LT: Record<Shelf, string> = { cw: "currently_watching_tv_shows", wl: "tv_show_watchlist", ws: "watched_tv_shows" };
+  interface Profile {
+    items: { id: number; shelf: Shelf; ticks?: [number, number][]; addedDaysAgo?: number }[];
+    logs: { id: number; s: number; e: number; daysAgo: number }[];
+  }
+  const snaps = new Map<string, unknown>();
+  R.setPopfeedSnapshotBackend({ get: (d) => (snaps.get(d) as never) ?? null, set: () => {}, delete: () => {} });
+  function setUp(did: string, p: Profile, withSnapshot: boolean) {
+    const store = openStore(":memory:");
+    p.logs.forEach((l, i) =>
+      applyPopfeedRecord(store, did, POPFEED_LOG, `3l${String(i).padStart(5, "0")}`, "c", {
+        creativeWorkType: "tv_episode",
+        identifiers: { tmdbTvSeriesId: String(l.id), seasonNumber: l.s, episodeNumber: l.e },
+        experiencedOn: dayAgo(l.daysAgo),
+      }, T),
+    );
+    R.resetSources();
+    R.setPopfeedSnapshotBackend({ get: (d) => (snaps.get(d) as never) ?? null, set: () => {}, delete: () => {} });
+    snaps.delete(did);
+    if (withSnapshot) {
+      const lists = (Object.keys(LT) as Shelf[]).map((k) => ({ rkey: `3p${k}`, value: { $type: L.POPFEED_LIST_COLLECTION, name: k, listType: LT[k], createdAt: "2025-01-01T00:00:00.000Z" } }));
+      const items = p.items.map((it) => ({
+        rkey: `3i${it.id}`,
+        value: {
+          $type: L.POPFEED_LIST_ITEM_COLLECTION,
+          creativeWorkType: "tv_show",
+          identifiers: { tmdbId: String(it.id) },
+          listUri: `at://${did}/${L.POPFEED_LIST_COLLECTION}/3p${it.shelf}`,
+          title: `Show ${it.id}`,
+          addedAt: new Date(T - (it.addedDaysAgo ?? 400) * DAY).toISOString(),
+          ...(it.ticks ? { watchedEpisodes: it.ticks.map(([s, e]) => ({ seasonNumber: s, episodeNumber: e })) } : {}),
+        },
+      }));
+      snaps.set(did, R.buildSnapshot(did, lists, items, [], T));
+    }
+    return store;
+  }
+  const agentFor = (did: string) =>
+    ({ did, com: { atproto: { repo: { listRecords: async () => ({ data: { records: [] } }) } } } }) as never;
+  const routingFor = (did: string) => ({ ownerDid: did, diary: { kind: "public" }, watchlist: { mode: "public" } }) as never;
+  /** The home's Next up for `did`: "index" (ready) or "pds" (not yet). */
+  async function home(did: string, store: ReturnType<typeof openStore>, path: "index" | "pds") {
+    G.__tvlogFakeStore = store;
+    G.__tvlogFakeReadyListStore = path === "index" ? withPopfeed(store, did) : null;
+    invalidateListItems(did);
+    try {
+      return await readers.watching(agentFor(did), routingFor(did));
+    } finally {
+      G.__tvlogFakeStore = undefined;
+      G.__tvlogFakeReadyListStore = undefined;
+    }
+  }
+  const cards = (r: { shows: { tmdbId: number; next: { seasonNumber: number; episodeNumber: number } }[] }) =>
+    r.shows.map((s) => `${s.tmdbId}:S${s.next.seasonNumber}E${s.next.episodeNumber}`).join(",");
+  const range = (s: number, a: number, b: number): [number, number][] => Array.from({ length: b - a + 1 }, (_, i) => [s, a + i]);
+
+  // 1: ticks mid-season, dated logs on most of the shows it is watching.
+  const P1: Profile = {
+    items: [101, 102, 103, 104, 105, 106, 107].map((id) => ({ id, shelf: "cw" as const, ticks: range(1, 1, 3) })),
+    logs: [
+      { id: 105, s: 1, e: 3, daysAgo: 1 },
+      { id: 103, s: 1, e: 3, daysAgo: 3 },
+      { id: 107, s: 1, e: 3, daysAgo: 10 },
+      { id: 101, s: 1, e: 3, daysAgo: 40 },
+      { id: 101, s: 1, e: 2, daysAgo: 41 },
+    ],
+  };
+  // 2: watchlist only (no ticks, no logs), added lately.
+  const P2: Profile = { items: [201, 202, 203, 204, 205].map((id, i) => ({ id, shelf: "wl" as const, addedDaysAgo: 2 + i })), logs: [] };
+  // 3: dated logs but few ticks (one show ticked, logged a week ago).
+  const P3: Profile = {
+    items: [{ id: 301, shelf: "cw", ticks: range(1, 1, 2) }, ...[302, 303, 304, 305].map((id) => ({ id, shelf: "ws" as const }))],
+    logs: [{ id: 301, s: 1, e: 1, daysAgo: 8 }, { id: 301, s: 1, e: 2, daysAgo: 7 }],
+  };
+  // 4: heavy: 280 shelf items, 217 with ticks, no logs.
+  const P4: Profile = {
+    items: Array.from({ length: 280 }, (_, i) => ({ id: 4000 + i, shelf: (i < 150 ? "cw" : i < 217 ? "ws" : "wl") as Shelf, ticks: i < 217 ? range(1, 1, 1 + (i % 5)) : undefined })),
+    logs: [],
+  };
+  // 5: gaps in ticks (S1E1-3, E5, E8), logged lately.
+  const P5: Profile = {
+    items: [{ id: 501, shelf: "cw", ticks: [...range(1, 1, 3), [1, 5], [1, 8]] }, { id: 502, shelf: "cw", ticks: range(1, 1, 4) }],
+    logs: [{ id: 501, s: 1, e: 8, daysAgo: 2 }, { id: 502, s: 1, e: 4, daysAgo: 5 }],
+  };
+  return { R, readers, withPopfeed, setUp, home, cards, range, P1, P2, P3, P4, P5, G, T, agentFor, routingFor };
+})();
+
+console.log("Popfeed-only accounts: Next up ranks by their dated Popfeed logs");
+{
+  const { setUp, home, cards, P1, P3, P4 } = PF;
+  for (const path of ["index", "pds"] as const) {
+    const st = setUp("did:plc:pfbaaaaaaaaaaaaaaaaaaaaa", P1, true);
+    const r = await home("did:plc:pfbaaaaaaaaaaaaaaaaaaaaa", st, path);
+    check(`${path}: 1 (ticks mid-season): the logged shows, most recently watched first`, cards(r).startsWith("105:S1E4,103:S1E4,107:S1E4,101:S1E4"), cards(r));
+    check(`${path}: 1: recent and logged`, r.recentCount === 4 && r.hasLogs === true, { recent: r.recentCount, hasLogs: r.hasLogs });
+    st.close();
+    const s3 = setUp("did:plc:pfcaaaaaaaaaaaaaaaaaaaaa", P3, true);
+    const r3 = await home("did:plc:pfcaaaaaaaaaaaaaaaaaaaaa", s3, path);
+    check(`${path}: 3 (logs, few ticks): its ticked show, recent`, cards(r3) === "301:S1E3" && r3.recentCount === 1 && r3.hasLogs === true, { c: cards(r3), recent: r3.recentCount });
+    s3.close();
+    const s4 = setUp("did:plc:pfdaaaaaaaaaaaaaaaaaaaaa", P4, true);
+    const r4 = await home("did:plc:pfdaaaaaaaaaaaaaaaaaaaaa", s4, path);
+    check(`${path}: 4 (280 items, no logs): the floor of four, nothing recent`, r4.shows.length === 4 && r4.recentCount === 0 && r4.hasLogs === false, { c: cards(r4), recent: r4.recentCount });
+    s4.close();
+  }
+}
+
+console.log("a tvlog-only account: the recency read and Next up unchanged");
+{
+  const { readers, withPopfeed, G, T, agentFor, routingFor } = PF;
+  const { withPopfeedNextUp } = await import("../src/lib/appview/withSources.ts");
+  const LIST_ITEM = (await import("../src/lib/lists.ts")).LIST_ITEM_COLLECTION;
+  const { watchingFrom } = await import("../src/lib/watching.ts");
+  PF.R.resetSources();
+  const st = openStore(":memory:");
+  const D = "did:plc:tvlogonlyaaaaaaaaaaaaaaa";
+  // 3,000 logs over 40 shows across two years, and 40 shows in progress.
+  let n = 0;
+  for (let i = 0; i < 3000; i++) {
+    const show = 9000 + (i % 40);
+    st.applyUpsert(D, WATCH, `3k${String(n++).padStart(6, "0")}`, "c", "repo", { mediaType: "tv", tmdbId: String(show), season: 1, episode: 1 + (i % 9), watchedAt: new Date(T - (i % 700) * DAY - i * 1000).toISOString() });
+  }
+  for (let i = 0; i < 40; i++) {
+    const id = 9000 + i;
+    st.applyUpsert(D, LIST_ITEM, String(id), `c${id}`, "repo", { $type: LIST_ITEM, creativeWorkType: "tv_show", identifiers: { tmdbId: String(id) }, listType: "currently_watching_tv_shows", title: `Show ${id}`, addedAt: "2025-01-01T00:00:00.000Z", watchedEpisodes: [{ seasonNumber: 1, episodeNumber: 1 + (i % 6) }] });
+  }
+  // Someone else's Popfeed logs in the same index.
+  PF.setUp("did:plc:someoneaaaaaaaaaaaaaaaaa", PF.P1, false);
+  const plain = st.lastDatedTvWatchesSince(D, 0);
+  check("the recency query with Popfeed on but no Popfeed logs: same rows", JSON.stringify(st.lastDatedTvWatchesSince(D, 0, true)) === JSON.stringify(plain) && plain.length === 40);
+  check("the wrapper leaves the plain query (no Popfeed logs)", JSON.stringify(withPopfeedNextUp(st, D).lastDatedTvWatchesSince(D, 0)) === JSON.stringify(plain));
+  const now = Date.now();
+  const inputs = readers.watchingInputsFromIndex(st, D, now);
+  const before = { ...(await watchingFrom(inputs.items, inputs.lastWatched, now, inputs.recentAdds, inputs.olderLastWatched)), ...st.homeFlags(D) };
+  G.__tvlogFakeStore = st;
+  G.__tvlogFakeReadyListStore = withPopfeed(st, D);
+  const after = await readers.watching(agentFor(D), routingFor(D));
+  G.__tvlogFakeStore = undefined;
+  G.__tvlogFakeReadyListStore = undefined;
+  const pick = (r: { shows: unknown[]; inProgressCount: number; recentCount: number; hasLogs?: boolean; hasWatchlist?: boolean }) =>
+    JSON.stringify({ s: r.shows, i: r.inProgressCount, r: r.recentCount, l: r.hasLogs, w: r.hasWatchlist });
+  check("the home read: the same cards, counts and flags as the store alone", pick(after) === pick(before) && after.shows.length === WATCHING_MAX_CARDS, { a: pick(after).slice(0, 200), b: pick(before).slice(0, 200) });
+  st.close();
+}
+
 if (failures > 0) {
   console.log(`\n${failures} check(s) FAILED`);
   process.exit(1);
