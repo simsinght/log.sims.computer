@@ -78,6 +78,10 @@ export default function HandleTypeahead({
   onPick,
   pending,
   search = false,
+  placeholder,
+  at = false,
+  trailing,
+  describedBy,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -88,6 +92,16 @@ export default function HandleTypeahead({
   // Looking someone up (Find friends), not signing in: its own label and
   // placeholder, no "username" autofill, and no sign-in prewarm.
   search?: boolean;
+  // Sign-in screen: its own placeholder; `at` draws a muted "@" inside the
+  // left edge (decorative: not part of the value; the caller drops a typed
+  // "@", and the login route drops one too); `trailing` sits in
+  // the field's box, positioned by itself (absolute to this wrapper), with
+  // room kept for one 44px button at the right; `describedBy` ids a line
+  // that explains the field.
+  placeholder?: string;
+  at?: boolean;
+  trailing?: React.ReactNode;
+  describedBy?: string;
 }) {
   const listId = useId();
   const suggestions = useSuggestions(value);
@@ -138,6 +152,16 @@ export default function HandleTypeahead({
 
   return (
     <div className="relative">
+      {at && (
+        <span
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-y-0 left-4 flex items-center text-base text-gray-500 ${
+            pending ? "opacity-60" : ""
+          }`}
+        >
+          @
+        </span>
+      )}
       <input
         ref={inputRef}
         id={search ? "find-handle" : "oauth-handle"}
@@ -156,6 +180,7 @@ export default function HandleTypeahead({
         aria-expanded={open}
         aria-controls={listId}
         aria-activedescendant={current >= 0 ? `${listId}-${current}` : undefined}
+        aria-describedby={describedBy}
         value={value}
         onChange={(e) => {
           onChange(e.target.value);
@@ -165,9 +190,12 @@ export default function HandleTypeahead({
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
         readOnly={pending}
-        placeholder={search ? "Open a profile by handle" : "you.bsky.social"}
-        className="w-full rounded-xl read-only:opacity-60 border border-gray-800 bg-surface px-4 py-3.5 text-base text-foreground placeholder-gray-600 outline-none transition-colors focus:border-gray-600"
+        placeholder={placeholder ?? (search ? "Open a profile by handle" : "you.bsky.social")}
+        className={`w-full rounded-xl read-only:opacity-60 border border-gray-800 bg-surface py-3.5 text-base text-foreground placeholder-gray-600 outline-none transition-colors focus:border-gray-600 ${
+          at ? "pl-[2.375rem]" : "pl-4"
+        } ${trailing ? "pr-12" : "pr-4"}`}
       />
+      {trailing}
       <ul
         id={listId}
         role="listbox"
