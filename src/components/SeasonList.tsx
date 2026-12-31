@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { SeasonProgress } from "@/components/WatchedMarkers";
+import { EyeOverDate, SeasonProgress } from "@/components/WatchedMarkers";
 import { seasonHref } from "@/lib/routes";
 import type { TmdbSeasonSummary } from "@/lib/tmdb";
 import type { EpisodeRef } from "@/lib/nextEpisode";
@@ -16,10 +16,11 @@ import type { Finishes } from "@/lib/seasonFinish";
  * progress counts against the season's aired episodes (`aired`, from
  * airedEpisodeCounts in src/lib/showLog.ts), so a season still airing reads
  * "Watched" once every aired episode is logged, as its own page does; the
- * row's "10 episodes" stays TMDB's full count. A watched season's second
- * line ends with when you finished it ("2015 · 10 episodes · Finished
- * Oct 22, 2021", src/lib/seasonFinish.ts; streamed in, nothing when unknown),
- * the date on a line of its own when the row is too narrow for both.
+ * row's "10 episodes" stays TMDB's full count. A watched season's mark is
+ * the episode rows' (EyeOverDate): the green eye over when you finished it
+ * ("Oct 22, 2021", src/lib/seasonFinish.ts; streamed in; an empty line when
+ * unknown, so every watched row's eye sits in the same place), the pair's
+ * bottom on the count line's.
  */
 export default function SeasonList({
   tmdbId,
@@ -53,27 +54,29 @@ export default function SeasonList({
             className="press-row group -mx-2 flex items-center gap-3 rounded-md px-2 py-2.5"
           >
             <Poster url={season.posterUrl} sizes="40px" box={THUMB_POSTER_BOX} fallback={null} />
-            <span className="min-w-0 flex-1">
-              <span className="block truncate font-medium group-hover:text-white">
-                {season.name}
+            <span className="flex min-w-0 flex-1 items-end gap-3">
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-medium group-hover:text-white">
+                  {season.name}
+                </span>
+                <span className="block text-sm text-gray-500">{line}</span>
               </span>
-              <span className="block text-sm text-gray-500">
-                {line}
-                {done && (
-                  <FinishedDate
-                    finishes={finishes}
-                    season={season.seasonNumber}
-                    lead={line ? "\u00a0· " : ""}
-                    prefix="Finished "
+              {done ? (
+                <span className="flex shrink-0 flex-col items-end text-right">
+                  <EyeOverDate>
+                    <FinishedDate finishes={finishes} season={season.seasonNumber} />
+                  </EyeOverDate>
+                </span>
+              ) : (
+                <span className="self-center">
+                  <SeasonProgress
+                    watchedCount={watchedCount}
+                    episodeCount={episodeCount}
+                    shownTotal={season.episodeCount}
                   />
-                )}
-              </span>
+                </span>
+              )}
             </span>
-            <SeasonProgress
-              watchedCount={watchedCount}
-              episodeCount={episodeCount}
-              shownTotal={season.episodeCount}
-            />
             <ChevronRightIcon className="h-4 w-4 shrink-0 text-gray-600" />
           </Link>
         </li>

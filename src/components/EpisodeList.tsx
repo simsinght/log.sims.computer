@@ -7,7 +7,7 @@ import LogDialog, { LogTarget } from "@/components/LogDialog";
 import EpisodeArt from "@/components/EpisodeArt";
 import { HEART_ON } from "@/components/FavoriteButton";
 import { HeartIcon } from "@/components/ui/icons/HeartIcon";
-import { LogControl, WatchedEye, episodeKey } from "@/components/WatchedMarkers";
+import { EyeOverDate, LogControl, episodeKey } from "@/components/WatchedMarkers";
 import { episodeMetaLabel } from "@/lib/format";
 import { episodeHref } from "@/lib/routes";
 import type { EpisodeRef } from "@/lib/nextEpisode";
@@ -218,10 +218,7 @@ export default function EpisodeList({
                       aria-label={`Log again ${label}`}
                       className="-my-2 -mr-2 flex shrink-0 flex-col items-end py-2 pl-2 pr-2 text-right transition-opacity active:opacity-70"
                     >
-                      <span className="flex h-[1.203125rem] items-center">
-                        <WatchedEye className="h-4 w-4" />
-                      </span>
-                      <span className="mt-0.5 h-4 whitespace-nowrap text-xs text-gray-500">
+                      <EyeOverDate>
                         <Suspense fallback={<LocalDate when={justLogged[key]} />}>
                           <FirstWatched
                             dates={firstWatched}
@@ -229,7 +226,7 @@ export default function EpisodeList({
                             local={justLogged[key]}
                           />
                         </Suspense>
-                      </span>
+                      </EyeOverDate>
                     </button>
                   ) : (
                     <span className="self-center">

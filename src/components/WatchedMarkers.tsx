@@ -18,6 +18,24 @@ export function WatchedEye({ className = "h-4 w-4" }: { className?: string }) {
   );
 }
 
+/**
+ * A watched row's right-hand mark: the green eye over a small grey date (or
+ * an empty line of the same height, so eyes line up row to row). Two plain
+ * lines for a flex column whose bottom meets the row text's bottom: the
+ * episode rows (first watched, src/components/EpisodeList.tsx) and the show
+ * page's season list (finished, src/components/SeasonList.tsx).
+ */
+export function EyeOverDate({ children }: { children?: React.ReactNode }) {
+  return (
+    <>
+      <span className="flex h-[1.203125rem] items-center">
+        <WatchedEye className="h-4 w-4" />
+      </span>
+      <span className="mt-0.5 h-4 whitespace-nowrap text-xs text-gray-500">{children}</span>
+    </>
+  );
+}
+
 // "<n> of <m> watched", the green eye (WatchedEye) when every episode is, and
 // nothing at all when none are. Both callers pass the season's aired
 // episodes as `episodeCount` (src/lib/showLog.ts airedEpisodeCounts on the
