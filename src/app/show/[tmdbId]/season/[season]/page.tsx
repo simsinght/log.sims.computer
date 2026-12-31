@@ -297,7 +297,7 @@ export default async function SeasonPage({
                   {WATCHED_BY_ENABLED && (
                     <div className="-my-2.5 ml-auto flex">
                       <Suspense fallback={null}>
-                        <WatchedBy tmdbId={show.tmdbId} season={seasonNumber} what={`${show.title} ${season.name}`} />
+                        <WatchedBy tmdbId={show.tmdbId} season={seasonNumber} />
                       </Suspense>
                     </div>
                   )}

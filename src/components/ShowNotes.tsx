@@ -123,13 +123,11 @@ export async function WatchedBy({
   tmdbId,
   season,
   episode,
-  what,
   className,
 }: {
   tmdbId: number;
   season?: number;
   episode?: number;
-  what: string;
   className?: string;
 }) {
   // Held back (WATCHED_BY_ENABLED): nothing rendered, nothing read.
@@ -139,7 +137,7 @@ export async function WatchedBy({
     if (!viewer) return null;
     const { people, total } = await watchedByHere(viewer, { tmdbId, season, episode });
     if (people.length === 0) return null;
-    return <WatchedByLine people={people} total={total} what={what} className={className} />;
+    return <WatchedByLine people={people} total={total} className={className} />;
   } catch {
     return null;
   }

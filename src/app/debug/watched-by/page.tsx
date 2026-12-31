@@ -19,7 +19,7 @@ export default function WatchedByFixture() {
         {[1, 3, 5, 8].map((n) => (
           <div key={n} className="mt-4">
             <p className="text-xs text-gray-600">{n} watching (fixture)</p>
-            <WatchedByLine people={people(n)} total={n} what="Fixture show" />
+            <WatchedByLine people={people(n)} total={n} />
           </div>
         ))}
       </div>

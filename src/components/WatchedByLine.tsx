@@ -41,7 +41,7 @@ function Face({ p, size }: { p: Watcher; size: number }) {
  * visible label: the sheet a tap opens is titled "Watched by" and lists
  * them; screen readers get "Watched by N people you follow".
  */
-export default function WatchedByLine({ people, total, what, className = "" }: { people: Watcher[]; total: number; what: string; className?: string }) {
+export default function WatchedByLine({ people, total, className = "" }: { people: Watcher[]; total: number; className?: string }) {
   const [open, setOpen] = useState(false);
   if (people.length === 0) return null;
   const shown = people.slice(0, SHOWN);
@@ -68,12 +68,12 @@ export default function WatchedByLine({ people, total, what, className = "" }: {
           </span>
         )}
       </button>
-      {open && createPortal(<WatchersSheet people={people} total={total} what={what} onClose={() => setOpen(false)} />, document.body)}
+      {open && createPortal(<WatchersSheet people={people} total={total} onClose={() => setOpen(false)} />, document.body)}
     </>
   );
 }
 
-function WatchersSheet({ people, total, what, onClose }: { people: Watcher[]; total: number; what: string; onClose: () => void }) {
+function WatchersSheet({ people, total, onClose }: { people: Watcher[]; total: number; onClose: () => void }) {
   const headingId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLDivElement>(null);
@@ -86,10 +86,9 @@ function WatchersSheet({ people, total, what, onClose }: { people: Watcher[]; to
       <div ref={headerRef} className="shrink-0">
         <SheetHandle />
         <div className="flex items-start justify-between gap-3 px-5 pb-2 pt-4 sm:pt-6">
-          <div id={headingId} className="min-w-0">
-            <h2 className="text-lg font-semibold leading-tight">Watched by</h2>
-            <p className="mt-1 truncate text-sm text-gray-400">{what}</p>
-          </div>
+          <h2 id={headingId} className="min-w-0 text-lg font-semibold leading-tight">
+            Watched by
+          </h2>
           <SheetClose onClick={onClose} />
         </div>
       </div>

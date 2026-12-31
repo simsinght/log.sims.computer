@@ -330,7 +330,7 @@ export default async function ShowPage({
   const watchedBy = WATCHED_BY_ENABLED && (
     <div className="-my-2.5 ml-auto flex">
       <Suspense fallback={null}>
-        <WatchedBy tmdbId={show.tmdbId} what={show.title} />
+        <WatchedBy tmdbId={show.tmdbId} />
       </Suspense>
     </div>
   );

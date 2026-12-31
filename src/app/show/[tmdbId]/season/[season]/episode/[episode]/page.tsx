@@ -347,7 +347,6 @@ export default async function EpisodePage({
                       tmdbId={show.tmdbId}
                       season={seasonNumber}
                       episode={episodeNumber}
-                      what={`${show.title} · S${seasonNumber}E${episodeNumber}`}
                       className="-my-3"
                     />
                   </Suspense>
