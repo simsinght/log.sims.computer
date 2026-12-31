@@ -119,7 +119,7 @@ console.log("the season list's aired counts (N of M watched)");
   const showPage = fs.readFileSync(new URL("../src/app/show/[tmdbId]/page.tsx", import.meta.url), "utf8");
   const seasonPage = fs.readFileSync(new URL("../src/app/show/[tmdbId]/season/[season]/page.tsx", import.meta.url), "utf8");
   check("the list's progress and the season page's count aired episodes",
-    /const episodeCount = aired\[season\.seasonNumber\] \?\? season\.episodeCount;[\s\S]{0,1500}episodeCount=\{episodeCount\}/.test(list) &&
+    /const episodeCount = aired\[season\.seasonNumber\] \?\? season\.episodeCount;[\s\S]{0,3000}episodeCount=\{episodeCount\}/.test(list) &&
     /const aired = airedEpisodeCounts\(show, todayIso\(\)\);[\s\S]*aired=\{aired\}/.test(showPage) &&
     /episodeCount=\{airedHere\}/.test(seasonPage));
 }

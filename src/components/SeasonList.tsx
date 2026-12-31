@@ -19,8 +19,8 @@ import type { Finishes } from "@/lib/seasonFinish";
  * row's "10 episodes" stays TMDB's full count. A watched season's mark is
  * the episode rows' (EyeOverDate): the green eye over when you finished it
  * ("Oct 22, 2021", src/lib/seasonFinish.ts; streamed in; an empty line when
- * unknown, so every watched row's eye sits in the same place), the pair's
- * bottom on the count line's.
+ * unknown, so every watched row's eye sits in the same place), the gap
+ * between them level with the chevron's centre.
  */
 export default function SeasonList({
   tmdbId,
@@ -62,7 +62,12 @@ export default function SeasonList({
                 <span className="block text-sm text-gray-500">{line}</span>
               </span>
               {done ? (
-                <span className="flex shrink-0 flex-col items-end text-right">
+                // Centred in the row with the gap between eye and date on
+                // the row's middle, level with the chevron's centre: the
+                // bottom padding is the eye line's height less the date
+                // line's (EyeOverDate: 1.203125rem over 1rem), so the two
+                // halves around the gap are the same height.
+                <span className="flex shrink-0 flex-col items-end self-center pb-[0.203125rem] text-right">
                   <EyeOverDate>
                     <FinishedDate finishes={finishes} season={season.seasonNumber} />
                   </EyeOverDate>
