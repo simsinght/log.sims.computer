@@ -310,6 +310,81 @@ console.log("the index path: the stored snapshot merged in, no network");
   check("no snapshot: the store itself", withPopfeed(st, "did:plc:other") === st);
 }
 
+console.log("the snapshot landing: the PDS path's listItem cache, the home's one refresh");
+{
+  resetBudgets();
+  R.resetSources();
+  const pds = seeded();
+  const ownReads = () => pds.reads.filter((c) => c === L.LIST_ITEM_COLLECTION).length;
+  const before = (await records.listCurrentlyWatching(pds.agent, DID)).map((w) => w.tmdbId).sort();
+  check("PDS path before the snapshot: tvlog's shows only (and now cached)", before.join() === "1396,95396", before);
+  await R.refreshPopfeedSnapshot(pds.agent, DID);
+  const n = ownReads();
+  const after = (await records.listCurrentlyWatching(pds.agent, DID)).map((w) => w.tmdbId).sort();
+  check("...the snapshot landing drops the cached scan: the next read has Popfeed's shows at once", after.join() === "1396,2316,95396" && ownReads() === n + 1, { after, reads: ownReads() - n });
+  await R.refreshPopfeedSnapshot(pds.agent, DID);
+  const m = ownReads();
+  await records.listCurrentlyWatching(pds.agent, DID);
+  check("...a refresh that changed nothing keeps it", ownReads() === m, ownReads() - m);
+
+  // The home's pending flag (src/app/page.tsx via readers.popfeedHomePending).
+  R.resetSources();
+  const slow = seeded();
+  const hold: (() => void)[] = [];
+  const real = slow.agent;
+  const held = { ...real, com: { atproto: { repo: { ...real.com.atproto.repo, listRecords: (p: never) => new Promise((res) => hold.push(() => void real.com.atproto.repo.listRecords(p).then(res))) } } } } as unknown as Agent;
+  const yes = () => true;
+  const no = () => false;
+  check("no refresh running: not pending", !R.popfeedFirstSnapshotPending(DID, yes));
+  R.notePopfeedActivity(held, DID);
+  check("first refresh running, nothing read yet, no other sign: not pending", !R.popfeedFirstSnapshotPending(DID, no));
+  check("...with Popfeed logs or notes in the index: pending", R.popfeedFirstSnapshotPending(DID, yes));
+  hold.shift()!();
+  await new Promise((r) => setTimeout(r, 5));
+  check("...once the refresh has read a Popfeed record: pending without the index", R.popfeedFirstSnapshotPending(DID, no));
+  while (R.popfeedRefreshing(DID)) {
+    while (hold.length) hold.shift()!();
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  check("the snapshot stored: not pending", !R.popfeedFirstSnapshotPending(DID, yes) && R.popfeedSnapshot(DID) !== null);
+  // A later refresh (stale snapshot) is never "first".
+  const stale = R.popfeedSnapshot(DID)!;
+  stale.checkedAt -= R.SNAPSHOT_TTL_MS + 1;
+  R.notePopfeedActivity(held, DID);
+  check("a later refresh (a snapshot exists): not pending", R.popfeedRefreshing(DID) && !R.popfeedFirstSnapshotPending(DID, yes));
+  while (R.popfeedRefreshing(DID)) {
+    while (hold.length) hold.shift()!();
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  // An account with no Popfeed records: its first refresh reads nothing.
+  const NONE = "did:plc:nopopfeed";
+  const empty = new Pds();
+  const emptyHeld = { ...empty.agent, com: { atproto: { repo: { listRecords: (p: never) => new Promise((res) => hold.push(() => void empty.agent.com.atproto.repo.listRecords(p).then(res))) } } } } as unknown as Agent;
+  R.notePopfeedActivity(emptyHeld, NONE);
+  hold.splice(0).forEach((f) => f());
+  await new Promise((r) => setTimeout(r, 5));
+  check("an account with no Popfeed records: never pending", !R.popfeedFirstSnapshotPending(NONE, no));
+  while (R.popfeedRefreshing(NONE)) {
+    while (hold.length) hold.shift()!();
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  // A failed first refresh: the retry doesn't flag the page again.
+  const FAIL = "did:plc:pffails";
+  const broken = { com: { atproto: { repo: { listRecords: async () => { throw new Error("down"); } } } } } as unknown as Agent;
+  R.notePopfeedActivity(broken, FAIL);
+  while (R.popfeedRefreshing(FAIL)) await new Promise((r) => setTimeout(r, 5));
+  R.notePopfeedActivity(held, FAIL);
+  check("after a failed refresh: its retry is not pending", R.popfeedRefreshing(FAIL) && !R.popfeedFirstSnapshotPending(FAIL, yes));
+  while (R.popfeedRefreshing(FAIL)) {
+    while (hold.length) hold.shift()!();
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  process.env.TVLOG_POPFEED = "off";
+  check("TVLOG_POPFEED=off: never pending", !R.popfeedFirstSnapshotPending(DID, yes));
+  delete process.env.TVLOG_POPFEED;
+  R.resetSources();
+}
+
 console.log("the stored snapshot");
 {
   R.resetSources();

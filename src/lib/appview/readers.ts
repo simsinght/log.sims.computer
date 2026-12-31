@@ -72,7 +72,7 @@ import { watchingCutoffMs, watchlistAddsSinceMs } from "@/lib/watchingRank";
 import { getStore, indexReadiness, noteIndexReadFailure, readyListStore, readyStore } from "./service";
 import { withPopfeedHistory, withPopfeedNextUp } from "./withSources";
 const POPFEED_PREFIX = "social.popfeed.";
-import { popfeedReadOn } from "@/lib/sources/read";
+import { popfeedFirstSnapshotPending, popfeedReadOn } from "@/lib/sources/read";
 import { hiddenDids } from "@/lib/sources/popfeedIngest";
 import { overlayFriendsNotes, overlayNotes } from "@/lib/atproto/privateNotes";
 import { ownFriendsNotesFor } from "@/lib/friendsNotes/server";
@@ -1031,6 +1031,23 @@ export async function watching(agent: Caller, routing: RecordRouting): Promise<W
     },
     () => getWatching(agent, did, routing.diary, popfeedRecencyForPds(did)),
   );
+}
+
+/**
+ * Whether the home should show Next up as loading and refresh itself once:
+ * the account's first Popfeed snapshot is being built and it has Popfeed
+ * records (src/lib/sources/read.ts popfeedFirstSnapshotPending; the cheap
+ * signal from here: its Popfeed logs, reviews or notes in the index, one
+ * LIMIT 1 probe, asked only while such a build runs). Never throws.
+ */
+export function popfeedHomePending(did: string): boolean {
+  return popfeedFirstSnapshotPending(did, () => {
+    try {
+      return getStore()?.hasPopfeedHistory(did) ?? false;
+    } catch {
+      return false;
+    }
+  });
 }
 
 /**

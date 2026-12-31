@@ -4,7 +4,7 @@ import { getSession } from "@/lib/session";
 import { resolveRouting } from "@/lib/atproto/routing";
 import { errFields } from "@/lib/errors";
 import type { WatchingResult } from "@/lib/watching";
-import { watching as readWatching } from "@/lib/appview/readers";
+import { popfeedHomePending, watching as readWatching } from "@/lib/appview/readers";
 import { knownHomeLogo, peekShowLogo } from "@/lib/showLogo";
 import { HomeLogos } from "@/components/HomeLogos";
 import type { WatchingShow } from "@/lib/watching";
@@ -88,6 +88,10 @@ export default async function Home({
     });
     watching = { shows: [], inProgressCount: 0, recentCount: 0 };
   }
+  // The account's first Popfeed snapshot is still being built (it has
+  // Popfeed records): Next up shows as loading, and the page refreshes
+  // itself once a few seconds on (HomeFreshness). Map lookups, no network.
+  const sourcesPending = popfeedHomePending(agent.did);
 
   // The personal mix (lib/discoverServer): cached per viewer, bounded by its
   // own small time budget, the trending row whenever it can't do better.
@@ -108,9 +112,12 @@ export default async function Home({
 
   return (
     <>
-      <HomeFreshness stamp={notifyStamp} renderedAt={renderedAt} />
+      <HomeFreshness stamp={notifyStamp} renderedAt={renderedAt} sourcesPending={sourcesPending} />
+      {/* For the service worker: this home is never opened early from its
+          saved copy (public/sw.js HOME_PENDING). */}
+      {sourcesPending && <div id="tvlog-home-pending" hidden />}
       <PullToRefresh>
-        <HomeView watching={watching} discover={discover} friends={activity} people={await people} />
+        <HomeView watching={watching} discover={discover} friends={activity} people={await people} sourcesPending={sourcesPending} />
       </PullToRefresh>
     </>
   );
@@ -121,11 +128,13 @@ function HomeView({
   discover,
   friends,
   people,
+  sourcesPending,
 }: {
   watching: WatchingResult;
   discover: DiscoverItem[];
   friends: HomeRowItem[];
   people: Suggestion[];
+  sourcesPending: boolean;
 }) {
   // Under Discover: the one social row (suggested people first, then the
   // activity of people followed); at the top when there is no Discover row.
@@ -157,6 +166,7 @@ function HomeView({
         // Unknown (the read failed): no Trakt pointer, no watchlist pointer.
         hasLogs={watching.hasLogs ?? true}
         hasWatchlist={watching.hasWatchlist ?? false}
+        sourcesPending={sourcesPending}
         discover={discover.length > 0 ? <DiscoverRow key="discover" shows={discover} /> : null}
         friends={social}
       />

@@ -2,6 +2,7 @@ import { requireAgent } from "@/lib/requireAuth";
 import { getSession } from "@/lib/session";
 import WelcomeScreen from "@/components/WelcomeScreen";
 import { Page } from "@/components/ui/Page";
+import { notePopfeedActivity } from "@/lib/sources/read";
 
 export const dynamic = "force-dynamic";
 
@@ -12,6 +13,10 @@ export const dynamic = "force-dynamic";
 export default async function WelcomePage() {
   const agent = await requireAgent();
   const session = await getSession();
+  // The account's first Popfeed read starts here, in the background (never
+  // awaited, as on any signed-in request): it has usually landed by the
+  // time this screen is left for the home.
+  notePopfeedActivity(agent, agent.did);
   return (
     <Page>
       <div className="container mx-auto max-w-2xl px-4 pt-8">

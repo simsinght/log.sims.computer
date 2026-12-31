@@ -16,7 +16,8 @@
 //   - The one exception to network-first is the home ("/", the PWA's start
 //     URL): a saved copy of it opens at once when it is at most
 //     HOME_MAX_AGE_MS old, from the current build, for the current account,
-//     and newer than this device's last write. Older than HOME_FRESH_MS, one
+//     newer than this device's last write, and not one rendered while the
+//     account's other sources were first being read (HOME_PENDING). Older than HOME_FRESH_MS, one
 //     background request fetches the home again (saved for next time) and the
 //     page is told to refresh itself in place. The own profile ("/profile")
 //     follows the same rules for the payload a client navigation to it
@@ -576,6 +577,12 @@ async function handleNavigation(event, url) {
 // redirect's target, back to "/" and the saved copy again, the skeleton
 // flashing until the copy was 5 minutes old.
 const STREAMED_REDIRECT = 'id="__next-page-redirect"';
+// A home rendered while the account's other sources (its Popfeed shelves)
+// were first being read (src/app/page.tsx): a real home, saved, but never
+// opened early (its Next up is still loading, and the page refreshes itself
+// once); the next launch loads from the network and saves that.
+const HOME_PENDING = 'id="tvlog-home-pending"';
+const PENDING_HEADER = "x-tvlog-pending";
 
 // Saves the document; "redirect" for a streamed redirect (never saved).
 async function saveDocument(req, res, sentAt) {
@@ -587,10 +594,9 @@ async function saveDocument(req, res, sentAt) {
   if (!acct) return null;
   const name = pagesCache(acct);
   const cache = await caches.open(name);
-  await cache.put(
-    pageKey(req.url),
-    stamped(res, { [SAVED_AT_HEADER]: String(Date.now()), [SENT_AT_HEADER]: String(sentAt) }, html),
-  );
+  const extra = { [SAVED_AT_HEADER]: String(Date.now()), [SENT_AT_HEADER]: String(sentAt) };
+  if (html.includes(HOME_PENDING)) extra[PENDING_HEADER] = "1";
+  await cache.put(pageKey(req.url), stamped(res, extra, html));
   scheduleTrim(name, MAX_PAGES, MAX_AGE_MS);
   return "saved";
 }
@@ -630,6 +636,7 @@ function earlyCopy(saved, meta) {
   if (sentAt <= Math.max(lastWriteAt, meta.lastWriteAt || 0)) return null;
   if (saved.headers.get(ACCOUNT_HEADER) !== meta.account) return null;
   if (saved.headers.get(BUILD_HEADER) !== meta.build) return null;
+  if (saved.headers.get(PENDING_HEADER)) return null;
   return { saved, sentAt, age, account: meta.account };
 }
 

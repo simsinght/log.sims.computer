@@ -572,6 +572,62 @@ console.log("streamed redirects are never saved");
   check("a streamed redirect saved before: gone once the worker activates", !isEarly(res) && (await res!.text()) === "home v2");
 }
 
+// A home rendered while the account's Popfeed shelves were first being
+// read (src/app/page.tsx renders the marker; HomeFreshness refreshes the
+// page itself once): saved, never opened early, replaced by the next open.
+const PENDING_HOME = '<!DOCTYPE html><html><body><div id="tvlog-home-pending" hidden=""></div><main>home pending</main></body></html>';
+
+console.log("a home rendered while the account's sources were pending");
+{
+  const w = makeWorker();
+  w.setRespond(() => page(ACCT_A, PENDING_HOME));
+  const res = await w.navigate("/");
+  await w.settle();
+  check("it reaches the page as it came", (await res!.text()) === PENDING_HOME);
+  const pages = await w.caches.open(`tvlog-u-${ACCT_A}-pages`);
+  check("...and is saved (a real home: offline still has it)", (await (await pages.match(`${ORIGIN}/`))?.text()) === PENDING_HOME);
+  w.reset();
+  w.advance(1 * MIN);
+  w.setRespond(() => page(ACCT_A, "home v1"));
+  const next = await w.navigate("/");
+  await w.settle();
+  check("...but never opened early, even 1 minute on: the next open goes to the network", !isEarly(next) && w.fetched.length === 1, w.fetched);
+  check("...gets the real home", (await next!.text()) === "home v1");
+  w.reset();
+  w.advance(1 * MIN);
+  const third = await w.navigate("/");
+  await w.settle();
+  check("...which replaced the saved copy: it opens early again, no request", isEarly(third) && w.fetched.length === 0 && (await third!.text()) === "home v1", w.fetched);
+}
+{
+  // Behind an early copy, the background request finds a pending home:
+  // saved, the page told once to refresh in place (one request in all).
+  const w = await primed();
+  w.advance(10 * MIN);
+  w.setRespond(() => page(ACCT_A, PENDING_HOME));
+  await w.navigate("/", "c7");
+  await w.settle();
+  check("a pending home behind an early copy: one background request, the page told once", w.fetched.length === 1 && JSON.stringify(w.message({ type: "home-hello" }, "c7")) === '[{"type":"tvlog:home-fresh"}]', w.fetched);
+  check("...told only once", JSON.stringify(w.message({ type: "home-hello" }, "c7")) === "[]");
+  w.reset();
+  w.setRespond(() => page(ACCT_A, "home v2"));
+  const again = await w.navigate("/");
+  await w.settle();
+  check("...the next open is not that pending copy: the network", !isEarly(again) && w.fetched.length === 1 && (await again!.text()) === "home v2");
+}
+{
+  // Offline: the pending copy is still the offline home.
+  const w = makeWorker();
+  w.setRespond(() => page(ACCT_A, PENDING_HOME));
+  await w.navigate("/");
+  await w.settle();
+  w.reset();
+  w.setRespond(() => "fail");
+  const res = await w.navigate("/");
+  await w.settle();
+  check("offline: the saved pending home is served", (await res!.text()) === PENDING_HOME);
+}
+
 // --- own profile payload ---------------------------------------------------
 
 function rsc(acct: string | null, body: string, build = BUILD): Response {

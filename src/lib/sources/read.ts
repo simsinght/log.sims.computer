@@ -17,7 +17,11 @@
  * swallowed and counted. No timers, no polling. So the account's very
  * first page shows its tvlog records only; Popfeed's appear from the next
  * page view once the refresh has landed (a few hundred ms to a few seconds:
- * public listRecords of three collections).
+ * public listRecords of three collections). A refresh that changed the
+ * shelves drops the PDS path's listItem cache (else the next minute of PDS
+ * reads would merge the shelves from before it), and while the FIRST one
+ * runs for an account with Popfeed records (popfeedFirstSnapshotPending)
+ * the home shows Next up loading and refreshes itself once.
  *
  * TVLOG_POPFEED=off (config.ts popfeedReadOff): Popfeed is ignored
  * entirely; an account's stored snapshot is dropped on its next request.
@@ -42,6 +46,7 @@ import { singleton } from "../singleton.ts";
 import { popfeedReadOff } from "../config.ts";
 import { inRoot } from "../rootContext.ts";
 import { count } from "../metrics/counters.ts";
+import { invalidateListItems } from "../atproto/listItemCache.ts";
 import {
   POPFEED_REVIEW_COLLECTION,
   popfeedRatings,
@@ -155,6 +160,10 @@ const ST = singleton("__tvlogPopfeedSnapshots", () => ({
   running: 0,
   // With Popfeed off: accounts whose stored snapshot was dropped (this process).
   dropped: new Set<string>(),
+  // Accounts whose running refresh has already read a Popfeed record (cleared when it ends).
+  seen: new Set<string>(),
+  // Accounts whose last refresh failed (a success clears it; bounded).
+  failed: new Set<string>(),
 }));
 
 /** Installs the durable home of the snapshots (the appview store). */
@@ -272,6 +281,7 @@ async function keyed(agent: Agent, did: string, collection: string): Promise<Key
   for (let page = 0; page < MAX_PAGES; page++) {
     const res = await listRecords(agent, PUBLIC_REPO, { repo: did, collection, limit: 100, cursor });
     count("sources.popfeedPages");
+    if (res.records.length > 0) ST.seen.add(did);
     for (const r of res.records) out.push({ rkey: r.uri.split("/").pop() ?? "", value: r.value });
     cursor = res.cursor;
     if (!cursor || res.records.length === 0) break;
@@ -319,6 +329,7 @@ export async function refreshPopfeedSnapshot(agent: Agent, did: string): Promise
     keyed(agent, did, POPFEED_REVIEW_COLLECTION),
   ]);
   const snap = buildSnapshot(did, lists, items, reviews, Date.now());
+  const prev = live(did)?.snap ?? null;
   remember(did, { snap });
   try {
     ST.backend?.set(did, snap);
@@ -326,6 +337,9 @@ export async function refreshPopfeedSnapshot(agent: Agent, did: string): Promise
     // the durable copy is an optimisation; this process has it
   }
   count("sources.popfeedRefreshes");
+  // What the PDS path's 60 s listItem scan (../atproto/listItemCache.ts)
+  // merged is now out of date: dropped, so the next read merges this one.
+  if (!prev || JSON.stringify(prev.shows) !== JSON.stringify(snap.shows)) invalidateListItems(did);
   return snap;
 }
 
@@ -350,15 +364,38 @@ export function notePopfeedActivity(agent: Agent, did: string): void {
     void inRoot(async () => {
       try {
         await refreshPopfeedSnapshot(agent, did);
+        ST.failed.delete(did);
       } catch {
         count("sources.popfeedFailures");
+        if (ST.failed.size >= MAX_MEMORY) ST.failed.clear();
+        ST.failed.add(did);
       } finally {
         ST.inflight.delete(did);
+        ST.seen.delete(did);
         ST.running--;
       }
     });
   } catch {
     // never fail a request over this
+  }
+}
+
+/**
+ * Whether the account's FIRST snapshot is being built right now (a refresh
+ * running, none stored yet, the last one didn't fail) and something cheap
+ * says it has Popfeed records: the running refresh already read one, or
+ * `hasPopfeedHere()` (the caller's index: Popfeed logs, reviews or notes of
+ * the account's, ingested for everyone). The home then shows Next up as
+ * loading and refreshes itself once (src/components/HomeFreshness.tsx). An
+ * account with no Popfeed records is never pending once its refresh has
+ * read nothing. No network.
+ */
+export function popfeedFirstSnapshotPending(did: string, hasPopfeedHere: () => boolean): boolean {
+  try {
+    if (!popfeedReadOn() || !ST.inflight.has(did) || ST.failed.has(did) || popfeedSnapshot(did) !== null) return false;
+    return ST.seen.has(did) || hasPopfeedHere();
+  } catch {
+    return false;
   }
 }
 
@@ -372,6 +409,8 @@ export function resetSources(): void {
   ST.mem.clear();
   ST.inflight.clear();
   ST.dropped.clear();
+  ST.seen.clear();
+  ST.failed.clear();
   ST.running = 0;
   ST.backend = null;
 }

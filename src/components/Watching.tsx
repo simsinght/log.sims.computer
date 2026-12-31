@@ -100,6 +100,26 @@ const EMPTY_LINKS = { watchlist: "/watchlist", trakt: "/settings" } as const;
 // One quiet line under the Next up heading (wording and rules in
 // lib/homeEmpty): the Discover row above is where to find something, and
 // search is the floating button (header on desktop).
+/** How long Next up shows loading cards while the account's sources are first read (past the page's one refresh). */
+const PENDING_CARDS_MS = 9000;
+
+/** Next up's loading cards (as app/loading.tsx's), while the account's sources are first read. */
+function PendingCards() {
+  return (
+    <div aria-hidden className={`animate-pulse ${WATCHING_GRID_CLASS}`}>
+      {Array.from({ length: 4 }).map((_, i) => (
+        <div key={i} className="overflow-hidden rounded-lg border border-gray-800 bg-surface">
+          <div className="aspect-video w-full bg-raised" />
+          <div className="flex flex-col gap-2 p-3">
+            <div className="h-3.5 w-4/5 rounded bg-raised" />
+            <div className="h-3 w-3/5 rounded bg-raised" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function EmptyState({ parts }: { parts: EmptyPart[] }) {
   return (
     <p className="text-sm text-gray-500">
@@ -126,6 +146,7 @@ export default function Watching({
   recentCount,
   hasLogs,
   hasWatchlist,
+  sourcesPending = false,
   discover,
   friends,
 }: {
@@ -135,6 +156,11 @@ export default function Watching({
   // Any TV log at all / any TV show on the watchlist (lib/homeEmpty).
   hasLogs: boolean;
   hasWatchlist: boolean;
+  // The account's other sources (its Popfeed shelves) are still being read
+  // for the first time (src/lib/sources/read.ts popfeedFirstSnapshotPending):
+  // no cards yet shows the loading cards, then (if the page's one refresh
+  // didn't bring them) the plain status line, never the import pointer.
+  sourcesPending?: boolean;
   // The Discover row (server-rendered; null when there is nothing to show).
   discover?: ReactNode;
   // The Activity row (and the one-time Bluesky question), under
@@ -189,6 +215,13 @@ export default function Watching({
   }
 
   const visible = shows.filter((s) => !removed.has(s.tmdbId));
+  // Pending sources: the loading cards for a while, then the status line.
+  const [pendingWaited, setPendingWaited] = useState(false);
+  useEffect(() => {
+    if (!sourcesPending) return;
+    const t = setTimeout(() => setPendingWaited(true), PENDING_CARDS_MS);
+    return () => clearTimeout(t);
+  }, [sourcesPending]);
   // A card arriving (a watchlist add from Discover's season card, a bump)
   // eases in at its place and the others slide to theirs; one leaving lets
   // the rest slide up (lib/client/flipList; none under reduced motion).
@@ -213,11 +246,14 @@ export default function Watching({
               Next up
             </h2>
           )}
-          {visible.length === 0 ? (
+          {visible.length === 0 && sourcesPending && !pendingWaited ? (
+            <PendingCards />
+          ) : visible.length === 0 ? (
             <EmptyState
               parts={emptyLine({
                 kind: emptyKind(inProgressCount, recentCount),
-                hasLogs,
+                // Sources still coming: never "Import from Trakt".
+                hasLogs: hasLogs || sourcesPending,
                 hasWatchlist,
               })}
             />

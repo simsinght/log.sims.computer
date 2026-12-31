@@ -256,12 +256,15 @@ console.log("the home follows the bell: stamp, refresh rules");
   const bell = src("src/components/NotificationsBell.tsx");
   check("the bell asks on route change and on return to the foreground (no polling), and publishes", /\[onNotifications, pathname\]/.test(bell) && /visibilitychange/.test(bell) && /pageshow/.test(bell) && !/setInterval\(/.test(bell) && /publishNotifyState\(/.test(bell));
   const page = src("src/app/page.tsx");
-  check("the home reads the stamp before its rows and renders HomeFreshness with it", page.indexOf("notificationsStamp(session.did)") > 0 && page.indexOf("notificationsStamp(session.did)") < page.indexOf("friendsRowFor(session.did)") && /<HomeFreshness stamp=\{notifyStamp\} renderedAt=\{renderedAt\} \/>/.test(page));
+  check("the home reads the stamp before its rows and renders HomeFreshness with it", page.indexOf("notificationsStamp(session.did)") > 0 && page.indexOf("notificationsStamp(session.did)") < page.indexOf("friendsRowFor(session.did)") && /<HomeFreshness stamp=\{notifyStamp\} renderedAt=\{renderedAt\} sourcesPending=\{sourcesPending\} \/>/.test(page));
   const hf = src("src/components/HomeFreshness.tsx");
   check("HomeFreshness: router.refresh, guarded, only on a different stamp (also for a cached home shown again)", /router\.refresh\(\)/.test(hf) && /refreshWouldDisturb\(document\)/.test(hf) && /s\.stamp === p\.stamp/.test(hf) && /lastNotifyState\(\)/.test(hf));
   // The one other refresh (src/lib/client/homeAge.ts): on return to the
   // foreground, only for a home past HOME_REFRESH_MS; never polling.
-  check("…no pageshow, interval or retry timer; visibility only for a home past its age", !/pageshow|setInterval/.test(hf) && (hf.match(/setTimeout\(/g) ?? []).length === 1 && /homeIsStale\(/.test(hf) && (hf.match(/visibilitychange/g) ?? []).length === 2);
+  // Two one-shot timers: the mount-time look, and the pending-sources
+  // refresh (once per mounted page, SOURCES_PENDING_REFRESH_MS).
+  check("…no pageshow, interval or retry timer; visibility only for a home past its age", !/pageshow|setInterval/.test(hf) && (hf.match(/setTimeout\(/g) ?? []).length === 2 && /homeIsStale\(/.test(hf) && (hf.match(/visibilitychange/g) ?? []).length === 2);
+  check("…the pending-sources refresh fires once per mount (a ref, never reset)", /pendingFired\.current = true/.test(hf) && !/pendingFired\.current = false/.test(hf) && /if \(!sourcesPending \|\| pendingFired\.current\) return;/.test(hf));
   check("…only for a bell answer read after the page was rendered", /s\.at <= p\.renderedAt/.test(hf));
   const ps = openStore(":memory:");
   const plan = ps.explain(
