@@ -92,13 +92,15 @@ export default function HandleTypeahead({
   // Looking someone up (Find friends), not signing in: its own label and
   // placeholder, no "username" autofill, and no sign-in prewarm.
   search?: boolean;
-  // Sign-in screen: its own placeholder; `at` draws a muted "@" inside the
+  // Sign-in screen: `placeholder` is drawn over the empty field (handed
+  // whether the field has focus, so it can hold still then; the input's own
+  // placeholder attribute stays empty); `at` draws a muted "@" inside the
   // left edge (decorative: not part of the value; the caller drops a typed
-  // "@", and the login route drops one too); `trailing` sits in
-  // the field's box, positioned by itself (absolute to this wrapper), with
-  // room kept for one 44px button at the right; `describedBy` ids a line
-  // that explains the field.
-  placeholder?: string;
+  // "@", and the login route drops one too); `trailing` sits in the field's
+  // box, positioned by itself (absolute to this wrapper), with room kept for
+  // one 44px button at the right; `describedBy` ids words that explain the
+  // field.
+  placeholder?: (focused: boolean) => React.ReactNode;
   at?: boolean;
   trailing?: React.ReactNode;
   describedBy?: string;
@@ -190,11 +192,21 @@ export default function HandleTypeahead({
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
         readOnly={pending}
-        placeholder={placeholder ?? (search ? "Open a profile by handle" : "you.bsky.social")}
+        placeholder={placeholder ? undefined : search ? "Open a profile by handle" : "you.bsky.social"}
         className={`w-full rounded-xl read-only:opacity-60 border border-gray-800 bg-surface py-3.5 text-base text-foreground placeholder-gray-600 outline-none transition-colors focus:border-gray-600 ${
           at ? "pl-[2.375rem]" : "pl-4"
         } ${trailing ? "pr-12" : "pr-4"}`}
       />
+      {placeholder && !value && (
+        <span
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-y-0 flex min-w-0 items-center overflow-hidden whitespace-nowrap text-base text-gray-600 ${
+            at ? "left-[2.375rem]" : "left-4"
+          } ${trailing ? "right-12" : "right-4"} ${pending ? "opacity-60" : ""}`}
+        >
+          {placeholder(focused)}
+        </span>
+      )}
       {trailing}
       <ul
         id={listId}

@@ -10,7 +10,9 @@
  *    or spellcheck), the "Create an account" sheet and its provider list
  *    untouched, the error messages, and the (i) note placed by CSS alone
  *    (no getBoundingClientRect / viewport sums).
- *  - The design switches (?signin=, ?ph=): defaults and values.
+ *  - The placeholder's handles and the note's marks follow the "Create an
+ *    account" providers, in their order; the rotation starts on bsky.social
+ *    and holds still for focus, a hidden tab and reduced motion.
  * No network, no accounts. Run: node scripts/signin-field-check.ts
  */
 import "./app-loader.ts";
@@ -136,7 +138,7 @@ console.log("the sign-in page's source");
     check(`field: ${label}`, field.includes(needle));
   }
   check("field: the @ is decorative (aria-hidden, no pointer events)", /aria-hidden="true"[\s\S]{0,200}pointer-events-none[\s\S]{0,200}>\s*@\s*</.test(field));
-  check("form: the field shows the @ and drops a typed one", form.includes("\n                at\n") && form.includes('v.replace(/^\\s*@/, "")'));
+  check("form: the field shows the @ and drops a typed one", form.includes("\n              at\n") && form.includes('v.replace(/^\\s*@/, "")'));
   check("form: still GET /api/auth/login", form.includes('action="/api/auth/login"') && form.includes('method="get"'));
   check("form: Create an account still opens the provider sheet", form.includes("Create an account") && form.includes("<SignupSheet") && form.includes("signupProviderById(signupParam)"));
   for (const msg of ["Sign-in didn't complete. Try again.", "Couldn't find that account. Your DID or PDS URL works too.", "Enter your handle to sign in.", "closed: CLOSED_MESSAGE"]) {
@@ -146,29 +148,25 @@ console.log("the sign-in page's source");
   check("info: keeps the field's focus on a tap", info.includes("onMouseDown={(e) => e.preventDefault()}"));
   check("info: closes on Escape and an outside tap", info.includes('"Escape"') && info.includes('"pointerdown"'));
   check("info: placed by CSS (absolute to the field), no measuring", info.includes("absolute inset-x-0 top-full") && !/getBoundingClientRect|innerWidth|innerHeight|visualViewport/.test(info));
-  check("info: text only, no images", !/<img|<svg|Image/.test(info.replace(/InfoIcon/g, "")));
+  check("info: the providers' own marks, decorative, no new artwork", info.includes("<ProviderIcon") && info.includes('size="small"') && /aria-hidden="true"[^>]*>\s*\{SIGNUP_PROVIDERS\.map/.test(info) && !/<img|<svg|\.png|\.svg/.test(info));
+  check("info: names the providers from the same list", info.includes('SIGNUP_PROVIDERS.map((p) => p.name).join(", ")') && info.includes("or any atmosphere app.") && info.includes("Like you.bsky.social or your own domain."));
+  check("form: no design switches left", !/signinDesign|\?signin=|\?ph=|tvlog:signin|tvlog:ph/.test(form + field + info));
+  const sheet = read("src/components/SignupSheet.tsx");
+  check("sheet: still draws each provider's mark at its own size", sheet.includes("<ProviderIcon icon={p.icon} />"));
 }
 
-console.log("design switches (?signin=, ?ph=)");
+console.log("the rotating placeholder");
 {
-  const store = new Map<string, string>();
-  const g = globalThis as unknown as { window: unknown; sessionStorage: unknown };
-  g.sessionStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) };
-  const at = (search: string) => {
-    g.window = { location: { search } };
-  };
-  const { signinInfo, signinPlaceholder, SIGNIN_PLACEHOLDERS } = await import("../src/lib/client/signinDesign.ts");
-  at("");
-  check("defaults: the (i) and 'your handle'", signinInfo() === "info" && SIGNIN_PLACEHOLDERS[signinPlaceholder()] === "your handle");
-  at("?signin=line&ph=bsky");
-  check("?signin=line&ph=bsky", signinInfo() === "line" && SIGNIN_PLACEHOLDERS[signinPlaceholder()] === "name.bsky.social");
-  at("");
-  check("sticky for the tab", signinInfo() === "line" && signinPlaceholder() === "bsky");
-  at("?signin=info&ph=both");
-  check("?ph=both", signinInfo() === "info" && SIGNIN_PLACEHOLDERS[signinPlaceholder()] === "name.bsky.social or your domain");
-  at("?signin=zzz&ph=zzz");
-  check("anything else: the defaults", signinInfo() === "info" && signinPlaceholder() === "name");
-  check("no placeholder is a bsky.social handle by default", !SIGNIN_PLACEHOLDERS.name.includes("bsky"));
+  const { SIGNUP_PROVIDERS } = await import("../src/lib/signupProviders.ts");
+  const ph = await import("../src/app/login/placeholderHandles.ts");
+  const src = fs.readFileSync(new URL("../src/app/login/HandlePlaceholder.tsx", import.meta.url), "utf8");
+  check("the handles: you.<provider> in the providers' order", JSON.stringify(ph.PLACEHOLDER_HANDLES) === JSON.stringify(SIGNUP_PROVIDERS.map((p) => `you.${p.host}`)), ph.PLACEHOLDER_HANDLES);
+  check("starts on you.bsky.social (server render = first paint)", ph.PLACEHOLDER_HANDLES[0] === "you.bsky.social" && src.includes("useState(0)"));
+  check("the suffix stays: ' or your.domain'", ph.PLACEHOLDER_SUFFIX === " or your.domain");
+  check("holds still for focus, a hidden tab, reduced motion", src.includes("if (paused || still)") && src.includes("prefers-reduced-motion: reduce") && src.includes("visibilitychange"));
+  check("its timers are cleared", src.includes("clearInterval(timer)") && src.includes("clearTimeout(swap)"));
+  const field = fs.readFileSync(new URL("../src/components/HandleTypeahead.tsx", import.meta.url), "utf8");
+  check("shown only on an empty field, decorative", /placeholder && !value && \(\s*<span\s+aria-hidden="true"/.test(field));
 }
 
 if (failures) {

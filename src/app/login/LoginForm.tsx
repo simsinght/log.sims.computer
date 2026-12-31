@@ -19,14 +19,8 @@ import { Spinner } from "@/components/ui/Spinner";
 import { SignupSheet } from "@/components/SignupSheet";
 import { signupProviderById } from "@/lib/signupProviders";
 import { apiJson } from "@/lib/client/apiFetch";
-import {
-  SIGNIN_PLACEHOLDERS,
-  signinInfo,
-  signinPlaceholder,
-  type SigninInfo,
-  type SigninPlaceholder,
-} from "@/lib/client/signinDesign";
-import { AccountsInfo, AccountsInfoText } from "./AccountsInfo";
+import { ACCOUNTS_INFO_ID, AccountsInfo } from "./AccountsInfo";
+import { HandlePlaceholder } from "./HandlePlaceholder";
 
 // One quiet line each. "resolve" says a DID or PDS URL works too (a
 // brand-new PDS handle may not resolve yet).
@@ -265,14 +259,7 @@ export default function LoginForm({ passwordKey }: { passwordKey: string | null 
     return () => clearTimeout(timer);
   }, [pending]);
 
-  // Which accounts work (src/lib/client/signinDesign.ts: ?signin= and ?ph=,
-  // read after mount, as they live in the URL and the tab).
-  const [infoStyle, setInfoStyle] = useState<SigninInfo>("info");
-  const [phStyle, setPhStyle] = useState<SigninPlaceholder>("name");
-  useEffect(() => {
-    setInfoStyle(signinInfo());
-    setPhStyle(signinPlaceholder());
-  }, []);
+  // The (i) in the field: which accounts sign in.
   const [infoOpen, setInfoOpen] = useState(false);
 
   const visibleHeight = useVisibleHeight();
@@ -404,34 +391,24 @@ export default function LoginForm({ passwordKey }: { passwordKey: string | null 
             className="flex flex-col gap-3"
           >
             {next && <input type="hidden" name="next" value={next} />}
-            <div>
-              <HandleTypeahead
-                value={oauthHandle}
-                onChange={(v) => {
-                  // The field already shows an "@": one typed or pasted
-                  // before the handle is dropped (the login route drops it
-                  // too, for anything that gets past this).
-                  setOauthHandle(v.replace(/^\s*@/, ""));
-                  // Typing brings suggestions, which take the same place.
-                  setInfoOpen(false);
-                }}
-                onPick={signInAs}
-                pending={pending}
-                at
-                placeholder={SIGNIN_PLACEHOLDERS[phStyle]}
-                describedBy={infoStyle === "line" ? "signin-line" : undefined}
-                trailing={
-                  infoStyle === "info" ? (
-                    <AccountsInfo open={infoOpen} onOpenChange={setInfoOpen} />
-                  ) : undefined
-                }
-              />
-              {infoStyle === "line" && (
-                <p id="signin-line" className="mt-2 px-1 text-[13px] leading-snug text-gray-500">
-                  <AccountsInfoText />
-                </p>
-              )}
-            </div>
+            <HandleTypeahead
+              value={oauthHandle}
+              onChange={(v) => {
+                // The field already shows an "@": one typed or pasted
+                // before the handle is dropped (the login route drops it
+                // too, for anything that gets past this).
+                setOauthHandle(v.replace(/^\s*@/, ""));
+                // Typing brings suggestions, which take the same place.
+                setInfoOpen(false);
+              }}
+              onPick={signInAs}
+              pending={pending}
+              at
+              placeholder={(focused) => <HandlePlaceholder paused={focused} />}
+              // Screen readers get the note's words with the field, open or not.
+              describedBy={ACCOUNTS_INFO_ID}
+              trailing={<AccountsInfo open={infoOpen} onOpenChange={setInfoOpen} />}
+            />
             {message && !pending && (
               <p
                 role={isNotice ? "status" : "alert"}

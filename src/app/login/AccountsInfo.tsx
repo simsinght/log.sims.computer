@@ -2,19 +2,15 @@
 
 import { useEffect, useRef } from "react";
 import { InfoIcon } from "@/components/ui/icons/InfoIcon";
+import { ProviderIcon } from "@/components/ProviderIcon";
+import { SIGNUP_PROVIDERS } from "@/lib/signupProviders";
 
 export const ACCOUNTS_INFO_ID = "signin-info";
 
-/** Which accounts sign in: the same words for the (i) note and the line. */
-export function AccountsInfoText() {
-  return (
-    <>
-      Bluesky, Blacksky or any atmosphere account.
-      <br />
-      Like name.bsky.social or your own domain.
-    </>
-  );
-}
+// "Bluesky, Blacksky, Eurosky": the "Create an account" providers, in its
+// order, the same ones whose marks the note shows and whose handles the
+// field's placeholder rotates through (./HandlePlaceholder).
+const PROVIDER_NAMES = SIGNUP_PROVIDERS.map((p) => p.name).join(", ");
 
 /**
  * The (i) inside the handle field's right edge and the note it opens under
@@ -75,7 +71,14 @@ export function AccountsInfo({
         hidden={!open}
         className="absolute inset-x-0 top-full z-30 mt-2 rounded-xl bg-sheet px-4 py-3 text-[13px] leading-snug text-gray-300 shadow-lg ring-1 ring-white/10"
       >
-        <AccountsInfoText />
+        <span aria-hidden="true" className="mb-2 flex gap-1.5">
+          {SIGNUP_PROVIDERS.map((p) => (
+            <ProviderIcon key={p.id} icon={p.icon} size="small" />
+          ))}
+        </span>
+        {PROVIDER_NAMES} or any atmosphere app.
+        <br />
+        Like you.bsky.social or your own domain.
       </div>
     </>
   );
