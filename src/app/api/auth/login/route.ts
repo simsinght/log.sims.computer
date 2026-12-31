@@ -15,6 +15,7 @@ import { NEXT_COOKIE, UPGRADE_COOKIE, loginErrorPath, safeNextPath } from "@/lib
 import { tiers } from "@/lib/tiers/server";
 import { isProduction } from "@/lib/config";
 import { oauthErrorFields } from "@/lib/atproto/oauthErrorReason";
+import { signInIdentifier } from "@/lib/signInIdentifier";
 
 export const runtime = "nodejs";
 
@@ -132,18 +133,20 @@ function identifierShape(identifier: string): "did" | "url" | "handle" {
   return "handle";
 }
 
-// Accepts a handle (you.bsky.social / sim.pds.sims.computer), a DID
+// Accepts a handle (you.bsky.social / sim.pds.sims.computer, with or
+// without a leading "@"), a DID
 // (did:plc:… / did:web:…), or a PDS/entryway URL (https://pds.sims.computer).
 // The oauth client's authorize() resolves all three shapes itself.
 async function startLogin(identifier: string | null, next: string | null, basicOnly = false) {
   // The host this sign-in started on: its own OAuth client (client_id and
   // redirect URI on this origin), so the callback lands back here.
   const origin = await requestOrigin();
-  if (!identifier || !identifier.trim()) {
+  // Trimmed, one leading "@" dropped (@/lib/signInIdentifier).
+  const value = signInIdentifier(identifier);
+  if (!value) {
     return loginError("missing", origin, next);
   }
 
-  const value = identifier.trim();
   try {
     // Latency: identity first (one cached resolution, shared with authorize),
     // then the settings read, the guest check and the OAuth server metadata
