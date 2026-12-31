@@ -572,6 +572,25 @@ console.log("Popfeed-only accounts: Next up ranks by their dated Popfeed logs");
   }
 }
 
+console.log("Popfeed-only accounts: gaps in Popfeed's ticks go on from the highest");
+{
+  const { setUp, home, cards, P5 } = PF;
+  const LIST_ITEM = (await import("../src/lib/lists.ts")).LIST_ITEM_COLLECTION;
+  const D = "did:plc:pfgapsaaaaaaaaaaaaaaaaaa";
+  for (const path of ["index", "pds"] as const) {
+    const st = setUp(D, P5, true);
+    // tvlog's own item for another show, with a gap of its own: tvlog's rule (fill it).
+    st.applyUpsert(D, LIST_ITEM, "503", "c503", "repo", { $type: LIST_ITEM, creativeWorkType: "tv_show", identifiers: { tmdbId: "503" }, listType: "currently_watching_tv_shows", title: "Show 503", addedAt: "2025-01-01T00:00:00.000Z", watchedEpisodes: [[1, 1], [1, 2], [1, 3], [1, 5]].map(([s, e]) => ({ seasonNumber: s, episodeNumber: e })) });
+    const r = await home(D, st, path);
+    const got = cards(r).split(",");
+    check(`${path}: 5 (gaps in ticks): the episode after the highest tick (S1E9, not the gap S1E4)`, got.includes("501:S1E9") && !got.includes("501:S1E4"), got);
+    check(`${path}: 5: a show ticked without gaps goes on as before`, got.includes("502:S1E5"), got);
+    // (The PDS path reads tvlog's own items from the repo, empty here.)
+    if (path === "index") check(`${path}: tvlog's own item keeps tvlog's rule: its gap first (S1E4)`, got.includes("503:S1E4"), got);
+    st.close();
+  }
+}
+
 console.log("a tvlog-only account: the recency read and Next up unchanged");
 {
   const { readers, withPopfeed, G, T, agentFor, routingFor } = PF;

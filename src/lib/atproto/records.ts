@@ -544,6 +544,10 @@ export interface CurrentlyWatchingItem {
   // "Bump next" on a watchlist show (the item's `nextUpBumpedAt`, ms): Next
   // up's first group, most recently bumped first (src/lib/watchingRank.ts).
   nextUpBumpedMs?: number;
+  // The show's item is another app's (its Popfeed shelf item: cid "", never
+  // written; src/lib/sources). Its ticks are read as "watched up to the
+  // highest one" for the next episode (src/lib/watching.ts computeNext).
+  fromSource?: true;
 }
 
 /**
@@ -566,6 +570,11 @@ export function nextUpBumpedMs(value: Record<string, unknown>): number | undefin
   const v = value.nextUpBumpedAt;
   const ms = typeof v === "string" ? Date.parse(v) : NaN;
   return Number.isFinite(ms) ? ms : undefined;
+}
+
+/** An item read from another source (its cid is "": never written; src/lib/sources). */
+function sourceFlag(cid: string | undefined): { fromSource?: true } {
+  return cid === "" ? { fromSource: true } : {};
 }
 
 /** The shown-in-Next-up flags of a shelf item, for the item shapes below. */
@@ -659,11 +668,11 @@ export type WatchlistAdd = CurrentlyWatchingItem & { addedMs: number };
  * the bump is exempt from the window. Pure.
  */
 export function toRecentWatchlistAdds(
-  items: { value: Record<string, unknown> }[],
+  items: { value: Record<string, unknown>; cid?: string }[],
   sinceMs: number,
 ): WatchlistAdd[] {
   const out: WatchlistAdd[] = [];
-  for (const { value } of items) {
+  for (const { value, cid } of items) {
     if (value.listType !== WATCHLIST_LIST_TYPE || !isTvShowItem(value)) continue;
     const addedMs = typeof value.addedAt === "string" ? Date.parse(value.addedAt) : NaN;
     const bumped = nextUpBumpedMs(value) !== undefined;
@@ -682,6 +691,7 @@ export function toRecentWatchlistAdds(
       addedMs: Number.isFinite(addedMs) ? addedMs : 0,
       watchedEpisodes: watchedEpisodesOf(value).map((e) => ({ seasonNumber: e.seasonNumber, episodeNumber: e.episodeNumber })),
       ...nextUpFlags(value),
+      ...sourceFlag(cid),
     });
   }
   return out;
@@ -689,10 +699,10 @@ export function toRecentWatchlistAdds(
 
 /** listCurrentlyWatching's result from listItem values in listRecords order (pure). */
 export function toCurrentlyWatching(
-  items: { value: Record<string, unknown> }[],
+  items: { value: Record<string, unknown>; cid?: string }[],
 ): CurrentlyWatchingItem[] {
   const out: CurrentlyWatchingItem[] = [];
-  for (const { value } of items) {
+  for (const { value, cid } of items) {
     if (!isInProgressItem(value)) continue;
 
     const identifiers = value.identifiers as
@@ -718,6 +728,7 @@ export function toCurrentlyWatching(
       addedAt: typeof value.addedAt === "string" ? value.addedAt : "",
       watchedEpisodes,
       ...nextUpFlags(value),
+      ...sourceFlag(cid),
     });
   }
   return out;

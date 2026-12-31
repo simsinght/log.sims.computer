@@ -20,6 +20,7 @@ import {
 } from "@/lib/tmdb";
 import {
   earliestWatched,
+  latestWatched,
   pickNextEpisode,
   pickUpcomingEpisode,
   seasonCountCovered,
@@ -113,7 +114,10 @@ export const WATCHING_PDS_PAGES = 2;
 
 // The show's next episode under the shared rule in ./nextEpisode (first
 // unwatched aired episode after the earliest watched one; gaps are filled
-// before moving past them). Seasons are fetched in order from the earliest
+// before moving past them). A show whose item is another app's (Popfeed's
+// ticks, `fromSource`) goes on from its HIGHEST ticked episode instead:
+// people tick there what they remember, so a gap is rarely an episode
+// skipped on purpose. Seasons are fetched in order from the earliest
 // watched season and the walk stops at the first season holding a pick, so a
 // typical show costs one season fetch; seasons whose every episode is already
 // watched are skipped without a fetch. null means caught up (or no real
@@ -136,8 +140,13 @@ async function computeNext(
 } | null> {
   // Never watched (a watchlist add): an imaginary S1E0 as the start, so the
   // shared walk picks S1E1 (the first aired episode of season 1).
+  const latest = item.fromSource ? latestWatched(item.watchedEpisodes) : null;
   const watched =
-    fromScratch && item.watchedEpisodes.length === 0 ? [{ seasonNumber: 1, episodeNumber: 0 }] : item.watchedEpisodes;
+    fromScratch && item.watchedEpisodes.length === 0
+      ? [{ seasonNumber: 1, episodeNumber: 0 }]
+      : latest
+        ? [latest]
+        : item.watchedEpisodes;
   const start = earliestWatched(watched);
   if (!start) return null;
 

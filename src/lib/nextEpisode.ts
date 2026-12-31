@@ -49,6 +49,16 @@ export function earliestWatched(watched: EpisodeRef[]): EpisodeRef | null {
   return earliest;
 }
 
+/** The latest real (season >= 1) watched episode, or null (none, or only specials). */
+export function latestWatched(watched: EpisodeRef[]): EpisodeRef | null {
+  let latest: EpisodeRef | null = null;
+  for (const e of watched) {
+    if (e.seasonNumber < 1) continue;
+    if (!latest || compare(e, latest) > 0) latest = e;
+  }
+  return latest;
+}
+
 /**
  * `seasons` may be any subset of the show's seasons (in any order), as long as
  * every season left out has no unwatched aired episode after the earliest

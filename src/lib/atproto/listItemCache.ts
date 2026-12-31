@@ -33,7 +33,8 @@ import { WATCHED_LIST_TYPE, WATCHING_LIST_TYPE, WATCHLIST_LIST_TYPE } from "../l
 const LIST_ITEMS_TTL_MS = 60 * 1000;
 const LIST_ITEMS_MAX_ACCOUNTS = 50;
 
-export type SlimItem = { value: Record<string, unknown> };
+// cid only when "": an item read from another source (src/lib/sources), never written.
+export type SlimItem = { value: Record<string, unknown>; cid?: "" };
 
 interface ListItemsState {
   gen: number;
@@ -49,7 +50,12 @@ function listItemsKey(did: string): string {
 
 const CACHED_LIST_TYPES = new Set([WATCHLIST_LIST_TYPE, WATCHING_LIST_TYPE]);
 
-function slimListItem(value: Record<string, unknown>): SlimItem | null {
+function slimListItem(value: Record<string, unknown>, cid?: string): SlimItem | null {
+  const slim = slimValue(value);
+  return slim && cid === "" ? { ...slim, cid: "" } : slim;
+}
+
+function slimValue(value: Record<string, unknown>): SlimItem | null {
   // Watched Shows: only which show it is, for the home's Discover row to
   // leave out (records.shelvedTvIds). The two readers above skip it.
   if (value.listType === WATCHED_LIST_TYPE) {
@@ -79,7 +85,7 @@ function slimListItem(value: Record<string, unknown>): SlimItem | null {
 
 export async function readListItemsCached(
   did: string,
-  scan: () => Promise<{ value: Record<string, unknown> }[]>,
+  scan: () => Promise<{ value: Record<string, unknown>; cid?: string }[]>,
 ): Promise<SlimItem[]> {
   const key = listItemsKey(did);
   let st = listItemsCache.get(key);
@@ -102,7 +108,7 @@ export async function readListItemsCached(
   const promise = scan()
     .then((records) => {
       const items = records
-        .map((r) => slimListItem(r.value))
+        .map((r) => slimListItem(r.value, r.cid))
         .filter((r): r is SlimItem => r !== null);
       // A write since this scan started may or may not be in it: don't keep it.
       if (state.gen === gen) state.value = { at: started, items };
