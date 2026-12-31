@@ -37,6 +37,8 @@ import { WATCHED_BY_ENABLED } from "@/lib/notesHere";
 import { getShowWatchState } from "@/lib/showState";
 import { getShowDiaryWatches } from "@/lib/showNotes";
 import { firstWatchedAt } from "@/lib/watchIndex";
+import { seasonFinishes, showHasEnded, type Finishes } from "@/lib/seasonFinish";
+import FinishedDate from "@/components/FinishedDate";
 import {
   SHOW_PERSON_PARAM,
   parseRouteInt,
@@ -54,10 +56,9 @@ import { Page } from "@/components/ui/Page";
 import { sectionHeading } from "@/components/ui/headings";
 import PosterLightbox from "@/components/PosterLightbox";
 import RatingButton from "@/components/RatingButton";
-import { airedEpisodeCounts, airedSeasonNumbers, airedWatchedPercent, showProgress, type ShowProgress } from "@/lib/showLog";
+import { airedEpisodeCounts, airedSeasonNumbers, airedWatchedPercent, showProgress } from "@/lib/showLog";
 import { HERO_CONTROL_GAPS } from "@/components/showHero";
-import { EyeIcon } from "@/components/ui/icons/EyeIcon";
-import { WatchedEye } from "@/components/WatchedMarkers";
+import ShowYearLine from "@/components/ShowYearLine";
 import { pickShowLogo, pickTextlessPoster, type ShowLogo, type TextlessPoster } from "@/lib/showLogo";
 import ShowTitleLogo from "@/components/ShowTitleLogo";
 import { ratingFor } from "@/lib/ratingState";
@@ -177,46 +178,6 @@ async function heroArt(
 }
 
 
-/**
- * The year line's text: year · genres · status. It may wrap, but each dot
- * stays at the end of the part before it ("2005 · Animation ·" /
- * "Action & Adventure ·"), and the status holds to the last part (the eye
- * is never alone on a line).
- */
-function YearLine({
-  year,
-  genres,
-  progress,
-}: {
-  year: string | null;
-  genres: string[];
-  progress: ShowProgress | null;
-}) {
-  const parts = [year, ...genres].filter((p): p is string => Boolean(p));
-  if (parts.length === 0 && !progress) return null;
-  const last = parts.length - 1;
-  return (
-    <>
-      {parts.map((part, i) => (
-        <span key={i}>
-          <span className="whitespace-nowrap">
-            {part}
-            {i < last && " ·"}
-            {i === last && progress && (
-              <>
-                {" · "}
-                <ProgressMark progress={progress} />
-              </>
-            )}
-          </span>
-          {i < last && " "}
-        </span>
-      ))}
-      {parts.length === 0 && progress && <ProgressMark progress={progress} />}
-    </>
-  );
-}
-
 /** The logo header's two images, or null unless the show has both. */
 async function logoHeader(show: {
   tmdbId: number;
@@ -226,28 +187,6 @@ async function logoHeader(show: {
   return logo && poster ? { logo, poster } : null;
 }
 
-
-/** The year line's status: an eye, with the percentage while watching. */
-function ProgressMark({ progress }: { progress: ShowProgress }) {
-  if (progress.kind === "watched") {
-    return (
-      <span className="inline-flex align-[-2px]">
-        <WatchedEye className="h-[18px] w-[18px]" />
-      </span>
-    );
-  }
-  const { percent } = progress;
-  return (
-    <span
-      role="img"
-      aria-label={percent === null ? "Watching" : `Watching, ${percent}% watched`}
-      className="inline-flex items-center gap-1 align-[-2px]"
-    >
-      <EyeIcon className="h-[18px] w-[18px]" />
-      {percent !== null && <span className="tabular-nums">{percent}%</span>}
-    </span>
-  );
-}
 
 export default async function ShowPage({
   params,
@@ -428,14 +367,28 @@ export default async function ShowPage({
   // every aired regular episode logged: `done`) is the eye alone, in the
   // green of WatchedEye (src/components/WatchedMarkers.tsx). Neither: nothing.
   const progress = showProgress(listState, done, airedWatchedPercent(show, state.watched, todayIso()));
+  // When you finished each season and the show (src/lib/seasonFinish.ts),
+  // from the diary read above (no other read), streamed in after the page:
+  // the season rows' "Finished Oct 22, 2021", and after the year line's eye
+  // once every aired episode is logged and TMDB says the show has ended.
+  // Your own diary only, signed in (the rows' eyes are yours too).
+  const aired = airedEpisodeCounts(show, todayIso());
+  const finishes: Promise<Finishes> | undefined = state.signedIn
+    ? diary.then((ws) => seasonFinishes(ws, aired))
+    : undefined;
+  const showFinished =
+    done && showHasEnded(show.status) ? (
+      <FinishedDate finishes={finishes} lead=" " prefix="Finished " />
+    ) : null;
   const tagline = showTagline(show.tagline, show.title, show.overview);
   // The year and TMDB's genres (from the show detail already fetched: no
   // extra request), then the status: "2023 · Crime · Drama · [eye] 43%".
   const yearLine = (
-    <YearLine
+    <ShowYearLine
       year={show.year}
       genres={yearLineGenres(show.genres)}
       progress={progress}
+      finished={showFinished}
     />
   );
 
@@ -728,7 +681,8 @@ export default async function ShowPage({
                 listedSeasons.map((s) => [s.seasonNumber, tmdbImageUrl(s.posterPath, "w342") ?? show.posterUrl]),
               )}
               watched={state.watched}
-              aired={airedEpisodeCounts(show, todayIso())}
+              aired={aired}
+              finishes={finishes}
             />
           ))}
 

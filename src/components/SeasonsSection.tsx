@@ -10,6 +10,8 @@ import { seasonHref } from "@/lib/routes";
 import { seasonWatchedCounts, seasonCountLine } from "@/lib/seasonCounts";
 import type { TmdbSeasonSummary } from "@/lib/tmdb";
 import type { EpisodeRef } from "@/lib/nextEpisode";
+import FinishedDate from "@/components/FinishedDate";
+import type { Finishes } from "@/lib/seasonFinish";
 
 export type SeasonsView = "row" | "list";
 
@@ -42,6 +44,7 @@ export default function SeasonsSection({
   rowPosters,
   watched,
   aired,
+  finishes,
 }: {
   // "Seasons", "5 Seasons", "More" (drawn in the section-heading caps).
   heading: string;
@@ -51,6 +54,8 @@ export default function SeasonsSection({
   watched: EpisodeRef[];
   // Aired episodes per season number; a season missing: its episodeCount.
   aired: Record<number, number>;
+  // The account's own finish dates (absent signed out).
+  finishes?: Promise<Finishes>;
 }) {
   const [view, setViewState] = useState<SeasonsView>("row");
   useLayoutEffect(() => {
@@ -85,7 +90,7 @@ export default function SeasonsSection({
               watchedCount={counts.get(season.seasonNumber) ?? 0}
               episodeCount={aired[season.seasonNumber] ?? season.episodeCount}
               shownTotal={season.episodeCount}
-              word
+              word={<FinishedDate finishes={finishes} season={season.seasonNumber} fallback="Watched" />}
             />
           </span>
         </span>
@@ -117,7 +122,7 @@ export default function SeasonsSection({
       {view === "row" ? (
         <PosterRow items={items} labelledBy={headingId} eager={4} sizes={SEASON_CARD_SIZES} />
       ) : (
-        <SeasonList tmdbId={tmdbId} seasons={seasons} watched={watched} aired={aired} />
+        <SeasonList tmdbId={tmdbId} seasons={seasons} watched={watched} aired={aired} finishes={finishes} />
       )}
     </section>
   );

@@ -6,6 +6,8 @@ import type { EpisodeRef } from "@/lib/nextEpisode";
 import { ChevronRightIcon } from "@/components/ui/icons/ChevronRightIcon";
 import { Poster, THUMB_POSTER_BOX } from "@/components/ui/Poster";
 import { seasonCountLine, seasonWatchedCounts } from "@/lib/seasonCounts";
+import FinishedDate from "@/components/FinishedDate";
+import type { Finishes } from "@/lib/seasonFinish";
 
 /**
  * The show page's seasons as a list (its "dropdown" view; the default is the
@@ -14,25 +16,36 @@ import { seasonCountLine, seasonWatchedCounts } from "@/lib/seasonCounts";
  * progress counts against the season's aired episodes (`aired`, from
  * airedEpisodeCounts in src/lib/showLog.ts), so a season still airing reads
  * "Watched" once every aired episode is logged, as its own page does; the
- * row's "10 episodes" stays TMDB's full count.
+ * row's "10 episodes" stays TMDB's full count. A watched season's second
+ * line ends with when you finished it ("2015 · 10 episodes · Finished
+ * Oct 22, 2021", src/lib/seasonFinish.ts; streamed in, nothing when unknown),
+ * the date on a line of its own when the row is too narrow for both.
  */
 export default function SeasonList({
   tmdbId,
   seasons,
   watched,
   aired,
+  finishes,
 }: {
   tmdbId: number;
   seasons: TmdbSeasonSummary[];
   watched: EpisodeRef[];
   // Aired episodes per season number; a season missing: its episodeCount.
   aired: Record<number, number>;
+  // The account's own finish dates (absent signed out).
+  finishes?: Promise<Finishes>;
 }) {
   const watchedCounts = seasonWatchedCounts(watched);
 
   return (
     <ul className="divide-y divide-gray-800/70">
-      {seasons.map((season) => (
+      {seasons.map((season) => {
+        const watchedCount = watchedCounts.get(season.seasonNumber) ?? 0;
+        const episodeCount = aired[season.seasonNumber] ?? season.episodeCount;
+        const line = seasonCountLine(season);
+        const done = episodeCount > 0 && watchedCount >= episodeCount;
+        return (
         <li key={season.seasonNumber}>
           <Link
             href={seasonHref(tmdbId, season.seasonNumber)}
@@ -45,18 +58,27 @@ export default function SeasonList({
                 {season.name}
               </span>
               <span className="block text-sm text-gray-500">
-                {seasonCountLine(season)}
+                {line}
+                {done && (
+                  <FinishedDate
+                    finishes={finishes}
+                    season={season.seasonNumber}
+                    lead={line ? "\u00a0· " : ""}
+                    prefix="Finished "
+                  />
+                )}
               </span>
             </span>
             <SeasonProgress
-              watchedCount={watchedCounts.get(season.seasonNumber) ?? 0}
-              episodeCount={aired[season.seasonNumber] ?? season.episodeCount}
+              watchedCount={watchedCount}
+              episodeCount={episodeCount}
               shownTotal={season.episodeCount}
             />
             <ChevronRightIcon className="h-4 w-4 shrink-0 text-gray-600" />
           </Link>
         </li>
-      ))}
+        );
+      })}
     </ul>
   );
 }

@@ -35,8 +35,9 @@ export function SeasonProgress({
   // still airing (aired fewer than shown) keeps "2 of 5 watched".
   shownTotal?: number;
   // The eye with a grey "Watched" after it (the show page's season poster
-  // cards, where the eye alone under the caption looked stranded).
-  word?: boolean;
+  // cards, where the eye alone under the caption looked stranded), or with
+  // this in its place (the cards' finish date).
+  word?: boolean | React.ReactNode;
 }) {
   if (episodeCount <= 0 || watchedCount <= 0) return null;
   if (watchedCount >= episodeCount) {
@@ -44,7 +45,7 @@ export function SeasonProgress({
     return (
       <span className="flex shrink-0 items-center gap-1 text-xs text-gray-400">
         <WatchedEye className="h-4 w-4" />
-        Watched
+        {word === true ? "Watched" : word}
       </span>
     );
   }
