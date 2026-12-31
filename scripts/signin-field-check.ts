@@ -8,11 +8,10 @@
  *  - The page's source keeps what it had: the iOS-safe field (16px text,
  *    inputMode email, autocomplete username, no autocapitalize, autocorrect
  *    or spellcheck), the "Create an account" sheet and its provider list
- *    untouched, the error messages, and the (i) note placed by CSS alone
- *    (no getBoundingClientRect / viewport sums).
- *  - The placeholder's handles and the note's marks follow the "Create an
- *    account" providers, in their order; the rotation starts on bsky.social
- *    and holds still for focus, a hidden tab and reduced motion.
+ *    untouched, and the error messages.
+ *  - The placeholder's handles follow the "Create an account" providers, in
+ *    their order; the rotation starts on bsky.social and holds still for
+ *    focus, a hidden tab and reduced motion.
  * No network, no accounts. Run: node scripts/signin-field-check.ts
  */
 import "./app-loader.ts";
@@ -125,7 +124,6 @@ console.log("the sign-in page's source");
   const read = (p: string) => fs.readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
   const field = read("src/components/HandleTypeahead.tsx");
   const form = read("src/app/login/LoginForm.tsx");
-  const info = read("src/app/login/AccountsInfo.tsx");
   for (const [label, needle] of [
     ["inputMode email", 'inputMode="email"'],
     ["autocomplete username", 'autoComplete={search ? "off" : "username"}'],
@@ -144,15 +142,9 @@ console.log("the sign-in page's source");
   for (const msg of ["Sign-in didn't complete. Try again.", "Couldn't find that account. Your DID or PDS URL works too.", "Enter your handle to sign in.", "closed: CLOSED_MESSAGE"]) {
     check(`form: error message kept: ${msg}`, form.includes(msg));
   }
-  check("info: a button with aria-expanded and aria-controls", /aria-expanded=\{open\}/.test(info) && /aria-controls=\{ACCOUNTS_INFO_ID\}/.test(info));
-  check("info: keeps the field's focus on a tap", info.includes("onMouseDown={(e) => e.preventDefault()}"));
-  check("info: closes on Escape and an outside tap", info.includes('"Escape"') && info.includes('"pointerdown"'));
-  check("info: placed by CSS (absolute to the field), no measuring", info.includes("absolute inset-x-0 top-full") && !/getBoundingClientRect|innerWidth|innerHeight|visualViewport/.test(info));
-  check("info: the providers' own marks, decorative, no new artwork", info.includes("<ProviderIcon") && info.includes('size="small"') && /aria-hidden="true"[^>]*>\s*\{SIGNUP_PROVIDERS\.map/.test(info) && !/<img|<svg|\.png|\.svg/.test(info));
-  check("info: names the providers from the same list", info.includes('SIGNUP_PROVIDERS.map((p) => p.name).join(", ")') && info.includes("or any atmosphere app.") && info.includes("Like you.bsky.social or your own domain."));
-  check("form: no design switches left", !/signinDesign|\?signin=|\?ph=|tvlog:signin|tvlog:ph/.test(form + field + info));
+  check("form: no (i) note in the field", !fs.existsSync(new URL("../src/app/login/AccountsInfo.tsx", import.meta.url)) && !/AccountsInfo|trailing=/.test(form) && !/trailing|pr-12/.test(field));
   const sheet = read("src/components/SignupSheet.tsx");
-  check("sheet: still draws each provider's mark at its own size", sheet.includes("<ProviderIcon icon={p.icon} />"));
+  check("sheet: still draws each provider's mark", sheet.includes("<ProviderIcon icon={p.icon} />"));
 }
 
 console.log("the rotating placeholder");

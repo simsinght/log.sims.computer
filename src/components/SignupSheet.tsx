@@ -10,11 +10,13 @@ import {
   SIGNUP_PROVIDERS,
   signupStartPath,
   type SignupProvider,
+  type SignupProviderIcon,
 } from "@/lib/signupProviders";
-import { ProviderIcon } from "@/components/ProviderIcon";
 
 const DRAG_START_PX = 8;
 
+// The provider's mark, one size and corner for all rows. Decorative: the
+// name is beside it.
 // The row's radio mark: a filled white circle with a dark check when
 // chosen, an empty grey ring otherwise (the filter sheet's small tick was
 // too hard to see here).
@@ -28,6 +30,15 @@ function RadioMark({ on }: { on: boolean }) {
   );
 }
 
+function ProviderIcon({ icon }: { icon: SignupProviderIcon }) {
+  const box = "flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-[10px] ring-1 ring-inset ring-white/10";
+  return (
+    <span aria-hidden="true" className={`${box} ${icon.tile === "light" ? "bg-gray-100 p-2" : ""}`}>
+      {/* eslint-disable-next-line @next/next/no-img-element -- a small local static file */}
+      <img src={icon.src} alt="" width={44} height={44} className="h-full w-full object-contain" />
+    </span>
+  );
+}
 const DISMISS_PX = 90;
 
 /**
