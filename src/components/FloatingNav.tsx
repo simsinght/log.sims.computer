@@ -1,7 +1,8 @@
 "use client";
 
 import { NAV_TUCKED_ATTR } from "@/lib/client/tuckNav";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { bottomLift } from "@/lib/client/bottomLift";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useOpenSearch } from "@/components/SearchOverlay";
@@ -128,13 +129,74 @@ export function useTucked(onScroll: boolean): boolean {
   return typing || scrolledAway || asked;
 }
 
+/**
+ * The lift (src/lib/client/bottomLift.ts) that keeps the stack on screen when
+ * the installed iPhone app comes back from an external link's Safari sheet
+ * with a layout viewport taller than the screen. Measured from a fixed
+ * bottom:0 probe on every event that can change or reveal it (scroll,
+ * resizes, the visual viewport, coming back to the foreground), so it heals
+ * itself; 0 everywhere else.
+ */
+function useBottomLift(probe: RefObject<HTMLDivElement | null>): number {
+  const [lift, setLift] = useState(0);
+  useEffect(() => {
+    let frame = 0;
+    const measure = () => {
+      frame = 0;
+      const el = probe.current;
+      if (!el) return;
+      const standalone =
+        window.matchMedia("(display-mode: standalone)").matches ||
+        (navigator as Navigator & { standalone?: boolean }).standalone === true;
+      const type = screen.orientation?.type;
+      const landscape = type ? type.startsWith("landscape") : window.innerWidth > window.innerHeight;
+      setLift(
+        bottomLift({
+          probeTop: el.getBoundingClientRect().top,
+          screenWidth: screen.width,
+          screenHeight: screen.height,
+          landscape,
+          standalone,
+        }),
+      );
+    };
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(measure);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") schedule();
+    };
+    const vv = window.visualViewport;
+    schedule();
+    window.addEventListener("scroll", schedule, { passive: true });
+    window.addEventListener("resize", schedule);
+    window.addEventListener("pageshow", schedule);
+    window.addEventListener("focus", schedule);
+    document.addEventListener("visibilitychange", onVisibility);
+    vv?.addEventListener("resize", schedule);
+    vv?.addEventListener("scroll", schedule);
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", schedule);
+      window.removeEventListener("pageshow", schedule);
+      window.removeEventListener("focus", schedule);
+      document.removeEventListener("visibilitychange", onVisibility);
+      vv?.removeEventListener("resize", schedule);
+      vv?.removeEventListener("scroll", schedule);
+    };
+  }, [probe]);
+  return lift;
+}
+
+// Both read --bottom-lift (useBottomLift), set on the stack's wrapper.
 const MAIN_POSITION = {
   right: "calc(1.5rem + env(safe-area-inset-right))",
-  bottom: "calc(1.5rem + env(safe-area-inset-bottom))",
+  bottom: "calc(1.5rem + env(safe-area-inset-bottom) + var(--bottom-lift, 0px))",
 };
 const CORNER_POSITION = {
   right: "calc(18px + env(safe-area-inset-right))",
-  bottom: "calc(90px + env(safe-area-inset-bottom))",
+  bottom: "calc(90px + env(safe-area-inset-bottom) + var(--bottom-lift, 0px))",
 };
 
 // The fade sits on each button, not on a wrapper: iOS skips a
@@ -149,11 +211,18 @@ export default function FloatingNav({ page }: { page: FloatingNavPage }) {
   const openSearch = useSearchButton(page === "home");
   const tucked = useTucked(page !== "home");
   const fade = tucked ? "pointer-events-none opacity-0" : "opacity-100";
+  const probe = useRef<HTMLDivElement>(null);
+  const lift = useBottomLift(probe);
 
   if (page === "history" || page === "note") return <div data-floating-nav={page} />;
 
   return (
-    <div data-floating-nav={page} aria-hidden={tucked || undefined}>
+    <div
+      data-floating-nav={page}
+      aria-hidden={tucked || undefined}
+      style={lift ? ({ "--bottom-lift": `${lift}px` } as CSSProperties) : undefined}
+    >
+      <div ref={probe} aria-hidden className="pointer-events-none fixed bottom-0 left-0 h-0 w-0" />
       {page === "home" ? (
         <button
           type="button"
