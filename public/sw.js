@@ -251,6 +251,7 @@ function pruneAll() {
     );
     if (meta.build) await pruneForBuilds(meta);
     if (meta.account) {
+      await dropStreamedRedirects(pagesCache(meta.account));
       await trim(pagesCache(meta.account), MAX_PAGES, MAX_AGE_MS);
       await trimImages(imagesCache(meta.account), true);
     }
@@ -339,15 +340,16 @@ function tryNetwork(req) {
   );
 }
 
-// A storable copy of a network response with our bookkeeping headers.
-function stamped(res, extra) {
+// A storable copy of a network response with our bookkeeping headers (and
+// `body` when the response's own was already read).
+function stamped(res, extra, body = res.body) {
   const headers = new Headers();
   for (const h of ["content-type", ACCOUNT_HEADER, BUILD_HEADER]) {
     const v = res.headers.get(h);
     if (v) headers.set(h, v);
   }
   for (const [k, v] of Object.entries(extra)) headers.set(k, v);
-  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+  return new Response(body, { status: res.status, statusText: res.statusText, headers });
 }
 
 // What the page gets when we answer from a saved copy: same body, tagged, with
@@ -566,18 +568,41 @@ async function handleNavigation(event, url) {
   return offline || Response.error();
 }
 
+// A page that redirected after its first bytes were sent: Next answers 200
+// with the loading skeleton and the redirect in the stream (a page's
+// redirect() under a loading.tsx: the home's to /api/auth/expired when the
+// cookie's session is gone, or to /api/welcome/start). It is a redirect, not
+// a page. Saved as the home, it opened early on every launch, went to the
+// redirect's target, back to "/" and the saved copy again, the skeleton
+// flashing until the copy was 5 minutes old.
+const STREAMED_REDIRECT = 'id="__next-page-redirect"';
+
+// Saves the document; "redirect" for a streamed redirect (never saved).
 async function saveDocument(req, res, sentAt) {
-  if (!savable(res)) return;
-  if (!(res.headers.get("content-type") || "").includes("text/html")) return;
+  if (!savable(res)) return null;
+  if (!(res.headers.get("content-type") || "").includes("text/html")) return null;
+  const html = await res.text();
+  if (html.includes(STREAMED_REDIRECT)) return "redirect";
   const acct = await accountFor(res, sentAt);
-  if (!acct) return;
+  if (!acct) return null;
   const name = pagesCache(acct);
   const cache = await caches.open(name);
   await cache.put(
     pageKey(req.url),
-    stamped(res, { [SAVED_AT_HEADER]: String(Date.now()), [SENT_AT_HEADER]: String(sentAt) }),
+    stamped(res, { [SAVED_AT_HEADER]: String(Date.now()), [SENT_AT_HEADER]: String(sentAt) }, html),
   );
   scheduleTrim(name, MAX_PAGES, MAX_AGE_MS);
+  return "saved";
+}
+
+// Streamed redirects an earlier worker saved (see STREAMED_REDIRECT): gone.
+async function dropStreamedRedirects(cacheName) {
+  if (!(await caches.has(cacheName))) return;
+  const cache = await caches.open(cacheName);
+  for (const req of await cache.keys()) {
+    const res = await cache.match(req);
+    if (!res || (await res.text()).includes(STREAMED_REDIRECT)) await cache.delete(req);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -646,11 +671,14 @@ async function refreshHome(req, early) {
   if (!res) return { type: "tvlog:saved", savedAt: early.sentAt };
   const html = (res.headers.get("content-type") || "").includes("text/html");
   const acct = res.headers.get(ACCOUNT_HEADER);
-  if (res.status === 200 && html && acct === early.account) {
-    await saveDocument(req, res, sentAt);
+  // The same account's home, unless it is a streamed redirect (not saved;
+  // treated as a redirect below).
+  const streamedRedirect =
+    res.status === 200 && html && acct === early.account && (await saveDocument(req, res, sentAt)) === "redirect";
+  if (res.status === 200 && html && acct === early.account && !streamedRedirect) {
     return { type: "tvlog:home-fresh" };
   }
-  const redirect = res.type === "opaqueredirect";
+  const redirect = streamedRedirect || res.type === "opaqueredirect";
   if (redirect || (res.status === 200 && html)) {
     // Signed out (an unstamped home is the sign-in screen), another account,
     // or sent elsewhere: drop the copy so the reload goes to the network.

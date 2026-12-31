@@ -230,11 +230,16 @@ function makeWorker() {
     });
     return replies;
   };
+  const activate = async () => {
+    await dispatch("activate", {});
+    await settle();
+  };
   return {
     caches,
     fetched,
     posted,
     settle,
+    activate,
     navigate,
     payload,
     image,
@@ -509,6 +514,62 @@ console.log("background refresh outcomes");
   await w.navigate("/", "c8");
   await w.settle();
   check("a server error behind the copy: nothing said", w.message({ type: "home-hello" }, "c8").length === 0);
+}
+
+// The home's redirect() under app/loading.tsx comes back as a 200 with the
+// skeleton and the redirect in the stream, stamped by the middleware (the
+// cookie unseals; its OAuth session is gone): exactly what Next 15.5 sends
+// for "/" then. Saved and opened early, it looped "/" -> /api/auth/expired
+// -> "/" (production, Dec 31: ~470 rounds in 5 minutes, signed in again
+// or not, until the app was deleted from the home screen).
+const STREAMED_REDIRECT_HOME =
+  '<!DOCTYPE html><html><head><meta id="__next-page-redirect" http-equiv="refresh" content="1;url=/api/auth/expired"/></head>' +
+  '<body><div class="animate-pulse"></div><script>self.__next_f.push([1,"NEXT_REDIRECT;replace;/api/auth/expired;307;"])</script></body></html>';
+
+console.log("streamed redirects are never saved");
+{
+  const w = makeWorker();
+  w.setRespond(() => page(ACCT_A, STREAMED_REDIRECT_HOME));
+  const res = await w.navigate("/");
+  await w.settle();
+  check("the redirect reaches the page as it came", (await res!.text()) === STREAMED_REDIRECT_HOME);
+  w.reset();
+  w.setRespond(() => page(ACCT_A, "home v1"));
+  const next = await w.navigate("/");
+  await w.settle();
+  check("...was not saved: the next open goes to the network", !isEarly(next) && w.fetched.length === 1, w.fetched);
+  check("...and gets the real home", (await next!.text()) === "home v1");
+}
+{
+  const w = await primed();
+  w.advance(10 * MIN);
+  w.setRespond(() => page(ACCT_A, STREAMED_REDIRECT_HOME));
+  await w.navigate("/", "c9");
+  await w.settle();
+  check(
+    "a streamed redirect behind an early copy: reload",
+    JSON.stringify(w.message({ type: "home-hello" }, "c9")) === '[{"type":"tvlog:home-reload"}]',
+  );
+  w.reset();
+  const again = await w.navigate("/");
+  await w.settle();
+  check("...the copy is gone: the reload goes to the network", !isEarly(again) && w.fetched.length === 1, w.fetched);
+}
+{
+  // A copy an earlier worker saved: the new worker drops it when it activates.
+  const w = makeWorker();
+  w.setRespond(() => page(ACCT_A, "home v1"));
+  await w.navigate("/");
+  await w.settle();
+  const pages = await w.caches.open(`tvlog-u-${ACCT_A}-pages`);
+  const saved = (await pages.match(`${ORIGIN}/`))!;
+  const headers = new Headers(saved.headers);
+  await pages.put(`${ORIGIN}/`, new Response(STREAMED_REDIRECT_HOME, { status: 200, headers }));
+  await w.activate();
+  w.reset();
+  w.setRespond(() => page(ACCT_A, "home v2"));
+  const res = await w.navigate("/");
+  check("a streamed redirect saved before: gone once the worker activates", !isEarly(res) && (await res!.text()) === "home v2");
 }
 
 // --- own profile payload ---------------------------------------------------
