@@ -10,7 +10,7 @@ import {
 
 /**
  * "your.domain or you.bsky.social": the prefix never changes; only the
- * handle after it does, slowly. It holds 4 s, fades out over 1.2 s (a CSS
+ * handle after it does, slowly. It holds 3 s, fades out over 1.2 s (a CSS
  * opacity transition on that span alone, ease-in-out), is swapped for the
  * next once the fade has ended (transitionend, so the swap happens while it
  * is invisible), and fades back in over 1.2 s. Being last, its changing
