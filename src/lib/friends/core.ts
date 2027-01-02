@@ -1093,13 +1093,18 @@ export function createFriends(deps: FriendsDeps) {
     }
   }
 
-  /** The home row's favorite cards: followed people's recent favorites, collapsed like the page's. */
-  function rowFavorites(viewer: string, max: number = FRIENDS_MAX): EventItem[] {
+  /**
+   * The home row's event cards: followed people's recent favorites and
+   * public Watchlist adds (the rows /activity shows: network_events holds the
+   * tv_show_watchlist shelf only), collapsed like the page's (per person and
+   * kind: favorites and adds never share a card). One index query.
+   */
+  function rowEvents(viewer: string, max: number = FRIENDS_MAX): EventItem[] {
     try {
-      const events = store.friendsEvents(viewer, now() - RETENTION_MS, 200).filter((e) => e.kind === "favorite");
+      const events = store.friendsEvents(viewer, now() - RETENTION_MS, 200);
       return collapseEvents(events).slice(0, max);
     } catch (err) {
-      log("warn", "row favorites failed", { error: errCode(err) });
+      log("warn", "row events failed", { error: errCode(err) });
       return [];
     }
   }
@@ -1249,7 +1254,7 @@ export function createFriends(deps: FriendsDeps) {
     blueskyFollowsOnTvlog,
     suggestionsWithin,
     activityPage,
-    rowFavorites,
+    rowEvents,
     refreshDirectory,
     directoryWithin,
     wantTvNames,

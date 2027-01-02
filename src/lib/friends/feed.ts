@@ -257,16 +257,16 @@ export interface RowLogCard {
   flags: { note: boolean; rewatch: boolean; heart: boolean };
 }
 
-/** A favorite card as mergeRowCards reads it: `shows`, every subject's show. */
+/** A favorite or Watchlist-add card as mergeRowCards reads it: `shows`, every subject's show. */
 export interface RowFavoriteCard {
-  kind: "favorite";
+  kind: "favorite" | "watchlist";
   did: string;
   createdMs: number;
   count: number;
   shows: number[];
 }
 
-/** The one show a card is about, or null (a favorite card of several shows). */
+/** The one show a card is about, or null (a favorite / Watchlist card of several shows). */
 function cardShow(c: RowLogCard | RowFavoriteCard): number | null {
   if (c.kind === "log") return c.tmdbId;
   return c.shows.length > 0 && c.shows.every((s) => s === c.shows[0]) ? c.shows[0] : null;
@@ -277,8 +277,10 @@ function cardShow(c: RowLogCard | RowFavoriteCard): number | null {
  * about the same show: they become one. Two logs: one run (the newer card's
  * episode and art, the distinct episodes of both counted, a note / rewatch /
  * heart mark kept if either had it). A log and a favorite: the log card, with
- * its heart. Two favorites: one, the counts added. The merged card keeps the
- * newer time (it stays where the pair was).
+ * its heart. Two favorites (or two Watchlist adds): one, the counts added. A
+ * Watchlist add never merges with a log or a favorite (it is not a watch and
+ * not a heart). The merged card keeps the newer time (it stays where the pair
+ * was).
  */
 export function mergeRowCards<C extends RowLogCard | RowFavoriteCard>(cards: C[]): C[] {
   type L = Extract<C, RowLogCard>;
@@ -287,7 +289,8 @@ export function mergeRowCards<C extends RowLogCard | RowFavoriteCard>(cards: C[]
   for (const c of cards) {
     const prev = out[out.length - 1];
     const show = cardShow(c);
-    if (!prev || prev.did !== c.did || show === null || cardShow(prev) !== show) {
+    const watchlist = (x: C) => x.kind === "watchlist";
+    if (!prev || prev.did !== c.did || show === null || cardShow(prev) !== show || watchlist(prev) !== watchlist(c)) {
       out.push(c);
       continue;
     }

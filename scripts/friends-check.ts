@@ -998,7 +998,24 @@ console.log("Activity kinds: favorites and public Watchlist adds; bursts, recenc
   const multi = page.items.find((i) => i.kind === "favorite");
   check("one person's favorites within a day collapse into one entry", multi?.kind === "favorite" && multi.subjects.length === 3, multi);
   check("events and logs share the page, newest first", page.items.every((x, i) => i === 0 || page.items[i - 1].createdMs >= x.createdMs));
-  check("the home row gets favorites only (not Watchlist adds)", h.f.rowFavorites(V).every((e) => e.kind === "favorite") && h.f.rowFavorites(V).length === 1);
+  // The home row: favorites and public Watchlist adds, each kind its own card.
+  const rowEv = h.f.rowEvents(V);
+  check("the home row gets favorites and Watchlist adds, as separate cards", rowEv.length === 2 && rowEv.filter((e) => e.kind === "favorite").length === 1 && rowEv.filter((e) => e.kind === "watchlist").length === 1, rowEv);
+  check("...the favorites collapsed as on /activity", rowEv.find((e) => e.kind === "favorite")?.subjects.length === 3);
+  check("...the row's adds are /activity's adds (the same rows)", JSON.stringify(rowEv.find((e) => e.kind === "watchlist")) === JSON.stringify(page.items.find((i) => i.kind === "watchlist")));
+  check("...other shelves and custom lists never reach the row", rowEv.filter((e) => e.kind === "watchlist").flatMap((e) => e.subjects.map((x) => x.tmdbId)).join() === "999");
+  // A shared-watchlist space's entry (at.stim.tv.watchlistItem) is never an event: not on the row.
+  h.f.onEvent({
+    kind: "commit",
+    commit: { did: A, seq: 0, timeUs: (T0 + 40 * MIN) * 1000, operation: "create", collection: "at.stim.tv.watchlistItem", rkey: "3lw1", cid: "bafyw", record: { $type: "at.stim.tv.watchlistItem", addedAt: iso(T0 + 39 * MIN), identifiers: { tmdbId: "4242" } } },
+  });
+  check("a space's watchlist entry never reaches the row", !h.f.rowEvents(V).some((e) => e.subjects.some((x) => x.tmdbId === 4242)));
+  // A few adds by one person within a day (not a burst): one card, the newest first.
+  for (const [i, id] of [[1, "21"], [2, "22"], [3, "23"]] as const) h.f.onEvent(li(`3ld${i}`, { identifiers: { tmdbId: id } }, "create", T0 + 40 * MIN + i * 5 * MIN));
+  const rowEv2 = h.f.rowEvents(V);
+  const adds = rowEv2.filter((e) => e.kind === "watchlist");
+  check("one person's Watchlist adds within a day: one card of them all", adds.length === 1 && adds[0].subjects.map((x) => x.tmdbId).join() === "23,22,21,999", adds);
+  check("...favorites still their own card", rowEv2.filter((e) => e.kind === "favorite").length === 1 && rowEv2.every((e) => e.subjects.every((x) => (e.kind === "favorite") === [11, 12, 13].includes(x.tmdbId))), rowEv2);
   // Glyphs from the index alone.
   emit(h, commit(A, rk(1), "create", { ...rec({ tmdbId: "13", episode: 1, note: "a note" }), rewatch: true }));
   const flags = h.store.itemFlags(A, [rk(1)], 13, [{ season: 1, episode: 1 }]);
@@ -1095,6 +1112,30 @@ console.log("schema: v4 migrates to the latest (v20)");
   check("v4 -> v20, existing data kept, new tables usable", m.schemaVersion() === 20 && m.privateNotes(did(1)).get("3m1") === "p" && m.networkCounts().rows === 0 && m.tvFollowTotal() === 0);
   m.close();
   fs.rmSync(dir, { recursive: true, force: true });
+}
+
+console.log("the home row's event cards: favorites and Watchlist adds share the cap, newest first");
+{
+  const h = harness();
+  const V = did(8100);
+  const people = Array.from({ length: 12 }, (_, i) => did(8101 + i));
+  tvFollow(h, V, people);
+  await h.f.settle();
+  const ev = (who: string, collection: string, rkey: string, at: number, record: Record<string, unknown>): JetEvent => ({
+    kind: "commit",
+    commit: { did: who, seq: 0, timeUs: at * 1000, operation: "create", collection, rkey, cid: "bafye", record },
+  });
+  people.forEach((p, i) => {
+    const at = T0 + i * 2 * MIN;
+    h.f.onEvent(ev(p, "at.stim.tv.favorite", `tv-${300 + i}`, at, { $type: "at.stim.tv.favorite", mediaType: "tv", tmdbId: String(300 + i), createdAt: iso(at) }));
+    h.f.onEvent(ev(p, "at.stim.tv.listItem", `3lx${i}`, at + MIN, { $type: "at.stim.tv.listItem", creativeWorkType: "tv_show", listType: "tv_show_watchlist", addedAt: iso(at + MIN), identifiers: { tmdbId: String(400 + i) } }));
+    h.f.onEvent(ev(p, "at.stim.tv.listItem", `3ly${i}`, at + MIN, { $type: "at.stim.tv.listItem", creativeWorkType: "tv_show", listType: "custom", listUri: `at://${p}/at.stim.tv.list/1`, addedAt: iso(at + MIN), identifiers: { tmdbId: String(500 + i) } }));
+  });
+  const row = h.f.rowEvents(V);
+  check("24 event cards by 12 people: the cap holds", row.length === FRIENDS_MAX, row.length);
+  check("...newest first, favorites and adds interleaved", row.every((x, i) => i === 0 || row[i - 1].createdMs >= x.createdMs) && row[0].kind === "watchlist" && row[1].kind === "favorite", row.map((e) => e.kind));
+  check("...never a custom list's item", !row.some((e) => e.subjects.some((x) => x.tmdbId >= 500)));
+  check("...no card holds both kinds", row.every((e) => e.subjects.every((x) => (e.kind === "favorite" ? x.tmdbId < 400 : x.tmdbId >= 400))));
 }
 
 console.log("the friends query: plan and timing (5,000 follows x 100k rows)");

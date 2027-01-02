@@ -465,12 +465,12 @@ export function scoreFriendShows(logs: FriendLogRow[], favorites: FriendFavorite
 }
 
 /** What activityRowShows reads off a home Activity card (src/lib/friends/server.ts HomeRowItem). */
-export type ActivityCard = { kind: "log"; tmdbId: number } | { kind: "favorite"; subject: { tmdbId: number } };
+export type ActivityCard = { kind: "log"; tmdbId: number } | { kind: "favorite" | "watchlist"; subject: { tmdbId: number } };
 
 /**
  * The shows on the home Activity row's cards (friendsRowFor's result, the
- * very cards the page renders): a log card's show, a favorite card's shown
- * subject. Discover leaves them all out: the row is right below it.
+ * very cards the page renders): a log card's show, a favorite / Watchlist
+ * card's shown subject. Discover leaves them all out: the row is right below it.
  */
 export function activityRowShows(cards: ActivityCard[]): number[] {
   return [...new Set(cards.map((c) => (c.kind === "log" ? c.tmdbId : c.subject.tmdbId)))];

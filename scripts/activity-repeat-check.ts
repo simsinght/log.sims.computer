@@ -1,7 +1,8 @@
 /**
  * The home Activity row's neighbours (src/lib/friends/feed.ts mergeRowCards,
  * spreadImages): a person's run of a show and their favorite of one of its
- * episodes, side by side, are one card; two runs of one show by one person
+ * episodes, side by side, are one card (a Watchlist add never merges into
+ * either); two runs of one show by one person
  * side by side are one card; no two neighbouring cards show the same picture
  * when either has another. Made-up data only. Run with
  * `node scripts/activity-repeat-check.ts` (Node >= 22.18).
@@ -115,6 +116,19 @@ console.log("merge: what stays apart");
   check("a favorite card of several shows stays", mergeRowCards<Card>([mixed, run]).length === 2);
   const between = { ...bobs, createdMs: fav.createdMs - 1 };
   check("not neighbours (another show between): no merge", mergeRowCards<Card>([fav, between, run]).length === 3);
+}
+
+console.log("merge: Watchlist adds (their own cards, like favorites)");
+{
+  const add: Fav = { ...fav, kind: "watchlist", key: `${A}/e/w1`, subject: { ...fav.subject, season: null, episode: null } };
+  check("an add next to a log of the same show stays its own card (no heart)", mergeRowCards<Card>([add, { ...run, flags: flags() }]).length === 2);
+  const r = mergeRowCards<Card>([{ ...run, flags: flags() }, add]);
+  check("...either order", r.length === 2 && !(r[0] as Log).flags.heart);
+  check("an add next to a favorite of the same show stays its own card", mergeRowCards<Card>([add, fav]).length === 2 && mergeRowCards<Card>([fav, add]).length === 2);
+  const older = { ...add, key: `${A}/e/w0`, createdMs: add.createdMs - HOUR };
+  const two = mergeRowCards<Card>([add, older]);
+  check("two adds of one show by one person: one card, counts added, the newer time", two.length === 1 && two[0].kind === "watchlist" && (two[0] as Fav).count === 2 && two[0].createdMs === add.createdMs);
+  check("another person's add stays", mergeRowCards<Card>([add, { ...older, did: B }]).length === 2);
 }
 
 console.log("merge: two runs of one show by one person, a day apart");

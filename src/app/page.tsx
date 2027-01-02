@@ -30,7 +30,7 @@ import SignInScreen, { type SearchParams } from "@/app/login/SignInScreen";
 export const dynamic = "force-dynamic";
 
 function withActivityLogo(item: HomeRowItem): FriendsRowEntry {
-  const logo = peekShowLogo(item.kind === "favorite" ? item.subject.tmdbId : item.tmdbId);
+  const logo = peekShowLogo(item.kind !== "log" ? item.subject.tmdbId : item.tmdbId);
   return logo ? { ...item, logo } : item;
 }
 
@@ -154,7 +154,7 @@ function HomeView({
   const pending = [
     ...new Set([
       ...watching.shows.map((s) => s.tmdbId),
-      ...friends.map((f) => (f.kind === "favorite" ? f.subject.tmdbId : f.tmdbId)),
+      ...friends.map((f) => (f.kind !== "log" ? f.subject.tmdbId : f.tmdbId)),
     ]),
   ].filter((id) => knownHomeLogo(id) === undefined);
   return (

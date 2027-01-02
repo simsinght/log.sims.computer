@@ -455,6 +455,13 @@ console.log("social: what people you follow watched");
       { kind: "log", tmdbId: 1 },
     ]).join() === "1,2",
   );
+  check(
+    "Activity cards: a Watchlist add card's shown subject too",
+    activityRowShows([
+      { kind: "watchlist", subject: { tmdbId: 3 } },
+      { kind: "log", tmdbId: 1 },
+    ]).join() === "3,1",
+  );
 
   const w = watchersByShow(
     [

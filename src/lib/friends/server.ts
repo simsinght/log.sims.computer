@@ -435,40 +435,44 @@ export async function friendsRowFor(viewer: string, waitMs: number = FRIENDS_WAI
   const deadline = Date.now() + waitMs;
   try {
     const items = await by(f.rowWithin(viewer, Math.max(0, waitMs - 500)), deadline - 400, []);
-    // Favorites as cards too (Watchlist adds are /activity only); the row's
-    // cap holds across both, newest first.
-    const favs = f.rowFavorites(viewer);
-    const favDids = [...new Set(favs.map((e) => e.did))];
-    const favProfiles = favDids.length ? store.networkProfiles(favDids) : new Map<string, FriendProfile>();
+    // Favorites and public Watchlist adds as cards too (each kind its own
+    // card, collapsed like /activity's); the row's cap holds across all
+    // three, newest first.
+    const evs = f.rowEvents(viewer);
+    const evDids = [...new Set(evs.map((e) => e.did))];
+    const evProfiles = evDids.length ? store.networkProfiles(evDids) : new Map<string, FriendProfile>();
     type LogCard = Extract<HomeRowItem, { kind: "log" }> & Pick<FriendsItem, "members">;
-    type FavCard = Extract<HomeRowItem, { kind: "favorite" }> & { shows: number[] };
-    const cards: (LogCard | FavCard)[] = [];
+    type EventCard = Extract<HomeRowItem, { kind: "favorite" | "watchlist" }> & { shows: number[] };
+    const cards: (LogCard | EventCard)[] = [];
+    // The event cards' art, started with the logs' (all bounded by `deadline`).
+    const evArt = evs.map((e) => subjectsArt(e.subjects.slice(0, 1), deadline));
     for (const p of decorate(items, deadline)) {
       const it = await p;
       if (!it) continue;
       cards.push({ ...it, kind: "log", flags: glyphsFor(viewer, it) });
     }
-    for (const e of favs) {
-      const prof = favProfiles.get(e.did);
+    for (let i = 0; i < evs.length; i++) {
+      const e = evs[i];
+      const prof = evProfiles.get(e.did);
       const handle = prof?.handle ?? store.getAccount(e.did)?.handle ?? null;
       const name = friendName(prof) || handleAsName(handle);
       if (!name) continue;
-      const subjects = await subjectsArt(e.subjects.slice(0, 1), deadline);
+      const subjects = await evArt[i];
       if (subjects.length === 0) continue;
       const shows = e.subjects.map((s) => s.tmdbId);
-      cards.push({ kind: "favorite", did: e.did, createdMs: e.createdMs, key: e.key, name, handle, avatar: prof?.avatar ?? null, count: e.subjects.length, subject: subjects[0], shows });
+      cards.push({ kind: e.kind, did: e.did, createdMs: e.createdMs, key: e.key, name, handle, avatar: prof?.avatar ?? null, count: e.subjects.length, subject: subjects[0], shows });
     }
     cards.sort((a, b) => b.createdMs - a.createdMs);
     // Neighbours by one person about one show are one card; then no two
     // neighbours share a picture when either has another (feed.ts).
     const row = mergeRowCards(cards).slice(0, FRIENDS_MAX);
-    const art = (c: LogCard | FavCard) => (c.kind === "log" ? c : c.subject);
+    const art = (c: LogCard | EventCard) => (c.kind === "log" ? c : c.subject);
     const chosen = spreadImages(
       row.map((c) => imageChoices(art(c), c.kind === "log" ? c.altStillUrls : [])),
       row.map((c) => c.kind === "log" && c.episodes === 1),
     );
     return row.map((c, i): HomeRowItem => {
-      if (c.kind === "favorite") {
+      if (c.kind !== "log") {
         const { shows: _shows, ...rest } = c;
         void _shows;
         return { ...rest, subject: withImage(rest.subject, chosen[i]) };
@@ -553,18 +557,18 @@ async function subjectsArt(subjects: { tmdbId: number; season: number | null; ep
   return out.filter((x): x is SubjectArt => x !== null);
 }
 
-/** A home row card: a (collapsed) log with its glyphs, or a (collapsed) favorite. */
+/** A home row card: a (collapsed) log with its glyphs, or a (collapsed) favorite / public Watchlist add. */
 export type HomeRowItem =
   | ({ kind: "log"; flags: Glyphs; /** The run's whole-show / whole-season label ("Finished", "Season 2", "Seasons 1–3"), else null ("8 eps"). */ runLabel?: string | null; /** The run's binge level (0 none; the BingeBadge). */ binge?: BingeLevel } & FriendsRowItem)
   | {
-      kind: "favorite";
+      kind: "favorite" | "watchlist";
       did: string;
       createdMs: number;
       key: string;
       name: string;
       handle: string | null;
       avatar: string | null;
-      /** How many things in this (collapsed) favorite. */
+      /** How many things in this (collapsed) favorite / Watchlist add. */
       count: number;
       /** The newest, with art. */
       subject: SubjectArt;

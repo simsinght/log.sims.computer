@@ -15,6 +15,7 @@ import type { HomeRowItem } from "@/lib/friends/server";
 import ActivityGlyphs from "@/components/ActivityGlyphs";
 import BingeBadge from "@/components/BingeBadge";
 import { HeartIcon } from "@/components/ui/icons/HeartIcon";
+import { BookmarkIcon } from "@/components/ui/icons/BookmarkIcon";
 import EpisodeArt from "@/components/EpisodeArt";
 import { POSTER_ROW_STILL_SIZES } from "@/components/PosterRow";
 import { SE_FACE, TileTitle } from "@/components/NextUpTile";
@@ -119,7 +120,10 @@ function captionFor(p: Suggestion): string {
  * episodes' when the card beside it already shows that picture:
  * friends/feed.ts spreadImages), the author (avatar
  * + name, to their profile) and what ("S1E4 Severance", "3 eps Severance");
- * one episode opens that episode, a run the show.
+ * one episode opens that episode, a run the show. Favorites and public
+ * Watchlist adds are cards too: the heart or the bookmark, then the part
+ * ("S2E4", "Season 2", nothing for a show) or the count ("3 favorites",
+ * "3 shows").
  *
  * One heading, "Activity", whatever the row holds (new people and what the
  * people you follow are watching). Nothing to show: no
@@ -235,18 +239,22 @@ export default function FriendsRow({
   // Every card opens its entry on /activity (the person and the episode are
   // easy to reach there); the small name keeps linking to the profile.
   const cards: PosterRowItem[] = items.map((it, i) => {
-    if (it.kind === "favorite") {
+    if (it.kind !== "log") {
+      // A favorite (heart) or a public Watchlist add (bookmark, as on
+      // /activity): the same card, several collapsed ones counted.
+      const fav = it.kind === "favorite";
+      const several = fav ? `${it.count} favorites` : `${it.count} shows`;
       const sj = it.subject;
       const label =
         it.count > 1
-          ? `${it.count} favorites`
+          ? several
           : sj.episode !== null
             ? `S${sj.season}E${sj.episode} ${sj.title}`
             : sj.season !== null
               ? `Season ${sj.season} ${sj.title}`
               : sj.title;
       const subject: ActivityHoldSubject = {
-        key: `fav-${it.key}-${i}`,
+        key: `${fav ? "fav" : "wl"}-${it.key}-${i}`,
         tmdbId: sj.tmdbId,
         title: sj.title,
         season: sj.season,
@@ -254,10 +262,10 @@ export default function FriendsRow({
         person: { name: it.name, actor: it.handle ?? it.did },
       };
       // The show's name is on the picture: the line says which part, and
-      // nothing at all for the show itself (the heart says it).
+      // nothing at all for the show itself (the heart / bookmark says it).
       const part =
         it.count > 1 ? (
-          <span className="shrink-0 text-gray-400">{`${it.count} favorites`}</span>
+          <span className="shrink-0 text-gray-400">{several}</span>
         ) : sj.episode !== null ? (
           <span className={`shrink-0 text-gray-200 ${SE_FACE}`}>{`S${sj.season}E${sj.episode}`}</span>
         ) : sj.season !== null ? (
@@ -269,11 +277,11 @@ export default function FriendsRow({
         posterUrl: sj.posterUrl,
         stillUrl: sj.stillUrl,
         backdropUrl: sj.backdropUrl,
-        label: `${it.name} favorited ${label}`,
+        label: fav ? `${it.name} favorited ${label}` : `${it.name} added ${label} to watchlist`,
         byline: line(
           it,
           <Link href={`/activity#${activityAnchor(it.key)}`} prefetch={false} tabIndex={-1} aria-hidden className="flex min-w-0 items-center gap-1">
-            <HeartIcon filled className="h-3 w-3 shrink-0 text-gray-500" />
+            {fav ? <HeartIcon filled className="h-3 w-3 shrink-0 text-gray-500" /> : <BookmarkIcon filled className="h-3 w-3 shrink-0 text-gray-500" />}
             {part}
           </Link>,
         ),
